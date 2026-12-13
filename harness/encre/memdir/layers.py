@@ -58,7 +58,8 @@ one :meth:`MemoryLayerStore._decay_score`, used by merging, promotion, access
 recording and the decay sweep alike.  :meth:`MemoryLayerStore.apply_decay`
 recomputes every long-term entry's freshness and marks stale ones
 ``archived`` -- invisible to recall, still auditable, and **never physically
-deleted** (the JSONL files are append-only revision logs).
+deleted** (the JSONL files are append-only revision logs, compacted down to the
+live nodes by :meth:`MemoryLayerStore._compact_layer`).
 
 Human-editable ``.md`` memory files are **ingested into this store** rather
 than being searched by a second store: :meth:`MemoryLayerStore.ingest_memory_dir`
@@ -77,6 +78,7 @@ import contextlib
 import contextvars
 import hashlib
 import json
+import os
 import re
 import threading
 import time
@@ -207,6 +209,16 @@ PROMOTION_OBSERVATION_SESSIONS = 2
 #: its records stay on disk and remain reachable through the audit surface.
 ARCHIVE_DECAY_THRESHOLD = 0.05
 
+#: A layer file is a revision log: every merge or update appends one full copy
+#: of the entry, which is what makes a write crash-safe.  Unbounded it becomes
+#: write amplification -- a live ledger measured 38 revisions per entity and
+#: 166 MB of ciphertext for ~13 KB of live content.  A layer is compacted back
+#: to one line per live node once its line count passes this multiple of the
+#: live node count.
+LAYER_COMPACTION_RATIO = 2
+#: Floor for that trigger, so a small layer is not rewritten on every write.
+LAYER_COMPACTION_MIN_LINES = 64
+
 #: Importance given to an ingested human-curated ``.md`` memory file.  Such a
 #: file was deliberately written and kept by the user, so it ranks slightly
 #: above the ``0.5`` a judged candidate gets by default.  Human-authored nodes
@@ -238,6 +250,7 @@ def _is_machine_metadata(metadata: dict[str, Any] | None) -> bool:
 
 def _is_machine_entry(entry: Any) -> bool:
     return _is_machine_metadata(getattr(entry, "metadata", None))
+
 
 #: A committed node this confident and this heavily *confirmed* is protected
 #: from forgetting too: it earned its place through evidence.  The bar is high
@@ -352,7 +365,12 @@ class MemoryLayerStore:
         self._buffer_ttl = float(buffer_ttl)
         self._lock = threading.RLock()
         self._buffer: list[MemoryEntry] = []
-        self._long_term: dict[str, list[MemoryEntry]] = {memory_type.value: [] for memory_type in self.LONG_TERM_TYPES}
+        self._long_term: dict[str, list[MemoryEntry]] = {
+            memory_type.value: [] for memory_type in self.LONG_TERM_TYPES
+        }
+        #: Lines currently on disk per layer (revision-log length).  Drives the
+        #: compaction trigger; reset on every reload and after each rewrite.
+        self._layer_revisions: dict[str, int] = {}
         self._working_entry: MemoryEntry | None = None
         self._attached: set[int] = set()
         #: One lexical index per recall shape (all entries / episodes only / ...).
@@ -532,10 +550,12 @@ class MemoryLayerStore:
         with self._lock:
             self._migrate_legacy_files()
             self._long_term = {memory_type.value: [] for memory_type in self.LONG_TERM_TYPES}
+            self._layer_revisions = {}
             for memory_type in self.LONG_TERM_TYPES:
                 by_id: dict[str, MemoryEntry] = {}
                 order: list[str] = []
-                for record in read_jsonl(self._type_path(memory_type)):
+                records = read_jsonl(self._type_path(memory_type))
+                for record in records:
                     if not isinstance(record, dict):
                         continue
                     try:
@@ -547,6 +567,9 @@ class MemoryLayerStore:
                         order.append(entry.id)
                     by_id[entry.id] = entry
                 self._long_term[memory_type.value] = [by_id[eid] for eid in order]
+                self._layer_revisions[memory_type.value] = len(records)
+                if self._layer_needs_compaction(memory_type):
+                    self._compact_layer(memory_type)
 
             self._buffer = self._read_buffer()
             raw_working = read_json(self._working_path, default=None)
@@ -579,8 +602,84 @@ class MemoryLayerStore:
         write_json(self._buffer_path, [entry.to_dict() for entry in self._buffer])
 
     def _persist_entry(self, entry: MemoryEntry) -> None:
-        """Append an entry revision to its layer file (encrypted)."""
-        append_jsonl(self._type_path(entry.type), entry.to_dict())
+        """Append an entry revision to its layer file and compact when bloated.
+
+        The append is the crash-safe write; :meth:`_compact_layer` then
+        collapses the revision log once it has grown past
+        :data:`LAYER_COMPACTION_RATIO` times the live node count, so an
+        update-heavy graph cannot inflate its ledger without bound.
+        """
+        ledger_type = self._coerce_type(entry.type)
+        append_jsonl(self._type_path(ledger_type), entry.to_dict())
+        key = ledger_type.value
+        self._layer_revisions[key] = self._layer_revisions.get(key, 0) + 1
+        if self._layer_needs_compaction(ledger_type):
+            self._compact_layer(ledger_type)
+
+    def _layer_needs_compaction(self, memory_type: MemoryType) -> bool:
+        """True when a layer's revision log has outgrown its live node count."""
+        live = len(self._long_term.get(memory_type.value, ()))
+        on_disk = self._layer_revisions.get(memory_type.value, 0)
+        return on_disk > max(LAYER_COMPACTION_RATIO * live, LAYER_COMPACTION_MIN_LINES)
+
+    def _compact_layer(self, memory_type: MemoryType) -> bool:
+        """Collapse one layer's revision log to a single line per live node.
+
+        Every layer file is an append-only revision log (the last record for an
+        id wins on load), which is what makes each write crash-safe; the price
+        is one full copy of the entry per update.  This rewrites the file with
+        exactly the live entries, encrypted line by line like any other append,
+        through a sibling temp file plus an atomic replace -- a crash during
+        compaction therefore leaves the original log untouched.
+
+        The in-memory store has no file to compact, so it is skipped.
+
+        Args:
+            memory_type: The layer to compact.
+
+        Returns:
+            ``True`` when the on-disk file was replaced.
+        """
+        path = self._type_path(memory_type)
+        entries = self._long_term.get(memory_type.value, ())
+        if not path.exists():
+            return False
+        if not entries:
+            # An empty in-memory layer next to a non-empty ledger means the load
+            # produced nothing (unreadable rows, a partially written file, or a
+            # store that has not loaded yet).  Rewriting the file here would
+            # replace every persisted revision with an empty file -- the exact
+            # way a populated graph turns into an empty one after a restart.
+            # Keep the ledger until a successful load provides live entries.
+            logger.warning(
+                "[memdir.layers] skip compaction of %s: no live nodes loaded",
+                path.name,
+            )
+            return False
+        temp = path.with_name(path.name + ".compacting")
+        try:
+            get_store().delete(str(temp))
+            for entry in entries:
+                append_jsonl(temp, entry.to_dict())
+            os.replace(temp, path)
+        except OSError:
+            logger.warning(
+                "[memdir.layers] layer compaction failed for %s",
+                path.name,
+                exc_info=True,
+            )
+            try:
+                get_store().delete(str(temp))
+            except Exception:
+                logger.debug("[memdir.layers] compaction temp cleanup failed", exc_info=True)
+            return False
+        self._layer_revisions[memory_type.value] = len(entries)
+        logger.info(
+            "[memdir.layers] compacted %s to %d live node(s)",
+            path.name,
+            len(entries),
+        )
+        return True
 
     def _migrate_legacy_files(self) -> None:
         """Physically migrate legacy per-kind layer files to the graph kinds.
@@ -672,7 +771,13 @@ class MemoryLayerStore:
                 self._persist_entry(existing)
                 return existing
 
-            buffered = self._consolidator.find_entry_match(entry, self._buffer)
+            # Buffer matching is type-scoped for the same reason long-term
+            # matching is: a repeat sighting of a different judged type is a
+            # new candidate for its own layer, not a promotion of another.
+            buffered = self._consolidator.find_entry_match(
+                entry,
+                [b for b in self._buffer if str(b.type) == str(entry.type)],
+            )
             if buffered is not None:
                 self._hand_over_detail(buffered, entry)
                 self._merge(buffered, entry, now)
@@ -690,6 +795,32 @@ class MemoryLayerStore:
             self._sync_detail(entry)
             self._buffer.append(entry)
             self._persist_buffer()
+            return entry
+
+    def commit(self, candidate: MemoryCandidate) -> MemoryEntry:
+        """Write a manually-submitted candidate straight into long-term memory.
+
+        This is the tool path -- the model explicitly saving a memory through
+        ``memory_create`` -- not the conversation-intake path.  The similarity
+        heuristic exists to deduplicate the constant stream of judged
+        observations; an explicit instruction must never be re-judged by it.
+        The candidate lands as its own node in the layer its requested type
+        names, exactly where the model asked it to go.  Later consolidation
+        may still merge it, but only through the curator's reviewable path.
+
+        Args:
+            candidate: The candidate built by the memory tool.
+
+        Returns:
+            The committed long-term entry.
+        """
+        if not str(candidate.content or "").strip():
+            logger.debug("[memdir.layers] ignoring blank commit")
+            return MemoryEntry(content="", source="memory_tool")
+        with self._lock:
+            now = time.time()
+            entry = self._entry_from_candidate(candidate, now)
+            self._promote(entry, now, reason="manual")
             return entry
 
     @staticmethod
@@ -732,7 +863,13 @@ class MemoryLayerStore:
         # runs stamp their origin at the engine's intake door, and the node
         # keeps it so the evolution graph can trace 产生 -> 仲裁 -> 巩固 ->
         # 被引用 back to the originating self-run.
-        for prov_key in ("origin", "origin_run", "origin_plan", "origin_reason", "parent_session_id"):
+        for prov_key in (
+            "origin",
+            "origin_run",
+            "origin_plan",
+            "origin_reason",
+            "parent_session_id",
+        ):
             prov_val = (candidate.metadata or {}).get(prov_key)
             if isinstance(prov_val, str) and prov_val.strip():
                 metadata[prov_key] = prov_val
@@ -970,7 +1107,10 @@ class MemoryLayerStore:
             if source is None:
                 return None
             relation_value = relation.value if isinstance(relation, Enum) else str(relation)
-            if not any(edge.target_id == target_id and edge.relation == relation_value for edge in source.links):
+            if not any(
+                edge.target_id == target_id and edge.relation == relation_value
+                for edge in source.links
+            ):
                 source.links.append(
                     MemoryLink(
                         target_id=target_id,
@@ -1012,7 +1152,11 @@ class MemoryLayerStore:
             if source is None:
                 return False
             relation_value = relation.value if isinstance(relation, Enum) else str(relation)
-            kept = [edge for edge in source.links if not (edge.target_id == target_id and edge.relation == relation_value)]
+            kept = [
+                edge
+                for edge in source.links
+                if not (edge.target_id == target_id and edge.relation == relation_value)
+            ]
             if len(kept) == len(source.links):
                 return False
             source.links = kept
@@ -1280,9 +1424,7 @@ class MemoryLayerStore:
             return False
         if not current.superseded_by:
             return True
-        return self._lineage_alive(
-            current.superseded_by, by_id, seen | {current.id}
-        )
+        return self._lineage_alive(current.superseded_by, by_id, seen | {current.id})
 
     def visible_entries(self, include_archived: bool = False) -> list[MemoryEntry]:
         """Long-term + buffer entries that recall and graph views may show.
@@ -1305,13 +1447,12 @@ class MemoryLayerStore:
         entries = self.long_term() + self.buffer()
         by_id = {entry.id: entry for entry in entries}
         return [
-            entry for entry in entries
+            entry
+            for entry in entries
             if (include_archived or not entry.decay.archived)
             and (
                 not entry.superseded_by
-                or not self._lineage_alive(
-                    entry.superseded_by, by_id, frozenset({entry.id})
-                )
+                or not self._lineage_alive(entry.superseded_by, by_id, frozenset({entry.id}))
             )
         ]
 
@@ -1333,10 +1474,7 @@ class MemoryLayerStore:
         The graph and audit views use :meth:`visible_entries` (the whole
         corpus); recall and the prompt surfaces use this project-scoped view.
         """
-        return [
-            entry for entry in self.visible_entries(include_archived)
-            if self._in_scope(entry)
-        ]
+        return [entry for entry in self.visible_entries(include_archived) if self._in_scope(entry)]
 
     def search(
         self,
@@ -1379,7 +1517,8 @@ class MemoryLayerStore:
             bool(include_archived),
         )
         pool = [
-            entry for entry in self.visible_for_project(include_archived)
+            entry
+            for entry in self.visible_for_project(include_archived)
             if (not wanted or entry.type in wanted)
             and not (
                 exclude_session
@@ -1405,7 +1544,9 @@ class MemoryLayerStore:
             entry = by_id.get(result.file_name)
             if entry is None:
                 continue
-            hits.append(MemorySearchHit(entry=entry, score=float(result.score), snippet=result.snippet))
+            hits.append(
+                MemorySearchHit(entry=entry, score=float(result.score), snippet=result.snippet)
+            )
         return hits
 
     @staticmethod
@@ -1694,7 +1835,11 @@ class MemoryLayerStore:
             # was derived from the discarded turns.
             if created_after is not None:
                 created = getattr(entry, "created_at", None)
-                if isinstance(created, int | float) and not isinstance(created, bool) and float(created) > float(created_after):
+                if (
+                    isinstance(created, int | float)
+                    and not isinstance(created, bool)
+                    and float(created) > float(created_after)
+                ):
                     return True
             return False
 
@@ -1730,7 +1875,11 @@ class MemoryLayerStore:
     def long_term(self) -> list[MemoryEntry]:
         """All long-term memories across the four durable layers."""
         with self._lock:
-            return [entry for memory_type in self.LONG_TERM_TYPES for entry in self._long_term[memory_type.value]]
+            return [
+                entry
+                for memory_type in self.LONG_TERM_TYPES
+                for entry in self._long_term[memory_type.value]
+            ]
 
     def by_type(self, memory_type: Any) -> list[MemoryEntry]:
         """Long-term memories of one type (accepts a :class:`MemoryType`)."""
@@ -1794,7 +1943,9 @@ class MemoryLayerStore:
         decay.observations = 1
         entry.confidence = min(before, PROVISIONAL_CONFIDENCE)
         MemoryLayerStore._note_belief_history(
-            entry, entry.confidence - before, reason,
+            entry,
+            entry.confidence - before,
+            reason,
         )
 
     def update_entry(
@@ -1868,12 +2019,25 @@ class MemoryLayerStore:
             return list(self._buffer)
 
     def _find_in_long_term(self, entry: MemoryEntry) -> MemoryEntry | None:
-        """Return a long-term duplicate of ``entry`` across all layers."""
-        for memory_type in self.LONG_TERM_TYPES:
-            match = self._consolidator.find_entry_match(entry, self._long_term[memory_type.value])
-            if match is not None:
-                return match
-        return None
+        """Return a long-term duplicate of ``entry`` within its own layer.
+
+        Matching is type-scoped on purpose.  The judge already decided which
+        layer the candidate belongs to, and a cross-layer match would graft the
+        incoming statement onto a node of another type -- the merge keeps the
+        *target's* identity, so a person note could silently land inside a
+        fact node or a preference rewrite swallow an episode.  Cross-layer
+        duplicates are consolidation work, not intake work.
+
+        Args:
+            entry: The candidate entry being taken in.
+
+        Returns:
+            The same-layer long-term duplicate, or ``None``.
+        """
+        pool = self._long_term.get(str(entry.type), [])
+        if not pool:
+            return None
+        return self._consolidator.find_entry_match(entry, pool)
 
     def _find_by_id(self, entry_id: str) -> MemoryEntry | None:
         """Find an entry by id in the buffer or in long-term memory."""
@@ -2006,13 +2170,18 @@ class MemoryLayerStore:
         so this is the explicit surface that reads them back for inspection.
         """
         with self._lock:
-            return [entry for memory_type in self.LONG_TERM_TYPES for entry in self._long_term[memory_type.value] if entry.decay.archived]
+            return [
+                entry
+                for memory_type in self.LONG_TERM_TYPES
+                for entry in self._long_term[memory_type.value]
+                if entry.decay.archived
+            ]
 
     # ------------------------------------------------------------------
     # Direct writes and working memory (the working layer's view)
     # ------------------------------------------------------------------
 
-    def evidence(self, *, include_archived: bool = True) -> dict[str, Any]:
+    def evidence(self, *, include_archived: bool = True) -> dict[str, Any]:  # noqa: ARG002
         """Aggregate outcome evidence over the whole stored corpus.
 
         This is the quality half of the evolution metrics: confirmations and
@@ -2038,11 +2207,9 @@ class MemoryLayerStore:
             observed yet).
         """
         with self._lock:
-            entries = [
-                entry
-                for layer in self._long_term.values()
-                for entry in layer
-            ] + list(self._buffer)
+            entries = [entry for layer in self._long_term.values() for entry in layer] + list(
+                self._buffer
+            )
         confirmations = sum(int(e.decay.confirmations) for e in entries)
         user_confirmations = sum(int(e.decay.user_confirmations) for e in entries)
         autonomy_confirmations = sum(int(e.decay.autonomy_confirmations) for e in entries)
@@ -2165,7 +2332,8 @@ class MemoryLayerStore:
                     by_id[buffered.id] = buffered
                 for memory_type in self.LONG_TERM_TYPES:
                     entries = [
-                        entry for entry in self._long_term[memory_type.value]
+                        entry
+                        for entry in self._long_term[memory_type.value]
                         if not entry.decay.archived
                         and (
                             not entry.superseded_by
@@ -2180,7 +2348,9 @@ class MemoryLayerStore:
                     sections.append("")
                     for entry in entries:
                         sections.append(
-                            f"- [conf {entry.confidence:.2f}, uses {entry.decay.access_count}] {' '.join(entry.content.split())[:300]}"
+                            f"- [conf {entry.confidence:.2f}, "
+                            f"uses {entry.decay.access_count}] "
+                            f"{' '.join(entry.content.split())[:300]}"
                         )
                         for edge in entry.links:
                             sections.append(f"  - {edge.relation} -> {edge.target_id}")
@@ -2261,7 +2431,10 @@ class MemoryLayerStore:
 
                 existing = self._find_by_source(source)
                 if existing is not None:
-                    if existing.content == content and existing.metadata.get(INGEST_CONTENT_HASH_KEY) == digest:
+                    if (
+                        existing.content == content
+                        and existing.metadata.get(INGEST_CONTENT_HASH_KEY) == digest
+                    ):
                         continue
                     existing.content = content
                     existing.importance = max(existing.importance, INGESTED_MEMORY_IMPORTANCE)

@@ -1,0 +1,886 @@
+/* ── Chat Container ──────────────────────────────────────────────── */
+#chat-container {
+  flex: 1 1 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow-anchor: none;
+  min-height: 0;
+}
+
+/* ── Chat Scroll-to-Bottom Button ──────────────────────────── */
+.chat-scroll-bottom-btn {
+  position: absolute;
+  bottom: 20px;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: var(--z-raised);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.12);
+  transition: var(--transition-control-base);
+  opacity: 0.85;
+}
+.chat-scroll-bottom-btn:hover {
+  background: var(--bg-secondary);
+  opacity: 1;
+  transform: translateX(-50%) scale(var(--control-hover-scale));
+}
+.chat-scroll-bottom-btn.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ── Chat Scroll Indicator (right-side progress ruler) ───────────── */
+.chat-scroll-indicator {
+  position: absolute;
+  top: 50%;
+  inset-inline-end: 6px;
+  transform: translateY(-50%);
+  height: 150px;
+  width: 14px;
+  z-index: 5;
+  overflow: hidden;
+  pointer-events: auto;
+  cursor: pointer;
+  opacity: 0.55;
+  transition: var(--transition-control-base),
+              display var(--duration-base) allow-discrete;
+}
+
+.chat-scroll-indicator:hover,
+.chat-scroll-indicator.dragging {
+  opacity: 1;
+}
+
+.chat-scroll-indicator.hidden {
+  display: none;
+  opacity: 0;
+  transition: opacity var(--motion-exit),
+              display var(--duration-base) allow-discrete;
+}
+
+@starting-style {
+  .chat-scroll-indicator:not(.hidden) {
+    opacity: 0;
+  }
+}
+
+.chat-scroll-track {
+  position: absolute;
+  inset-inline-start: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.chat-scroll-track::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  inset-inline-start: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--border);
+  opacity: 0.5;
+}
+
+.chat-scroll-tick {
+  position: absolute;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  width: 14px;
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: 1;
+}
+
+.chat-scroll-tick::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  inset-inline-start: 50%;
+  transform: translate(-50%, -50%);
+  width: 9px;
+  height: 1px;
+  background: var(--text-muted);
+  opacity: 0.45;
+  transition: opacity var(--transition-base), background var(--transition-base), width var(--transition-base);
+}
+
+.chat-scroll-indicator:hover .chat-scroll-tick::before,
+.chat-scroll-indicator.dragging .chat-scroll-tick::before {
+  width: 11px;
+  opacity: 0.85;
+}
+
+.chat-scroll-tick.current::before {
+  background: var(--accent);
+  opacity: 1;
+  width: 11px;
+  height: 2px;
+}
+
+.chat-scroll-thumb {
+  position: absolute;
+  inset-inline-start: 50%;
+  width: 14px;
+  height: 3px;
+  margin-top: -1.5px;
+  transform: translate(-50%, 0);
+  background: var(--accent);
+  border-radius: 2px;
+  pointer-events: none;
+  box-shadow: 0 0 0 1px var(--bg-primary), 0 0 0 1px var(--border);
+  transition: width var(--transition-base), height var(--transition-base), box-shadow var(--transition-base);
+}
+
+.chat-scroll-indicator:hover .chat-scroll-thumb,
+.chat-scroll-indicator.dragging .chat-scroll-thumb {
+  width: 18px;
+  height: 4px;
+  box-shadow: 0 0 0 1px var(--bg-primary), 0 0 0 1px var(--border), 0 2px 8px var(--accent-light);
+}
+
+/* ── Welcome Screen ──────────────────────────────────────────────── */
+#welcome-screen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  padding: 40px;
+}
+
+#welcome-screen,
+#message-list {
+  transition: opacity var(--motion-enter);
+}
+
+#welcome-screen:not(.hidden),
+#message-list:not(.hidden) {
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+#welcome-screen.closing,
+#message-list.closing {
+  display: flex !important;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  animation: ea-motion-out var(--motion-exit) both;
+}
+
+#message-list.session-enter {
+  animation: ea-motion-in var(--motion-enter) both;
+}
+
+.welcome-title {
+  font-size: 28px;
+  font-weight: 400;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+  text-align: center;
+  transition: var(--transition-control-base);
+}
+
+/* ── Message List (Timeline) ─────────────────────────────────────── */
+#message-list {
+  flex: 1;
+  padding: 24px 32px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 820px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+/* Session open / switch: the tape (or the welcome screen it replaces) enters
+   with the summary-panel language instead of popping in.
+   - `:not(.hidden)` fires on every real "surface becomes visible" moment:
+     opening a session, leaving the welcome screen, or a resume that fills an
+     empty tape a frame later.
+   - The transcript itself renders instantly: an enter animation on the main
+     content container read as the whole view "sinking in" on every session
+     and mode switch, so the container opts out of the motion scale. */
+
+/* ── User Message Bubble ─────────────────────────────────────────── */
+.user-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  margin: 8px 0 12px;
+}
+
+.user-bubble {
+  max-width: 640px;
+  background: var(--bubble-bg, var(--card-fill));
+  color: var(--text-primary);
+  padding: 10px 16px;
+  border-radius: var(--radius-xl);
+  white-space: pre-wrap;
+  line-height: 1.65;
+  font-size: 14px;
+  word-wrap: break-word;
+}
+
+.user-bubble code.inline-code {
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+[data-theme="light"] .user-bubble code.inline-code {
+  background: var(--item-selected-bg);
+}
+
+.user-bubble pre {
+  background: rgba(0, 0, 0, 0.2);
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-size: 12.5px;
+  margin: 8px 0;
+}
+
+[data-theme="light"] .user-bubble pre {
+  background: var(--item-selected-bg);
+}
+
+.user-bubble pre code {
+  background: transparent;
+  padding: 0;
+  font-size: 12.5px;
+}
+
+.user-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 0 0;
+  opacity: 0;
+  transition: var(--transition-control-base);
+}
+
+.user-item:hover .user-actions {
+  opacity: 1;
+}
+
+.assistant-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 0 0;
+  position: relative;
+}
+
+/* ── Turn Status Line: error / interrupted ────────────────────── */
+/* A rule on the leading edge replaces the old boxed card. No icon, no
+   chevron, no collapse: an error always lays its detail out, and an
+   interrupted turn shows no detail at all · only the resume action. */
+.turn-line {
+  border-inline-start: 2px solid transparent;
+  padding-inline-start: 12px;
+  margin: 10px 0;
+}
+.turn-line--error {
+  border-inline-start-color: var(--error);
+}
+.turn-line--error .turn-line__title {
+  color: var(--error);
+}
+.turn-line--warning {
+  border-inline-start-color: var(--warning);
+}
+.turn-line--warning .turn-line__title {
+  color: var(--warning);
+}
+.turn-line__title {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+/* Live seconds countdown on the transient retry line. Tabular figures keep
+   the line from shifting as the digit ticks down (1s -> 9s would otherwise
+   change the width mid-sentence). */
+.turn-line__countdown {
+  font-variant-numeric: tabular-nums;
+}
+.turn-line__body {
+  margin-top: 6px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.turn-line__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* "Continue" — same affordance as .strip-stop-btn: transparent fill, accent text. */
+.turn-line__action {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--accent);
+  background: transparent;
+  border: none;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  transition: var(--transition-control-base);
+}
+.turn-line__action:hover {
+  background: none;
+  color: var(--accent);
+}
+
+/* ── Chat Assistant Action Buttons (copy / retry) ────────────── */
+/* Message action buttons: plain square icon buttons · the dropdown chevron
+   and its hover-swap pattern were removed together with the menus. */
+.assistant-copy-btn,
+.assistant-retry-btn {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.assistant-copy-btn svg,
+.assistant-retry-btn svg {
+  width: 14px;
+  height: 14px;
+  color: var(--text-secondary);
+}
+
+.branch-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+  font-size: 13px;
+  color: var(--text-secondary);
+  user-select: none;
+}
+
+.branch-prev,
+.branch-next {
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 0 3px;
+  font-size: 15px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  transition: var(--transition-control);
+}
+
+.branch-prev:hover,
+.branch-next:hover {
+  color: var(--text-primary);
+}
+
+.branch-indicator {
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+/* ── Session Header ──────────────────────────────────────────────── */
+.session-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* ── Assistant Text ──────────────────────────────────────────────── */
+.assistant-text {
+  padding: 2px 0 12px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  word-wrap: break-word;
+  font-size: 14px;
+}
+
+.assistant-text.has-error {
+  color: var(--error);
+}
+
+/* ── Turn Wrapper ──────────────────────────────────────────────── */
+.turn {
+  margin: 2px 0 14px;
+}
+
+/* A rolled-back turn can come back with only the empty streaming placeholder
+   that was never deleted. `renderAssistantTextImpl` hides that block, but a
+   bare `.turn` still carries its 14px bottom margin — several of them stack
+   into the blank band users see on such sessions. When every child is an
+   invisible empty assistant block (and the actions row was suppressed),
+   take the whole wrapper out of layout. The anchor div stays in the DOM for
+   the incremental writer; only its spacing container collapses. */
+.turn:not(:has(> :not(.assistant-text[data-empty]))) {
+  display: none;
+}
+
+.turn > .strip-item,
+.turn > .tool-item {
+  margin: 1px 0;
+  padding: 1px 0;
+}
+
+.turn > .assistant-text {
+  padding: 4px 0 6px;
+}
+
+/* Markdown blocks carry the browser's default <p> margin (1em bottom), which
+   stacks with the text slot's own padding and left a ~30px hole between the
+   last paragraph and the copy/retry icons. Collapse the final block's bottom
+   margin so the actions row hugs the text. */
+.assistant-text > :last-child {
+  margin-bottom: 0;
+}
+
+.turn > .assistant-actions {
+  padding-top: 6px;
+  /* Hover-revealed, same pattern as .user-actions: the row keeps its layout
+     slot (no jumping) but stays invisible until the pointer is over the turn
+     it belongs to. Which buttons render (copy / retry / branch switcher) is
+     unchanged — only their visibility timing moved to hover. */
+  opacity: 0;
+  transition: var(--transition-control-base);
+}
+
+.turn:hover > .assistant-actions {
+  opacity: 1;
+}
+
+/* ── msg-text shared markdown base ───────────────────────────────── */
+.msg-text {
+  line-height: 1.75;
+  color: var(--text-primary);
+  word-wrap: break-word;
+  font-size: 14px;
+}
+
+/* Boot/session-switch fallback: the block is escaped plain text until its
+   markdown upgrade runs during idle time. Preserve the author's line breaks
+   so the swap to formatted markdown does not jump the layout. */
+.msg-text--raw {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ── Code Block with Header ──────────────────────────────────────── */
+
+.code-block-wrapper {
+  margin: 10px 0;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+[data-theme="light"] .code-block-wrapper {
+  border-color: var(--border);
+}
+
+.code-block-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+}
+
+[data-theme="light"] .code-block-header {
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+}
+
+.code-lang {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+/* Copy button: the shared icon button (see .btn-icon / .btn-icon--msg); only
+   the muted header tone differs from the message action bar. */
+.code-copy {
+  color: var(--text-tertiary);
+}
+
+.code-block-wrapper pre {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent !important;
+}
+
+/* `pre code` only -- the bare `.msg-text code` / `.child-view-body code` /
+   `.markdown-preview-body pre code` inline-code rules would otherwise win on
+   specificity and claw the padding back to 0-5px, gluing the code to the
+   left edge of the block. */
+.code-block-wrapper pre > code,
+.msg-text .code-block-wrapper pre > code,
+.child-view-body .code-block-wrapper pre > code,
+.markdown-preview-body .code-block-wrapper pre > code {
+  display: block;
+  padding: 14px 16px;
+  overflow-x: auto;
+  font-family: "Cascadia Code", "Fira Code", "JetBrains Mono", Consolas, var(--font-mono);
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-primary);
+  tab-size: 2;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+}
+
+[data-theme="light"] .code-block-wrapper pre code {
+  color: var(--text-primary);
+}
+
+/* ── Math (KaTeX) ────────────────────────────────────────────────── */
+/* Inline formulas sit on the text baseline; KaTeX's root font-size already
+   matches body copy, so only the size needs a hair of tuning. */
+.math-inline .katex {
+  font-size: 1.02em;
+}
+
+/* Block formulas reuse the code block's shape (padded box, rounded, hairline
+   border) so a wide equation scrolls inside its own container instead of
+   stretching the message bubble past the column. */
+.math-block,
+.math-block--inline {
+  margin: 10px 0;
+  padding: 10px 16px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+}
+
+.math-block .katex-display,
+.math-block--inline .katex-display {
+  margin: 0;
+}
+
+/* KaTeX marks unparsable input with an inline `style="color:…"`; keep the
+   message readable in every skin instead of hard-coding a red. */
+.katex-error {
+  color: var(--error) !important;
+}
+
+/* KaTeX refused the source (unknown command, unbalanced brace): keep the raw
+   LaTeX visible instead of dropping the formula from the answer. */
+.math-error {
+  color: var(--error);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+/* ── Beautiful Markdown ──────────────────────────────────────────── */
+
+.msg-text > *:first-child {
+  margin-top: 0;
+}
+
+.msg-text > *:last-child {
+  margin-bottom: 0;
+}
+
+.msg-text > br:last-child,
+.msg-text > p:last-child > br:last-child {
+  display: none;
+}
+
+/* Paragraphs */
+.msg-text p {
+  margin: 0 0 8px;
+  color: var(--text-primary);
+}
+
+.msg-text p:empty {
+  display: none;
+}
+
+/* Headings */
+.msg-text h1,
+.msg-text h2,
+.msg-text h3,
+.msg-text h4,
+.msg-text h5,
+.msg-text h6 {
+  margin: 24px 0 10px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+
+.msg-text h1:first-child,
+.msg-text h2:first-child,
+.msg-text h3:first-child {
+  margin-top: 4px;
+}
+
+.msg-text h1 { font-size: 22px; }
+.msg-text h2 { font-size: 18px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+.msg-text h3 { font-size: 15.5px; }
+.msg-text h4 { font-size: 14px; }
+
+/* Inline code · match markdown-it's <code> (no class) */
+.msg-text code {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  background: var(--bg-secondary);
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.inline-code {
+  background: var(--item-selected-bg);
+  color: var(--text-primary);
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  border: 1px solid var(--border-light);
+  word-break: break-word;
+}
+
+[data-theme="light"] .inline-code {
+  background: var(--item-selected-bg);
+  border-color: var(--border-light);
+}
+
+/* Ordered / unordered lists */
+.msg-text ul,
+.msg-text ol {
+  margin: 10px 0;
+  padding-inline-start: 22px;
+}
+
+.msg-text li {
+  margin-bottom: 5px;
+  line-height: 1.7;
+  color: var(--text-primary);
+}
+
+.msg-text li > ul,
+.msg-text li > ol {
+  margin: 5px 0;
+}
+
+.msg-text ul {
+  list-style-type: disc;
+}
+
+.msg-text ol {
+  list-style-type: decimal;
+}
+
+/* Task lists */
+.msg-text input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid var(--checkbox-border);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  margin-inline-end: 8px;
+  position: relative;
+  top: -1px;
+}
+
+.msg-text input[type="checkbox"]:hover {
+  background: var(--checkbox-hover-bg);
+}
+
+.msg-text input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.msg-text input[type="checkbox"]:checked:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.msg-text input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+  inset-inline-end: 0;
+  bottom: 0;
+  margin: auto;
+  width: 5px;
+  height: 9px;
+  border: solid var(--accent-contrast);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  opacity: 0;
+}
+
+.msg-text input[type="checkbox"]:checked::after {
+  opacity: 1;
+}
+
+.msg-text li:has(> input[type="checkbox"]) {
+  display: flex;
+  align-items: flex-start;
+  list-style: none;
+  padding-inline-start: 0;
+}
+
+/* Blockquote */
+.msg-text blockquote {
+  margin: 14px 0;
+  padding: 12px 18px;
+  border-left: 4px solid var(--accent);
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.04), rgba(99, 102, 241, 0.08));
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  color: var(--text-secondary);
+}
+
+.msg-text blockquote p {
+  margin: 0;
+  color: inherit;
+}
+
+.msg-text blockquote blockquote {
+  margin-top: 8px;
+  margin-bottom: 0;
+  border-left-color: var(--text-muted);
+}
+
+/* Tables */
+.msg-text table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 14px 0;
+  font-size: 13.5px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.msg-text th,
+.msg-text td {
+  padding: 9px 14px;
+  text-align: start;
+  border-bottom: 1px solid var(--border);
+}
+
+.msg-text th {
+  background: var(--bg-tertiary);
+  font-weight: 600;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.msg-text tr:last-child td {
+  border-bottom: none;
+}
+
+.msg-text tr:hover td {
+  background: var(--bg-hover);
+}
+
+/* Horizontal rule */
+.msg-text hr {
+  border: none;
+  height: 1px;
+  background: linear-gradient(to right, transparent, var(--border), transparent);
+  margin: 20px 0;
+}
+
+/* Links */
+.msg-text a {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+  transition: var(--transition-control-base);
+}
+
+.msg-text a:hover {
+  border-bottom-color: var(--accent);
+}
+
+/* Images */
+.msg-text img {
+  max-width: 100%;
+  border-radius: var(--radius-lg);
+  margin: 14px 0;
+  box-shadow: var(--shadow-sm);
+}
+
+/* Strong / Em */
+.msg-text strong {
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.msg-text em {
+  font-style: italic;
+}
+
+/* ── Message Actions (user messages only, show on hover) ─────────── */
+.msg-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 0 0;
+  opacity: 0;
+  transition: var(--transition-control-base);
+}
+
+.message.user .msg-actions {
+  justify-content: flex-end;
+}
+
+.msg-content:hover .msg-actions {
+  opacity: 1;
+}
+

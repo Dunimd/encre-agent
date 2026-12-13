@@ -12,8 +12,8 @@ rollback-fix history):
 * when there is no commit chain to consult, the pre-write snapshot is the
   fallback (so a brand-new file written in a never-committed turn is removed);
 * a descendant branch is wiped on rollback to its fork point;
-* the target message itself is retained (rollback removes ``seq > target``,
-  not ``>= target``).
+* the target message itself is retained (rollback cuts by branch order right
+  after the target, so legacy rows without a seq and duplicate seqs are cut too).
 """
 
 from __future__ import annotations
@@ -199,7 +199,7 @@ def test_descendant_branch_wiped_on_rollback(tmp_path: Path) -> None:
 
 
 def test_target_message_is_retained(tmp_path: Path) -> None:
-    """Rollback removes messages with ``seq > target``, not ``>= target``."""
+    """Rollback keeps the target and cuts everything positioned after it."""
     sess = _new_session()
     git = EncreRollbackGit()
     notes = tmp_path / "notes.txt"
@@ -214,6 +214,55 @@ def test_target_message_is_retained(tmp_path: Path) -> None:
     assert all(
         m.get("content") != "done 2" for m in sess.messages
     )
+
+
+def test_rollback_removes_duplicate_seq_ghosts(tmp_path: Path) -> None:
+    """A duplicated ``seq_in_branch`` must not survive the truncation.
+
+    A stale ``_branch_last_seq`` (after a reload) could hand two messages the
+    same seq, so the old numeric ``seq > target`` comparison kept the later
+    one. The renderer then re-rendered a turn the user had already rolled back.
+    """
+    sess = _new_session()
+    git = EncreRollbackGit()
+    notes = tmp_path / "notes.txt"
+    t1 = _write_turn(sess, git, 1, [(notes, "TURN1\n")])
+    t2 = _write_turn(sess, git, 2, [(notes, "TURN2\n")])
+
+    ghost = _assistant_by_content(sess, "done 2")
+    t1_seq = next(m["seq_in_branch"] for m in sess.messages if m.get("id") == t1)
+    ghost["seq_in_branch"] = t1_seq
+
+    removed, _, found = sess.rollback_to(sess.active_branch_id, t1)
+
+    assert found is True
+    assert t2 in removed
+    assert [m.get("content") for m in sess.messages] == ["t1", "done 1"]
+
+
+def test_rollback_removes_legacy_messages_without_branch(tmp_path: Path) -> None:
+    """Pre-branch rows (no ``branch_id`` / ``seq_in_branch``) roll back too.
+
+    Legacy sessions stored their history before branches existed, so those rows
+    carry neither field. The old branch/seq filter matched nothing and left the
+    whole rolled-back tail in place -- the "rollback did nothing" ghost.
+    """
+    sess = _new_session()
+    git = EncreRollbackGit()
+    notes = tmp_path / "notes.txt"
+    t1 = _write_turn(sess, git, 1, [(notes, "TURN1\n")])
+    _write_turn(sess, git, 2, [(notes, "TURN2\n")])
+
+    for m in sess.messages:
+        m.pop("branch_id", None)
+        m.pop("seq_in_branch", None)
+
+    removed, branch_id, found = sess.rollback_to(sess.active_branch_id, t1)
+
+    assert found is True
+    assert branch_id == "br_0001"
+    assert len(removed) == 2
+    assert [m.get("content") for m in sess.messages] == ["t1", "done 1"]
 
 
 def test_extract_file_paths_handles_apply_patch(tmp_path: Path) -> None:

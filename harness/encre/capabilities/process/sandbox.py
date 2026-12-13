@@ -50,11 +50,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import fnmatch
 import os
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path, PurePath
+from pathlib import Path
 from typing import Any
 
 from encre import native
@@ -120,7 +119,7 @@ def get_sandbox_root(session_id: str = "") -> Path:
     Creates the directory if it does not exist.
     """
     from encre.config import get_data_dir
-    root = get_data_dir() / "sandbox"
+    root = get_data_dir() / "cache" / "sandbox"
     if session_id:
         root = root / session_id
     root.mkdir(parents=True, exist_ok=True)
@@ -237,96 +236,12 @@ def _resolve_session_files_path(
 
 
 # ── Command-level path safety ─────────────────────────────────────
-
-class PathViolation:
-    """Describes a detected path security violation."""
-    __slots__ = ("raw_path", "reason", "sanitized")
-
-    def __init__(self, reason: str, raw_path: str, sanitized: str = "") -> None:
-        """Init.
-
-        Args:
-            reason: Description of the reason parameter.
-            raw_path: Description of the raw_path parameter.
-            sanitized: Description of the sanitized parameter.
-        """
-        self.reason = reason
-        self.raw_path = raw_path
-        self.sanitized = sanitized
-
-
-def check_path_safety(
-    path_str: str,
-    sandbox_root: Path,
-    workspace_root: str = "",
-) -> tuple[PathViolation | None, str]:
-    """Check if *path_str* is safe to operate on in the sandbox context.
-
-    Returns ``(None, safe_path)`` when safe, or
-    ``(violation, "")`` when unsafe.
-    """
-    if not path_str or not path_str.strip():
-        return PathViolation("empty path", path_str), ""
-
-    # Check for path traversal
-    if ".." in PurePath(path_str).parts:
-        return PathViolation("path traversal detected (..)", path_str), ""
-
-    # Check for symlink-based escapes
-    if (
-        path_str.startswith("/proc/")
-        or path_str.startswith("/sys/")
-        or path_str.startswith("/dev/")
-    ):
-        return PathViolation("procedural filesystem access", path_str), ""
-
-    # Resolve and check containment
-    try:
-        p = Path(path_str)
-        resolved = p.resolve(strict=False)
-    except (OSError, ValueError):
-        return PathViolation("invalid path", path_str), ""
-
-    # Workspace mode takes priority
-    if workspace_root and os.path.isdir(workspace_root):
-        try:
-            resolved.relative_to(Path(workspace_root).resolve())
-            return None, str(resolved)
-        except ValueError:
-            return PathViolation("path outside workspace", path_str), ""
-
-    # Sandbox mode
-    try:
-        resolved.relative_to(sandbox_root.resolve())
-        return None, str(resolved)
-    except ValueError:
-        return PathViolation("path outside sandbox", path_str), ""
-
-
-def filter_allowed_env(
-    env_vars: dict[str, str],
-    allow_patterns: list[str],
-    deny_patterns: list[str],
-) -> dict[str, str]:
-    """Filter environment variables based on allow/deny patterns.
-
-    Deny patterns take priority over allow patterns.
-    Empty allow_patterns means no filtering (all pass through).
-    """
-    if not allow_patterns and not deny_patterns:
-        return env_vars
-
-    result: dict[str, str] = {}
-    for name, value in env_vars.items():
-        # Deny takes priority
-        if deny_patterns and any(fnmatch.fnmatch(name, pat) for pat in deny_patterns):
-            continue
-        if allow_patterns:
-            if any(fnmatch.fnmatch(name, pat) for pat in allow_patterns):
-                result[name] = value
-        else:
-            result[name] = value
-    return result
+#
+# Command-level path containment is not evaluated here: the verdict kernel
+# lives in Encre Agent Core (:mod:`encre.tools.path_guard` wraps it), so a
+# second Python implementation would be a divergence risk rather than a
+# defence.  Environment scrubbing for spawned children is likewise owned by
+# the Rust engine (``native.plugin_sandbox_prepare_env``).
 
 
 # ---------------------------------------------------------------------------

@@ -209,6 +209,12 @@ class TestMemoryScanBench:
                 f.write(f"---\ndescription: Memory {i}\ntype: reference\n---\n\nContent for memory {i}.\n" * 10)  # noqa: E501
 
         from encre.memdir.system import EncreMemorySystem
+        # scan() reads through the kernel store abstraction. A bare pytest
+        # process defaults to the in-memory store, so install the durable
+        # FileStore first or the freshly written files are invisible and
+        # scan() returns an empty list (same pattern as the benchmark runner).
+        from encre.file_store import install_storage
+        install_storage()
         ms = EncreMemorySystem(tmpdir)
         start = time.perf_counter()
         memories = ms.scan()

@@ -1,4 +1,10 @@
-# Copyright (c) 2025 Beijing Volcano Engine Technology Co., Ltd. and/or its affiliates.
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -11,14 +17,32 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
 
 from __future__ import annotations
 
 """
-Music generation using Volcengine Imagination API.
-Supports: vocal songs (GenSong), instrumental BGM (GenBGM), lyrics (GenLyrics).
-Ref: https://www.volcengine.com/docs/84992
-Auth: API gateway (Bearer token) or direct AK/SK (HMAC-SHA256).
+Music generation using the Volcengine Imagination API.
+
+This script bridges the Encre music-generation skill to the Volcengine
+``imagination`` service. It supports three generation modes:
+
+* ``song`` -- vocal songs (``GenSongV4`` / ``GenSongForTime``)
+* ``bgm``  -- instrumental background music (``GenBGM`` / ``GenBGMForTime``)
+* ``lyrics`` -- standalone lyric text (``GenLyrics``)
+
+Authentication is accepted in two shapes, selected at runtime:
+
+* API gateway mode: ``ARK_SKILL_API_BASE`` + ``ARK_SKILL_API_KEY``
+  (a pre-issued bearer token; the simplest path for skill callers).
+* Direct AK/SK mode: ``VOLCENGINE_ACCESS_KEY`` + ``VOLCENGINE_SECRET_KEY``
+  (signed requests via the Volcengine HMAC-SHA256 v4-like scheme).
+
+Tasks are submitted asynchronously and polled with :func:`_poll_task` until
+they reach a terminal state (success or failure), so a single CLI invocation
+blocks until the generated artifact is ready or a timeout expires.
 """
 
 

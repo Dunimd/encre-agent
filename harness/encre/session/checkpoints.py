@@ -98,13 +98,14 @@ class SessionCheckpoints:
         """
         target_msg = None
         target_branch_id = None
-        target_seq = None
         for m in self.messages:
             mid = m.get("id", "")
             if mid.endswith(f":M:{message_id}") or mid == message_id:
                 target_msg = m
-                target_branch_id = m.get("branch_id", branch_id)
-                target_seq = m.get("seq_in_branch", 0)
+                # Legacy rows carry no ``branch_id``; the caller names the
+                # branch it is displaying, which for such a session is the
+                # root branch those rows belong to.
+                target_branch_id = m.get("branch_id") or branch_id or ""
                 break
         if target_msg is None:
             return [], branch_id, False
@@ -120,8 +121,48 @@ class SessionCheckpoints:
                     changed = True
 
         # Remove:
-        #   - messages after target_seq in the target branch
+        #   - every message positioned after the target inside the target
+        #     branch (ordered by ``seq_in_branch``, list order as tie-break)
         #   - ALL messages in descendant branches (they are wiped entirely)
+        #
+        # Truncation used to compare ``seq_in_branch`` numerically, which left
+        # real turns behind whenever a seq was missing (legacy messages) or
+        # duplicated (a stale ``_branch_last_seq`` after a reload). Those
+        # survivors are the user-visible "rolled back, but the reply is still
+        # there" ghost: the renderer keeps re-rendering a turn the user already
+        # discarded. Ordering the branch and cutting at the target's position
+        # makes the truncation independent of seq hygiene.
+        #
+        # Messages without a ``branch_id`` are pre-branch legacy rows: they are
+        # only ever surfaced as part of the root branch lineage
+        # (``get_branch_messages``), so they belong to ``br_0001`` here too.
+        _root_branch_id = f"br_{1:04d}"
+
+        def _owned_branch(m: dict[str, Any]) -> str:
+            branch = m.get("branch_id")
+            if branch:
+                return branch
+            return _root_branch_id if target_branch_id == _root_branch_id else ""
+
+        ordered = sorted(
+            enumerate(self.messages),
+            key=lambda pair: (
+                pair[1].get("seq_in_branch")
+                if isinstance(pair[1].get("seq_in_branch"), int)
+                else 0,
+                pair[0],
+            ),
+        )
+        cut_position = next(
+            (
+                pos
+                for pos, (_idx, m) in enumerate(ordered)
+                if m is target_msg
+            ),
+            -1,
+        )
+        position_of = {list_idx: pos for pos, (list_idx, _m) in enumerate(ordered)}
+
         # Collect the removed message dicts BEFORE truncation: the file
         # restore below needs their tool_calls, and extracting them from
         # ``self.messages`` after the reassignment always yielded an empty
@@ -129,17 +170,17 @@ class SessionCheckpoints:
         removed: list[str] = []
         removed_msgs: list[dict[str, Any]] = []
         remaining: list[dict[str, Any]] = []
-        for m in self.messages:
-            mbranch = m.get("branch_id", "")
-            mseq = m.get("seq_in_branch", 0)
+        for idx, m in enumerate(self.messages):
+            mbranch = _owned_branch(m)
             remove = False
-            if mbranch == target_branch_id:
-                if isinstance(mseq, int) and mseq > target_seq:
+            if mbranch == target_branch_id and cut_position >= 0:
+                if position_of.get(idx, -1) > cut_position:
                     remove = True
             elif mbranch in descendant_ids:
                 remove = True
-            # Identity match on purpose: the target's own seq equals
-            # target_seq, so the seq comparison above never removes it.
+            # Identity match on purpose: the target itself is never past the
+            # cut position, so ``include_target`` is the only rule that can
+            # remove it.
             if include_target and m is target_msg:
                 remove = True
             if remove:

@@ -20,16 +20,42 @@
  * Non-compliance may result in service termination or legal liability.
  */
 
+/**
+ * Git diff rendering for file-mutation tool results.
+ *
+ * Parses unified diff text into logical lines and renders it as HTML in one
+ * of two shapes: the inline single-column view (default) or the split
+ * two-column old/new view. Both support optional word-level `<del>`/`<ins>`
+ * highlighting, whitespace-only dimming, and a line cap with a truncation
+ * notice. Split views pair two independent scroll containers that this module
+ * keeps in sync via `setupSplitViewScrollSync`.
+ */
+
 import { getFileIcon } from "../features/files.js";
 import { t } from "../features/i18n.js";
 import { escapeHtml } from "../core/text.js";
 
-// No cap on rendered rows. Diffs from file_write / file_edit carry the whole
-// file, so any limit silently hides part of the change the user asked to see.
-const MAX_RENDER_LINES = Number.POSITIVE_INFINITY;
+// Hard ceiling on rendered rows. Diffs from file_write / file_edit carry the
+// whole file, and an unbounded row count turns one tool result (or one review
+// file) into tens of thousands of DOM nodes and freezes the renderer while the
+// HTML is parsed and laid out. The cap is high enough that ordinary changes are
+// shown in full; anything beyond it keeps the head of the diff and appends the
+// existing truncation notice (which reports how many lines were hidden).
+const MAX_RENDER_LINES = 5000;
+
+// A single source line longer than this is clipped before it becomes a text
+// node. Minified bundles / data URIs otherwise create multi-megabyte lines
+// whose text measurement alone stalls layout for seconds.
+const MAX_LINE_CHARS = 4000;
 
 // Counter for generating unique split-view scroll container IDs
 let splitIdCounter = 0;
+
+/** Clip one overlong source line to the render budget (display only). */
+function clipLine(line: string): string {
+  if (line.length <= MAX_LINE_CHARS) return line;
+  return `${line.slice(0, MAX_LINE_CHARS)} … (+${line.length - MAX_LINE_CHARS} chars)`;
+}
 
 /** True for git diff meta/header lines that carry no diff body content. */
 function isDiffMetaLine(line: string): boolean {
@@ -93,24 +119,42 @@ function visualWidth(s: string): number {
  * context so every line of the file is shown (adds/dels stay highlighted).
  * Returns synthesized unified-diff text consumable by `parseDiff`.
  */
-export function expandDiffToFullFile(diffText: string, fileContent: string): string {
-  const { fileName, lines } = parseDiff(diffText);
+export function expandDiffToFullFile(
+  diffText: string,
+  fileContent: string,
+  maxRows = MAX_RENDER_LINES,
+): string {
+  // Parse only as many diff rows as the caller will render: a giant git diff
+  // used to be fully materialized (objects for every line) just to be cut at
+  // the budget below.
+  const { fileName, lines, truncated } = parseDiff(diffText, maxRows);
   const fileLines = fileContent.replace(/\r\n/g, "\n").replace(/\n+$/, "").split("\n");
   const rows: Array<{ t: "ctx" | "add" | "del"; text: string }> = [];
   let expected = 1;
+  let capped = truncated > 0;
   for (const dl of lines) {
+    if (rows.length >= maxRows) { capped = true; break; }
     if (dl.kind === "del") { rows.push({ t: "del", text: dl.text }); continue; }
     if (dl.kind !== "add" && dl.kind !== "ctx") continue;
     const L = dl.ln;
     while (expected < L && expected <= fileLines.length) {
+      if (rows.length >= maxRows) { capped = true; break; }
       rows.push({ t: "ctx", text: fileLines[expected - 1] });
       expected++;
     }
+    if (capped) break;
     rows.push({ t: dl.kind, text: dl.text });
     expected = Math.max(expected, L + 1);
   }
-  for (; expected <= fileLines.length; expected++) {
-    rows.push({ t: "ctx", text: fileLines[expected - 1] });
+  if (capped) {
+    // Stop at the budget instead of materializing a whole 100k-line file and
+    // letting the renderer throw most of it away afterwards.
+    const hidden = Math.max(0, fileLines.length - (expected - 1));
+    rows.push({ t: "ctx", text: `… (${hidden} more lines hidden)` });
+  } else {
+    for (; expected <= fileLines.length; expected++) {
+      rows.push({ t: "ctx", text: fileLines[expected - 1] });
+    }
   }
   if (rows.length === 0) return diffText;
   const body = rows
@@ -120,13 +164,16 @@ export function expandDiffToFullFile(diffText: string, fileContent: string): str
 }
 
 /** Parse raw unified-diff text into logical lines + file metadata. */
-function parseDiff(diffText: string): {
+function parseDiff(diffText: string, maxLines = MAX_RENDER_LINES): {
   fileName: string;
   lines: DiffLine[];
+  /** Source lines dropped by the *maxLines* budget (0 when fully parsed). */
+  truncated: number;
 } {
   const lines = diffText.split("\n");
   let fileName = "";
   const out: DiffLine[] = [];
+  let truncated = 0;
   let newLn = 0;
   let oldLn = 0;
   // Diffs from the native `compute_diff` carry no `diff --git` / `@@` headers
@@ -136,7 +183,15 @@ function parseDiff(diffText: string): {
   const headerless = !/^(?:diff --git |@@ |--- )/m.test(diffText);
   let inHunk = headerless;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].replace(/\t/g, "    ");
+    if (out.length >= maxLines) {
+      // The caller's render budget is already spent: stop allocating DiffLine
+      // objects (and clipping text) for the rest of a multi-MB diff.
+      truncated = lines.length - i;
+      break;
+    }
+    // Clip pathological lines before any prefix/width/DOM work so one giant
+    // minified line cannot stall the renderer.
+    const line = clipLine(lines[i].replace(/\t/g, "    "));
     // Trailing "" is the artifact of the final newline, not a content line.
     const isTrailingBlank = i === lines.length - 1 && line === "";
     if (headerless) {
@@ -190,62 +245,10 @@ function parseDiff(diffText: string): {
       out.push({ kind: "ctx", text, ln: newLn, oldLn });
     }
   }
-  return { fileName, lines: out };
+  return { fileName, lines: out, truncated };
 }
 
 /** Split a line into word tokens (runs of non-space + whitespace kept). */
-function tokenize(text: string): string[] {
-  return text.match(/(\s+|\S+)/g) || [];
-}
-
-/** LCS-based word diff between two lines -> [{op:'eq'|'del'|'add', tok}]. */
-function wordDiff(oldText: string, newText: string): Array<{ op: "eq" | "del" | "add"; tok: string }> {
-  const a = tokenize(oldText);
-  const b = tokenize(newText);
-  const n = a.length;
-  const m = b.length;
-  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    }
-  }
-  const result: Array<{ op: "eq" | "del" | "add"; tok: string }> = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (a[i] === b[j]) {
-      result.push({ op: "eq", tok: a[i] });
-      i++;
-      j++;
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      result.push({ op: "del", tok: a[i] });
-      i++;
-    } else {
-      result.push({ op: "add", tok: b[j] });
-      j++;
-    }
-  }
-  while (i < n) result.push({ op: "del", tok: a[i++] });
-  while (j < m) result.push({ op: "add", tok: b[j++] });
-  return result;
-}
-
-/** Render a token list as HTML with <del>/<ins> for word-diff. */
-function renderTokens(tokens: Array<{ op: "eq" | "del" | "add"; tok: string }>): string {
-  let html = "";
-  for (const t of tokens) {
-    if (t.op === "eq") {
-      html += escapeHtml(t.tok);
-    } else if (t.op === "del") {
-      html += `<del>${escapeHtml(t.tok)}</del>`;
-    } else {
-      html += `<ins>${escapeHtml(t.tok)}</ins>`;
-    }
-  }
-  return html || " ";
-}
-
 /** True when a line's content is all whitespace. */
 function isWhitespaceOnly(text: string): boolean {
   return text.trim() === "";
@@ -289,31 +292,36 @@ export function renderDiffHtml(
     : (optsOrFallback ?? {});
 
   const maxLines = opts.maxLines ?? MAX_RENDER_LINES;
-  const { fileName, lines } = parseDiff(diffText);
+  const { fileName, lines, truncated: parseTruncated } = parseDiff(diffText, maxLines);
   const fileLabel = opts.fileName || fileName || opts.fileNameFallback || "";
 
-  const adds = lines.filter((l) => l.kind === "add").length;
-  const dels = lines.filter((l) => l.kind === "del").length;
-
-  // Longest content line (in visual columns). Used to stretch every add/del
-  // row to the right edge of the widest line so the red/green highlight
-  // covers the entire row, even when a changed line is short or empty.
-  // CJK / full-width chars occupy 2 monospace columns, so counting raw
-  // characters under-estimates the width and leaves highlights and text
-  // misaligned — always measure in visual columns instead.
-  const maxTextLen = lines.reduce((m, l) =>
-    (l.kind === "add" || l.kind === "del" || l.kind === "ctx") && visualWidth(l.text) > m
-      ? visualWidth(l.text)
-      : m, 0);
+  // One pass for both counts and the longest content line (in visual columns).
+  // The width stretches add/del rows to the widest line so the red/green
+  // highlight covers the whole row, even when the changed line is short. CJK /
+  // full-width chars occupy 2 monospace columns, so measuring in visual columns
+  // keeps the highlight aligned with the text.
+  let adds = 0;
+  let dels = 0;
+  let maxTextLen = 0;
+  for (const l of lines) {
+    if (l.kind === "add") adds++;
+    else if (l.kind === "del") dels++;
+    if (l.kind === "add" || l.kind === "del" || l.kind === "ctx") {
+      const w = visualWidth(l.text);
+      if (w > maxTextLen) maxTextLen = w;
+    }
+  }
 
   // Split view: two-column (old | new) layout.
   if (opts.splitView) {
-    return renderSplitView(fileLabel, lines, adds, dels, opts, maxTextLen);
+    return renderSplitView(fileLabel, lines, adds, dels, opts, maxTextLen, parseTruncated);
   }
 
   // Inline view (default)
   let contentCount = 0;
-  let truncated = 0;
+  // Lines already dropped by the parse budget count as hidden too, so the
+  // truncation notice stays honest when the parse (not the render) stopped.
+  let truncated = parseTruncated;
   const bodyRows: string[] = [];
   // Track the previous rendered line numbers on both sides so hunk gaps
   // (e.g. jumping from line 64 to line 213) get a visible separator row
@@ -322,6 +330,9 @@ export function renderDiffHtml(
   let prevOld = 0;
   const gapRow = (n: number) =>
     `<div class="diff-row diff-row-gap"><span class="diff-ln">&nbsp;</span><span class="diff-content">${escapeHtml(t("sessionInner.reviewSkippedLines", { n }))}</span></div>`;
+  // Hoisted: the inline style is identical on every row, so build it once
+  // instead of 5000 times.
+  const minW = contentWidthStyle(maxTextLen);
   for (const dl of lines) {
     if (dl.kind === "hunk") continue; // skip hunk headers
     if (dl.kind === "add" || dl.kind === "del" || dl.kind === "ctx") {
@@ -340,7 +351,7 @@ export function renderDiffHtml(
           ? dl.oldLn - prevOld - 1
           : 0;
     if (gap > 0) bodyRows.push(gapRow(gap));
-    bodyRows.push(renderRow(dl, opts, maxTextLen));
+    bodyRows.push(renderRow(dl, opts, minW));
     if (dl.ln > 0) prevNew = dl.ln;
     if (dl.oldLn > 0) prevOld = dl.oldLn;
   }
@@ -382,11 +393,10 @@ function contentWidthStyle(maxTextLen: number): string {
 }
 
 /** Render one logical diff line as an HTML row (inline view). */
-function renderRow(dl: DiffLine, opts: DiffRenderOptions, maxTextLen = 0): string {
+function renderRow(dl: DiffLine, opts: DiffRenderOptions, minW = ""): string {
   if (dl.kind === "hunk") return ""; // skipped
   const wsOnly = opts.hideWhitespace && isWhitespaceOnly(dl.text);
   const wsClass = wsOnly ? " diff-row-ws-only" : "";
-  const minW = contentWidthStyle(maxTextLen);
   if (dl.kind === "add") {
     const content = opts.wordDiff
       ? `<ins>${escapeHtml(dl.text)}</ins>`
@@ -404,18 +414,6 @@ function renderRow(dl: DiffLine, opts: DiffRenderOptions, maxTextLen = 0): strin
 }
 
 /**
- * For word-diff, re-render adjacent del+add block pairs with inline
- * token-level <del>/<ins>. This post-processes the parsed lines so paired
- * changes show what words actually moved, not whole-line highlights.
- */
-export function renderDiffHtmlWordDiff(
-  diffText: string,
-  opts?: Omit<DiffRenderOptions, "wordDiff">,
-): string {
-  return renderDiffHtml(diffText, { ...opts, wordDiff: true });
-}
-
-/**
  * Split (two-column) view: old file on the left, new file on the right.
  * Each side has its own scroll container; scrolling one syncs the other.
  * Hunk headers are skipped entirely. No +/- prefix characters.
@@ -427,10 +425,11 @@ function renderSplitView(
   dels: number,
   opts: DiffRenderOptions,
   maxTextLen = 0,
+  parseTruncated = 0,
 ): string {
   const maxLines = opts.maxLines ?? MAX_RENDER_LINES;
   let contentCount = 0;
-  let truncated = 0;
+  let truncated = parseTruncated;
 
   // Each side stretches its rows to that side's own widest line, so the
   // highlight always fills the row up to the scrollbar's reach on that side
@@ -566,18 +565,26 @@ export function setupSplitViewScrollSync(container: HTMLElement): void {
     else if (side === "right") pair.right = el;
   });
 
-  function syncSide(src: HTMLElement, target: HTMLElement): void {
-    if ((target as any).__syncing) return;
-    (target as any).__syncing = true;
-    target.scrollTop = src.scrollTop;
-    target.scrollLeft = src.scrollLeft;
-    requestAnimationFrame(() => { (target as any).__syncing = false; });
+  // Scroll fires far more often than the display refreshes. Coalesce each
+  // side into one write per animation frame (passive: this handler never
+  // calls preventDefault) instead of forcing a layout per scroll event.
+  function bindSync(src: HTMLElement, target: HTMLElement): void {
+    let pending = false;
+    src.addEventListener("scroll", () => {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(() => {
+        pending = false;
+        if (target.scrollTop !== src.scrollTop) target.scrollTop = src.scrollTop;
+        if (target.scrollLeft !== src.scrollLeft) target.scrollLeft = src.scrollLeft;
+      });
+    }, { passive: true });
   }
 
   for (const pair of pairs.values()) {
     if (pair.left && pair.right) {
-      pair.left.addEventListener("scroll", () => syncSide(pair.left!, pair.right!));
-      pair.right.addEventListener("scroll", () => syncSide(pair.right!, pair.left!));
+      bindSync(pair.left, pair.right);
+      bindSync(pair.right, pair.left);
     }
   }
 }

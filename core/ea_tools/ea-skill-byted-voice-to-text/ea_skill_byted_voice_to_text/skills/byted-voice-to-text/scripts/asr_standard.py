@@ -1,29 +1,51 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+"""Standard (recording-file) ASR via the Volcano Engine BigModel API.
+
+This module implements the asynchronous ``submit`` + ``poll`` flow for
+long recordings (up to 5 hours). It mirrors the vendor's
+``auc_http_demo.py`` pattern: :func:`submit_task` registers the audio,
+then :func:`poll_until_done` repeatedly calls :func:`query_task` until the
+status code reports completion. ``--no-poll`` returns the task id for a
+later explicit query.
+
+References:
+    * Authentication: the new-console API-key flow at
+      https://www.volcengine.com/docs/6561/2119699
+
+Usage:
+    # URL recognition (most common)
+    python3 asr_standard.py --url "https://example.com/audio.mp3"
+    # Local file recognition
+    python3 asr_standard.py --file "/path/to/long_audio.wav"
+    # Submit only (no polling)
+    python3 asr_standard.py --url "https://..." --no-poll
+    # Query an existing task
+    python3 asr_standard.py --query-task-id <TASK_ID> --query-logid <X_TT_LOGID>
+"""
+
 from __future__ import annotations
-
-"""
-asr_standard.py - 火山引擎 BigModel ASR 标准版（录音文件识别）。
-
-异步 submit + poll 模式，支持 ≤5 小时音频。
-参考 auc_http_demo.py (submit_task → query_task → result)
-鉴权: 新版控制台 API Key 方式 https://www.volcengine.com/docs/6561/2119699
-
-用法:
-  #  URL recognition（最常用）
-
-  python3 asr_standard.py --url "https://example.com/audio.mp3"
-
-  #  Local file recognition
-
-  python3 asr_standard.py --file "/path/to/long_audio.wav"
-
-  #  Submit only (no polling)
-
-  python3 asr_standard.py --url "https://..." --no-poll
-
-  #  Query existing task
-
-  python3 asr_standard.py --query-task-id <TASK_ID> --query-logid <X_TT_LOGID>
-"""
 
 import argparse
 import base64
@@ -68,7 +90,14 @@ def log(msg: str) -> None:
 
 
 def fail_json(error_code: str, message: str, **extra) -> None:
-    """输出 JSON 格式的错误并退出。"""
+    """Emit a JSON error payload to stdout and exit non-zero.
+
+    Args:
+        error_code: Stable machine-readable code (e.g. ``FILE_NOT_FOUND``).
+        message: Human-readable description.
+        **extra: Additional fields merged into the payload, such as
+            ``task_id`` or ``logid`` for contextual debugging.
+    """
     payload = {"error": error_code, "message": message}
     payload.update(extra)
     print(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -214,11 +243,21 @@ def query_task(
     appid: str | None = None,
     token: str | None = None,
 ) -> dict:
-    """
-    查询标准版识别任务状态。
+    """Query the status of a previously submitted standard ASR task.
+
+    The query echoes the original ``task_id`` as ``X-Api-Request-Id`` and
+    the submit's log id as ``X-Tt-Logid``, which is what the vendor uses to
+    route the poll back to the right task.
+
+    Args:
+        task_id: Task id returned by :func:`submit_task`.
+        x_tt_logid: Submit-time log id echoed back to the server.
+        appid / token: Credentials, forwarded to :func:`_build_headers`.
 
     Returns:
-        {"status_code": str, "message": str, "logid": str, "body": dict}
+        A dict with ``status_code``, ``message``, ``logid`` and the decoded
+        ``body``. Network failures return a ``NETWORK_ERROR`` status instead
+        of raising, so the caller can keep polling.
     """
     headers = _build_headers(appid=appid, token=token)
     headers["X-Api-Request-Id"] = task_id
@@ -397,7 +436,7 @@ def main() -> None:
         help=f"最大轮询时间秒数 (默认: {DEFAULT_POLL_MAX_TIME})",
     )
 
-    # 查询已有任务的参数
+    # Parameters for querying an existing task
     parser.add_argument(
         "--query-task-id",
         help="查询已有任务的 task_id（与 --query-logid 配合使用）",
@@ -410,7 +449,7 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    #  模式 1: Query existing task
+    # Mode 1: Query an existing task
 
     if args.query_task_id:
         log(f"查询任务: task_id={args.query_task_id}")
@@ -429,7 +468,7 @@ def main() -> None:
             print(json.dumps(result, ensure_ascii=False, indent=2))
         return
 
-    # 模式 2: 提交新任务
+    # Mode 2: Submit a new task
     if not args.url and not args.file:
         fail_json("NO_INPUT", "必须提供 --url 或 --file（或 --query-task-id 查询已有任务）")
 
@@ -457,7 +496,7 @@ def main() -> None:
         }, ensure_ascii=False, indent=2))
         return
 
-    # 提交后轮询直至完成
+    # Poll until the submitted task completes
     result = poll_until_done(
         task_id=task_id,
         x_tt_logid=x_tt_logid,

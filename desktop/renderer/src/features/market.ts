@@ -1369,13 +1369,20 @@ export class Market {
   /** Identifier of the view whose markup is currently painted. A repaint of
    *  the same view preserves its scroll; switching view starts at the top. */
   private paintedView = "";
+  /** Markup currently in the body. Data-plane and lifecycle pushes arrive in
+   *  bursts and most of them do not change a single card; re-injecting the
+   *  same HTML would still rebuild every node, re-run Lucide over the whole
+   *  grid and drop hover state. */
+  private paintedHtml = "";
 
   /** Swap the body markup without losing the reader's place. */
   private paintBodyHtml(html: string, viewKey: string): void {
     if (!this.body) return;
+    if (this.paintedView === viewKey && this.paintedHtml === html) return;
     const prevTop = this.body.scrollTop;
     const sameView = this.paintedView === viewKey;
     this.paintedView = viewKey;
+    this.paintedHtml = html;
     this.body.innerHTML = html;
     this.body.scrollTop = sameView ? prevTop : 0;
     this.refreshIcons(this.body);
@@ -1383,7 +1390,11 @@ export class Market {
     // standard EALoader — the operation progress bar never stands in for
     // loading.
     const mount = this.body.querySelector("[data-loader-mount]") as HTMLElement | null;
-    if (mount) EALoader.mountCentered(mount);
+    if (mount) {
+      // Keep the market boot loader as compact as the inline detail loader;
+      // the full-body mount only supplies the centering area.
+      EALoader.mountCentered(mount, "96px");
+    }
   }
 
   private paintBody(): void {

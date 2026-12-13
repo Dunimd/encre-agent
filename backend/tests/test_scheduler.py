@@ -41,10 +41,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from encre.execution import ExecutionStatus
 from encre.scheduler import (
     CronSchedule,
     EncreScheduler,
-    JobExecution,
     JobState,
     ScheduledJob,
     ScheduleType,
@@ -1008,7 +1008,9 @@ class TestEncreSchedulerDurability:
             path = os.path.join(tmpdir, "subdir", "nested", "jobs.json")
             sched = EncreScheduler(durable_path=path)
             sched.schedule(name="Nested save", prompt="...", cron="* * * * *")
-            assert os.path.exists(path)
+            from encre.storage.io import read_text as read_stored_text
+
+            assert read_stored_text(path, default="")
 
     def test_verify_durable_no_file_no_error(self):
         """Validate that a missing store file does not raise on scheduler construction.
@@ -1081,7 +1083,7 @@ class TestRecurringMissedOccurrences:
         spawned: list[ScheduledJob] = []
         monkeypatch.setattr(sched, "_spawn_job", lambda j: spawned.append(j))
 
-        async def _stop(seconds: float) -> None:
+        async def _stop(_seconds: float) -> None:
             """Replace ``asyncio.sleep`` so a single poll iteration exits instead of blocking."""
             sched._running = False
 
@@ -1256,7 +1258,7 @@ class TestJobCallbacks:
                 """Initialize with an empty recorded session ID."""
                 self.received_session_id = ""
 
-            async def _run_sub_agent(self, **kwargs):
+            async def delegate(self, **kwargs):
                 """Capture the passed session ID, emit a two-message snapshot, and return it."""
                 self.received_session_id = kwargs["session_id"]
                 await kwargs["progress_callback"]([
@@ -1304,21 +1306,35 @@ class TestJobCallbacks:
     def test_verify_deleting_job_preserves_global_execution_history(self, tmp_path: Path):
         """Validate that deleting a job does not remove its execution history records.
 
-        The test exercises creating a job, appending a ``JobExecution`` directly
-        to the scheduler's history, deleting the job, and asserting the history
-        still contains the execution record with the correct job ID and name
-        because execution history is a global audit log that must outlive
-        individual job records for post-mortem analysis.
+        The test exercises creating a job, settling one durable
+        ``scheduler_run`` record, deleting the job, and asserting the history
+        still contains the execution with the correct job ID and name because
+        execution history is a global audit log that must outlive individual
+        job records for post-mortem analysis.
         """
         scheduler = EncreScheduler(durable_path=str(tmp_path / "jobs.json"))
         job_id = scheduler.schedule(name="Keep history", prompt="Run", fire_at=time.time() + 60)
-        scheduler._executions.append(JobExecution(
-            time=time.time(),
-            state="COMPLETED",
-            result="Done",
-            name="Keep history",
-            job_id=job_id,
-        ))
+        fired_at = time.time()
+        kernel = scheduler._execution_kernel
+        claim = kernel.claim(
+            "scheduler_run:keep-history",
+            kind="scheduler_run",
+            payload={
+                "namespace": scheduler._history_namespace,
+                "job_id": job_id,
+                "name": "Keep history",
+                "fired_at": fired_at,
+            },
+        )
+        kernel.settle(
+            claim,
+            ExecutionStatus.COMPLETED,
+            result={
+                "started_at": fired_at,
+                "state_label": "COMPLETED",
+                "result": "Done",
+            },
+        )
 
         assert scheduler.delete_job(job_id)
         history = scheduler.get_execution_history()
@@ -1355,15 +1371,17 @@ class TestJobCallbacks:
                 "job_id": job_id,
             }],
         }
-        path.write_text(json.dumps([legacy_job]), encoding="utf-8")
+        from encre.storage.io import write_text as write_stored_text
+
+        write_stored_text(path, json.dumps([legacy_job]))
         history_path = path.with_name("automation_history.json")
-        history_path.write_text(json.dumps([{
+        write_stored_text(history_path, json.dumps([{
             "time": timestamp,
             "state": "COMPLETED",
             "result": "Done",
             "name": "Renamed execution",
             "job_id": job_id,
-        }]), encoding="utf-8")
+        }]))
 
         scheduler = EncreScheduler(durable_path=str(path))
 

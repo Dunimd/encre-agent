@@ -21,8 +21,6 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-from __future__ import annotations
-
 """Keyboard shortcut configuration.
 
 Follows the same pattern as ``settings_manager.py``:
@@ -35,7 +33,10 @@ Follows the same pattern as ``settings_manager.py``:
 The persisted file is reconciled against the defaults on every load: entries
 whose ``id`` no longer exists are pruned, and defaults added by newer builds
 are merged in, so the shipped set always matches the running product.
+Legacy action ids are renamed in place to keep their accelerator customizations.
 """
+
+from __future__ import annotations
 
 import json
 import logging
@@ -51,7 +52,8 @@ _KEYBINDS_FILE = "keybinds.json"
 
 def _config_path() -> Path:
     from encre import get_data_dir
-    return get_data_dir() / _KEYBINDS_FILE
+
+    return get_data_dir("config") / _KEYBINDS_FILE
 
 
 def default_keybinds() -> dict[str, Any]:
@@ -89,7 +91,6 @@ def default_keybinds() -> dict[str, Any]:
                 "category": "application",
                 "description": "Toggle fullscreen",
             },
-
             # Session Management: creating, navigating, and disposing chat sessions
             {
                 "id": "new_session",
@@ -133,7 +134,6 @@ def default_keybinds() -> dict[str, Any]:
                 "category": "session",
                 "description": "Export session as Markdown",
             },
-
             # Message Operations: editing, copying, undoing, and retrying messages
             {
                 "id": "edit_last_message",
@@ -177,7 +177,6 @@ def default_keybinds() -> dict[str, Any]:
                 "category": "messages",
                 "description": "Retry (concise)",
             },
-
             # Input Area: file attachment/upload and prompt-history navigation
             {
                 "id": "attach_file",
@@ -203,7 +202,6 @@ def default_keybinds() -> dict[str, Any]:
                 "category": "input",
                 "description": "Next input history",
             },
-
             # Mode Switching: agent mode toggles and generation cancellation
             {
                 "id": "toggle_goal_mode",
@@ -223,7 +221,6 @@ def default_keybinds() -> dict[str, Any]:
                 "category": "modes",
                 "description": "Cancel / stop generation",
             },
-
             # Sidebar / Navigation: top-level view switching
             {
                 "id": "toggle_sidebar",
@@ -243,7 +240,6 @@ def default_keybinds() -> dict[str, Any]:
                 "category": "navigation",
                 "description": "Automation view",
             },
-
             # Search: global and in-settings search
             {
                 "id": "search_global",
@@ -257,7 +253,6 @@ def default_keybinds() -> dict[str, Any]:
                 "category": "search",
                 "description": "Search in settings",
             },
-
             # Settings: shortcuts that jump straight to a settings section
             {
                 "id": "open_settings",
@@ -308,10 +303,10 @@ def default_keybinds() -> dict[str, Any]:
                 "description": "Settings - Assist panels",
             },
             {
-                "id": "settings_memory",
+                "id": "settings_ember",
                 "keys": ["ctrlcmd+shift+y"],
                 "category": "settings",
-                "description": "Settings - Memory & rules",
+                "description": "Settings - Ember",
             },
             {
                 "id": "settings_usage",
@@ -355,7 +350,6 @@ def default_keybinds() -> dict[str, Any]:
                 "category": "settings",
                 "description": "Settings - Developer",
             },
-
             # Session Inner Panels: per-session dockable panels and tab switching
             {
                 "id": "toggle_terminal",
@@ -405,7 +399,6 @@ def default_keybinds() -> dict[str, Any]:
                 "category": "panels",
                 "description": "Next panel tab",
             },
-
             # Automation: scheduling and running automation tasks
             {
                 "id": "automation_open",
@@ -437,7 +430,6 @@ def default_keybinds() -> dict[str, Any]:
                 "category": "automation",
                 "description": "View automation history",
             },
-
             # Browser / ESD sub-app: mirrors the shortcuts the in-app browser fires
             {
                 "id": "browser_back",
@@ -481,7 +473,6 @@ def default_keybinds() -> dict[str, Any]:
                 "category": "browser",
                 "description": "Browser: new tab",
             },
-
             # Workspace: open or close a workspace
             {
                 "id": "workspace_open",
@@ -495,7 +486,6 @@ def default_keybinds() -> dict[str, Any]:
                 "category": "workspace",
                 "description": "Close workspace",
             },
-
             # Notifications: open and clear the notification list
             {
                 "id": "notifications_open",
@@ -509,7 +499,6 @@ def default_keybinds() -> dict[str, Any]:
                 "category": "notifications",
                 "description": "Clear all notifications",
             },
-
             # Appearance: theme and UI-language cycling, plus the shortcuts reference
             {
                 "id": "toggle_theme",
@@ -529,7 +518,6 @@ def default_keybinds() -> dict[str, Any]:
                 "category": "general",
                 "description": "Show keyboard shortcuts reference",
             },
-
         ],
     }
 
@@ -556,6 +544,14 @@ def load_keybinds() -> dict[str, Any]:
             # ids are the rebinding anchor, every user customisation of a
             # still-live id survives this filter.
             entries = binds.get("keybinds", [])
+            # Rename the settings destination without discarding the user's
+            # accelerator: Ember replaced the old memory-panel action id.
+            renamed = 0
+            for entry in entries:
+                if isinstance(entry, dict) and entry.get("id") == "settings_memory":
+                    entry["id"] = "settings_ember"
+                    entry["description"] = "Settings - Ember"
+                    renamed += 1
             default_ids = {b["id"] for b in default_keybinds()["keybinds"]}
             kept = [e for e in entries if isinstance(e, dict) and e.get("id") in default_ids]
             # Forward-merge defaults that this build ships but the file lacks
@@ -565,13 +561,22 @@ def load_keybinds() -> dict[str, Any]:
             # ids are untouched either way.
             have_ids = {e.get("id") for e in kept}
             added = [b for b in default_keybinds()["keybinds"] if b["id"] not in have_ids]
-            if added or len(kept) != len(entries):
+            if added or renamed or len(kept) != len(entries):
                 logger.info(
-                    "[keybinds] pruning %d stale entries (feature removed), merging %d new defaults",
+                    "[keybinds] pruning %d stale entries (feature removed), merging %d new defaults, renamed %d legacy entries",
                     len(entries) - len(kept),
                     len(added),
+                    renamed,
                 )
-                kept = kept + [{"id": b["id"], "keys": list(b["keys"]), "category": b["category"], "description": b["description"]} for b in added]
+                kept = kept + [
+                    {
+                        "id": b["id"],
+                        "keys": list(b["keys"]),
+                        "category": b["category"],
+                        "description": b["description"],
+                    }
+                    for b in added
+                ]
                 binds["keybinds"] = kept
                 save_keybinds(binds)
             logger.info("[keybinds] loaded %d entries from %s", len(binds.get("keybinds", [])), path)

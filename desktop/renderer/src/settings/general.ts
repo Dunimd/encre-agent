@@ -101,7 +101,7 @@ export function renderGeneralImpl(this: any): void {
 
   const startupModes: DropdownOption[] = [
     { id: "normal", label: t("settings.normalMode") },
-    { id: "iwork", label: t("settings.iworkMode") },
+    { id: "workspace", label: t("settings.workspaceMode") },
     { id: "automation", label: t("settings.automationMode") },
   ];
 
@@ -369,12 +369,10 @@ export function renderFlowImpl(this: any): void {
     const v = String(raw ?? "").trim();
     return turnIds.has(v) ? v : "-1";
   };
-  // Assistant execution density: how the thinking/tool run before the answer is
-  // grouped and folded in the transcript.
+  // Assistant execution run: two real states only. `folded` collects the run
+  // into one collapsible segment, `full` leaves every card open in place.
   const timelineOptions: DropdownOption[] = [
-    { id: "concise", label: t("flow.timelineConcise") },
-    { id: "standard", label: t("flow.timelineStandard") },
-    { id: "detailed", label: t("flow.timelineDetailed") },
+    { id: "folded", label: t("flow.timelineConcise") },
     { id: "full", label: t("flow.timelineFull") },
   ];
   const timelineMode = normalizeToolTimelineMode(s.tool_timeline_mode);

@@ -78,6 +78,7 @@ class _Caps:
 # SubTask 9.1 -- compute_plan / apply_to_* / tool_intent_fallback
 # ---------------------------------------------------------------------------
 
+
 def test_tools_disabled_strips_schema():
     """supports_tools=False -> plan.use_tools False and no tools payload."""
     info = ModelInfo(name="no-tools", provider="p", supports_tools=False)
@@ -122,9 +123,7 @@ def test_vision_disabled_strips_images_without_mutation():
     anthropic = [
         {
             "role": "user",
-            "content": [
-                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}}
-            ],
+            "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}}],
         }
     ]
     out2 = apply_to_messages(anthropic, plan)
@@ -147,11 +146,7 @@ def test_caching_disabled_gates_enable_caching():
     # The caller-side gate combines user config, backend support and the plan.
     config = SimpleNamespace(enable_prompt_caching=True)
     backend = _Caps(caching=True)
-    enable_caching = (
-        config.enable_prompt_caching
-        and backend.supports_prompt_caching()
-        and plan.use_caching
-    )
+    enable_caching = config.enable_prompt_caching and backend.supports_prompt_caching() and plan.use_caching
     assert enable_caching is False
 
 
@@ -315,14 +310,9 @@ class _Discovery:
         """
         if profile is None:
             return self._payload
-        names = [
-            t.get("function", {}).get("name", "") for t in self._payload
-        ]
+        names = [t.get("function", {}).get("name", "") for t in self._payload]
         kept = set(profile.filter_tool_names([n for n in names if n]))
-        filtered = [
-            t for t in self._payload
-            if t.get("function", {}).get("name", "") in kept
-        ]
+        filtered = [t for t in self._payload if t.get("function", {}).get("name", "") in kept]
         return filtered or self._payload
 
 
@@ -386,7 +376,6 @@ class _Hooks:
     async def emit_post_model_response(self, *_args, **_kwargs):
         """Accept the hook invocation without running any subscriber."""
         return None
-
 
 
 class _ErrorOrch:
@@ -459,7 +448,6 @@ class _Harness(PhaseModelMixin):
                 }
             ]
         )
-        self._tool_set_name = "default"
         self._pending_stream_text = []
         self._pending_stream_thinking = []
         self.event_bus = _EventBus()

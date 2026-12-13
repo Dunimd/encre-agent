@@ -21,7 +21,10 @@
 //! Unified line-based diffing built on the `similar` crate.
 //!
 //! Produces unified patch text (`-` delete, `+` insert, ` ` context) between two
-//! versions and replays such patch text back onto the original content.
+//! versions and replays such patch text back onto the original content.  It is
+//! also the single diff algorithm of the product: the line-op list
+//! ([`diff_ops`]) backs every non-unified presentation (context / JSON / HTML)
+//! that the tool layer renders, so no Python code implements an LCS.
 use similar::{ChangeTag, TextDiff};
 
 /// Produce a unified, line-based diff between `old` and `new` text.
@@ -41,6 +44,53 @@ pub fn compute_diff(old: &str, new: &str) -> String {
     }
 
     result
+}
+
+/// The line operations of one diff, in order.
+///
+/// Each entry is `(tag, old_start, old_end, new_start, new_end)` with
+/// half-open line indices and `tag` one of `equal` / `delete` / `insert` /
+/// `replace`.  This is the only representation the product needs: unified
+/// output is rendered by [`unified_diff`], and every other presentation
+/// (context / JSON / HTML / statistics) is a formatting of these ranges.
+pub fn diff_ops(old: &str, new: &str) -> Vec<(String, usize, usize, usize, usize)> {
+    let diff = TextDiff::from_lines(old, new);
+    diff.ops()
+        .iter()
+        .map(|op| {
+            let tag = match op {
+                similar::DiffOp::Equal { .. } => "equal",
+                similar::DiffOp::Delete { .. } => "delete",
+                similar::DiffOp::Insert { .. } => "insert",
+                similar::DiffOp::Replace { .. } => "replace",
+            };
+            let old_range = op.old_range();
+            let new_range = op.new_range();
+            (
+                tag.to_string(),
+                old_range.start,
+                old_range.end,
+                new_range.start,
+                new_range.end,
+            )
+        })
+        .collect()
+}
+
+/// Produce a standard unified diff: `---` / `+++` headers and `@@` hunks with
+/// `context` unchanged lines around each change.
+pub fn unified_diff(
+    old: &str,
+    new: &str,
+    name_old: &str,
+    name_new: &str,
+    context: usize,
+) -> String {
+    let diff = TextDiff::from_lines(old, new);
+    diff.unified_diff()
+        .context_radius(context)
+        .header(name_old, name_new)
+        .to_string()
 }
 
 /// Apply a previously generated diff back onto the original `content`,

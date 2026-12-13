@@ -26,7 +26,7 @@ from __future__ import annotations
 """Workspace domain handlers: open / close / remove / icons / config.
 
 A mixin family composed into :class:`encre.transport.ws.EncreWSHandler`;
-the desktop "iwork" view is the main consumer.  This module owns the
+the desktop "workspace" view is the main consumer.  This module owns the
 workspace lifecycle end to end:
 
 * **Registration** -- ``open_workspace`` computes a stable workspace id
@@ -152,8 +152,8 @@ class WorkspacesHandlers:
         _t_open = time.time()
 
         # Create the project-local .encre directory
-        yim_dir = os.path.join(folder_path, ".encre")
-        os.makedirs(yim_dir, exist_ok=True)
+        config_dir = os.path.join(folder_path, ".encre")
+        os.makedirs(config_dir, exist_ok=True)
 
         # Generate stable ID and create the workspace data dir under the app root
         ws_id = _make_workspace_id(folder_path)
@@ -221,7 +221,7 @@ class WorkspacesHandlers:
         self._manager.touch(info.session_id)
         info.metadata["workspace"] = folder_path
         info.agent.session.metadata["workspace"] = folder_path
-        info.agent.session.metadata["channel"] = "iwork"
+        info.agent.session.metadata["channel"] = "workspace"
         self._persist_config(info)
 
         logger.info("[workspace] open_workspace session=%s setup=%.2fs",
@@ -549,9 +549,9 @@ class WorkspacesHandlers:
         if not self._workspace_path:
             await self._send(ws, "gitignore_content", path="", content="")
         else:
-            yim_dir = os.path.join(self._workspace_path, ".encre")
-            gitignore_path = os.path.join(yim_dir, ".gitignore")
-            os.makedirs(yim_dir, exist_ok=True)
+            config_dir = os.path.join(self._workspace_path, ".encre")
+            gitignore_path = os.path.join(config_dir, ".gitignore")
+            os.makedirs(config_dir, exist_ok=True)
             if os.path.isfile(gitignore_path):
                 try:
                     with open(gitignore_path, encoding="utf-8", errors="replace") as f:
@@ -575,9 +575,9 @@ class WorkspacesHandlers:
                 file content.
         """
         if self._workspace_path:
-            yim_dir = os.path.join(self._workspace_path, ".encre")
-            gitignore_path = os.path.join(yim_dir, ".gitignore")
-            os.makedirs(yim_dir, exist_ok=True)
+            config_dir = os.path.join(self._workspace_path, ".encre")
+            gitignore_path = os.path.join(config_dir, ".gitignore")
+            os.makedirs(config_dir, exist_ok=True)
             try:
                 with open(gitignore_path, "w", encoding="utf-8") as f:
                     f.write(msg.content)

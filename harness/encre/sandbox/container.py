@@ -53,7 +53,7 @@ class EncreContainerSandbox:
         cmd = ["docker", "run", "--rm"]
 
         # Deterministic name so a timed-out run can be killed explicitly.
-        self._current_container_name = f"yim_sandbox_{uuid.uuid4().hex[:12]}"
+        self._current_container_name = f"encre_sandbox_{uuid.uuid4().hex[:12]}"
         cmd.extend(["--name", self._current_container_name])
 
         network_policy = self.config.network.policy
@@ -150,7 +150,7 @@ class EncreContainerSandbox:
             ])
 
         try:
-            fd, path = tempfile.mkstemp(suffix=".json", prefix="yim_seccomp_")
+            fd, path = tempfile.mkstemp(suffix=".json", prefix="encre_seccomp_")
             with os.fdopen(fd, "w") as f:
                 json.dump(profile, f)
             return path
@@ -267,7 +267,7 @@ class EncreContainerSandbox:
                 except OSError:
                     logger.debug("exception suppressed", exc_info=True)
     def run_container(self) -> str:
-        container_name = f"yim_sandbox_{uuid.uuid4().hex[:12]}"
+        container_name = f"encre_sandbox_{uuid.uuid4().hex[:12]}"
         cmd = ["docker", "run", "-d", "--name", container_name]
 
         network_policy = self.config.network.policy

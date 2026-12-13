@@ -253,14 +253,14 @@ class ReplayResult:
 
 
 def _ledger_path(session_id: str) -> Path:
-    """Resolve the session's state ledger (``<data_dir>/events/<id>.jsonl``).
+    """Resolve the session's state ledger (``<data_dir>/telemetry/events/<id>.jsonl``).
 
     This is the same path :meth:`encre.loop.wiring._LoopWiringMixin.
     _event_ledger_path` resolves for the loop's ``EventSourcedBus``.
     """
     from encre.config import get_data_dir
 
-    return get_data_dir("events") / f"{session_id or 'global'}.jsonl"
+    return get_data_dir("telemetry", "events") / f"{session_id or 'global'}.jsonl"
 
 
 def _iso(ts: Any) -> str:

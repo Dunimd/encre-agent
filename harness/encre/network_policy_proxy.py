@@ -43,7 +43,6 @@ daemon thread owned by the process that started it.
 """
 
 import socket
-import socketserver
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any

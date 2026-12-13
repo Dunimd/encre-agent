@@ -194,6 +194,10 @@ class EncreSession(SessionPersistence, SessionCheckpoints):
         # used to skip a redundant re-encrypt+rewrite of a multi-megabyte
         # blob on sessions that save after every message.
         self._snapshots_written: dict[str, str] | None = None
+        # Digests of the ``turn_NNNN.json`` payloads this process last wrote,
+        # keyed by store path.  A dirty save rewrites only the turns that
+        # actually changed instead of re-encrypting the whole history.
+        self._turn_digests: dict[str, bytes] = {}
         # Paths touched by write tools since the last rollback commit.  The
         # commit stores their POST-turn content (commit-time file states) so
         # a checkout can restore files that were written by both kept and

@@ -2610,7 +2610,7 @@ class WeComAdapter(BasePlatformAdapter):
             border=2,
         )
         qr.add_data(auth_url)
-        # Styled PIL image (WeChat/QQ "个性"): rounded modules over a clean
+        # Styled PIL image (WeChat/QQ "custom" style): rounded modules over a clean
         # white field. Verified with pyzbar: at native size, after a 240×240
         # downscale, and with centre-logo occlusion, it still decodes.
         img = qr.make_image(

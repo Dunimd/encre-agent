@@ -25,41 +25,19 @@ from __future__ import annotations
 
 """HTTP transport stack for the server's client endpoints.
 
-:mod:`encre.transport.http` holds the HTTP-based surfaces of
-:class:`encre.channels.base.Channel`. HTTP has no persistent channel of its
-own, so the package splits into two shapes that differ in how they borrow one:
-
-    * :mod:`encre.transport.http.channel` -- :class:`HTTPChannel`, the
-      stdlib-only request/response channel. One TCP connection carries exactly
-      one transaction, so the client must name the conversation itself with
-      ``session_id`` rather than inheriting it from the connection. ``POST
-      /chat`` returns either the whole reply as JSON or an NDJSON stream of
-      deltas, and the ``/sessions`` endpoints mirror the session-management
-      actions the desktop client performs over WebSocket.
-    * :mod:`encre.transport.http.openai_api` -- the OpenAI-compatible API
-      server adapter, built on ``aiohttp``. It presents
-      ``/v1/chat/completions``, ``/v1/responses``, ``/v1/runs`` (SSE),
-      ``/v1/models`` and ``/v1/capabilities`` so third-party front ends can
-      drive the agent without speaking Encre's own protocol, and exposes the
-      same agent sessions again under ``/api/sessions``. It authenticates with
-      ``API_SERVER_KEY`` and self-registers into the gateway platform registry
-      under the platform name ``"api_server"`` the moment it is imported, which
-      :func:`encre.gateway.platforms.discover_platforms` does by module path.
-
-The adapter is deliberately not imported here. It requires ``aiohttp``, an
-optional extra, while :class:`HTTPChannel` is built on
-:func:`asyncio.start_server` and needs nothing beyond the standard library.
-Importing the adapter from this package would turn an optional dependency into
-a hard requirement for every consumer of :class:`HTTPChannel`.
+:mod:`encre.transport.http` holds the HTTP-based surface of
+:class:`encre.channels.base.Channel`: :mod:`encre.transport.http.channel` --
+:class:`HTTPChannel`, the stdlib-only request/response channel. One TCP
+connection carries exactly one transaction, so the client must name the
+conversation itself with ``session_id`` rather than inheriting it from the
+connection. ``POST /chat`` returns either the whole reply as JSON or an NDJSON
+stream of deltas, and the ``/sessions`` endpoints mirror the
+session-management actions the desktop client performs over WebSocket.
 
 Data flow: :class:`HTTPChannel` parses the request and hands the prompt to
 :meth:`encre.protocol.session_router.EventRouter.submit` or
 :meth:`~encre.protocol.session_router.EventRouter.submit_stream`, tagged with
-``channel.name == "http_api"``; events come back over the same writer. The
-adapter keeps a separate aiohttp application for its own request handling but
-submits runs through the same router and session manager, so a session created
-over ``/v1/chat/completions`` and one created over WebSocket are the same
-record on disk.
+``channel.name == "http_api"``; events come back over the same writer.
 
 Public API:
     HTTPChannel -- the REST / NDJSON channel.

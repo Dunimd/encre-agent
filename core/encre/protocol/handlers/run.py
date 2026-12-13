@@ -81,7 +81,7 @@ from encre.server.protocol import (
     ClientRetry,
     ClientRun,
 )
-from encre.server.session_manager import EOK_SESSION_ID, SessionState
+from encre.server.session_manager import EMBER_SESSION_ID, SessionState
 from encre import TextDelta, ThinkingDelta, ToolResult
 from encre import AssistantBoundary
 
@@ -343,8 +343,9 @@ class RunHandlers:
       :func:`encre.server.session_manager.SessionManager.acquire_slot`
       succeeds, and back to ``IDLE`` only from the task that owns it, so a
       superseded run never releases a slot a newer run holds.
-    - ``session.agent_task`` always points at the task currently owning the
-      loop, and is cleared to ``None`` on teardown.
+    - ``session.agent_task`` always points at the local task currently
+      transporting the run, and is cleared to ``None`` on teardown. Durable
+      ownership lives in the execution record, not in this field.
     - Temp chats are marked in session metadata before any save can run, so
       they are never indexed, never broadcast, and never auto-named.
 
@@ -356,16 +357,10 @@ class RunHandlers:
     async def _h_run(self, ws: Any, msg: ClientRun) -> None:
         """Execute one prompt turn against the resolved session.
 
-        The main agent entry point. Resolution order:
-
-        1. ``iclaw`` channel traffic bypasses this handler's session manager
-           entirely and is routed through the gateway :class:`encre.gateway`
-           EventRouter, because iClaw shares the adapter session space rather
-           than owning its own.
-        2. Otherwise the slot is acquired, the session is loaded or created,
-           and the run is spawned as a tracked task so the WS dispatch loop
-           stays responsive and cancellation can be driven from the socket
-           side.
+        The main agent entry point: the slot is acquired, the session is loaded
+        or created, and the run is spawned as a tracked task so the WS dispatch
+        loop stays responsive and cancellation can be driven from the socket
+        side.
 
         Every closure captures its inputs through keyword defaults, which pins
         each call's arguments to the current request rather than the loop
@@ -375,99 +370,8 @@ class RunHandlers:
         Args:
             ws: The requesting WebSocket.
             msg: The :class:`ClientRun` request carrying the prompt, optional
-                session id, channel, temp-chat flag and subagent context.
+                session id, temp-chat flag and subagent context.
         """
-        # iClaw traffic shares the adapter session space: it is routed through
-        # the gateway EventRouter instead of this handler's own SessionManager,
-        # and runs in a tracked background task.
-        if msg.channel == "iclaw" and self._adapter_manager and self._adapter_manager.router:
-            router = self._adapter_manager.router
-            logger.info("[iclaw] received run: prompt=%.60s session_id=%s adapter_router=%s",
-                        msg.prompt, msg.session_id, bool(router))
-            # Snapshot every value the closure needs before the closure is defined.
-            # Passing them as keyword defaults also pins each call's arguments
-            # to the *current* request rather than the loop variable, which is
-            # the classic late-binding hazard in a per-message dispatch loop.
-            iclaw_requested_sid = msg.session_id  # raw frontend value, resolved within the task
-            iclaw_prompt = msg.prompt
-            iclaw_system_prompt = msg.system_prompt
-            iclaw_default_config = replace(self._default_config, workspace="")
-
-            async def _run_iclaw(*, router=router, iclaw_requested_sid=iclaw_requested_sid, iclaw_default_config=iclaw_default_config, iclaw_prompt=iclaw_prompt, iclaw_system_prompt=iclaw_system_prompt):
-                """Execute one iClaw prompt against the EventRouter session space.
-
-                Runs inside :func:`EventRouter.iclaw_context`, which establishes
-                the routing scope used by IM adapters, so the resulting session
-                lands in the same manager that serves Telegram/QQ/... traffic
-                rather than in this handler's desktop-local manager.
-
-                Resumes the most recent session when the client did not name
-                one, then pumps every stream event through ``_dispatch_event``
-                until the stream closes, the task is cancelled, or the backend
-                raises.
-                """
-                logger.info("[iclaw] task started, acquiring iclaw context")
-                async with router.iclaw_context():
-                    sid = iclaw_requested_sid
-                    if not sid:
-                        existing = router.session_manager.try_resume_most_recent(
-                            config=iclaw_default_config)
-                        if existing is not None:
-                            sid = existing.session_id
-                            logger.info("[iclaw] resumed most recent session: %s", sid)
-                        else:
-                            logger.info("[iclaw] no existing session, will create new one")
-                    logger.info("[iclaw] calling router.submit_stream sid=%s", sid)
-
-                    try:
-                        stream = router.submit_stream(
-                            channel_name="iclaw",
-                            prompt=iclaw_prompt,
-                            session_id=sid,
-                            system_prompt=iclaw_system_prompt,
-                        )
-                        # Resolve the session once and reuse that reference for
-                        # every dispatch. The session id is stamped onto each
-                        # outgoing frame so the renderer can filter events by
-                        # conversation; without a concrete id, tokens from two
-                        # concurrently running sessions would interleave in the
-                        # same chat pane.
-                        iclaw_info = (
-                            router.session_manager.get_session(sid)
-                            if sid else None
-                        )
-                        try:
-                            async for event in stream:
-                                await self._dispatch_event(ws, iclaw_info, event)
-                        except asyncio.CancelledError:
-                            logger.info("[iclaw] task cancelled")
-                            with contextlib.suppress(Exception):
-                                await stream.aclose()
-                            with contextlib.suppress(Exception):
-                                await self._send(ws, "finish", reason="cancelled", session_id=sid)
-                        except Exception as e:
-                            logger.error("[iclaw] run error: %s", e, exc_info=True)
-                            from encre import format_backend_error
-                            with contextlib.suppress(Exception):
-                                await self._send(ws, "finish", reason="error", error=format_backend_error(e), session_id=sid)
-                        else:
-                            _iclaw_session = router.session_manager.get_session(sid) if sid else None
-                            if _iclaw_session and _iclaw_session.agent.telemetry.enabled:
-                                with contextlib.suppress(Exception):
-                                    await self._send(ws, "telemetry",
-                                        data=_iclaw_session.agent.telemetry.get_summary(),
-                                        session_id=sid)
-                            # A mid-run fallback may have switched the active
-                            # model; reconcile _default_config with the UI.
-                            _sync_model_from_fallback(self, _iclaw_session, ws)
-                    except Exception as e:
-                        logger.error("[iclaw] setup error: %s", e, exc_info=True)
-                        from encre import format_backend_error
-                        with contextlib.suppress(Exception):
-                            await self._send(ws, "finish", reason="error", error=format_backend_error(e), session_id=sid)
-
-            self._iclaw_task = asyncio.create_task(_run_iclaw())
-            return
 
         # Workspace mode: derive a per-run config from the connection default
         # and overlay the project's own ``.encre/config.json``.
@@ -500,8 +404,18 @@ class RunHandlers:
         # if it is not already in memory); an absent id keeps or creates the
         # handler's default session for this socket.
         if msg.session_id:
-            session = self._manager.load_or_create_session(
-                msg.session_id, config=run_config)
+            session = self._manager.get_session(msg.session_id)
+            if session is None:
+                # Resuming a closed session reads its whole transcript, the
+                # workspace index and the model config from disk. Doing that
+                # inline blocked the shared event loop, so every other client
+                # waited for this one session to finish loading. The hot path
+                # (session already resident) stays a plain dict lookup.
+                session = await asyncio.to_thread(
+                    self._manager.load_or_create_session,
+                    msg.session_id,
+                    run_config,
+                )
             self._info = session
             self._current_session_id = session.session_id
         else:
@@ -512,23 +426,23 @@ class RunHandlers:
             if msg.temp_chat:
                 session.agent.session.metadata["temp_chat"] = True
 
-        if session.session_id == EOK_SESSION_ID:
-            session.metadata["origin"] = "eok"
-            session.metadata["channel"] = "eok"
-            session.agent.session.metadata["origin"] = "eok"
-            session.agent.session.metadata["channel"] = "eok"
+        if session.session_id == EMBER_SESSION_ID:
+            session.metadata["origin"] = "ember"
+            session.metadata["channel"] = "ember"
+            session.agent.session.metadata["origin"] = "ember"
+            session.agent.session.metadata["channel"] = "ember"
 
         self._manager.touch(session.session_id)
 
         # Channel tagging is one-way for external traffic: a session that
-        # already belongs to an IM adapter (iclaw, telegram, qq, ...) must
-        # never be relabelled "normal"/"iwork", or it would leak into the
+        # already belongs to an IM adapter (telegram, qq, ...) must
+        # never be relabelled "normal"/"workspace", or it would leak into the
         # desktop sidebar and be resumable from the wrong surface. Only
         # untagged or desktop-channel sessions are tagged.
         existing_channel = session.agent.session.metadata.get("channel", "")
-        if existing_channel in ("", "normal", "iwork"):
+        if existing_channel in ("", "normal", "workspace"):
             session.agent.session.metadata["channel"] = (
-                "iwork" if self._workspace_path else "normal"
+                "workspace" if self._workspace_path else "normal"
             )
 
         # Temp chat: never persist, never list in sidebar. The marker is what
@@ -548,32 +462,35 @@ class RunHandlers:
             logger.info("[run] backend type=%s model=%s api_key=%s",
                         type(_bk).__name__, getattr(_bk, "model", "?"), _ak_tail)
 
+        # The durable execution record is the authority on run ownership; the
+        # asyncio task is only the local transport handle. A record whose lease
+        # or owner process is still live -- including one owned by another
+        # gateway process -- means a duplicate run must not start a second turn
+        # on the same loop. When it is live, queue the prompt instead of
+        # dropping it: the desktop backlog persists it, auto-drains FIFO once
+        # the current run finishes, and mirrors every mutation to the UI through
+        # the ``queued_submits`` broadcast. The busy error still goes out so
+        # older frontends keep their branch.
+        task_alive = session.agent_task is not None and not session.agent_task.done()
+        if self._manager.is_execution_live(session.session_id) or task_alive:
+            self._ensure_queue_listener()
+            entry = {
+                "prompt": msg.prompt,
+                "system_prompt": msg.system_prompt,
+                "mode": msg.mode,
+                "mode_prompt": msg.mode_prompt,
+                "attachments": msg.attachments,
+                "specialty": msg.specialty,
+                "temp_chat": msg.temp_chat,
+                "metadata": {"mode": msg.mode} if msg.mode else {},
+            }
+            self._submit_backlog.queue(session.session_id, entry, owner=ws)
+            await self._send(ws, "error", message="Session already running", code="busy",
+                             session_id=session.session_id)
+            return
         if session.state != SessionState.IDLE:
-            # A force-cancel can leave the flag set once the agent task is
-            # already dead. Reconcile with the real task before refusing the
-            # run, otherwise the session cannot be talked to until restart.
-            task_alive = session.agent_task is not None and not session.agent_task.done()
-            if task_alive:
-                # Queue behind the busy turn instead of dropping the prompt: the
-                # desktop backlog persists it, auto-drains FIFO once the current
-                # run finishes, and mirrors every mutation to the UI through the
-                # ``queued_submits`` broadcast. The busy error still goes out so
-                # older frontends keep their branch.
-                self._ensure_queue_listener()
-                entry = {
-                    "prompt": msg.prompt,
-                    "system_prompt": msg.system_prompt,
-                    "mode": msg.mode,
-                    "mode_prompt": msg.mode_prompt,
-                    "attachments": msg.attachments,
-                    "specialty": msg.specialty,
-                    "temp_chat": msg.temp_chat,
-                    "metadata": {"mode": msg.mode} if msg.mode else {},
-                }
-                self._submit_backlog.queue(session.session_id, entry, owner=ws)
-                await self._send(ws, "error", message="Session already running", code="busy",
-                                 session_id=session.session_id)
-                return
+            # A force-cancel or a crashed owner can leave the advisory state set
+            # after the durable record is terminal and the task is gone.
             self._manager.set_session_state(session.session_id, SessionState.IDLE)
 
         acquired = await self._manager.acquire_slot()
@@ -808,7 +725,7 @@ class RunHandlers:
         # while the model is still working; the disk write is deferred to a
         # background task so the first token is not delayed by JSON
         # serialization.
-        if not session.agent.session.metadata.get("temp_chat") and session.session_id != EOK_SESSION_ID:
+        if not session.agent.session.metadata.get("temp_chat") and session.session_id != EMBER_SESSION_ID:
             self._manager._index_add(session)
             self._broadcast_sessions()
             # Persist to disk in the background (does not block).
@@ -825,7 +742,7 @@ class RunHandlers:
         # on-disk index and thus the sidebar.
         if (
             current_name.startswith("New Session")
-            and session.session_id != EOK_SESSION_ID
+            and session.session_id != EMBER_SESSION_ID
             and sess.turn_count <= 1
             and not sess.metadata.get("temp_chat")
         ):
@@ -878,10 +795,12 @@ class RunHandlers:
             session.
             """
             _run_completed = False
-            # Generation captured at task start: if a newer run bumps the
-            # counter while this one drains, the MSM belongs to that newer run
-            # and this teardown must leave its state alone.
-            _my_gen = int(getattr(session, "run_generation", 0) or 0)
+            # Run id of the durable claim this task holds. It is read from the
+            # execution record once the loop has claimed (at the first streamed
+            # event); at teardown a different run id means a newer generation
+            # owns the session and this task must not publish mode transitions
+            # for it.
+            _my_run_id = ""
             try:
                 # The write-gate release is derived from the standing goal, not
                 # from the run: while an approved goal/spec still has items
@@ -935,6 +854,8 @@ class RunHandlers:
                 async for event in _coalesce_stream_deltas(session.agent.run(
                     prompt=prompt, system_prompt=system_prompt,
                     custom_instructions=mode_prompt)):
+                    if not _my_run_id:
+                        _my_run_id = self._manager.get_execution_run_id(session.session_id)
                     await self._dispatch_event(ws, session, event)
                     # Boundary events mark a completed assistant turn. They are
                     # the natural point for a checkpoint save and for refreshing
@@ -1018,7 +939,9 @@ class RunHandlers:
                 # has not really ended, it was handed over. Publishing the stop
                 # here is what made the bar flip back to paused a second after
                 # the user pressed play.
-                _superseded = int(getattr(session, "run_generation", 0) or 0) != _my_gen
+                _superseded = bool(_my_run_id) and (
+                    self._manager.get_execution_run_id(session.session_id) != _my_run_id
+                )
                 if _run_completed and not _superseded:
                     if _pm is not None and getattr(_pm, "goal_completed", False):
                         # The goal finished: retain the mode, and let the
@@ -1075,13 +998,13 @@ class RunHandlers:
                 # card frozen at whatever they looked like when the connection
                 # opened, since neither has its own frame.
                 with contextlib.suppress(Exception):
-                    await self._send(ws, "memory_list", entries=self._build_memory_list())
+                    await self._push_if_changed(ws, "memory_list", "memory_list", entries=self._build_memory_list())
                 with contextlib.suppress(Exception):
-                    await self._send(ws, "memory_graph", graph=self._build_memory_graph())
+                    await self._push_if_changed(ws, "memory_graph", "memory_graph", graph=self._build_memory_graph())
                 with contextlib.suppress(Exception):
-                    await self._send(ws, "profile_data", profile=self._build_profile_data())
+                    await self._push_if_changed(ws, "profile_data", "profile_data", profile=self._build_profile_data())
                 with contextlib.suppress(Exception):
-                    await self._send(ws, "global_rules_list", rules=self._build_global_rules_list())
+                    await self._push_if_changed(ws, "global_rules_list", "global_rules_list", rules=self._build_global_rules_list())
                 # Release ownership only when this task is still the current
                 # owner. A newer run may have already taken over the same
                 # session, and an unconditional release would clear the new
@@ -1124,12 +1047,6 @@ class RunHandlers:
                     with contextlib.suppress(Exception):
                         self._submit_backlog.schedule_drain(session.session_id, grace=0.4)
 
-        # Every run gets its own generation. The teardown of a run that has been
-        # already replaced by a newer one (the cancel-and-restart below)
-        # must not emit MSM transitions: it would force-pause a drive the
-        # replacement run is about to run, flipping the bar back to paused
-        # within a second after the user starts it.
-        session.run_generation = int(getattr(session, "run_generation", 0) or 0) + 1
         # Ensure any previous agent task has fully terminated before starting
         # this one. Two ``_run_impl`` generators on the same EncreLoop instance
         # would corrupt shared state (messages, the cancel event, caches). The
@@ -1163,7 +1080,7 @@ class RunHandlers:
 
         Used by the queue panel's "send now" action: the head entry is popped
         and executed through the backlog's own runner (which handles the
-        broadcast stand-in and the iclaw channel distinction), so the panel
+        broadcast stand-in and the gateway channel distinction), so the panel
         does not have to fake a run locally.
 
         Args:
@@ -1327,20 +1244,20 @@ class RunHandlers:
         self._info = session
         self._current_session_id = session.session_id
         # Tag the resumed session with the channel of the current mode, but
-        # never overwrite an external channel (iclaw, telegram, qq, ...). Those
+        # never overwrite an external channel (telegram, qq, ...). Those
         # sessions belong to their platform adapter and must not leak into the
         # normal-mode sidebar through a channel re-tag; resuming them from
         # global search is read-only.
         sess = session.agent.session
-        if session.session_id == EOK_SESSION_ID:
-            session.metadata["origin"] = "eok"
-            session.metadata["channel"] = "eok"
-            sess.metadata["origin"] = "eok"
-            sess.metadata["channel"] = "eok"
+        if session.session_id == EMBER_SESSION_ID:
+            session.metadata["origin"] = "ember"
+            session.metadata["channel"] = "ember"
+            sess.metadata["origin"] = "ember"
+            sess.metadata["channel"] = "ember"
         existing_channel = sess.metadata.get("channel", "")
-        if existing_channel in ("", "normal", "iwork"):
+        if existing_channel in ("", "normal", "workspace"):
             sess.metadata["channel"] = (
-                "iwork" if self._workspace_path else "normal"
+                "workspace" if self._workspace_path else "normal"
             )
         # Reconcile state from the actual task state -- a live task means the
         # session is running even if its ``finally`` block has not run yet, and
@@ -1637,21 +1554,19 @@ class RunHandlers:
                         # list would leave the graph and the identity card on
                         # their pre-retry state.
                         with contextlib.suppress(Exception):
-                            await self._send(ws, "memory_list", entries=self._build_memory_list())
+                            await self._push_if_changed(ws, "memory_list", "memory_list", entries=self._build_memory_list())
                         with contextlib.suppress(Exception):
-                            await self._send(ws, "memory_graph", graph=self._build_memory_graph())
+                            await self._push_if_changed(ws, "memory_graph", "memory_graph", graph=self._build_memory_graph())
                         with contextlib.suppress(Exception):
-                            await self._send(ws, "profile_data", profile=self._build_profile_data())
+                            await self._push_if_changed(ws, "profile_data", "profile_data", profile=self._build_profile_data())
                         with contextlib.suppress(Exception):
-                            await self._send(ws, "global_rules_list", rules=self._build_global_rules_list())
+                            await self._push_if_changed(ws, "global_rules_list", "global_rules_list", rules=self._build_global_rules_list())
                         info.agent_task = None
 
             # Ensure the previous run has actually stopped before starting the
             # retry; two runs on one EncreLoop would share mutable state and
-            # corrupt each other. The retry is a new run generation too: the
-            # replaced run's teardown must not publish mode-state transitions
-            # for this one.
-            info.run_generation = int(getattr(info, "run_generation", 0) or 0) + 1
+            # corrupt each other. Durable ownership is still decided by the
+            # execution record the loop claims inside ``agent.run()``.
             if info.agent_task and not info.agent_task.done():
                 info.agent.loop.cancel()
                 with contextlib.suppress(TimeoutError, asyncio.CancelledError):

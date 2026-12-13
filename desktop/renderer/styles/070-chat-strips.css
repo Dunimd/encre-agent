@@ -1,0 +1,822 @@
+/* ── Timeline Strips (expandable) ──────────────────────────────── */
+.strip-item { width: 98%; margin: 0 auto; }
+
+/* Execution segment: the thinking/tool steps a turn ran before it produced
+   any assistant prose, wrapped in one foldable row.
+   The wrapper is NOT a `.strip-item` on purpose. Its steps must keep the plain
+   card rules they get anywhere else; nested inside a `.strip-item` the global
+   descendant fold rules (`.strip-item.expanded .strip-body`) opened every step
+   body at full height — the blank band users saw. The segment therefore owns
+   its own head/body pair and nothing else. */
+.tool-timeline {
+  width: 98%;
+  margin: 0 auto;
+}
+.tool-timeline-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 0;
+  min-height: 20px;
+  cursor: pointer;
+  user-select: none;
+}
+.tool-timeline-body {
+  height: 0;
+  overflow: hidden;
+  opacity: 0;
+  padding: 0;
+}
+.tool-timeline.expanded > .tool-timeline-body {
+  height: auto;
+  opacity: 1;
+  padding: 0;
+}
+/* Click-gated fold, same contract as `.strip-item.anim .strip-body`. */
+.tool-timeline.anim > .tool-timeline-body {
+  transition: height var(--motion-collapse), padding var(--motion-collapse),
+    opacity var(--motion-collapse);
+}
+.tool-timeline-body .strip-item,
+.tool-timeline-body .terminal-card,
+.tool-timeline-body .file-card,
+.tool-timeline-body .info-card {
+  width: 100%;
+  margin-inline: 0;
+}
+.tool-timeline-label {
+  font-size: 12.5px;
+  color: var(--tool-text);
+  font-weight: 400;
+}
+/* The chevron sits right after the sentence (the head reads as one line of
+   text, not as an icon + title row). `.arrow` is NOT reused: that class is
+   built for a chevron-down at the leading edge. */
+.tool-timeline-chevron {
+  display: inline-flex;
+  align-items: center;
+  color: var(--tool-text);
+}
+.tool-timeline-chevron svg {
+  width: 12px;
+  height: 12px;
+  transition: transform var(--motion-fast);
+}
+.tool-timeline.expanded .tool-timeline-chevron svg {
+  transform: rotate(90deg);
+}
+
+.strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 0;
+  min-height: 20px;
+  cursor: pointer;
+  user-select: none;
+}
+.strip-name {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--tool-text);
+  flex-shrink: 0;
+}
+.strip-summary {
+  color: var(--tool-text);
+  font-size: 10.5px;
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.4;
+}
+.strip-summary code {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  background: var(--bg-secondary);
+  padding: 1px 4px;
+  border-radius: var(--radius-2xs);
+  color: var(--tool-text);
+  opacity: 0.85;
+}
+.strip-item .arrow {
+  transform: rotate(-90deg);
+  
+}
+.strip-item.expanded .arrow { transform: rotate(0deg); }
+/* Sub-agent cards carry a `chevron-right` glyph, so the base -90deg
+   rotation (designed for chevron-down) tipped it UPWARD. Keep the agent
+   strip's arrow at its natural right pointing in every state. */
+.strip-item.agent-strip .arrow { transform: rotate(0deg); }
+.strip-icon {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  color: var(--tool-text);
+}
+/* height 0 <-> auto interpolates for real (interpolate-size, Chromium 129+): the container height
+   follows the content's actual height the whole way, and the content is pushed in/out with it — no
+   more "dead travel then jump" from a fixed 600px max-height window (content still, only the clip
+   window moving). The clipping animation hangs off the body itself only; the slot is a plain
+   wrapper (no styles, follows the body instantly) — double height interpolation would jitter at
+   the end of the transition from rounding. Scrollbar width stays constant thanks to the top-level
+   scrollbar-gutter: stable, so a scrollbar appearing/disappearing no longer reflows the text (the
+   root cause of "sits too high at the end of expand, jumps at the start of collapse"). */
+:root {
+  interpolate-size: allow-keywords;
+}
+.strip-body {
+  overflow: hidden;
+  height: 0;
+  padding: 4px 22px 8px 22px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+/* The expand transition is enabled only on a user click toggle (gated by the `.anim` class, not
+   `:hover`). Streaming auto-expand/collapse class flips stay instant, so cards do not animate
+   repeatedly during a live run (constant repaint) or push the content below them around */
+/* Interaction-triggered folds only. The transition arms via a click-driven
+   `.anim` class — NOT `:hover`. A hover gate loses the transition mid-collapse:
+   as the card shrinks under the pointer the pointer falls outside the shrunken
+   card, `:hover` drops, the transition property is removed, and the rest of the
+   collapse snaps (the "thunk") — while expanding keeps the pointer inside the
+   growing card, so it glided. `.anim` is added on the user's toggle click and
+   removed on a timer, independent of pointer position. Streaming
+   auto-expand/collapse never adds `.anim`, so it stays INSTANT. Timing: the ONE
+   motion token. `interpolate-size: allow-keywords` (on :root above) makes
+   `height: 0 <-> auto` interpolate, so the body animates to its REAL content
+   height in both directions — no fixed-ceiling "empty travel". The slot is a
+   plain unstyled wrapper that follows the body instantly (double height
+   interpolation on the slot caused end-of-transition rounding jitter). */
+.strip-item.anim .strip-body {
+  transition: height var(--motion-collapse), padding var(--motion-collapse),
+    opacity var(--motion-collapse);
+}
+.strip-item:not(.expanded) .strip-body {
+  padding-top: 0;
+  padding-bottom: 0;
+  /* Folds fade like every other `.ea-collapse` surface: the body dims out as
+     its height collapses instead of being hard-clipped by `overflow:hidden`.
+     Shares the click gate, so streaming auto-flips stay instant (no fade). */
+  opacity: 0;
+}
+/* Expanded state: 600px is a static clamp (oversized content scrolls on its own, versus the
+   chat-view 400px mode); height:auto interpolates via interpolate-size mid-transition, so short
+   content tracks its real height with no empty travel. */
+.strip-item.expanded .strip-body {
+  height: auto;
+  max-height: 600px;
+  overflow-y: auto;
+}
+.thought-body { color: var(--text-secondary); }
+
+/* ── Compact-starting indicator (non-expandable) ──────────── */
+.compact-starting-item .strip {
+  cursor: default;
+  opacity: 0.8;
+}
+.compact-starting-item .icon-wrap {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.compact-starting-item .icon-wrap .semantic {
+  width: 14px;
+  height: 14px;
+  color: var(--tool-text);
+  display: block;
+}
+.compact-starting-item .icon-wrap .arrow {
+  display: none !important;
+}
+
+/* ── Compact card body ─────────────────────────────────────── */
+.compact-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0 4px 4px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+.compact-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.compact-label {
+  color: var(--text-tertiary);
+  min-width: 56px;
+  font-weight: 500;
+}
+.compact-value {
+  color: var(--text-secondary);
+}
+.compact-saved {
+  color: var(--success);
+  font-weight: 600;
+}
+
+/* ── Icon wrapper (swap semantic · chevron on hover) ─────────── */
+.icon-wrap {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.icon-wrap .semantic {
+  width: 14px;
+  height: 14px;
+  color: var(--tool-text);
+  display: block;
+}
+.icon-wrap .arrow {
+  width: 14px;
+  height: 14px;
+  color: var(--tool-text);
+  display: none;
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+}
+.icon-wrap.hover .semantic { display: none; }
+.icon-wrap.hover .arrow { display: block; }
+/* Hover-reveal for strip/terminal action icons — was an inline
+   mouseenter/leave that toggled a .hover class on the wrapper. Pure CSS now:
+   no per-element inline JS, and it rides the same reveal. The :hover selector
+   outranks the `.icon-wrap:not(.hover) .arrow { display: none }` base rule so
+   the arrow shows only while its strip is hovered. The `.hover` class rules
+   stay above for any JS-driven reveal outside the strips. */
+.strip:hover .icon-wrap .semantic,
+.terminal-card-header:hover .icon-wrap .semantic { display: none; }
+.strip:hover .icon-wrap .arrow,
+.terminal-card-header:hover .icon-wrap .arrow { display: block; }
+.strip:hover .icon-wrap .sa-agent-mark { display: none; }
+
+/* ── Tool-item (non-expandable) ───────────────────────────────── */
+.tool-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 0;
+  min-height: 20px;
+  cursor: default;
+  user-select: none;
+  width: 98%;
+  margin: 0 auto;
+}
+.tool-item-icon {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  color: var(--tool-text);
+  opacity: 0.8;
+}
+.tool-item .strip-name { color: var(--tool-text); }
+.tool-item .strip-summary { color: var(--tool-text); opacity: 0.85; }
+
+/* Active tools keep their own glyph even while hovered; the expand arrow
+   replacement is only for settled cards. */
+.strip-item:is([data-tool-state="running"], [data-tool-state="pending"]) .strip:hover .icon-wrap .semantic,
+.terminal-card:is([data-tool-state="running"], [data-tool-state="pending"]) .terminal-card-header:hover .icon-wrap .semantic {
+  display: block;
+}
+.agent-strip:is([data-tool-state="running"], [data-tool-state="pending"]) .strip:hover .icon-wrap .sa-agent-mark {
+  display: inline-flex;
+}
+.strip-item:is([data-tool-state="running"], [data-tool-state="pending"]) .strip:hover .icon-wrap .arrow,
+.terminal-card:is([data-tool-state="running"], [data-tool-state="pending"]) .terminal-card-header:hover .icon-wrap .arrow {
+  display: none;
+}
+
+/* ── Tool detail header ───────────────────────────────────────────── */
+.detail-tool-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.detail-tool-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--tool-text);
+}
+.detail-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  margin-inline-start: auto;
+  margin-inline-end: 8px;
+  line-height: 1;
+  color: var(--text-secondary);
+}
+.tool-spinner {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--accent);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spin var(--loop-spin) linear infinite;
+}
+/* ── File Card ────────────────────────────────────────────────── */
+.file-card {
+  width: 98%;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-sm);
+  cursor: default;
+  user-select: none;
+}
+.file-card-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.file-card-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-card-diff {
+  flex-shrink: 0;
+}
+.file-card-error-text {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--warning);
+  flex-shrink: 0;
+}
+.file-diff-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+.diff-add { color: var(--success); }
+.diff-del { color: var(--error); }
+
+/* ── Reference chips ────────────────────────────────────────────────
+   A `<ref type target label />` from the model becomes one inline,
+   clickable chip on every Markdown surface.  Colour is driven by
+   `data-ref-type` through the `ref-chip--*` modifier; unknown kinds use
+   the neutral `ref-chip--other` style. */
+.ref-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  line-height: 1.5;
+  text-decoration: none;
+  vertical-align: baseline;
+  cursor: pointer;
+  transition: var(--transition-control-base);
+}
+.ref-chip:hover {
+  border-color: var(--accent);
+  background: var(--bg-secondary);
+  text-decoration: none;
+}
+.ref-chip-icon {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+.ref-chip--url .ref-chip-icon { color: var(--text-primary); }
+.ref-chip--dir .ref-chip-icon { color: var(--warning); }
+.ref-chip--image .ref-chip-icon { color: var(--success); }
+.ref-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ref-chip-line {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  font-size: 0.9em;
+}
+.file-view-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  font-family: inherit;
+  transition: var(--transition-control-base);
+  flex-shrink: 0;
+}
+.file-view-btn:hover { background: var(--accent-light); color: var(--text-primary); border-color: var(--text-primary); }
+
+/* ── Agent card icon spinning + open button ───────────────────── */
+.icon-wrap .semantic.spinning {
+  animation: spin var(--loop-spin) linear infinite;
+}
+
+/* ── Sub-agent glyph: a square with its top-right and bottom-left ─────
+   corners left open (the other two closed into rounds).  Lucide has no
+   such icon, so `subagentGlyph()` draws it once in 24×24/stroke-2.  It is
+   static on purpose: a settled agent must never animate; its execution
+   state is not represented by a session status dot. */
+.sa-agent-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+/* Strip rows tint their icons with --tool-text, exactly like
+   `.icon-wrap .semantic`; everywhere else the mark inherits the text color of
+   its slot (settings nav rows are --text-secondary, empty states --text-muted),
+   so it can never read brighter than the label it sits next to. */
+.icon-wrap .sa-agent-mark {
+  color: var(--tool-text);
+}
+.sa-agent-mark svg {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+/* the chat row shrinks every strip icon to 12px · shrink the glyph too */
+.chat-view .sa-agent-mark svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* ── Settings mirrors the chat sub-agent glyph ─────────────────────
+   The agent panel (section title, empty state) and the settings sidebar
+   entry reuse the same mark · deliberately NOT the config-table rows
+   (iconless names there, per design call). */
+.settings-nav-item .sa-agent-mark svg {
+  width: 16px;
+  height: 16px;
+}
+.settings-section-title .sa-agent-mark svg {
+  width: 16px;
+  height: 16px;
+}
+/* empty state: the old glyph was ~26px · keep the same optical size */
+.model-empty .sa-agent-mark svg,
+.si-empty-center .sa-agent-mark svg {
+  width: 26px;
+  height: 26px;
+}
+#panel-mcp .si-empty-center > svg:not(.lucide) {
+  width: 28px;
+  height: 28px;
+  opacity: 0.35;
+}
+
+/* the hover chevron swap hides `.semantic`; hide the mark the same way */
+.icon-wrap.hover .sa-agent-mark { display: none; }
+.icon-wrap:not(.hover) .arrow { display: none; }
+.open-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  opacity: 0.6;
+  transition: var(--transition-control-base);
+  cursor: pointer;
+}
+.strip:hover .open-btn { opacity: 1; color: var(--accent); }
+
+.strip-stop-btn {
+    display: none;
+    flex-shrink: 0;
+    font-size: 11px;
+    color: var(--accent);
+    background: transparent;
+    border: none;
+    appearance: none;
+    -webkit-appearance: none;
+    cursor: pointer;
+    padding: 2px 8px;
+    border-radius: var(--radius-xs);
+    transition: var(--transition-control-base);
+}
+.strip-stop-btn[data-running="true"] {
+    display: inline-flex;
+}
+.strip-stop-btn:hover {
+    background: none;
+    color: var(--accent);
+}
+.open-btn-icon { width: 14px; height: 14px; }
+
+/* ── Sub-Agent Detail View (full chat area overlay) ───────────── */
+.subagent-thread {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: 0;
+}
+.subagent-turn { padding-top: 0; }
+.subagent-entry-card { pointer-events: none; }
+.subagent-thread-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+/* ── Terminal Card (collapsible card) ─────────────────────────── */
+.terminal-card {
+  width: 98%;
+  margin: 0 auto;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  background: var(--card-fill);
+}
+.terminal-card-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  user-select: none;
+}
+.terminal-card-header .icon-wrap { width: 14px; height: 14px; }
+.terminal-body {
+  overflow: hidden;
+  height: 0;
+}
+.terminal-card.anim .terminal-body {
+  transition: height var(--motion-collapse), opacity var(--motion-collapse);
+}
+.terminal-card:not(.expanded) .terminal-body {
+  /* Same fade as `.strip-body` — click-gated (`.anim`) so it only runs on the
+     toggle that the user drives, never during streaming. */
+  opacity: 0;
+}
+.terminal-card.expanded .terminal-body {
+  height: auto;
+  max-height: 600px;
+  border-top: 1px solid var(--border);
+  overflow-y: auto;
+}
+.terminal-card .arrow {
+  transform: rotate(-90deg);
+  
+}
+.terminal-card.expanded .arrow { transform: rotate(0deg); }
+
+/* ── Agent Card (collapsible card, e.g. Plan, Question, Todo) ── */
+.agent-card {
+  width: 98%;
+  margin: 0 auto;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  background: var(--bg-tertiary);
+}
+.agent-card-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  user-select: none;
+}
+.agent-card.expanded .arrow { transform: rotate(180deg); }
+.agent-content {
+  padding: 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+/* ── Agent (standalone, e.g. sub-agent) ─────────────────────── */
+.agent-wrap { width: 98%; margin: 0 auto; }
+.agent-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px;
+  user-select: none;
+  cursor: pointer;
+}
+.agent-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--info);
+}
+.agent-header .strip-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.3;
+}
+.agent-toggle {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  margin-inline-start: auto;
+  cursor: pointer;
+  
+}
+.agent-wrap.expanded .agent-toggle { transform: rotate(180deg); }
+.agent-body {
+  display: none;
+  border-top: 1px solid var(--border);
+}
+.agent-wrap.expanded .agent-body { display: block; }
+.agent-body.noborder { border-top: none; padding-top: 2px; }
+
+/* ── Agent sub-timeline ──────────────────────────────────────── */
+.agent-sub-timeline {
+  position: relative;
+  margin: 0 auto;
+  width: 96%;
+  padding: 6px 0 6px 12px;
+  border-left: 2px solid var(--border);
+}
+
+/* ── Card File List (for Plan/Spec approval) ─────────────────── */
+.card-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0;
+}
+.card-file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.card-file-row-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+.card-file-row-name {
+  flex: 1;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 10px;
+}
+
+/* ── Artifacts Card ───────────────────────────────────────────── */
+.artifacts-card {
+  width: 98%;
+  margin: 0 auto;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  background: var(--bg-tertiary);
+}
+.artifacts-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  user-select: none;
+}
+.artifacts-body { display: none; }
+.artifacts-card.expanded .artifacts-body { display: block; }
+.artifacts-card.expanded .arrow { transform: rotate(180deg); }
+
+/* ── Card icon colors ────────────────────────────────────────── */
+.terminal-card .semantic { color: #0891b2; }
+.agent-card .semantic { color: var(--info); }
+.agent-card#s-plan .semantic { color: var(--info); }
+.agent-wrap#s-plan-mode .agent-icon { color: var(--info); }
+.agent-wrap#s-spec .agent-icon { color: var(--info); }
+.agent-card#s-question .semantic { color: var(--warning); }
+.artifacts-card .semantic { color: var(--success); }
+
+/* ── Chat Status Bar ────────────────────────────────────────────
+   Absolutely positioned inside the scroll container and translated via JS
+   (ResizeObserver on #message-list) so it sits directly under the running
+   turn's latest output and scrolls with the content · WITHOUT being a child
+   of #message-list.  fullRender rebuilds that list via innerHTML on every
+   structural streaming change; a bar living inside it was dropped and
+   re-appended each time, restarting its CSS animation from 0% (the shimmer
+   appeared frozen).  Keeping the node outside the rebuilt subtree means the
+   animation runs once, uninterrupted, for the whole turn. */
+.chat-status-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  user-select: none;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity var(--motion-enter),
+              display var(--duration-base) allow-discrete;
+}
+
+.chat-status-bar.hidden {
+  display: none;
+  opacity: 0;
+  transition: opacity var(--motion-exit),
+              display var(--duration-base) allow-discrete;
+}
+
+@starting-style {
+  .chat-status-bar:not(.hidden) {
+    opacity: 0;
+  }
+}
+
+/* Shimmer lives IN the text: a moving gradient clipped to the glyphs reads as
+   a wave of light travelling left·right across the letters themselves (the
+   previous ::after band swept a rectangle over the line instead of the text  - 
+   not what was asked).  background-position is a paint-phase animation, but
+   the element is a single 13px line, so the repaint cost is negligible. */
+.chat-status-bar .status-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--text-muted) 0%,
+    var(--text-muted) 38%,
+    var(--text-primary) 50%,
+    var(--text-muted) 62%,
+    var(--text-muted) 100%
+  );
+  background-size: 220% 100%;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  /* The 4px settle lives HERE, on the inner span, and not on the bar itself:
+     the bar is positioned with an inline `transform` (syncStatusBarPosition),
+     and a running animation outranks an inline style for the properties it
+     animates.  With `transform` in the bar's keyframes the bar painted at the
+     top of the scroll container for the whole entrance, then jumped down to
+     the transcript tail when the animation ended. */
+  animation: statusTextShimmer var(--loop-shimmer) linear infinite,
+    statusSlideIn var(--transition-emphasized) both;
+}
+
+/* Position travels 100%  - 0%: at this range the 220% gradient always covers
+   the box, so the muted base never drops out · the bright crest crosses the
+   text left·right.  (Going past 0..100% slid the gradient off the box and
+   clipped the text to nothing mid-cycle.) */
+@keyframes statusTextShimmer {
+  from { background-position: 100% 0; }
+  to { background-position: 0% 0; }
+}
+
+/* Opacity ONLY: `.chat-status-bar` is positioned with an inline
+   `transform: translateY(...)` written by syncStatusBarPosition(), and CSS
+   animations override inline styles for every property they animate.  A
+   `transform` keyframe here therefore made the bar ignore its computed offset
+   for the length of the entrance (and the animation replays every time the bar
+   is un-hidden, i.e. at the start of every turn), which is what made the
+   status line appear in a random place and then snap. */
+
+
+/* Retained for other shimmer consumers (loading skeletons further down). */
+@keyframes shimmerWave {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+

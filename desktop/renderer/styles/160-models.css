@@ -1,0 +1,1312 @@
+/* ── Settings: Model List ───────────────────────────────────────── */
+.model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.model-card {
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  transition: var(--transition-control-base);
+}
+
+.model-card:hover {
+  border-color: var(--text-muted);
+}
+
+.model-card.model-active {
+  border-color: var(--text-primary);
+  background: var(--accent-light);
+}
+
+.model-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.model-card-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.model-card-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.model-card-detail {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.model-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-model-set-active {
+  background: var(--accent-light);
+  border: 1px solid var(--accent);
+  color: var(--text-primary);
+  padding: 3px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  cursor: pointer;
+  font-weight: 500;
+  transition: var(--transition-control);
+}
+
+.btn-model-set-active:hover {
+  background: var(--accent);
+  color: var(--control-on-accent);
+}
+
+.model-active-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--success);
+  padding: 3px 10px;
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+  border-radius: var(--radius-sm);
+}
+
+.model-status-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 3px 10px;
+  background: var(--bg-hover);
+  border-radius: var(--radius-sm);
+  margin-inline-start: 8px;
+}
+
+.btn-model-delete {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 18px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  transition: var(--transition-control);
+  line-height: 1;
+}
+
+.btn-model-delete:hover {
+  color: var(--error);
+  background: color-mix(in srgb, var(--error) 8%, transparent);
+}
+
+.model-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 100%;
+  box-sizing: border-box;
+  padding: 40px 20px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.model-empty .lucide {
+  width: 28px;
+  height: 28px;
+  opacity: 0.35;
+}
+
+.btn-add-model {
+  background: var(--accent-light);
+  border: 1px solid var(--accent);
+  color: var(--text-primary);
+  padding: 8px 16px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  cursor: pointer;
+  font-weight: 500;
+  transition: var(--transition-control);
+  margin-top: 4px;
+  width: 100%;
+}
+
+.btn-add-model:hover {
+  background: var(--accent);
+  color: var(--control-on-accent);
+}
+
+.btn-add-model-page {
+  background: var(--accent);
+  color: var(--control-on-accent);
+  border: 1px solid var(--accent);
+  padding: 10px 24px;
+  border-radius: var(--radius-md);
+  font-size: 13.5px;
+  cursor: pointer;
+  font-weight: 600;
+  transition: var(--transition-control);
+  margin-top: 6px;
+}
+
+.btn-add-model-page:hover {
+  opacity: 0.88;
+  transform: translateY(-1px);
+}
+
+/* ── Hooks Table ── */
+
+/* The mode switch and its contextual add action form one trailing group. */
+.settings-hooks-actions {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Row switches in the hook tables get the same breathing room the provider
+   master switch has, so a switch never touches the edit/delete icons. */
+.hook-row-switch {
+  margin-inline-end: 4px;
+  flex-shrink: 0;
+}
+
+/* Event chip in a workspace hook row -- the read-only "identity" column,
+   mirroring the model-id column of a provider row. */
+.hook-row-event {
+  overflow: hidden;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The row's label (name) is plain text now -- it is edited on the hook's own
+   sub-page, not inline. */
+.hook-row-name-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A row missing something required: the save is refused until it is filled in. */
+.hook-row-invalid .hook-row-name-text {
+  color: var(--error) !important;
+}
+
+/* ── Model Table ─────────────────────────────────────────────────── */
+.model-manage-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.btn-add-model-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  padding: 6px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  cursor: pointer;
+  font-weight: 500;
+  transition: var(--transition-control);
+  font-family: inherit;
+  flex-shrink: 0;
+}
+
+.btn-add-model-top:hover {
+  background: var(--bg-hover);
+  border-color: var(--text-muted);
+}
+
+/* Disabled state (work mode: hooks are added inside a workspace, not here).
+   Pointer events stay on so the tooltip explaining why still shows. */
+.btn-add-model-top:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-add-model-top:disabled:hover {
+  background: var(--bg-secondary);
+  border-color: var(--border);
+}
+
+.btn-add-model-top .lucide {
+  width: 14px;
+  height: 14px;
+}
+
+/* ── MCP env vars (add / edit server form) ─────────────────── */
+.mcp-transport-fields {
+  margin-bottom: 16px;
+}
+.mcp-env-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.mcp-env-label-row .model-form-label {
+  margin-bottom: 0;
+}
+.mcp-env-label-row .btn-icon {
+  flex-shrink: 0;
+}
+.mcp-env-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.mcp-env-row .model-form-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.mcp-env-row .mcp-env-remove {
+  flex-shrink: 0;
+}
+
+.model-table {
+  display: flex;
+  flex-direction: column;
+}
+
+.model-table-header {
+  display: flex;
+  align-items: center;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.model-table-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border);
+  transition: var(--transition-control);
+}
+
+.model-table-row:last-child {
+  border-bottom: none;
+}
+
+.model-table-row:hover {
+  background: var(--bg-hover);
+}
+
+.model-table-cell {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.perm-hint-block {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+}
+
+.perm-hint-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.perm-hint-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: pre-line;
+  line-height: 1.6;
+}
+
+.model-active-tag.perm-source-user {
+  color: var(--info);
+  background: color-mix(in srgb, var(--info) 12%, transparent);
+}
+
+.model-active-tag.perm-source-project {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+
+.model-active-tag.perm-source-session {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+
+.model-active-tag.perm-source-cli,
+.model-active-tag.perm-source-hook,
+.model-active-tag.perm-source-default {
+  color: var(--text-muted);
+  background: rgba(85, 85, 85, 0.12);
+}
+
+[data-theme="light"] .model-active-tag.perm-source-user {
+  color: var(--info);
+  background: color-mix(in srgb, var(--info) 10%, transparent);
+}
+
+[data-theme="light"] .model-active-tag.perm-source-project {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+}
+
+[data-theme="light"] .model-active-tag.perm-source-session {
+  color: color-mix(in srgb, var(--warning) 80%, #000);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+
+[data-theme="light"] .model-active-tag.perm-source-cli,
+[data-theme="light"] .model-active-tag.perm-source-hook,
+[data-theme="light"] .model-active-tag.perm-source-default {
+  color: var(--text-muted);
+  background: rgba(176, 180, 186, 0.20);
+}
+
+.model-cell-name {
+  width: 200px;
+  flex-shrink: 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.model-name-text {
+  font-weight: 500;
+}
+
+.model-active-tag {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  flex-shrink: 0;
+}
+
+.model-cell-provider {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+
+.model-count {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.model-count-avail {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.model-count-sep,
+.model-count-total {
+  color: var(--text-muted);
+}
+
+/* Provider master switch (whole provider on/off) in the Actions column.  When
+   the provider is off every model under it counts as unavailable, so the
+   row and its count are muted to read as inactive. */
+.provider-master-switch {
+  margin-inline-end: 4px;
+  flex-shrink: 0;
+}
+.model-table-row--off .model-name-text,
+.model-count--off .model-count-avail {
+  color: var(--text-muted);
+}
+.model-count--off .model-count-avail {
+  font-weight: 500;
+}
+
+.model-cell-actions {
+  width: 120px;
+  flex-shrink: 0;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+/* ── Model table: provider list ─────────────────────────────── */
+.model-name-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+/* ── Model Form ──────────────────────────────────────────────────── */
+.model-form-card {
+  padding: 18px;
+}
+
+.model-form-row {
+  margin-bottom: 16px;
+}
+
+.model-form-row:last-child {
+  margin-bottom: 0;
+}
+
+/* ── Thinking-card (multimodal / push toggle style) ─────────── */
+.model-form-thinking-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.model-form-thinking-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.model-form-thinking-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 2px;
+}
+
+.model-form-thinking-title--with-help {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  line-height: 18px;
+}
+
+.model-form-thinking-desc {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+/* ── Helper / info button ( -  icon) ──────────────────────────── */
+.model-form-help-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-inline-start: 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  padding: 0;
+  vertical-align: middle;
+  line-height: 1;
+  flex-shrink: 0;
+  transition: var(--transition-control-base);
+}
+.model-form-help-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+.model-form-help-btn svg {
+  display: block;
+}
+
+/* ── Inline label variant (Base URL +  -  on same line) ───────── */
+/* Compound selector beats the later `.model-form-label { display: block }`
+   rule (same specificity, later source order) so flex centering applies. */
+.model-form-label.model-form-label--inline {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  line-height: 18px;
+}
+
+/* ── Number input with custom spinners ──────────────────────── */
+.model-form-input-wrap {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+
+.model-form-spinners {
+  position: absolute;
+  inset-inline-end: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  opacity: 0;
+  transition: var(--transition-control-base);
+}
+.model-form-input-wrap:hover .model-form-spinners {
+  opacity: 1;
+}
+
+.model-form-spinner-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 14px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0;
+  border-radius: 2px;
+  transition: var(--transition-control-base);
+}
+.model-form-spinner-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.model-form-spinner-btn:first-child {
+  margin-bottom: 1px;
+}
+.model-form-spinner-btn svg {
+  display: block;
+}
+
+/* ── Password / secret reveal "eye" toggle ─────────────────────
+ * The eye button floats absolutely over the input's right edge so
+ * it never squeezes the text: the input keeps its natural padding
+ * and the button simply overlays it. Hidden until the wrapper is
+ * hovered. Shared by every password field (gateway tokens, secrets,
+ * model API keys). */
+.model-form-eye-btn {
+  position: absolute;
+  inset-inline-end: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0;
+  border-radius: var(--radius-xs);
+  opacity: 0;
+  transition: var(--transition-control-base);
+  z-index: 2;
+}
+.model-form-input-wrap:hover .model-form-eye-btn {
+  opacity: 1;
+  color: var(--text-primary);
+}
+.model-form-eye-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.model-form-eye-btn svg {
+  display: block;
+}
+
+.model-form-dropdown-row {
+  width: 100%;
+}
+
+.model-form-dropdown-row .settings-dropdown-trigger {
+  width: 100%;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 9px 12px;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--text-primary);
+  justify-content: flex-start;
+  cursor: pointer;
+  transition: none;
+}
+
+.model-form-dropdown-row .settings-dropdown-trigger:hover {
+  border-color: var(--text-muted);
+}
+
+.model-form-dropdown-row .settings-dropdown-wrap {
+  width: 100%;
+}
+
+.model-form-dropdown-row .auto-trigger-icon {
+  width: 14px;
+  height: 14px;
+  margin-inline-end: 6px;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.model-form-dropdown-row .settings-dropdown {
+  inset-inline-start: 0;
+  inset-inline-end: auto;
+  animation: none;
+}
+
+/* ── Automation trigger row: schedule (left) + time (right) on ONE line ──
+   The two controls used to stack, each on its own row, which pushed the
+   dialog taller than the form needed.  Now they split the row evenly (50/50)
+   and fill it end to end; hourly runs hide the time half and the schedule
+   control takes the whole row. */
+.model-form-dropdown-row.auto-trigger-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.auto-trigger-row .settings-dropdown-wrap {
+  width: auto;
+}
+.auto-trigger-row .settings-dropdown-trigger {
+  width: 100%;
+  min-width: 0;
+}
+.auto-trigger-row .auto-trigger-sched,
+.auto-trigger-row .auto-trigger-time {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.auto-trigger-row--single .auto-trigger-sched {
+  flex: 1 1 auto;
+}
+/* The time panel hangs off the right-hand control: anchor it to the end
+   edge so it opens inwards instead of past the dialog border. */
+.auto-trigger-time .settings-dropdown {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+}
+.auto-time-trigger .auto-time-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+/* ── Automation model + permission row: two labeled dropdowns on ONE line ──
+   The execution model (left) and the permission mode (right) share a single
+   form row, each half carrying its own label above the control. The columns
+   split the width evenly and shrink safely on narrow dialogs. */
+.model-form-row.auto-model-perm-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.auto-model-perm-col {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.auto-model-perm-col .model-form-dropdown-row .settings-dropdown {
+  inset-inline-start: 0;
+  inset-inline-end: auto;
+}
+.auto-model-perm-col:last-child .model-form-dropdown-row .settings-dropdown {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+}
+
+.model-form-label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  margin-bottom: 6px;
+}
+/* Form-dialog labels are flex so the required star, label text, help icon
+   and right-aligned links (get API key) share one consistent baseline. */
+.toast-dialog .model-form-label {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  line-height: 18px;
+}
+
+.model-docs-link {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: 6px;
+  color: var(--text-muted);
+  opacity: 0.6;
+  transition: var(--transition-control-base);
+  vertical-align: middle;
+}
+
+.model-docs-link:hover {
+  opacity: 1;
+  color: var(--accent);
+}
+
+.model-get-apikey-link {
+  margin-inline-start: auto;
+  font-size: 12px;
+  color: var(--accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.model-get-apikey-link:hover {
+  text-decoration: underline;
+}
+
+.model-form-required {
+  color: var(--error);
+  margin-inline-end: 0;
+}
+
+.model-form-input,
+.model-form-select,
+.settings-text-input {
+  width: 100%;
+  /* Control fill, not the content paper: one half-step above/below the panel
+     it sits on, so an input reads as a control instead of a black hole. */
+  background: var(--bg-input);
+  /* Input edge: the faint light hairline (--border-control) — the same edge
+     language as the context menu — instead of --border, which melted into the
+     fill on dark paper. */
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  padding: 9px 28px 9px 12px;
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  transition: var(--transition-control-base);
+  -moz-appearance: textfield;
+}
+.model-form-input::-webkit-outer-spin-button,
+.model-form-input::-webkit-inner-spin-button,
+.settings-text-input::-webkit-outer-spin-button,
+.settings-text-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.model-form-input:focus,
+.model-form-select:focus,
+.settings-text-input:focus {
+  border-color: var(--focus-ring);
+}
+
+/* Password / secret reveal fields: let text reach the right edge.
+   The eye button floats absolutely above the text, so we drop the
+   default 28px right padding the spinner layout reserves. */
+input.model-form-input--reveal {
+  padding-inline-end: 12px;
+}
+
+.model-form-actions {
+  padding-top: 8px;
+}
+
+.btn-model-submit {
+  width: 100%;
+  background: var(--text-primary);
+  color: var(--bg-primary);
+  border: none;
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: var(--transition-control);
+  font-family: inherit;
+}
+
+.btn-model-submit:hover {
+  opacity: 0.85;
+}
+
+/* ── MCP Transport Selector ──────────────────────────────────────── */
+.mcp-transport-selector {
+  display: flex;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.mcp-transport-option {
+  flex: 1;
+  text-align: center;
+  padding: 8px 16px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--bg-primary);
+  transition: var(--transition-control);
+  border-right: 1px solid var(--border);
+  user-select: none;
+}
+
+.mcp-transport-option:last-child {
+  border-right: none;
+}
+
+.mcp-transport-option.active {
+  background: var(--accent);
+  color: var(--control-on-accent);
+}
+
+.mcp-transport-option input[type="radio"] {
+  display: none;
+}
+
+/* ── MCP Transport Tag (list view) ───────────────────────────────── */
+.mcp-transport-tag {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  margin-inline-end: 6px;
+  vertical-align: middle;
+  letter-spacing: 0.3px;
+}
+
+/* ── MCP Env Vars ────────────────────────────────────────────────── */
+.mcp-env-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.mcp-env-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.mcp-env-row .model-form-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.mcp-env-row .mcp-env-key {
+  flex: 0 0 160px;
+}
+
+.mcp-env-remove {
+  flex-shrink: 0;
+}
+
+/* ── Provider dialog model rows ──────────────────────────────────── */
+.prov-model-row {
+  margin-bottom: 8px;
+}
+.prov-model-row:last-child {
+  margin-bottom: 0;
+}
+.prov-model-main {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto auto auto;
+  gap: 8px;
+  align-items: center;
+}
+/* Drag grip: same look as the pool cycle list handle. */
+.prov-model-drag {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  opacity: 0.65;
+  cursor: grab;
+  transition: var(--transition-control);
+}
+.prov-model-row:hover .prov-model-drag {
+  opacity: 1;
+  color: var(--text-secondary);
+}
+.prov-model-drag:active {
+  cursor: grabbing;
+  opacity: 1;
+}
+.prov-model-drag .lucide {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+#prov-model-list:has(.prov-model-drag:active) .prov-model-row {
+  opacity: 0.55;
+  transition: var(--transition-control);
+}
+.prov-model-row.drop-target {
+  opacity: 1;
+  background: var(--bg-hover);
+}
+.prov-model-enable {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+.prov-model-row .model-form-input {
+  min-width: 0;
+}
+.prov-model-row .prov-model-detail,
+.prov-model-row .prov-model-remove {
+  flex-shrink: 0;
+}
+.prov-header-row:last-child {
+  margin-bottom: 0;
+}
+
+/* ── Provider dialog section headers (uniform alignment) ─────────── */
+.prov-sec-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 26px;
+  margin: 0 0 10px;
+}
+.prov-sec-label {
+  display: inline-flex;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary, inherit);
+}
+.prov-sec-label .model-form-required {
+  color: var(--error);
+  margin-inline-end: 0;
+}
+.prov-sec-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ── Provider dialog fetch-models picker ─────────────────────────── */
+.prov-fetch-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding-bottom: 2px;
+}
+.prov-fetch-wrap + .encre-dialog-footer {
+  margin-top: 14px;
+}
+/* The fetch picker is a wide list — give that card more room than the
+   default 380–480px dialog so long model IDs are not truncated. */
+.encre-dialog-card:has(.prov-fetch-wrap) {
+  width: 660px;
+  max-width: min(660px, 92vw);
+}
+/* Title search: the input pill grows out of the title row in place,
+   anchored at the toggle button and expanding leftwards. */
+.prov-fetch-titlesearch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.prov-fetch-search {
+  width: auto;
+  max-width: 0;
+  height: 28px;
+  margin-left: 0;
+  opacity: 0;
+  overflow: hidden;
+  padding: 0;
+  border-color: transparent;
+  /* max-width/opacity/padding glide from the ONE shared `.prov-fetch-search`
+     fold rule in design-system.css; only border-color stays local. */
+  transition: border-color var(--transition-base);
+}
+.prov-fetch-titlesearch.open .prov-fetch-search {
+  max-width: 220px;
+  opacity: 1;
+  padding: 6px 13px;
+  border-color: var(--border-light);
+}
+.prov-fetch-search .market-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 150px;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.prov-fetch-search-btn {
+  flex-shrink: 0;
+}
+.prov-fetch-list {
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.prov-fetch-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 4px;
+  cursor: pointer;
+}
+.prov-fetch-item--added {
+  cursor: default;
+  opacity: 0.55;
+}
+.prov-fetch-item .prov-fetch-check {
+  flex-shrink: 0;
+  accent-color: var(--accent, currentColor);
+}
+.prov-fetch-id {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  font-family: var(--font-mono, monospace);
+}
+.prov-fetch-badge {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  padding: 1px 8px;
+}
+/* Empty result — reuse the app's standard empty-state visuals. */
+.prov-fetch-empty {
+  gap: 10px;
+  padding: 28px 0 20px;
+}
+/* Title-row search toggle button. */
+.encre-dialog-title:has(.prov-fetch-titlesearch) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ── Provider model sub-page (per-model detail view) ──────────────── */
+
+.model-form-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 16px 0;
+}
+
+/* ── Toggle small variant ────────────────────────────────────────── */
+.toggle-sm {
+  transform: scale(var(--control-fold-scale));
+  transform-origin: right center;
+}
+
+/* ── Settings: Subpage Header ──────────────────────────────────── */
+.subpage-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 18px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.subpage-title {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+/* ── Settings: Skills ──────────────────────────────────────────── */
+
+/* ── Settings: Toggle Switch ───────────────────────────────────── */
+.toggle-switch {
+  position: relative;
+  display: inline-block;
+  width: 40px;
+  height: 22px;
+  flex-shrink: 0;
+}
+
+.toggle-switch::after {
+  display: none;
+}
+
+.toggle-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.toggle-slider {
+  position: absolute;
+  cursor: pointer;
+  top: 0;
+  inset-inline-start: 0;
+  inset-inline-end: 0;
+  bottom: 0;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-full);
+  /* Track colours snap instantly -- only the knob translates. Any colour /
+     opacity crossfade here reads as "fade out then in", not a slide. */
+}
+
+.toggle-slider::before {
+  content: "";
+  position: absolute;
+  height: 16px;
+  width: 16px;
+  inset-inline-start: 2px;
+  bottom: 2px;
+  background: var(--text-tertiary);
+  border-radius: 50%;
+  /* Pure travel only -- no colour/opacity crossfade. The knob *slides* into
+     its new position on the decelerating toggle step (the same easing family
+     as the fold/expand glide); every colour snaps instantly. */
+  transition: transform var(--motion-toggle);
+}
+
+.toggle-switch:hover .toggle-slider {
+  border-color: var(--text-muted);
+}
+
+.toggle-switch input:checked + .toggle-slider {
+  background: var(--success);
+  border-color: var(--success);
+}
+
+.toggle-switch input:checked + .toggle-slider::before {
+  transform: translateX(18px);
+  background: var(--bg-primary);
+}
+
+.toggle-switch input:focus-visible + .toggle-slider {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.toggle-switch input:disabled + .toggle-slider {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ── Settings: MCP ─────────────────────────────────────────────── */
+.mcp-cmd {
+  font-size: 11px;
+  color: var(--text-muted);
+  background: var(--bg-tertiary);
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Settings: Agent Config ────────────────────────────────────── */
+.setting-textarea {
+  width: 100%;
+  /* Control fill, not the content paper (see .model-form-input). */
+  background: var(--bg-input);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  padding: 9px 12px;
+  font-size: 13px;
+  font-family: var(--font-mono);
+  outline: none;
+  resize: vertical;
+  min-height: 80px;
+  line-height: 1.5;
+  transition: var(--transition-control-base);
+}
+
+.setting-textarea:focus {
+  border-color: var(--focus-ring);
+}
+
+/* ── Code/text JSON textarea (global) ──────────────────────────── */
+.code-textarea {
+  width: 100%;
+  min-height: 160px;
+  background: var(--bg-secondary, var(--bg-secondary));
+  border: 1px solid var(--border-control);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.55;
+  padding: 12px;
+  outline: none;
+  resize: vertical;
+  white-space: pre;
+  tab-size: 2;
+  transition: var(--transition-control-base);
+}
+
+.code-textarea:focus {
+  border-color: var(--focus-ring);
+  border-left-color: var(--accent);
+  /* Focus keeps the control fill; focusing never darkens toward paper black. */
+  background: var(--bg-input);
+}
+
+/* ── Settings dialog height for more panels ─────────────────────── */
+#settings-dialog {
+  width: 720px;
+  height: 560px;
+}
+
+/* ── Skills table ─────────────────────────────────────────────── */
+.skill-desc-text {
+  display: block;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 320px;
+}
+
+.skill-aliases-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+

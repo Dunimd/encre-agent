@@ -37,11 +37,37 @@ import { TransitionHelper } from "../ui/transition-helper.js";
 // short strings the cards display.
 
 
+// A single call can carry megabytes (a file write, a page dump). Only the head
+// of the value can ever reach a `max`-character one-line summary, so the
+// whitespace pass is bounded instead of walking the whole payload on every
+// render frame.
+const COMPACT_SCAN_LIMIT = 4096;
+
 export function compactText(value: unknown, max = 88): string {
   if (value === undefined || value === null) return "";
   const text = typeof value === "string" ? value : JSON.stringify(value);
-  const oneLine = text.replace(/\s+/g, " ").trim();
+  const scan = text.length > COMPACT_SCAN_LIMIT ? text.slice(0, COMPACT_SCAN_LIMIT) : text;
+  const oneLine = scan.replace(/\s+/g, " ").trim();
   return oneLine.length > max ? `${oneLine.slice(0, max - 3)}...` : oneLine;
+}
+
+// A call's raw `arguments` string is only replaced by the parsed object when
+// `tool_call_end` lands, so every frame before (and every history replay,
+// which never re-sends it) used to re-parse the whole JSON. Cache the parse on
+// the call object itself and invalidate it when the raw string changes.
+const parsedArgsCache = new WeakMap<
+  ToolCallState,
+  { raw: string; parsed: Record<string, unknown> | null }
+>();
+
+function parsedArguments(tc: ToolCallState): Record<string, unknown> | null {
+  const raw = tc.params?.arguments;
+  if (typeof raw !== "string" || !raw.trim().startsWith("{")) return null;
+  const cached = parsedArgsCache.get(tc);
+  if (cached && cached.raw === raw) return cached.parsed;
+  const parsed = tryParseJson<Record<string, unknown>>(raw) ?? null;
+  parsedArgsCache.set(tc, { raw, parsed });
+  return parsed;
 }
 
 /**
@@ -58,14 +84,11 @@ export function toolFilePath(tc: ToolCallState): string {
   const PATH_KEYS = ["file_path", "path", "filename", "filepath", "file", "target"];
   const direct = firstParam(tc, PATH_KEYS);
   if (direct) return direct;
-  const raw = tc.params?.arguments;
-  if (typeof raw === "string" && raw.trim().startsWith("{")) {
-    const parsed = tryParseJson<Record<string, unknown>>(raw);
-    if (parsed) {
-      for (const key of PATH_KEYS) {
-        const v = parsed[key];
-        if (typeof v === "string" && v.trim()) return v;
-      }
+  const parsed = parsedArguments(tc);
+  if (parsed) {
+    for (const key of PATH_KEYS) {
+      const v = parsed[key];
+      if (typeof v === "string" && v.trim()) return v;
     }
   }
   return "";
@@ -147,7 +170,7 @@ export function firstParam(tc: ToolCallState, keys: string[]): string {  for (co
   // string. Read the command out of it so the strip summary is never empty.
   const raw = tc.params?.arguments;
   if (typeof raw === "string" && raw.trim().startsWith("{")) {
-    const parsed = tryParseJson<Record<string, unknown>>(raw);
+    const parsed = parsedArguments(tc);
     if (parsed) {
       for (const key of keys) {
         const value = parsed[key];
@@ -299,7 +322,7 @@ export function getToolInlineSummary(tc: ToolCallState): string {
 export function getAgentName(tc: ToolCallState): string {
   // Backend must pass an English agent name via agent_name / name.
   // Fall back to the literal "Agent" (English) so the label never
-  // degenerates into a localized string like "智能体".
+  // degenerates into a localized string (e.g. a translated "agent").
   const configuredName = (tc.params.agent_name as string) || (tc.params.name as string);
   return (configuredName && configuredName.trim()) || "Agent";
 }
@@ -347,11 +370,6 @@ export function getToolBodyText(tc: ToolCallState): string {
  */
 export function renderDiff(result: string): string {
   return renderDiffBody(result);
-}
-
-export function _toolStatusHtml(status: string): string {
-  if (status === "running") return `<span class="tool-status-dot running"></span></span>`;
-  return "";
 }
 
 export function getThinkingSummary(text: string, elapsed?: number): string {
@@ -431,8 +449,8 @@ export function flashCopyButton(btn: HTMLElement): void {
   // Must match the CSS opacity fade this beat rides on: `.copy-flash` uses
   // `--transition-control-base`, whose opacity step is `--transition-base`
   // (0.18s). Swapping the glyph at 120ms while the fade was still running
-  // showed the icon change at ~30% opacity — the "flash before 已复制/
-  // 已添加 appears". Waiting the full fade makes the swap invisible.
+  // showed the icon change at ~30% opacity — the "flash before 'Copied'/
+  // 'Added' appears". Waiting the full fade makes the swap invisible.
   const fade = TransitionHelper.step('--duration-base', 180);
   const swapGlyph = (name: string): void => {
     const i = btn.querySelector('[data-lucide]');

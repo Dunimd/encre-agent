@@ -41,6 +41,7 @@
 import { lucideIcon } from "../ui/primitives.js";
 import { safeCreateIcons } from "../core/ui_boundary.js";
 import { t } from "../features/i18n.js";
+import { smoothScrollBehavior } from "../core/motion.js";
 
 export interface OfficeViewerOptions {
   /** Lowercased extension: doc/docx/xls/xlsx/ppt/pptx. */
@@ -73,6 +74,11 @@ function appForExt(ext: string): "word" | "excel" | "ppt" {
 
 const ZOOM_MIN = 30;
 const ZOOM_MAX = 300;
+// Largest sheet window rendered as a DOM table. A full sheet can hold a
+// million rows; one <td> per cell stalls the renderer for seconds. The CSV
+// export still covers the whole sheet.
+const MAX_SHEET_ROWS = 2000;
+const MAX_SHEET_COLS = 100;
 
 function clampZoom(pct: number): number {
   return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(pct)));
@@ -325,7 +331,7 @@ async function renderWord(content: HTMLElement, buffer: ArrayBuffer, chrome: Off
       item.type = "button";
       item.className = `si-office-outline-item lvl-${h.tagName.toLowerCase()}`;
       item.textContent = (h.textContent ?? "").trim() || `#${i + 1}`;
-      item.addEventListener("click", () => h.scrollIntoView({ block: "start", behavior: "smooth" }));
+      item.addEventListener("click", () => h.scrollIntoView({ block: "start", behavior: smoothScrollBehavior() }));
       side.appendChild(item);
     });
     chrome.outlineBtn.disabled = false;
@@ -417,12 +423,34 @@ async function renderExcel(content: HTMLElement, buffer: ArrayBuffer, fileName: 
   const renderSheet = () => {
     const sheet = wb.Sheets[active];
     if (!sheet) return;
-    page.innerHTML = XLSX.utils.sheet_to_html(sheet, { id: "si-office-xlsx-table", header: "", footer: "" });
-    const table = page.querySelector("table");
-    if (table) table.setAttribute("data-sheet", active);
     const range = sheet["!ref"] ?? "A1:A1";
     const decoded = XLSX.utils.decode_range(range);
-    chrome.zoom.setStats(`${active} · ${decoded.e.r - decoded.s.r + 1} × ${decoded.e.c - decoded.s.c + 1}`);
+    const rows = decoded.e.r - decoded.s.r + 1;
+    const cols = decoded.e.c - decoded.s.c + 1;
+    // A workbook sheet can hold a million rows; sheet_to_html builds a <td>
+    // for every cell and the resulting table freezes the renderer for seconds.
+    // Show a bounded window of the sheet instead (the CSV export still covers
+    // the whole thing).
+    const shown = {
+      s: { r: decoded.s.r, c: decoded.s.c },
+      e: {
+        r: Math.min(decoded.e.r, decoded.s.r + MAX_SHEET_ROWS - 1),
+        c: Math.min(decoded.e.c, decoded.s.c + MAX_SHEET_COLS - 1),
+      },
+    };
+    // A bounded `!ref` on a shallow copy makes SheetJS walk only that window.
+    const windowed = { ...sheet, "!ref": XLSX.utils.encode_range(shown) };
+    page.innerHTML = XLSX.utils.sheet_to_html(windowed, {
+      id: "si-office-xlsx-table", header: "", footer: "",
+    });
+    const table = page.querySelector("table");
+    if (table) table.setAttribute("data-sheet", active);
+    const clipped = shown.e.r !== decoded.e.r || shown.e.c !== decoded.e.c;
+    // "+" marks a bounded window: the table shows the first rows/columns only.
+    const dims = clipped
+      ? `${MAX_SHEET_ROWS}+ × ${MAX_SHEET_COLS}+`
+      : `${rows} × ${cols}`;
+    chrome.zoom.setStats(`${active} · ${dims}`);
     applyZoom(zoomPct);
   };
 

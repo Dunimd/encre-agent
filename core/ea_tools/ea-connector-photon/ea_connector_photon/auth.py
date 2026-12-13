@@ -140,7 +140,8 @@ E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
 
 
 def _auth_json_path() -> Path:
-    """Resolve ``data dir/auth.json`` for the currently active Encre profile.
+    """Resolve ``<data dir>/gateway/connectors/photon/auth.json`` for the
+    currently active Encre profile.
 
     Falls back to a plain ``data dir``-relative path if the plugin API helper
     is unavailable.
@@ -152,14 +153,14 @@ def _auth_json_path() -> Path:
     try:
         from encre.pluginapi.system import get_data_dir
 
-        return Path(get_data_dir()) / "auth.json"
+        return Path(get_data_dir()) / "gateway" / "connectors" / "photon" / "auth.json"
 
     except Exception:
-        return Path(os.path.expanduser("data dir")) / "auth.json"
+        return Path(os.path.expanduser("data dir")) / "gateway" / "connectors" / "photon" / "auth.json"
 
 
 def _load_auth() -> Dict[str, Any]:
-    """Read ``data dir/auth.json`` and return the parsed credential dict.
+    """Read the connector ``auth.json`` and return the parsed credential dict.
 
     A missing, undecryptable, or malformed file yields an empty dict, so
     ``status`` and ``setup`` commands behave cleanly on a pristine install. The

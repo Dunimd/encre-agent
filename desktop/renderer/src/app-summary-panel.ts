@@ -56,7 +56,7 @@ export function bindSummaryPanelImpl(this: any): void {
       this.closeSummaryPanel();
       const st = getState();
       const first = st.artifacts?.[0];
-      if (st.workspaceMode === "iwork") {
+      if (st.workspaceMode === "workspace") {
         this.sessionInner.showReviewTab("", undefined);
       } else {
         this.sessionInner.showReviewTab(first?.path || "", first || undefined);
@@ -525,7 +525,7 @@ export function renderSummaryReferencesImpl(this: any, st: ReturnType<typeof get
   el.innerHTML = parts.join("");
 
   // Interactive reference rows: URL links open in the external browser,
-  // memory rows jump to the settings memory panel with the file's detail
+  // memory rows jump to the Ember settings panel with the file's detail
   // dialog open.
   el.querySelectorAll<HTMLAnchorElement>("a.sp-ref-link[href]").forEach((a) => {
     a.addEventListener("click", (e) => {
@@ -540,7 +540,7 @@ export function renderSummaryReferencesImpl(this: any, st: ReturnType<typeof get
       e.stopPropagation();
       this.closeSummaryPanel();
       const mem = row.dataset.memory || "";
-      if (mem) this.settings.openMemoryDetail(mem);
+      if (mem) this.settings.openEmberMemoryDetail(mem);
     });
   });
 

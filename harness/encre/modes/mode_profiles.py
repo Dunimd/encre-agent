@@ -117,13 +117,6 @@ class ModeProfile:
     # evidence protection.
     preserve_verify_evidence: bool = True
 
-    # ── Tool-base differentiation ───────────────────────────────────
-    # Extra tool sets always merged into the resolved tool base for this
-    # profile (on top of the per-prompt intent-matched sets).  WORKSPACE
-    # always has the coding toolchain available; AUTOMATION keeps the bare
-    # default so background jobs cannot reach into interactive-only tools.
-    tool_sets: tuple[str, ...] = ()
-
     # ── Mode-specific system-prompt gain ────────────────────────────
     # A short behaviour preamble injected into the system prompt so the
     # model actually *feels* the mode difference (not just tuning knobs).
@@ -148,7 +141,6 @@ class ModeProfile:
             contract_inject=self.contract_inject,
             workspace_delegation=self.workspace_delegation,
             preserve_verify_evidence=self.preserve_verify_evidence,
-            tool_sets=self.tool_sets,
             prompt_gain=self.prompt_gain,
             extra={**self.extra, **kwargs},
         )
@@ -170,7 +162,6 @@ GENERAL_PROFILE = ModeProfile(
     contract_inject=False,
     workspace_delegation=False,
     preserve_verify_evidence=True,
-    tool_sets=(),
     prompt_gain=(
         "You are in GENERAL mode: no project workspace is bound. The live "
         "response register still decides what kind of turn this is -- this "
@@ -194,7 +185,6 @@ WORKSPACE_PROFILE = ModeProfile(
     contract_inject=True,
     workspace_delegation=True,
     preserve_verify_evidence=True,
-    tool_sets=("coding",),
     prompt_gain=(
         "You are in WORKSPACE mode: production-grade, effect-first work inside "
         "a project workspace.  Follow the workspace conventions, keep changes "
@@ -218,7 +208,6 @@ AUTOMATION_PROFILE = ModeProfile(
     contract_inject=False,
     workspace_delegation=False,
     preserve_verify_evidence=True,
-    tool_sets=(),
     prompt_gain=(
         "You are in AUTOMATION mode: a headless background job, always a work "
         "register -- there is no one to chat with or to ask.  Finish the task "
@@ -244,7 +233,6 @@ IDLE_PROFILE = ModeProfile(
     contract_inject=False,
     workspace_delegation=False,
     preserve_verify_evidence=True,
-    tool_sets=(),
     prompt_gain=(
         "You are in IDLE mode: a diurnal-autonomy self-run.  The user is "
         "away; nobody will answer questions and nothing here may interrupt "

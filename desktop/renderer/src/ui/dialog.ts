@@ -72,7 +72,8 @@ const PRIORITY_RANK: Record<DialogPriority, number> = {
 
 export interface DialogOptions {
   priority?: DialogPriority;
-  /** Explicit paint target. Leave unset to mount on the scope's root; pass it
+  /** Explicit paint target. Leave unset: full-screen modals mount a fixed
+   *  overlay on <body>; inline dialogs mount on the scope's root. Pass it
    *  only to confine a dialog inside a widget. */
   container?: HTMLElement;
   inline?: boolean;
@@ -181,8 +182,14 @@ export class Dialog {
     restore: boolean;
   } {
     const scope = opts?.scope || defaultSurfaceScope();
+    // Full-screen modals paint a FIXED overlay on <body>, so the glass scrim
+    // covers the whole window — header, sidebar, dock, tab bar — everything
+    // except the platform window controls (the CSS mask leaves them out).
+    // Inline dialogs (confirmIn / promptIn) keep painting into their scope's
+    // root so they stay confined to the narrow container they serve.
+    const container = opts?.container || (opts?.inline ? surfaceRoot(scope) : document.body);
     return {
-      container: opts?.container || surfaceRoot(scope),
+      container,
       scope,
       restore: opts?.restore ?? false,
     };
@@ -505,9 +512,13 @@ export class Dialog {
         input.setSelectionRange(0, input.value.length);
       }, 100);
 
-      overlay.addEventListener("click", (e) => {
-        if (e.target === overlay) done(null);
-      });
+      // Confirm-style dialogs never close on scrim clicks — the answer must
+      // come from the buttons. Only inline sidebars keep click-outside.
+      if (options?.inline) {
+        overlay.addEventListener("click", (e) => {
+          if (e.target === overlay) done(null);
+        });
+      }
 
       return overlay;
     });
@@ -530,7 +541,7 @@ export class Dialog {
   /**
    * Multi-field prompt: one modal with several labeled text inputs, returned
    * together on save. Used where two sequential prompts are clunky — e.g. the
-   * ESD browser bookmark editor must show 名称 and 网址 side by side so both
+   * ESD browser bookmark editor must show Name and URL side by side so both
    * are visibly editable in a single dialog.
    *
    * Resolves the array of field values on save, or `null` when cancelled.
@@ -595,9 +606,11 @@ export class Dialog {
         inputs[0]?.setSelectionRange(0, inputs[0].value.length);
       }, 100);
 
-      overlay.addEventListener("click", (e) => {
-        if (e.target === overlay) done(null);
-      });
+      if (options?.inline) {
+        overlay.addEventListener("click", (e) => {
+          if (e.target === overlay) done(null);
+        });
+      }
 
       return overlay;
     });

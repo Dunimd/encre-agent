@@ -296,11 +296,10 @@ class PhaseModelMixin:
         if plan.degraded:
             self._publish_capability_degraded(plan)
 
-        # tools 始终取一次活跃清单: 即便原生工具调用被降级, 也需要用它的
-        # 名称/描述生成纯文本工具意图指令。注册即激活: 清单恒等于注册表
-        # 全集, 无需再按模式切换 toolset。弱模型按 profile 只收窄可见性
-        # (执行侧仍全量可调用); use_tools 已降级时不过滤 -- 文本兜底需要
-        # 完整清单。
+        # Always materialize the session's visible tool surface: even when
+        # native tool calling is degraded, its names and descriptions drive
+        # the text fallback. Weak-model profiles may narrow the payload;
+        # execution gates remain independent. Do not filter for text fallback.
         _raw_tools = self.discovery.get_active_tools_payload(
             self.session.id,
             fmt="openai",
@@ -343,7 +342,11 @@ class PhaseModelMixin:
             )
             pre_model = None
         t.pre_model = pre_model
-        logger.info("[run] emit_pre_model_request done turn=%s (%.2fs)", self.session.turn_count, time.time() - _t_pm)
+        logger.info(
+            "[run] emit_pre_model_request done turn=%s (%.2fs)",
+            self.session.turn_count,
+            time.time() - _t_pm,
+        )
 
         t.backend_messages = list(t.context_msgs)
         t.backend_tools = tools
@@ -371,7 +374,9 @@ class PhaseModelMixin:
                     # keys are dropped so a plugin cannot crash backends
                     # with unsupported kwargs.
                     t.model_params_override = {
-                        k: mi["model_params"][k] for k in ("temperature", "max_tokens", "tool_choice") if k in mi["model_params"]
+                        k: mi["model_params"][k]
+                        for k in ("temperature", "max_tokens", "tool_choice")
+                        if k in mi["model_params"]
                     }
 
         # tools 被降级关闭时, 把工具清单压缩成纯文本指令追加到 system prompt
@@ -429,7 +434,9 @@ class PhaseModelMixin:
 
             if guidance_parts:
                 guidance_msg = "\n\n".join(guidance_parts)
-                append_to_last_user_message(t.backend_messages, f"[SYSTEM GUIDANCE]\n{guidance_msg}")
+                append_to_last_user_message(
+                    t.backend_messages, f"[SYSTEM GUIDANCE]\n{guidance_msg}"
+                )
 
         advisor_note = ""
         if _EVOLUTION_ENABLED:
@@ -500,7 +507,11 @@ class PhaseModelMixin:
         t.steer_text = build_steer_injection(t.steer_msgs)
         if t.steer_text:
             t.backend_messages.append({"role": "user", "content": t.steer_text})
-            logger.info("[run] injected %d steer instruction(s) turn=%d", len(t.steer_msgs), self.session.turn_count)
+            logger.info(
+                "[run] injected %d steer instruction(s) turn=%d",
+                len(t.steer_msgs),
+                self.session.turn_count,
+            )
 
         # 3. Message repair: fix role alternation, surrogates, whitespace
         t.backend_messages = repair_messages(t.backend_messages)
@@ -591,7 +602,10 @@ class PhaseModelMixin:
             logger.debug("[cache_edits] pipeline stage failed", exc_info=True)
 
         logger.info(
-            "[run] calling backend.chat() turn=%s msgs=%s tools=%s", self.session.turn_count, len(t.backend_messages), bool(t.backend_tools)
+            "[run] calling backend.chat() turn=%s msgs=%s tools=%s",
+            self.session.turn_count,
+            len(t.backend_messages),
+            bool(t.backend_tools),
         )
         _chat_first_event = True
         t.llm_span = trace_llm_call(
@@ -618,7 +632,11 @@ class PhaseModelMixin:
                 # error rather than freezing the UI indefinitely.
                 # Enable caching only when the user requested it AND the backend
                 # reports it AND the capability plan allows it this turn.
-                _enable_caching = self.config.enable_prompt_caching and self.backend.supports_prompt_caching() and plan.use_caching
+                _enable_caching = (
+                    self.config.enable_prompt_caching
+                    and self.backend.supports_prompt_caching()
+                    and plan.use_caching
+                )
                 _mpo = t.model_params_override or {}
                 _chat_gen = self.backend.chat(
                     messages=t.backend_messages,
@@ -646,7 +664,11 @@ class PhaseModelMixin:
                         yield event
                         continue
                     if _chat_first_event:
-                        logger.info("[run] backend.chat() first event after %.1fs turn=%s", time.time() - _t_chat, self.session.turn_count)
+                        logger.info(
+                            "[run] backend.chat() first event after %.1fs turn=%s",
+                            time.time() - _t_chat,
+                            self.session.turn_count,
+                        )
                         _chat_first_event = False
                     if isinstance(event, BackendText):
                         text = event.text
@@ -795,7 +817,9 @@ class PhaseModelMixin:
                             # in-place to avoid duplicates.
                             found = False
                             for _existing_idx, buf in t.tool_call_buffers.items():
-                                if buf["id"] == event.id or (not buf["id"] and buf["name"] == event.name):
+                                if buf["id"] == event.id or (
+                                    not buf["id"] and buf["name"] == event.name
+                                ):
                                     buf["id"] = event.id or buf["id"]
                                     buf["name"] = event.name
                                     buf["arguments"] = event.arguments
@@ -803,7 +827,9 @@ class PhaseModelMixin:
                                     break
                             if not found:
                                 for _existing_idx, buf in t.extra_buffers.items():
-                                    if buf["id"] == event.id or (not buf["id"] and buf["name"] == event.name):
+                                    if buf["id"] == event.id or (
+                                        not buf["id"] and buf["name"] == event.name
+                                    ):
                                         buf["id"] = event.id or buf["id"]
                                         buf["name"] = event.name
                                         buf["arguments"] = event.arguments
@@ -822,7 +848,9 @@ class PhaseModelMixin:
                             found = False
                             _streaming_call_idx = -1
                             for _existing_idx, buf in t.tool_call_buffers.items():
-                                if buf["id"] == event.id or (not buf["id"] and buf["name"] == event.name):
+                                if buf["id"] == event.id or (
+                                    not buf["id"] and buf["name"] == event.name
+                                ):
                                     buf["id"] = event.id or buf["id"]
                                     buf["name"] = event.name
                                     buf["arguments"] = event.arguments
@@ -882,7 +910,9 @@ class PhaseModelMixin:
 
                     elif isinstance(event, BackendError):
                         await self.hook_system.emit_error(Exception(event.error), "backend_error")
-                        await self.hook_system.emit_backend_error(event.error, self.config.backend_type)
+                        await self.hook_system.emit_backend_error(
+                            event.error, self.config.backend_type
+                        )
                         # Raise so the generic except handler below catches this
                         # and continues the session instead of killing it.
                         raise RuntimeError(event.error)
@@ -925,7 +955,11 @@ class PhaseModelMixin:
                 # plugin cannot derail recovery.
                 _plugin_err = await self.hook_system.emit_error(exc, "backend_chat_exception")
                 if isinstance(_plugin_err, dict):
-                    _act_name = str((_plugin_err.get("modified_input") or {}).get("recovery_action", "")).strip().upper()
+                    _act_name = (
+                        str((_plugin_err.get("modified_input") or {}).get("recovery_action", ""))
+                        .strip()
+                        .upper()
+                    )
                     _override = getattr(RecoveryAction, _act_name, None) if _act_name else None
                     if _override is not None:
                         decision = RecoveryDecision(
@@ -934,7 +968,11 @@ class PhaseModelMixin:
                             error_category=_agent_err.category.value,
                             detail=f"plugin recovery override: {_act_name}",
                         )
-                        logger.info("[recovery] plugin override -> %s turn=%s", _act_name, self.session.turn_count)
+                        logger.info(
+                            "[recovery] plugin override -> %s turn=%s",
+                            _act_name,
+                            self.session.turn_count,
+                        )
 
                 if self._cancelled():
                     # Cancel short-circuit: a cancelled turn must not run any
@@ -991,7 +1029,9 @@ class PhaseModelMixin:
                                 default=-1,
                             )
                             self._apply_compaction_result(
-                                t, context_msgs, compacted,
+                                t,
+                                context_msgs,
+                                compacted,
                                 upto=_upto,
                                 notice_id=_notice_id,
                                 anchor_id=_anchor_id,
@@ -1006,7 +1046,10 @@ class PhaseModelMixin:
                                 notice_id=_notice_id,
                                 anchor_id=_anchor_id,
                             )
-                            logger.info("[reactive] compact succeeded turn=%d, continuing without error", self.session.turn_count)
+                            logger.info(
+                                "[reactive] compact succeeded turn=%d, continuing without error",
+                                self.session.turn_count,
+                            )
                             self._has_attempted_reactive_compact = True
                             t.llm_span.set_attribute("llm.reactive_compact", "succeeded")
                             t.llm_span.end()
@@ -1020,13 +1063,19 @@ class PhaseModelMixin:
                                 try:
                                     self.memory_system.refresh()
                                 except Exception:
-                                    logger.warning("[reactive] memory refresh failed", exc_info=True)
+                                    logger.warning(
+                                        "[reactive] memory refresh failed", exc_info=True
+                                    )
                             continue
                         else:
                             # Compaction was a no-op: dismiss the indicator.
-                            yield CompactFailed(reason="no compaction applied", notice_id=_notice_id)
+                            yield CompactFailed(
+                                reason="no compaction applied", notice_id=_notice_id
+                            )
                     except Exception as _ce:
-                        logger.warning("[reactive] compact failed turn=%d: %s", self.session.turn_count, _ce)
+                        logger.warning(
+                            "[reactive] compact failed turn=%d: %s", self.session.turn_count, _ce
+                        )
                         yield CompactFailed(reason=str(_ce), notice_id=_notice_id)
 
                 if decision.action == RecoveryAction.FALLBACK_CONTINUE:
@@ -1057,12 +1106,19 @@ class PhaseModelMixin:
                     if decision.error_category == "rate_limit" and original_key:
                         if _cooldown_ms < 0:
                             self._pool_cooldowns[original_key] = float("inf")
-                            logger.info("[fallback] cooldown %s unlimited (rate limit)", original_model)
+                            logger.info(
+                                "[fallback] cooldown %s unlimited (rate limit)", original_model
+                            )
                         elif _cooldown_ms > 0:
                             self._pool_cooldowns[original_key] = time.time() + _cooldown_ms / 1000.0
-                            logger.info("[fallback] cooldown %s for %dms (rate limit)", original_model, _cooldown_ms)
+                            logger.info(
+                                "[fallback] cooldown %s for %dms (rate limit)",
+                                original_model,
+                                _cooldown_ms,
+                            )
                     candidates = self.config.resolve_model_candidates(
-                        self._fallback_tried, cooldowns=self._pool_cooldowns,
+                        self._fallback_tried,
+                        cooldowns=self._pool_cooldowns,
                     )
                     if not candidates:
                         # Every pool model is tried-and-cooling.  -1 (default)
@@ -1073,7 +1129,11 @@ class PhaseModelMixin:
                         _recycle_raw = int(getattr(self.config, "model_pool_recycle_wait_ms", -1))
                         _recycle_ms = 5000 if _recycle_raw < 0 else _recycle_raw
                         if _recycle_ms > 0:
-                            logger.info("[fallback] pool exhausted -- recycle wait %dms turn=%d", _recycle_ms, self.session.turn_count)
+                            logger.info(
+                                "[fallback] pool exhausted -- recycle wait %dms turn=%d",
+                                _recycle_ms,
+                                self.session.turn_count,
+                            )
                             yield RetryNotice(
                                 scope="server",
                                 attempt=1,
@@ -1081,18 +1141,25 @@ class PhaseModelMixin:
                                 message="pool recycle wait",
                             )
                             import asyncio as _aio_r
+
                             await _aio_r.sleep(_recycle_ms / 1000.0)
                         else:
-                            logger.info("[fallback] pool exhausted -- immediate recycle turn=%d", self.session.turn_count)
+                            logger.info(
+                                "[fallback] pool exhausted -- immediate recycle turn=%d",
+                                self.session.turn_count,
+                            )
                         self._fallback_tried.clear()
                         self._pool_cooldowns.clear()
                         if original_key:
                             self._fallback_tried.add(original_key)
                         candidates = self.config.resolve_model_candidates(
-                            self._fallback_tried, cooldowns=self._pool_cooldowns,
+                            self._fallback_tried,
+                            cooldowns=self._pool_cooldowns,
                         )
                     if not candidates:
-                        logger.warning("[fallback] no more fallback models available after %s", original_model)
+                        logger.warning(
+                            "[fallback] no more fallback models available after %s", original_model
+                        )
                         decision = RecoveryDecision(
                             RecoveryAction.RELEASE,
                             error_code=_agent_err.code.value,
@@ -1103,16 +1170,26 @@ class PhaseModelMixin:
                         t.llm_span.set_attribute("llm.error", str(exc))
                         t.llm_span.end()
                         await self.hook_system.emit_error(exc, "backend_chat_exception")
-                        await self.hook_system.emit_backend_error(str(exc), type(self.backend).__name__ if self.backend else "unknown")
+                        await self.hook_system.emit_backend_error(
+                            str(exc), type(self.backend).__name__ if self.backend else "unknown"
+                        )
                         err_msg = format_backend_error(exc)
                         yield create_finish(
-                            "error", error=err_msg, error_code=_agent_err.code.value, error_category=_agent_err.category.value
+                            "error",
+                            error=err_msg,
+                            error_code=_agent_err.code.value,
+                            error_category=_agent_err.category.value,
                         )
                         raise TurnExit() from None
                     _next = candidates[0]
                     fallback_model = _next.model_id
                     fallback_backend_type = _next.backend_type or self.config.backend_type
-                    logger.info("[fallback] switching from %s to %s due to: %s", original_model, fallback_model, exc)
+                    logger.info(
+                        "[fallback] switching from %s to %s due to: %s",
+                        original_model,
+                        fallback_model,
+                        exc,
+                    )
                     self._active_fallback_model = fallback_model
                     self._active_fallback_backend_type = fallback_backend_type
                     t.llm_span.set_attribute("llm.fallback", f"{original_model}->{fallback_model}")
@@ -1237,7 +1314,9 @@ class PhaseModelMixin:
                     import asyncio as _aio
 
                     _retry_kind = "server" if "server" in decision.detail else "network"
-                    _retry_count_attr = "_server_retry_count" if _retry_kind == "server" else "_network_retry_count"
+                    _retry_count_attr = (
+                        "_server_retry_count" if _retry_kind == "server" else "_network_retry_count"
+                    )
                     # Announce the wait before taking it -- that wait is exactly
                     # the "why is nothing happening?" window the user should not
                     # be left guessing about.
@@ -1248,7 +1327,12 @@ class PhaseModelMixin:
                         message=str(decision.detail or ""),
                     )
                     await _aio.sleep(decision.delay)
-                    logger.info("[run] %s error -- retried after %.1fs delay turn=%d", _retry_kind, decision.delay, self.session.turn_count)
+                    logger.info(
+                        "[run] %s error -- retried after %.1fs delay turn=%d",
+                        _retry_kind,
+                        decision.delay,
+                        self.session.turn_count,
+                    )
                     # Fresh attempt: drop what the failed one streamed so the
                     # retry's output is not concatenated onto it.
                     self._discard_failed_attempt(t)
@@ -1310,7 +1394,9 @@ class PhaseModelMixin:
                             detail=decision.detail,
                         )
                     logger.warning(
-                        "[run] error withheld -- ending turn quietly turn=%d error=%s", self.session.turn_count, format_backend_error(exc)
+                        "[run] error withheld -- ending turn quietly turn=%d error=%s",
+                        self.session.turn_count,
+                        format_backend_error(exc),
                     )
                     continue
 
@@ -1318,9 +1404,16 @@ class PhaseModelMixin:
                 t.llm_span.set_attribute("llm.error", str(exc))
                 t.llm_span.end()
                 await self.hook_system.emit_error(exc, "backend_chat_exception")
-                await self.hook_system.emit_backend_error(str(exc), type(self.backend).__name__ if self.backend else "unknown")
+                await self.hook_system.emit_backend_error(
+                    str(exc), type(self.backend).__name__ if self.backend else "unknown"
+                )
                 err_msg = format_backend_error(exc)
-                yield create_finish("error", error=err_msg, error_code=_agent_err.code.value, error_category=_agent_err.category.value)
+                yield create_finish(
+                    "error",
+                    error=err_msg,
+                    error_code=_agent_err.code.value,
+                    error_category=_agent_err.category.value,
+                )
                 _last_ui = -1
                 for _j in range(len(self.session.messages) - 1, -1, -1):
                     if self.session.messages[_j].get("role") == "user":
@@ -1351,7 +1444,10 @@ class PhaseModelMixin:
                         turn=self.session.turn_count,
                         detail=err_msg[:200],
                     )
-                logger.info("[run] stored backend error on assistant msg turn=%s, exiting", self.session.turn_count)
+                logger.info(
+                    "[run] stored backend error on assistant msg turn=%s, exiting",
+                    self.session.turn_count,
+                )
                 raise TurnExit() from None
             else:
                 logger.info(
@@ -1362,8 +1458,12 @@ class PhaseModelMixin:
                 )
                 # Record token usage on the LLM span when the backend provided it
                 if t.backend_usage:
-                    t.llm_span.set_attribute("llm.token_count.prompt", t.backend_usage.get("input_tokens", 0))
-                    t.llm_span.set_attribute("llm.token_count.completion", t.backend_usage.get("output_tokens", 0))
+                    t.llm_span.set_attribute(
+                        "llm.token_count.prompt", t.backend_usage.get("input_tokens", 0)
+                    )
+                    t.llm_span.set_attribute(
+                        "llm.token_count.completion", t.backend_usage.get("output_tokens", 0)
+                    )
                 t.llm_span.end()
 
         # Post-model hook
@@ -1463,7 +1563,9 @@ class PhaseModelMixin:
             if best is None or rank < best[0]:
                 best = (rank, m)
         if best is None:
-            logger.warning("[tier] escalation requested but no non-light model in pool (%s)", reason)
+            logger.warning(
+                "[tier] escalation requested but no non-light model in pool (%s)", reason
+            )
             return False
         _next = best[1]
         try:
@@ -1493,7 +1595,9 @@ class PhaseModelMixin:
         with contextlib.suppress(Exception):
             self._recent_tool_names.clear()
             self._guardrail_call_counts.clear()
-        logger.warning("[tier] escalated light model %s -> %s (%s)", current, _next.model_id, reason)
+        logger.warning(
+            "[tier] escalated light model %s -> %s (%s)", current, _next.model_id, reason
+        )
         try:
             self.event_bus.publish(
                 "tier_escalation",

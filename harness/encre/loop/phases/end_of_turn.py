@@ -184,7 +184,10 @@ def _make_memory_verifier(backend: Any):
     return verify
 
 
-def _prune_recent_entries(counts: dict[str, int], max_entries: int = _GUARDRAIL_COUNT_MAX_ENTRIES) -> None:
+def _prune_recent_entries(
+    counts: dict[str, int],
+    max_entries: int = _GUARDRAIL_COUNT_MAX_ENTRIES,
+) -> None:
     """Evict the oldest entries when ``counts`` exceeds ``max_entries``.
 
     Callers pop-and-reinsert on every update, so dict insertion order
@@ -496,9 +499,9 @@ class PhaseEndOfTurnMixin:
             except Exception:
                 logger.debug("exception suppressed", exc_info=True)
             try:
-                from encre.improve.eok.governor import get_shared_eok_governor
+                from encre.improve.autonomy.governor import get_shared_autonomy_governor
 
-                get_shared_eok_governor(self.evolution_engine).ensure_started()
+                get_shared_autonomy_governor(self.evolution_engine).ensure_started()
             except Exception:
                 logger.debug("exception suppressed", exc_info=True)
 

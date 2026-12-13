@@ -48,9 +48,11 @@ function resolveUrl(src: string): string {
 }
 
 function dataUrlFromBase64(data: string, mimeType: string): string {
+  // `Uint8Array.from(str, mapper)` runs the mapping in the engine's native
+  // from-loop; a hand-written charCodeAt loop is several times slower and, for
+  // a multi-MB image, blocked the renderer long enough to stutter the UI.
   const binaryStr = atob(data);
-  const bytes = new Uint8Array(binaryStr.length);
-  for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
+  const bytes = Uint8Array.from(binaryStr, (c) => c.charCodeAt(0));
   const blob = new Blob([bytes], { type: mimeType });
   return URL.createObjectURL(blob);
 }

@@ -399,16 +399,16 @@ def test_concurrent_drains_claim_distinct_tasks(store, tmp_path):
 
 
 @pytest.mark.usefixtures("isolated_evolution_engine")
-def test_eok_governor_starts_before_first_turn(
+def test_autonomy_governor_starts_before_first_turn(
     tmp_path,
     monkeypatch,
 ):
     backend = _ScriptedBackend()
     loop = _real_loop(tmp_path, monkeypatch, backend)
     from encre.improve.evolution.engine import get_shared_evolution_engine
-    from encre.improve.eok.governor import get_shared_eok_governor
+    from encre.improve.autonomy.governor import get_shared_autonomy_governor
 
-    governor = get_shared_eok_governor(get_shared_evolution_engine())
+    governor = get_shared_autonomy_governor(get_shared_evolution_engine())
     assert governor._task is None
 
     async def exercise():

@@ -11,7 +11,7 @@ A single `diff` tool producing unified diffs with optional statistics and patch 
 - **directory** — compare two directory trees.
 - **statistics** — summary counts of insertions/deletions/changes.
 
-It supports unified, context, JSON, and HTML output formats for text and file comparisons, and a SHA-256 binary diff for non-text files.
+It supports unified, context, JSON, and HTML output formats for text and file comparisons, and a SHA-256 binary diff for non-text files. The line alignment comes from the Encre Agent Core Rust diff kernel (`native.diff_ops` / `native.unified_diff`); the tool only formats the returned ranges.
 
 ## How to use
 
@@ -23,4 +23,4 @@ None required.
 
 ## Requirements
 
-Bundled with Encre Agent; stdlib only (`difflib`/`hashlib`). Dev extras: `pytest>=8`, `ruff>=0.5`.
+Bundled with Encre Agent; requires the compiled Rust core (`encre._native`) for the diff kernels, plus `hashlib` for binary comparison. Dev extras: `pytest>=8`, `ruff>=0.5`.

@@ -36,7 +36,7 @@ helper *and* its own delete logic::
     rollback/<sid>/            (never deleted)
     sub_agents/<sid>/          (never deleted)
     spillover/<sid>/           (never deleted)
-    iwork/<ws_id>/             workspaces._h_remove_workspace()
+    workspaces/<ws_id>/             workspaces._h_remove_workspace()
 
 The result was five independent places accumulating orphans, and a workspace
 folder that outlived its own deletion because the index was cleared while the
@@ -140,7 +140,7 @@ class WorkspacePaths:
     """Every on-disk path owned by a registered workspace."""
 
     ws_id: str
-    #: ``iwork/<ws_id>/`` -- holds ``icon.*``, ``sessions/``, index caches.
+    #: ``workspaces/<ws_id>/`` -- holds ``icon.*``, ``sessions/``, index caches.
     dir: Path
 
     def owned(self) -> tuple[Path, ...]:
@@ -166,7 +166,7 @@ def session_paths(session_id: str) -> SessionPaths:
 
 def workspace_paths(ws_id: str) -> WorkspacePaths:
     """Resolve every path owned by workspace *ws_id* under the data directory."""
-    return WorkspacePaths(ws_id=ws_id, dir=get_data_dir() / "iwork" / ws_id)
+    return WorkspacePaths(ws_id=ws_id, dir=get_data_dir() / "workspaces" / ws_id)
 
 
 # ---------------------------------------------------------------------------
@@ -267,7 +267,7 @@ def purge_session(session_id: str, sessions_dir: str | Path | None = None) -> Pu
         session_id: The session to purge.
         sessions_dir: Directory *containing* the session folder, when the
             session does not live in the default ``<data_dir>/sessions``
-            (workspace sessions live under ``iwork/<ws_id>/sessions``).
+            (workspace sessions live under ``workspaces/<ws_id>/sessions``).
             The derived stores (telemetry / rollback / sub_agents / spillover)
             are keyed by session id and are always shared, so they are cleaned
             regardless of which directory the session itself came from.
@@ -294,9 +294,9 @@ def purge_session(session_id: str, sessions_dir: str | Path | None = None) -> Pu
 def purge_workspace(ws_id: str) -> PurgeReport:
     """Delete every on-disk artefact of workspace *ws_id*.
 
-    Removes the whole ``iwork/<ws_id>/`` tree -- icon, session directories and
+    Removes the whole ``workspaces/<ws_id>/`` tree -- icon, session directories and
     index caches -- so no empty folder is left behind after the registry entry
-    is dropped.  Deregistering from ``iwork/index.json`` is the caller's job.
+    is dropped.  Deregistering from ``workspace/index.json`` is the caller's job.
     """
     report = PurgeReport()
     for path in workspace_paths(ws_id).owned():
@@ -315,13 +315,13 @@ def _live_session_ids(data: Path) -> set[str]:
 
 
 def _registered_workspace_ids(data: Path) -> set[str] | None:
-    """Workspace ids present in ``iwork/index.json``.
+    """Workspace ids present in ``workspace/index.json``.
 
     Returns ``None`` when the registry cannot be read -- the caller must then
     refrain from deleting workspace directories, because an unreadable registry
     is *not* evidence that a workspace was removed.
     """
-    index = data / "iwork" / "index.json"
+    index = data / "workspaces" / "index.json"
     from encre.kernel.services import get_store
     from encre.storage.io import read_text as _read_stored_text
 
@@ -356,7 +356,7 @@ def purge_orphans(dry_run: bool = True) -> PurgeReport:
     * ``telemetry/<sid>.jsonl``, ``sub_agents/<sid>/``, ``spillover/<sid>/``
       (legacy layout; current spills live inside the session files tree) and
       ``rollback/<sid>/`` are orphans when ``sessions/<sid>/`` is gone;
-    * ``iwork/<ws_id>/`` is an orphan when the id is absent from the registry
+    * ``workspaces/<ws_id>/`` is an orphan when the id is absent from the registry
       (skipped entirely if the registry cannot be read).
 
     Defaults to ``dry_run=True``: the caller must opt in to actual deletion.
@@ -403,7 +403,7 @@ def purge_orphans(dry_run: bool = True) -> PurgeReport:
     # 3) Workspace directories with no registry entry.
     registered = _registered_workspace_ids(data)
     if registered is not None:
-        for entry in _iter_entries(data / "iwork"):
+        for entry in _iter_entries(data / "workspaces"):
             if entry.is_dir() and entry.name not in registered:
                 _emit(entry, report, dry_run)
 

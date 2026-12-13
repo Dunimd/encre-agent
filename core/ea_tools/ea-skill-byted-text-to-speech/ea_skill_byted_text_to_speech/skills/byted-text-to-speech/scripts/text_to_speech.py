@@ -1,10 +1,42 @@
-from __future__ import annotations
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+"""Text-to-speech synthesis via the Volcano Engine (bytedance) Doubao speech API.
+
+This module exposes :func:`text_to_speech`, which streams a text prompt to
+the V3 unidirectional SSE endpoint, collects the base64 audio chunks, and
+writes the decoded bytes to a local file. Credentials come from
+:func:`api_key.get_speech_api_key`; a missing key raises
+:class:`PermissionError` with a pointer to the console page.
+
+References:
+    * API docs: https://www.volcengine.com/docs/6561/1598757 (HTTP chunked /
+      SSE one-way streaming V3).
+    * Authentication: the new-console API-key flow at
+      https://console.volcengine.com/speech/new/setting/apikeys
 """
-Byted-Text-to-Speech (TTS) using Volcengine Doubao Speech API.
-Ref: https://www.volcengine.com/docs/6561/1598757 (HTTP Chunked/SSE 单向流式-V3)
-鉴权: 新版控制台 API Key 方式 https://console.volcengine.com/speech/new/setting/apikeys
-"""
+
+from __future__ import annotations
 
 import argparse
 import base64
@@ -35,7 +67,19 @@ VALID_SAMPLE_RATES = (8000, 16000, 22050, 24000, 32000, 44100, 48000)
 
 
 def _build_headers() -> dict:
-    """构建请求头。使用新版控制台 X-Api-Key 鉴权。"""
+    """Build the request headers for the V3 API.
+
+    Auth uses the new-console ``X-Api-Key`` header rather than the older
+    AK/SK signing flow. A fresh request id is generated per call so the
+    server can correlate retries; the resource id pins the synthesis model.
+
+    Returns:
+        Headers ready to pass to ``httpx``.
+
+    Raises:
+        PermissionError: When no API key is available after the resolver
+            falls back to the Ark service.
+    """
     headers = {
         "Content-Type": "application/json",
         "X-Api-Resource-Id": TTS_RESOURCE_ID,
@@ -66,7 +110,28 @@ def _build_body(
     enable_latex: bool = False,
     filter_markdown: bool = False,
 ) -> dict:
-    """构建 V3 SSE 请求 body。"""
+    """Build the JSON request body for the V3 unidirectional SSE endpoint.
+
+    The body shape follows the vendor's ``req_params`` contract: the audio
+    format and rates live in ``audio_params``, and synthesis options (pitch
+    shift, LaTeX text-normalisation, markdown filtering) are serialised into
+    ``additions`` as a JSON string because the server expects them nested.
+
+    Args:
+        text: Raw prompt to synthesise.
+        speaker: Voice id, e.g. ``zh_female_vv_uranus_bigtts``.
+        audio_format: One of :data:`VALID_FORMATS`.
+        sample_rate: One of :data:`VALID_SAMPLE_RATES`.
+        speech_rate: Speaking-speed offset in ``[-50, 100]``.
+        pitch_rate: Pitch offset in ``[-12, 12]``.
+        loudness_rate: Loudness offset in ``[-50, 100]``.
+        bit_rate: Override for mp3/ogg_opus bit rate; defaults to 64000.
+        enable_latex: Enable LaTeX formula reading (``latex_parser v2``).
+        filter_markdown: Filter markdown syntax so ``**x**`` reads as ``x``.
+
+    Returns:
+        The decoded request body.
+    """
     audio_params: dict = {
         "format": audio_format,
         "speech_rate": speech_rate,
@@ -110,10 +175,28 @@ def text_to_speech(
     filter_markdown: bool = False,
     timeout: float = 60.0,
 ) -> dict:
-    """
-    调用火山引擎豆包语音合成 API，将文本转为语音并保存为文件。
+    """Synthesise text to speech and write the audio to a local file.
+
+    Streams the V3 endpoint, decodes the base64 ``data`` fields of each SSE
+    ``data:`` frame, and writes the concatenated bytes to ``output_path``.
+    A non-zero or ``20000000``-family code in a frame aborts the stream and
+    returns an error result rather than a partial file.
+
+    Args:
+        text: Prompt to synthesise.
+        output_path: Destination file; defaults to
+            ``tts_output_<timestamp>.<format>`` in the current directory.
+        speaker / audio_format / sample_rate / speech_rate / pitch_rate /
+            loudness_rate / bit_rate / enable_latex / filter_markdown:
+            Synthesis parameters, forwarded to :func:`_build_body`.
+        timeout: Request timeout in seconds.
+
     Returns:
-        包含 status, local_path, format, error 的字典。
+        A dict with ``status`` (``"success"`` or ``"error"``),
+        ``local_path`` (absolute path on success, ``None`` on failure),
+        ``format``, and ``error`` (``None`` on success). Failures remove any
+        partially written file before returning so no corrupt audio is left
+        behind.
     """
     if not text or not text.strip():
         return {

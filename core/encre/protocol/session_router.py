@@ -35,13 +35,13 @@ The router exposes :meth:`EventRouter.submit` and
 session gets an independent conversation history, and the SessionManager's
 semaphore is what caps how many can run at once.
 
-Everything runs in iClaw mode: the router always injects the ``iclaw_mode``
-identity prompt and the connected-adapters context, whether the caller is the
-desktop client (``channel="iclaw"``) or a platform adapter (Telegram, QQ,
-...). Sessions are saved to the main sessions directory alongside desktop
-client sessions, so the frontend sees every conversation regardless of source.
+Everything runs in gateway mode: the router always injects the ``router_mode``
+identity prompt and the connected-adapters context, whatever the caller is -- a
+platform adapter (Telegram, QQ, ...) or an embedded client. Sessions are saved
+to the main sessions directory alongside desktop client sessions, so the
+frontend sees every conversation regardless of source.
 
-Data flow for one prompt: caller wraps the call in :meth:`iclaw_context` ->
+Data flow for one prompt: caller wraps the call in :meth:`router_context` ->
 :meth:`submit_stream` loads or creates the session -> the session is tagged
 with its channel and moved to ``RUNNING`` -> a concurrency slot is acquired ->
 the prompt is appended to history -> the agent runs, each event is yielded and
@@ -514,16 +514,16 @@ class EventRouter:
     SessionManager's semaphore, not by this class.
 
     Callers **must** wrap :meth:`submit_stream` (and any session lookups) in an
-    :meth:`iclaw_context` block to serialize concurrent iClaw operations::
+    :meth:`router_context` block to serialize concurrent router operations::
 
-        async with router.iclaw_context():
+        async with router.router_context():
             info = router.session_manager.try_resume_most_recent(...)
             async for event in router.submit_stream(...):
                 ...
 
     The router can optionally hold a reference to connected adapter names,
     set via :meth:`set_connected_adapters`, so the agent knows which IM
-    platforms are active while operating in iClaw mode.
+    platforms are active while operating in gateway mode.
 
     Invariants:
 
@@ -543,8 +543,8 @@ class EventRouter:
         _running: Cleared by :meth:`shutdown`.
         _active_streams: ``"<channel>:<session_id>"`` -> task, used by
             :meth:`shutdown` to find and cancel in-flight streams.
-        _iclaw_lock: Serializes iClaw operations across callers.
-        _connected_adapters: Adapter names advertised into the iClaw prompt.
+        _router_lock: Serializes router operations across callers.
+        _connected_adapters: Adapter names advertised into the router prompt.
 
     Args:
         session_manager: The session manager that owns sessions and the
@@ -563,7 +563,7 @@ class EventRouter:
         Everything the router needs to arbitrate submissions is set up here:
         the concurrency semaphore and session ownership come from the injected
         :class:`SessionManager`, while the router keeps its own liveness flag,
-        in-flight stream table, iClaw lock, and adapter list.
+        in-flight stream table, router lock, and adapter list.
 
         Args:
             session_manager: The :class:`encre.server.session_manager.SessionManager`
@@ -585,7 +585,7 @@ class EventRouter:
         self._default_config = default_config
         self._running = True
         self._active_streams: dict[str, asyncio.Task[None]] = {}
-        self._iclaw_lock = asyncio.Lock()
+        self._router_lock = asyncio.Lock()
         # Busy-submit backlog, FIFO per conversation, shared with the
         # desktop run path via the SubmitBacklog class.  Entries that arrive
         # while a session runs are queued here, mirrored durably, and
@@ -602,7 +602,7 @@ class EventRouter:
         """Expose the underlying session manager.
 
         Exposed so callers can resume sessions or inspect active counts
-        directly, for example the iClaw profile's health reporting.
+        directly, for example the gateway router's health reporting.
 
         Returns:
             The :class:`SessionManager`.
@@ -640,13 +640,12 @@ class EventRouter:
         self._connected_adapters = names
 
     @asynccontextmanager
-    async def iclaw_context(self, timeout: float | None = None) -> AsyncIterator[None]:
-        """Async context manager that serializes iClaw operations via the lock.
+    async def router_context(self, timeout: float | None = None) -> AsyncIterator[None]:
+        """Async context manager that serializes router operations via the lock.
 
         Sessions are saved to the main sessions directory -- the same place
         desktop client sessions live -- so the frontend sees all
-        conversations regardless of source (adapter, iClaw desktop, or normal
-        desktop).
+        conversations regardless of source (adapter or desktop).
 
         If *timeout* is provided, only the **wait for the lock** is bounded:
         once the lock is held it stays held for the whole body, because a
@@ -672,20 +671,20 @@ class EventRouter:
             because a long desktop run holds the lock.
         """
         if timeout is None:
-            async with self._iclaw_lock:
+            async with self._router_lock:
                 yield
             return
         try:
             async with asyncio.timeout(timeout):
-                await self._iclaw_lock.acquire()
+                await self._router_lock.acquire()
         except asyncio.TimeoutError:
-            logger.warning("[router] iclaw_context timeout after %.1fs, proceeding without lock", timeout)
+            logger.warning("[router] router_context timeout after %.1fs, proceeding without lock", timeout)
             yield
             return
         try:
             yield
         finally:
-            self._iclaw_lock.release()
+            self._router_lock.release()
 
     async def submit(
         self,
@@ -698,7 +697,7 @@ class EventRouter:
     ) -> str:
         """Submit a prompt and gather the full text response (non-streaming).
 
-        **Must** be called inside an :meth:`iclaw_context` block.
+        **Must** be called inside an :meth:`router_context` block.
 
         Args:
             channel_name: Originating channel, tagged onto the session.
@@ -736,16 +735,16 @@ class EventRouter:
     ) -> AsyncGenerator[AgentEvent, None]:
         """Submit a prompt and stream AgentEvent results as they arrive.
 
-        **Must** be called inside an :meth:`iclaw_context` block so the
-        SessionManager is switched to the iClaw sessions directory.
+        **Must** be called inside an :meth:`router_context` block so the
+        SessionManager is switched to the router's sessions directory.
 
         If *target_model_ids* is provided, only those models are eligible for
         this run (per-adapter gateway model restriction); the agent falls back
         to the indicator model, then a random enabled model, on failure.
 
         Args:
-            channel_name: Originating channel, e.g. ``"iclaw"``,
-                ``"telegram"``, or a bot platform name.
+            channel_name: Originating channel, e.g. ``"telegram"``,
+                ``"slack"``, or a bot platform name.
             prompt: The user prompt.
             session_id: Session to resume, or ``None`` to create a new one.
             system_prompt: Optional system-prompt override.
@@ -782,7 +781,7 @@ class EventRouter:
             session_id = info.session_id
 
         # Tag the session with the originating channel so the session list
-        # can display a mode badge (normal / iClaw / qqbot / telegram ...).
+        # can display a mode badge (normal / gateway / qqbot / telegram ...).
         info.agent.session.metadata["channel"] = channel_name
         info.metadata["channel"] = channel_name
 
@@ -823,11 +822,9 @@ class EventRouter:
         # Build channel context as custom_instructions (not system_prompt) so
         # that the prompt builder still runs and produces the full system
         # prompt with identity, safety, permissions, tools, etc.
-        # Always load the iClaw identity prompt -- EventRouter operates
-        # exclusively in iClaw mode (wrapped in iclaw_context()), whether
-        # called from the desktop client (channel="iclaw") or from an adapter
-        # (QQ, Telegram, etc.).
-        custom_instructions = _prompt_loader.load("iclaw_mode")
+        # Always load the router identity prompt -- EventRouter owns the shared
+        # session space (wrapped in router_context()) for every adapter channel.
+        custom_instructions = _prompt_loader.load("router_mode")
 
         # Append connected-adapters info so the agent knows what IM platforms
         # are active
@@ -838,19 +835,18 @@ class EventRouter:
                 "connected_adapters", adapter_list=adapter_list,
             )
 
-        # Add channel-specific platform hints from prompt files
-        if channel_name != "iclaw":
-            # A per-platform prompt wins; otherwise fall back to the generic
-            # template rendered with the channel name.
-            try:
-                hint = _prompt_loader.load(f"platform_{channel_name}")
-                logger.info("[router] set rich platform context for %s", channel_name)
-            except FileNotFoundError:
-                hint = _prompt_loader.load_with_context(
-                    "platform_default", channel=channel_name,
-                )
-                logger.info("[router] set generic channel context for %s", channel_name)
-            custom_instructions += "\n\n" + hint
+        # Add channel-specific platform hints from prompt files.
+        # A per-platform prompt wins; otherwise fall back to the generic
+        # template rendered with the channel name.
+        try:
+            hint = _prompt_loader.load(f"platform_{channel_name}")
+            logger.info("[router] set rich platform context for %s", channel_name)
+        except FileNotFoundError:
+            hint = _prompt_loader.load_with_context(
+                "platform_default", channel=channel_name,
+            )
+            logger.info("[router] set generic channel context for %s", channel_name)
+        custom_instructions += "\n\n" + hint
 
         logger.info("[router] starting agent.run for %s", session_id)
 
@@ -958,7 +954,7 @@ class EventRouter:
         """Expose the busy-submit backlog owned by this router.
 
         Exposed so the desktop WS layer can share the durable pending table
-        and register a UI listener on the adapter/iclaw space's queue.
+        and register a UI listener on the router space's queue.
 
         Returns:
             The :class:`SubmitBacklog`.
@@ -978,9 +974,9 @@ class EventRouter:
             entry: The payload recorded by the busy branch.
         """
         try:
-            async with self.iclaw_context():
+            async with self.router_context():
                 async for _event in self.submit_stream(
-                    entry.get("channel", "iclaw"),
+                    entry.get("channel", "gateway"),
                     entry.get("prompt", ""),
                     session_id=session_id,
                     system_prompt=entry.get("system_prompt"),

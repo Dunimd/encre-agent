@@ -62,10 +62,31 @@ function assertModeIconContract() {
   const expected = { goal: "goal", spec: "clipboard-list" };
   const tsPath = path.join(desktop, "renderer", "src", "ui", "slash-commands.ts");
   const pyPath = path.join(repoRoot, "harness", "encre", "slash_commands.py");
-  const cssPath = path.join(desktop, "renderer", "styles.css");
+  const cssEntry = path.join(desktop, "renderer", "styles.css");
+  const cssDir = path.join(desktop, "renderer", "styles");
   const ts = fs.readFileSync(tsPath, "utf8");
   const py = fs.readFileSync(pyPath, "utf8");
-  const css = fs.readFileSync(cssPath, "utf8");
+  const entryCss = fs.readFileSync(cssEntry, "utf8");
+  const partials = fs
+    .readdirSync(cssDir)
+    .filter((name) => name.endsWith(".css"))
+    .sort();
+  const imported = [...entryCss.matchAll(/@import\s+"styles\/([^"]+\.css)";/g)].map(
+    (match) => match[1],
+  );
+  if (
+    imported.length !== partials.length ||
+    imported.some((name, index) => name !== partials[index])
+  ) {
+    throw new Error(
+      "[styles] renderer/styles.css must import every renderer/styles/*.css exactly once, " +
+        `in lexical order.\nimports: ${imported.join(", ")}\nfiles: ${partials.join(", ")}`,
+    );
+  }
+  const css = [
+    entryCss,
+    ...partials.map((name) => fs.readFileSync(path.join(cssDir, name), "utf8")),
+  ].join("\n");
 
   for (const [id, icon] of Object.entries(expected)) {
     const tsBlock = new RegExp(`id:\\s*"${id}"[\\s\\S]*?icon:\\s*"([^"]+)"`).exec(ts);
@@ -89,10 +110,10 @@ function assertModeIconContract() {
     );
   }
   if (/data-input-mode="plan"|data-mode="plan"/.test(css)) {
-    throw new Error("[icon-contract] styles.css still keys a mode accent to the deleted plan mode");
+    throw new Error("[icon-contract] main styles still key a mode accent to the deleted plan mode");
   }
   if (!/data-input-mode="goal"/.test(css) || !/data-mode="goal"/.test(css)) {
-    throw new Error("[icon-contract] styles.css is missing the goal accent selectors");
+    throw new Error("[icon-contract] main styles are missing the goal accent selectors");
   }
   if (!/RESERVED_MODE_IDS/.test(ts) || !/_RESERVED_MODE_NAMES/.test(py)) {
     throw new Error("[icon-contract] built-in mode names must stay reserved against user overrides");
@@ -180,7 +201,18 @@ if (process.env.SKIP_NATIVE_SYNC) {
   console.log("native: SKIP_NATIVE_SYNC set -> skipping native extension sync");
 } else {
   try {
-    fs.copyFileSync(nativeArtifact, nativeDst);
+    // Replace atomically.  A running backend (npm start) may have the current
+    // native module mapped, and truncating it in place would corrupt those
+    // pages and crash that process at exit.  rename() swaps the inode instead,
+    // so an already-mapped copy stays valid.
+    const staging = `${nativeDst}.staging-${process.pid}`;
+    fs.copyFileSync(nativeArtifact, staging);
+    try {
+      fs.renameSync(staging, nativeDst);
+    } catch (renameErr) {
+      fs.rmSync(staging, { force: true });
+      throw renameErr;
+    }
     console.log(
       `native: synced ${path.basename(nativeArtifact)} -> harness/encre/_native${nativeExt}`
     );
@@ -327,6 +359,31 @@ const codiconFontDst = path.join(desktop, "renderer", "codicon.ttf");
 if (fs.existsSync(codiconFont)) {
   fs.copyFileSync(codiconFont, codiconFontDst);
   console.log("codicon.ttf copied.");
+}
+
+// Copy KaTeX CSS + woff2 fonts. The stylesheet's `url(fonts/…)` is rewritten to
+// `katex-fonts/` because `renderer/fonts/**` is excluded from the packaged app
+// (dead devicon files live there). Only woff2 is shipped: Chromium always picks
+// the woff2 source, and the woff/ttf fallbacks would add ~700 KB for nothing.
+const katexCssSrc = path.join(desktop, "node_modules", "katex", "dist", "katex.min.css");
+const katexCssDst = path.join(desktop, "renderer", "katex.css");
+if (fs.existsSync(katexCssSrc)) {
+  const css = fs.readFileSync(katexCssSrc, "utf8").replace(/url\(fonts\//g, "url(katex-fonts/");
+  fs.writeFileSync(katexCssDst, css);
+  console.log("katex.css copied.");
+}
+const katexFontsSrc = path.join(desktop, "node_modules", "katex", "dist", "fonts");
+const katexFontsDst = path.join(desktop, "renderer", "katex-fonts");
+if (fs.existsSync(katexFontsSrc)) {
+  fs.rmSync(katexFontsDst, { recursive: true, force: true });
+  fs.mkdirSync(katexFontsDst, { recursive: true });
+  let n = 0;
+  for (const f of fs.readdirSync(katexFontsSrc)) {
+    if (!f.endsWith(".woff2")) continue;
+    fs.copyFileSync(path.join(katexFontsSrc, f), path.join(katexFontsDst, f));
+    n++;
+  }
+  console.log(`katex fonts copied (${n} woff2).`);
 }
 
 // Copy Monaco Editor

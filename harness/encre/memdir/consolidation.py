@@ -43,7 +43,7 @@ consolidation is *corpus-wide and slow*:
   candidates are appended to the report, so the evolution surface can draw
   growth over time.
 
-The consolidator is clock-driven by the Eok governor (default 03:00 local,
+The consolidator is clock-driven by the Ember governor (default 03:00 local,
 configurable via ``evolution.json``'s ``dream_hour``) and is fully
 exception-isolated: a failing pass is logged and retried the next window,
 never propagated.
@@ -98,6 +98,17 @@ _EVOLUTION_DEFAULTS: dict[str, Any] = {
     "dream_enabled": True,
     "env_app_scan": False,
     "env_file_scan": False,
+    # Proactive autonomy governor (hot-read by evolution/proactive.py).
+    "autonomy_enabled": True,
+    "autonomy_daily_budget": 6,
+    "autonomy_quiet_start": 0,
+    "autonomy_quiet_end": 7,
+    "autonomy_idle_after": 1800.0,
+    "autonomy_max_turns": 8,
+    "autonomy_tick": 600.0,
+    # Model overrides; empty follows the active conversation model.
+    "evolution_model": "",
+    "evolution_longhaul_model": "",
     # The dream's tool gate: nightly inspection reuses the live tool
     # registry.  Read-only tools only, and the whole channel is an explicit
     # opt-in -- observing the user's machine unattended must be a choice.
@@ -115,6 +126,12 @@ _EVOLUTION_DEFAULTS: dict[str, Any] = {
     # modified project files), not only OS shortcuts.  Opt-in, read-only.
     "deep_exploration": False,
     "deep_tool_budget": 60,
+    # Proactive report gate (independent of the autonomy run budget).
+    "proactive_report_enabled": True,
+    "proactive_report_quiet_start": 22,
+    "proactive_report_quiet_end": 8,
+    "proactive_report_daily_budget": 12,
+    "proactive_report_min_gap_seconds": 900.0,
 }
 
 
@@ -235,13 +252,13 @@ class NightlyConsolidator:
         self._last_run_date: str = ""
 
     # ------------------------------------------------------------------
-    # Scheduling (clock-driven by the Eok governor -- no private thread)
+    # Scheduling (clock-driven by the Ember governor -- no private thread)
     # ------------------------------------------------------------------
 
     def maybe_run(self) -> bool:
         """Run one pass when the dream window is due; return whether it ran.
 
-        The single scheduling entry point, driven by the Eok governor's
+        The single scheduling entry point, driven by the Ember governor's
         heartbeat (there is no private timer thread any more).  Two trigger
         paths share one gating:
 
@@ -256,23 +273,22 @@ class NightlyConsolidator:
         saved from the desktop's self-evolution panel takes effect without
         a restart.  A disabled consolidator never runs the pass.
         """
-        if not self._enabled:
-            return False
         try:
             cfg = load_evolution_config()
             try:
                 self._dream_hour = max(0, min(23, int(cfg.get("dream_hour", self._dream_hour))))
             except (TypeError, ValueError):
                 pass
+            # The persisted switch is authoritative: the constructor flag only
+            # fills in when the key is missing.  Reading it BEFORE the enabled
+            # gate is what makes ``dream_enabled`` hot: switching the dream on
+            # in the settings panel works without restarting the engine.
             self._enabled = bool(cfg.get("dream_enabled", self._enabled))
             if not self._enabled:
                 return False
             now = time.localtime()
             today = time.strftime("%Y-%m-%d", now)
-            nightly_due = (
-                self._last_run_date != today
-                and now.tm_hour >= self._dream_hour
-            )
+            nightly_due = self._last_run_date != today and now.tm_hour >= self._dream_hour
             idle_due = False
             if bool(cfg.get("idle_consolidation", True)) and callable(self._idle_probe):
                 try:
@@ -285,10 +301,7 @@ class NightlyConsolidator:
                 except Exception:
                     logger.debug("[memdir.consolidation] idle probe failed", exc_info=True)
                     machine_idle = False
-                idle_due = (
-                    machine_idle
-                    and (time.time() - self._last_run_ts) >= min_interval
-                )
+                idle_due = machine_idle and (time.time() - self._last_run_ts) >= min_interval
             if not (nightly_due or idle_due):
                 return False
             self._last_run_date = today
@@ -314,8 +327,7 @@ class NightlyConsolidator:
                 return
             except Exception:
                 logger.warning(
-                    "[memdir.consolidation] reflection hook failed; "
-                    "running the raw pass",
+                    "[memdir.consolidation] reflection hook failed; running the raw pass",
                     exc_info=True,
                 )
         self.run_once()
@@ -464,11 +476,13 @@ class NightlyConsolidator:
                     enqueued += 1
             except Exception:
                 logger.debug(
-                    "[memdir.consolidation] gray-zone hand-off failed", exc_info=True,
+                    "[memdir.consolidation] gray-zone hand-off failed",
+                    exc_info=True,
                 )
         if enqueued:
             logger.info(
-                "[memdir.consolidation] enqueued {0} gray-zone task(s)", enqueued,
+                "[memdir.consolidation] enqueued {0} gray-zone task(s)",
+                enqueued,
             )
         return enqueued
 
@@ -489,14 +503,112 @@ _CONF_BANDS: tuple[tuple[str, float, float], ...] = (
 def _read_state(name: str) -> dict[str, Any]:
     """Read one evolution state file (missing/corrupt -> empty dict)."""
     try:
-        data = read_json(
-            str(get_data_dir() / "memory" / "evolution" / name)
-        )
+        data = read_json(str(get_data_dir() / "memory" / "evolution" / name))
         if isinstance(data, dict):
             return data
     except Exception:
         logger.debug("exception suppressed", exc_info=True)
     return {}
+
+
+#: Window the belief-flow projection covers (local calendar days).
+_BELIEF_FLOW_DAYS = 14
+
+
+def _local_midnight(ts: float) -> float:
+    """Local midnight of the calendar day containing ``ts``."""
+    lt = time.localtime(ts)
+    return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+
+
+def _belief_flow(entries: Any, days: int = _BELIEF_FLOW_DAYS) -> dict[str, Any]:
+    """Project the recent belief flow: what moved belief, what was recalled.
+
+    Only two real signals are used, nothing inferred:
+
+    * **Belief change** -- every ``confidence_history`` record carries an
+      ``at`` timestamp and a signed ``delta``.  Positive deltas are beliefs
+      the corpus confirmed, negative deltas are beliefs it corrected; these
+      records are the only place a confidence actually moves, so they *are*
+      the growth signal.
+    * **Recall** -- ``decay.last_access``.  The graph keeps the latest
+      retrieval stamp per node rather than a per-day recall log, so a recall
+      is bucketed on the day it last happened.
+
+    Args:
+        entries: The long-term corpus (any iterable of memory entries).
+        days: How many trailing local calendar days to bucket.
+
+    Returns:
+        ``{"days", "buckets": [{date, strengthened, weakened, recalled}],
+        "strengthened", "weakened", "recalled", "outcomes",
+        "confirmation_rate"}``.  The top-level counters are the window
+        totals, so the chart and the summary always agree.
+    """
+    midnight = _local_midnight(time.time())
+    local = time.localtime(midnight)
+    buckets: list[dict[str, Any]] = []
+    by_date: dict[str, dict[str, Any]] = {}
+    for offset in range(days - 1, -1, -1):
+        start = time.mktime(
+            (local.tm_year, local.tm_mon, local.tm_mday - offset, 0, 0, 0, 0, 0, -1)
+        )
+        stamp = time.strftime("%Y-%m-%d", time.localtime(start))
+        bucket: dict[str, Any] = {
+            "date": stamp,
+            "strengthened": 0,
+            "weakened": 0,
+            "recalled": 0,
+        }
+        buckets.append(bucket)
+        by_date[stamp] = bucket
+    window_start = time.mktime(
+        (local.tm_year, local.tm_mon, local.tm_mday - (days - 1), 0, 0, 0, 0, 0, -1)
+    )
+
+    if entries:
+        for entry in entries:
+            meta = getattr(entry, "metadata", {}) or {}
+            history = meta.get("confidence_history")
+            if isinstance(history, list):
+                for record in history:
+                    if not isinstance(record, dict):
+                        continue
+                    try:
+                        at = float(record.get("at") or 0.0)
+                        delta = float(record.get("delta") or 0.0)
+                    except (TypeError, ValueError):
+                        continue
+                    if at < window_start or delta == 0.0:
+                        continue
+                    bucket = by_date.get(time.strftime("%Y-%m-%d", time.localtime(at)))
+                    if bucket is None:
+                        continue
+                    bucket["strengthened" if delta > 0 else "weakened"] += 1
+            try:
+                last_access = float(
+                    getattr(getattr(entry, "decay", None), "last_access", 0.0) or 0.0
+                )
+            except (TypeError, ValueError):
+                last_access = 0.0
+            if last_access >= window_start:
+                bucket = by_date.get(time.strftime("%Y-%m-%d", time.localtime(last_access)))
+                if bucket is not None:
+                    bucket["recalled"] += 1
+
+    strengthened = sum(bucket["strengthened"] for bucket in buckets)
+    weakened = sum(bucket["weakened"] for bucket in buckets)
+    recalled = sum(bucket["recalled"] for bucket in buckets)
+    outcomes = strengthened + weakened
+    return {
+        "days": days,
+        "buckets": buckets,
+        "strengthened": strengthened,
+        "weakened": weakened,
+        "recalled": recalled,
+        "outcomes": outcomes,
+        "confirmation_rate": round(strengthened / outcomes, 4) if outcomes else 0.0,
+    }
 
 
 def evolution_snapshot(
@@ -530,6 +642,10 @@ def evolution_snapshot(
         feedback-audit count (confidence-history records corpus-wide) and the
         outcome evidence counters (confirmations vs contradictions vs plain
         retrievals) that decide whether a belief may stand.
+        ``belief_flow`` -- the last :data:`_BELIEF_FLOW_DAYS` local calendar
+        days of real belief movement (confidence-history deltas) plus recalls
+        (``decay.last_access``), which is what the growth card plots.  Absent
+        when no store is supplied.
 
     Args:
         store: Optional memory graph store (``long_term`` / ``buffer``).
@@ -604,34 +720,29 @@ def evolution_snapshot(
 
     # Graph shape (only when the store is available).
     graph: dict[str, Any] = {}
+    long_term: list[Any] = []
     if store is not None:
         try:
             long_term = store.long_term()
             buffer = store.buffer()
-            confs = [
-                float(getattr(e, "confidence", 0.0) or 0.0) for e in long_term
-            ]
+            confs = [float(getattr(e, "confidence", 0.0) or 0.0) for e in long_term]
             histogram = {
-                name: sum(1 for c in confs if lo <= c < hi)
-                for name, lo, hi in _CONF_BANDS
+                name: sum(1 for c in confs if lo <= c < hi) for name, lo, hi in _CONF_BANDS
             }
             skill_chain = [
                 {
                     "id": getattr(e, "id", ""),
                     "content": str(getattr(e, "content", "") or "")[:120],
                     "confidence": round(
-                        float(getattr(e, "confidence", 0.0) or 0.0), 4,
+                        float(getattr(e, "confidence", 0.0) or 0.0),
+                        4,
                     ),
-                    "access_count": int(
-                        getattr(getattr(e, "decay", None), "access_count", 0) or 0
-                    ),
+                    "access_count": int(getattr(getattr(e, "decay", None), "access_count", 0) or 0),
                 }
                 for e in long_term
                 if getattr(e, "metadata", {}).get("skill_candidate")
             ]
-            superseded = sum(
-                1 for e in long_term if getattr(e, "superseded_by", "")
-            )
+            superseded = sum(1 for e in long_term if getattr(e, "superseded_by", ""))
             feedback_records = 0
             for entry in long_term:
                 hist = getattr(entry, "metadata", {}).get("confidence_history", [])
@@ -640,11 +751,7 @@ def evolution_snapshot(
             graph = {
                 "long_term": len(long_term),
                 "buffer": len(buffer),
-                "mean_confidence": round(
-                    sum(confs) / len(confs), 4
-                )
-                if confs
-                else 0.0,
+                "mean_confidence": round(sum(confs) / len(confs), 4) if confs else 0.0,
                 "confidence_histogram": histogram,
                 "skill_candidates": skill_chain,
                 "superseded_count": superseded,
@@ -681,9 +788,22 @@ def evolution_snapshot(
             }
         except Exception:
             logger.warning(
-                "[memdir.consolidation] graph projection failed", exc_info=True,
+                "[memdir.consolidation] graph projection failed",
+                exc_info=True,
             )
     snapshot["graph"] = graph
+
+    # Belief flow: the day-by-day record the growth card plots.  Independent
+    # of ``graph`` (corpus-lifetime totals) because the question is different
+    # -- "what moved belief recently" versus "how big is the corpus".
+    if store is not None:
+        try:
+            snapshot["belief_flow"] = _belief_flow(long_term)
+        except Exception:
+            logger.warning(
+                "[memdir.consolidation] belief flow projection failed",
+                exc_info=True,
+            )
 
     if persist:
         try:
@@ -693,7 +813,8 @@ def evolution_snapshot(
             )
         except Exception:
             logger.warning(
-                "[memdir.consolidation] failed to persist snapshot", exc_info=True,
+                "[memdir.consolidation] failed to persist snapshot",
+                exc_info=True,
             )
     return snapshot
 
@@ -740,11 +861,13 @@ def evolution_tree(store: Any = None) -> dict[str, Any]:
     try:
         if store is None:
             from encre.memdir.layers import MemoryLayerStore
+
             store = MemoryLayerStore()
         entries = list(store.long_term())
     except Exception:
         logger.warning(
-            "[memdir.consolidation] evolution tree load failed", exc_info=True,
+            "[memdir.consolidation] evolution tree load failed",
+            exc_info=True,
         )
         return out
 
@@ -768,7 +891,7 @@ def evolution_tree(store: Any = None) -> dict[str, Any]:
         if content.startswith("---"):
             closing = content.find("\n---", 3)
             head = content[3:closing] if closing != -1 else content[3:]
-            body = content[closing + 4:].strip() if closing != -1 else ""
+            body = content[closing + 4 :].strip() if closing != -1 else ""
             for line in head.splitlines():
                 stripped = line.strip()
                 m = _NAME_RE.match(stripped)
@@ -805,9 +928,7 @@ def evolution_tree(store: Any = None) -> dict[str, Any]:
         superseded = bool(getattr(entry, "superseded_by", ""))
         raw_history = meta.get("confidence_history")
         history = (
-            [h for h in raw_history if isinstance(h, dict)]
-            if isinstance(raw_history, list)
-            else []
+            [h for h in raw_history if isinstance(h, dict)] if isinstance(raw_history, list) else []
         )
         # The evolution surface shows EVOLUTION, not the corpus: entities
         # are index nodes (the memory graph's job), and a memory that was
@@ -825,52 +946,50 @@ def evolution_tree(store: Any = None) -> dict[str, Any]:
         access = getattr(entry, "decay", None)
         raw_merged = meta.get("merged_from")
         merged_from = (
-            [str(m) for m in raw_merged if str(m).strip()]
-            if isinstance(raw_merged, list)
-            else []
+            [str(m) for m in raw_merged if str(m).strip()] if isinstance(raw_merged, list) else []
         )
-        nodes.append({
-            "id": eid,
-            "parent": (predecessor.get(eid) or [""])[0],
-            "title": node_title,
-            "preview": node_preview,
-            "type": str(getattr(entry, "type", "") or ""),
-            "confidence": round(float(getattr(entry, "confidence", 0.0) or 0.0), 4),
-            "importance": round(float(getattr(entry, "importance", 0.0) or 0.0), 4),
-            "version": version,
-            "created_at": float(getattr(entry, "created_at", 0.0) or 0.0),
-            "superseded": superseded,
-            # Provenance + trace fields for the evolution drawer: the node's
-            # origin run (machine-initiated autonomy sessions carry
-            # ``origin=autonomy``), the judge signals that admitted it, and
-            # the reference counters that show it being used.
-            "origin": origin,
-            "origin_run": str(meta.get("origin_run", "") or ""),
-            "origin_plan": str(meta.get("origin_plan", "") or ""),
-            "session_id": str(meta.get("session_id", "") or ""),
-            "reasons": [
-                str(r) for r in (meta.get("reasons") or []) if str(r).strip()
-            ][:6],
-            "access_count": int(getattr(access, "access_count", 0) or 0),
-            # Evidence split: confirmed uses are the ones that count, plain
-            # retrievals are shown next to them so the drawer can expose a
-            # node that is recalled far more often than it is ever confirmed.
-            "confirmations": int(getattr(access, "confirmations", 0) or 0),
-            "contradictions": int(getattr(access, "contradictions", 0) or 0),
-            "retrieval_hits": int(getattr(access, "retrieval_hits", 0) or 0),
-            "observations": int(getattr(access, "observations", 0) or 0),
-            "last_access": float(getattr(access, "last_access", 0.0) or 0.0),
-            # Re-observations this node absorbed (dedupe merges) -- the
-            # drawer surfaces this as real merge activity.
-            "merged": len(merged_from),
-            "history": [
-                {
-                    "confidence": round(float(h.get("confidence", 0.0) or 0.0), 4),
-                    "reason": str(h.get("reason", "") or "")[:80],
-                }
-                for h in history[-4:]
-            ],
-        })
+        nodes.append(
+            {
+                "id": eid,
+                "parent": (predecessor.get(eid) or [""])[0],
+                "title": node_title,
+                "preview": node_preview,
+                "type": str(getattr(entry, "type", "") or ""),
+                "confidence": round(float(getattr(entry, "confidence", 0.0) or 0.0), 4),
+                "importance": round(float(getattr(entry, "importance", 0.0) or 0.0), 4),
+                "version": version,
+                "created_at": float(getattr(entry, "created_at", 0.0) or 0.0),
+                "superseded": superseded,
+                # Provenance + trace fields for the evolution drawer: the node's
+                # origin run (machine-initiated autonomy sessions carry
+                # ``origin=autonomy``), the judge signals that admitted it, and
+                # the reference counters that show it being used.
+                "origin": origin,
+                "origin_run": str(meta.get("origin_run", "") or ""),
+                "origin_plan": str(meta.get("origin_plan", "") or ""),
+                "session_id": str(meta.get("session_id", "") or ""),
+                "reasons": [str(r) for r in (meta.get("reasons") or []) if str(r).strip()][:6],
+                "access_count": int(getattr(access, "access_count", 0) or 0),
+                # Evidence split: confirmed uses are the ones that count, plain
+                # retrievals are shown next to them so the drawer can expose a
+                # node that is recalled far more often than it is ever confirmed.
+                "confirmations": int(getattr(access, "confirmations", 0) or 0),
+                "contradictions": int(getattr(access, "contradictions", 0) or 0),
+                "retrieval_hits": int(getattr(access, "retrieval_hits", 0) or 0),
+                "observations": int(getattr(access, "observations", 0) or 0),
+                "last_access": float(getattr(access, "last_access", 0.0) or 0.0),
+                # Re-observations this node absorbed (dedupe merges) -- the
+                # drawer surfaces this as real merge activity.
+                "merged": len(merged_from),
+                "history": [
+                    {
+                        "confidence": round(float(h.get("confidence", 0.0) or 0.0), 4),
+                        "reason": str(h.get("reason", "") or "")[:80],
+                    }
+                    for h in history[-4:]
+                ],
+            }
+        )
 
     # Newest first, capped; the frontend rebuilds the topology from edges.
     nodes.sort(key=lambda n: n["created_at"], reverse=True)

@@ -47,7 +47,7 @@ Backends these handlers read from:
 
 - :class:`encre.memdir.layers.MemoryLayerStore` -- the single durable memory
   store; the settings panel lists the graph rather than scanning files again.
-- ``<data_dir>/rules/*.md`` -- global rules, encrypted at rest.
+- ``<data_dir>/config/rules/*.md`` -- global rules, encrypted at rest.
 - the workspace directory -- project rules from the convention files of other
   assistants (cursor, windsurf, cline, claude, copilot, codex) which Encre
   reads at a declared priority.
@@ -186,7 +186,7 @@ class ProfileHandlers:
     def _build_global_rules_list(self) -> list[dict[str, Any]]:
         """Enumerate every global rule as a settings-panel row.
 
-        Scans ``<data_dir>/rules/*.md`` and returns them newest-first.
+        Scans ``<data_dir>/config/rules/*.md`` and returns them newest-first.
 
         Returns:
             One dict per rule with ``name`` (the file stem), ``path`` relative
@@ -199,7 +199,7 @@ class ProfileHandlers:
         """
         from encre import get_data_dir
 
-        rules_dir = get_data_dir() / "rules"
+        rules_dir = get_data_dir() / "config" / "rules"
         rules_list: list[dict[str, Any]] = []
         if rules_dir.is_dir():
             for fpath in sorted(rules_dir.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True):
@@ -444,7 +444,7 @@ class ProfileHandlers:
             return ()
         cumulative = 0.0
         try:
-            cpath = get_data_dir() / "telemetry_cumulative.json"
+            cpath = get_data_dir() / "telemetry" / "cumulative.json"
             if cpath.is_file():
                 cumulative = cpath.stat().st_mtime
         except OSError:
@@ -758,7 +758,7 @@ class ProfileHandlers:
         from encre import get_data_dir
         from encre.crypto import encrypt
 
-        rules_dir = get_data_dir() / "rules"
+        rules_dir = get_data_dir() / "config" / "rules"
         rules_dir.mkdir(parents=True, exist_ok=True)
         rule_path = rules_dir / f"{msg.name}.md"
         try:
@@ -790,7 +790,7 @@ class ProfileHandlers:
         """
         from encre import get_data_dir
 
-        rules_dir = get_data_dir() / "rules"
+        rules_dir = get_data_dir() / "config" / "rules"
         rule_path = rules_dir / f"{msg.name}.md"
         try:
             if rule_path.is_file():
@@ -822,7 +822,7 @@ class ProfileHandlers:
         """
         from encre import get_data_dir
 
-        rules_dir = get_data_dir() / "rules"
+        rules_dir = get_data_dir() / "config" / "rules"
         rule_path = (rules_dir / f"{msg.name}.md").resolve()
         if not str(rule_path).startswith(str(rules_dir.resolve())) or not rule_path.is_file():
             await self._send(ws, "global_rule_content", name=msg.name, content="", error="File not found")

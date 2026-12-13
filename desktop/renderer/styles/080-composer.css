@@ -1,0 +1,1014 @@
+/* ── Input Area ──────────────────────────────────────────────────── */
+#input-area {
+  flex-shrink: 0;
+  padding: 12px 32px 12px;
+  background: var(--paper-primary);
+  position: relative;
+}
+
+/* Conversation views give the composer the same 40px gutter as the transcript
+   column; automation and the other content views keep 32px. */
+body.session-view #input-area {
+  padding-left: 40px;
+  padding-right: 40px;
+}
+/* Expanded composer: the whole input area leaves the flex flow and floats
+   above the chat.  The vacated slot is compensated by a padding-bottom
+   placeholder on `#main-content-clip` (see syncInputAreaHeight in app.ts),
+   so the chat container's geometry — and everything above it — never moves. */
+#input-area.input-expanded {
+  position: absolute;
+  bottom: 0;
+  inset-inline-start: 0;
+  inset-inline-end: 0;
+  z-index: 20;
+  padding-bottom: 12px;
+  background: transparent;
+  /* No `will-change: transform` here. The composer glides by HEIGHT, which is
+     a layout property and cannot be promoted to a compositor layer — the hint
+     forced Chromium to create and discard a compositing surface on every
+     frame of the glide, which reads as a visible shake. It was added to stop
+     a repaint storm that the real fix (the single GLIDE clamp lift) already
+     solved. `contain: paint` cannot be used either: the model/mention
+     dropdowns open upward past this box and would be clipped. */
+}
+
+.input-wrapper {
+  /* One animatable property drives the expand/collapse: the field is always
+     100% wide inside its padded slot, and `max-width` carries the open/closed
+     state.  Animating `width` between `min(100%, …)` and `100%` does not
+     interpolate, which is why the earlier version snapped instead of gliding. */
+  max-width: var(--input-max-w);
+  width: 100%;
+  margin: 0 auto;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 14px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  transition: var(--transition-control-base);
+  position: relative;
+}
+
+/* Active (clicked) state: the border tints to the accent but no focus-ring
+   shadow is painted · the wrapper stays flat in every state. */
+/* The composer is narrow only on the welcome screen of a brand-new chat and
+   wide in every session.  Driving it from the welcome screen (not from the
+   presence of messages) matters: while switching sessions the transcript is
+   briefly emptied, and a message-driven rule collapsed and re-expanded the
+   field on every switch.
+
+   Both ends are plain lengths (`720px` → `100vw`): a px↔percentage pair is
+   interpolated discretely by Chromium, which is why the first version jumped.
+   The max-width transition is enabled only after the first frame
+   (`composer-ready`) and only inside `session-view`, so launch never shrinks
+   itself and automation / market overlays never take part.
+
+   Both states are scoped to `body.session-view`: automation and every other
+   content view keep the original composer measure. */
+body.session-view:has(#welcome-screen:not(.hidden)) .input-wrapper {
+  max-width: var(--input-max-w);
+}
+
+body.session-view:not(:has(#welcome-screen:not(.hidden))) .input-wrapper {
+  max-width: 100vw;
+}
+
+/* One transition, one motion token. `composer-ready` is set after the first
+   frame so the initial welcome layout is never animated; `session-view` keeps
+   the glide exclusive to an open conversation. */
+body.composer-ready.session-view .input-wrapper {
+  transition:
+    max-width var(--motion-collapse),
+    var(--transition-control-base);
+}
+
+.input-wrapper:focus-within {
+  border-color: var(--focus-ring);
+}
+
+/* Composer quote/reply preview — shared by "add to conversation" (normal
+   mode) and "reply" (Ember). Sits above .input-row inside .input-wrapper, so it
+   never occupies or mutates the contenteditable draft. */
+.composer-quote-preview {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  margin: 0 2px 10px;
+  padding: 4px 4px 4px 10px;
+  border-radius: var(--radius-sm, 8px);
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+.composer-quote-bar {
+  flex: 0 0 3px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--text-muted);
+  opacity: 0.4;
+}
+
+.composer-quote-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  align-self: center;
+}
+
+.composer-quote-author {
+  color: var(--text-secondary, var(--text-muted));
+  margin-right: 4px;
+}
+
+.composer-quote-close {
+  flex: 0 0 auto;
+  align-self: center;
+  opacity: 0.5;
+}
+
+.composer-quote-close:hover {
+  opacity: 1;
+}
+
+/* Quoted passage inside a sent user bubble.  Same three-pixel rail, same muted
+   body and same inline author as the composer preview above the input, so a
+   message looks identical before and after it is sent (and after a replay). */
+.user-bubble .msg-quote {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin: 0 0 6px;
+}
+
+.user-bubble .msg-quote-bar {
+  flex: 0 0 3px;
+  border-radius: 2px;
+  background: var(--text-muted);
+  opacity: 0.4;
+}
+
+.user-bubble .msg-quote-body {
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.user-bubble .msg-quote-author {
+  color: var(--text-secondary, var(--text-muted));
+  margin-right: 4px;
+}
+
+.input-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0;
+  position: relative;
+}
+
+/* @ upward dropdown */
+.mention-wrap {
+  position: relative;
+}
+
+/* Slash-typed menu: make the trigger wrap static so the dropdown resolves
+   against the whole .input-wrapper instead of the + button -- the menu then
+   opens above the composer card and never covers the text being typed. */
+.input-wrapper.slash-menu-open .mention-wrap {
+  position: static;
+}
+
+.mention-dropdown {
+  position: absolute;
+  bottom: 100%;
+  inset-inline-start: 0;
+  margin-bottom: 8px;
+  background: var(--glass-tint);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  padding: 4px;
+  width: max-content;
+  min-width: 220px;
+  max-width: var(--dd-max-w, calc(100vw - 24px));
+  max-height: var(--dd-max-h, 320px);
+  overflow-y: auto;
+  z-index: var(--z-header);
+  animation: ea-motion-in var(--motion-enter) both;
+  
+}
+
+/* The "+" menu never scrolls: it opens at its full content height. The
+   model selector and the action menu reuse this class and keep their own
+   caps on purpose — only the id-scoped menu uncaps. */
+#mention-dropdown.mention-dropdown {
+  max-height: none;
+  overflow: visible;
+}
+
+.mention-dropdown-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 0;
+}
+
+.add-model-btn {
+  justify-content: center;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.mention-page {
+  display: flex;
+  flex-direction: column;
+}
+
+.mention-page.hidden {
+  display: none;
+}
+
+.mention-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: var(--transition-control);
+  text-align: start;
+}
+
+.mention-dropdown-item:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+/* Empty-group rows sit centered instead of hugging the leading edge —
+   shared by the "+" menu sub-pages and the model selector's empty hint. */
+.mention-dropdown-item.muted {
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+.mention-dropdown-item .lucide {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+/* Plugin-declared icons (pluginIconHtml: img / lucide / emoji) share the
+   row's 15px icon slot · same plate idea as the market tile, which pins its
+   img at 25px. Without this an SVG shipped at natural size blows the row
+   open; the lucide form is already sized by the rule above. */
+.mention-dropdown-item .plugin-icon {
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.mention-dropdown-item .plugin-emoji {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.mention-icon-goal {
+  color: var(--info);
+}
+
+.mention-icon-spec {
+  color: var(--info);
+}
+
+.mention-dropdown-item[data-kind="action"] .lucide {
+  color: var(--text-primary);
+}
+
+.mention-dropdown-item[data-kind="action"]:hover .lucide {
+  color: var(--accent-hover, #16a34a);
+}
+
+.mention-dropdown-item.mention-match {
+  color: var(--info);
+}
+
+.mention-dropdown-item.mention-match .lucide {
+  color: var(--info);
+}
+
+.mention-dropdown-item.mention-match .mention-hint {
+  color: var(--info);
+  opacity: 0.7;
+}
+
+.mention-hint {
+  color: var(--text-muted);
+  font-size: 11px;
+  margin-inline-start: 6px;
+}
+
+/* ── Input Disclaimer ──────────────────────────────────────── */
+.input-disclaimer {
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 10px 0 4px;
+  line-height: 1.4;
+  user-select: none;
+}
+
+/* ── Chip system (composer) ────────────────── */
+
+/* Mode accent colors are FORCED literals — goal blue / spec violet /
+   model-pool green — identical under every theme and workspace mode by
+   contract.  The composer frame is their only consumer; the dock square
+   uses its source glyph, exactly like every other dock. */
+#input-area[data-input-mode="goal"] {
+  --mode-accent: #3b82f6;
+}
+
+#input-area[data-input-mode="spec"] {
+  --mode-accent: #8b5cf6;
+}
+
+#input-area[data-input-mode="pool"] {
+  --mode-accent: #10b981;
+}
+
+#input-area[data-input-mode="command"] {
+  --mode-accent: #0d9488;
+}
+
+/* Shared base · the composer chips (.mode-chip, .command-chip) render
+   identically; only sizing, border accent and close-button behaviour
+   differ.  (The persistent MODE display lives in the pending dock's mode
+   bar — there is no toolbar chip anymore.) */
+.mode-chip,
+.command-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--radius-xs);
+  font-weight: 600;
+  line-height: 22px;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  white-space: nowrap;
+  user-select: none;
+}
+
+/* Inline chips sit in the composer text: roomier, 13px.  The symmetric
+   inline margin is what keeps ANY neighbour (caret, text, another chip)
+   visually off the chip border — Chromium paints a boundary caret at the
+   chip's margin edge, so the gap exists no matter where the caret lands. */
+.mode-chip,
+.command-chip {
+  padding: 0 8px;
+  margin-inline: 4px;
+  font-size: 13px;
+  vertical-align: middle;
+}
+
+/* Border accents: inline mode chip neutral, command chips teal. */
+.mode-chip {
+  border: 1px solid var(--border-light);
+}
+
+.command-chip {
+  border: 1px solid var(--command-accent, var(--border-light));
+}
+
+/* Accent palette · one rule per mode/command.  --chip-accent tints
+   icons; --mode-accent/--command-accent tint borders.  The input
+   frame above consumes --mode-accent via #input-area. */
+.mode-chip[data-mode="goal"] {
+  --chip-accent: #3b82f6;
+}
+
+.mode-chip[data-mode="spec"] {
+  --chip-accent: #8b5cf6;
+}
+
+.command-chip[data-command] {
+  --chip-accent: #0d9488;
+  --command-accent: rgba(13, 148, 136, 0.4);
+}
+
+.user-item .mode-chip {
+  margin: -1px 4px -1px 0;
+  vertical-align: middle;
+}
+
+/* Icons shrink everywhere; they tint unconditionally except the
+   inline mode chip · attachment chips reuse `.mode-chip` with no
+   data-mode and must inherit the text color. */
+.mode-chip .chip-icon,
+.command-chip .chip-icon {
+  flex-shrink: 0;
+}
+
+.command-chip .chip-icon,
+.mode-chip[data-mode] .chip-icon {
+  color: var(--chip-accent, #6b7280);
+}
+
+/* Attachment chips: full file name, CSS-ellipsized to a sane width so
+   long names truncate instead of overflowing the composer row. */
+.mode-chip[data-attach] {
+  max-width: 220px;
+}
+
+/* Drag preview chip: the pointer carries the same rounded plate the entry
+   becomes after dropping, instead of the browser's full-width row snapshot. */
+.si-drag-chip {
+  position: fixed;
+  top: -1000px;
+  left: -1000px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  padding: 3px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-light);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+}
+
+/* Attachment chips ride the composer text line; Chromium centres the caret
+   on the text box, while the chip is centred on the x-height, which leaves
+   the chip a pixel low.  Lift in place (no layout impact). */
+#prompt-input .mode-chip[data-attach] {
+  position: relative;
+  top: -1px;
+}
+
+/* Size/type summary is secondary information inside the composer: keep it
+   quiet and slightly separated from the name. */
+#prompt-input .mode-chip[data-attach] .mode-card-summary {
+  margin-inline-start: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.mode-chip[data-attach] .mode-card-label,
+.mode-card .mode-card-label {
+  min-width: 0;
+}
+
+/* Icon-to-close swap · COMPOSER-ONLY.  Hovering a chip inside the prompt
+   input fades its icon out and reveals an · pseudo-element in the same spot.
+   The icon element (still in the DOM, just transparent) carries the click
+   handler · no separate button.  Same SVG-mask · as the tab strip: a text
+   glyph rode the baseline and sat below the chip icon's optical centre; the
+   mask centres it in the box.  Chips OUTSIDE the input (user-bubble badges,
+   the toolbar command chip) render the same skin but are display-only, so
+   they never swap to an · — the rules below are scoped to #prompt-input. */
+#prompt-input .mode-chip::before,
+#prompt-input .command-chip::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 2px;
+  inset-block: 0;
+  width: 20px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M18 6L6 18M6 6l12 12' stroke='black' stroke-width='2.5' stroke-linecap='round' fill='none'/%3E%3C/svg%3E") center / 10px 10px no-repeat;
+  opacity: 0;
+  pointer-events: none;
+  color: var(--text-muted);
+  transition: var(--transition-control);
+}
+
+#prompt-input .mode-chip:hover::before,
+#prompt-input .command-chip:hover::before {
+  opacity: 1;
+  color: var(--text-primary);
+}
+
+#prompt-input .mode-chip:hover .chip-icon,
+#prompt-input .command-chip:hover .chip-icon {
+  opacity: 0;
+}
+
+/* Icon click affordance inside the composer: the icon is the close target
+   (transparent × takes over on hover).  Display-only chips outside the
+   input keep the default cursor. */
+#prompt-input .chip-icon {
+  cursor: pointer;
+  position: relative;
+  z-index: 1;
+  transition: var(--transition-control);
+}
+
+/* Remove margin-top from the first chip in the input (mode or command) */
+.input-inner > .mode-chip:first-child,
+.input-inner > .command-chip:first-child {
+  margin-top: 0;
+}
+
+/* Mode card · compact inline badge in user bubbles */
+.mode-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  background: var(--bg-hover);
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  line-height: 1.5;
+  max-width: 220px;
+  vertical-align: middle;
+  margin-inline-end: 6px;
+}
+
+.mode-card-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.mode-card-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.mode-card-summary {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* ── Contenteditable prompt input ────────────────────────────── */
+
+.prompt-input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  padding: 4px 4px;
+  font-family: inherit;
+  font-size: 14.5px;
+  outline: none;
+  min-height: 56px;
+  /* Cap at exactly 5 text lines (5 · 14.5px · 1.55 line-height + 8px
+     vertical padding  - 121px).  Line 6 onward scrolls inside the box  - 
+     the inline expand button is the escape hatch beyond that.  Keep this
+     in sync with the JS clamp in App.resizeInput(). */
+  max-height: 121px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-y: auto;
+  cursor: text;
+}
+
+.prompt-input:empty::before {
+  content: "";
+}
+
+/* Window-wide drop hint for an OS file drag: a dashed rounded plate with a
+   paperclip and the drop instruction.  Purely visual — `pointer-events: none`
+   leaves the real drop target underneath (composer, explorer, …) receiving
+   the event, so the hint never blocks the drop itself. */
+.composer-drop-overlay {
+  position: fixed;
+  inset: 10px;
+  z-index: 2147483000;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  pointer-events: none;
+}
+
+.composer-drop-overlay.visible {
+  display: flex;
+}
+
+.composer-drop-overlay .composer-drop-icon {
+  width: 26px;
+  height: 26px;
+  color: var(--text-secondary);
+}
+
+.composer-drop-overlay .composer-drop-text {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+/* Drop feedback: the entire composer (text row + toolbar + attachments) is
+   the drop target, not only the editable text band.  A translucent, blurred
+   plate mirrors the dialog backdrop so the box reads as a floating surface
+   while a drag hovers it; the accent ring replaces the raw border. */
+.input-wrapper.drop-target {
+  border-color: transparent;
+}
+
+.input-wrapper.drop-target::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: 6;
+  border-radius: inherit;
+  background: var(--g-surface, color-mix(in srgb, var(--bg-secondary) 58%, transparent));
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  box-shadow: inset 0 0 0 1px var(--accent);
+  pointer-events: none;
+}
+
+/* In-box drop hint: same paperclip + sentence as the window-wide plate, but
+   centred inside the composer itself so the instruction sits exactly where
+   the files will land.  Sits above the glass plate (z-index 6). */
+.composer-drop-inline {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  pointer-events: none;
+  opacity: 0;
+  transition: var(--transition-control);
+}
+
+.input-wrapper.drop-target .composer-drop-inline {
+  opacity: 1;
+}
+
+.composer-drop-inline .composer-drop-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+/* ── Composer expand/shrink toggle (top-right inside the input box) ── */
+.input-expand-zone {
+  position: absolute;
+  top: 5px;
+  inset-inline-end: 5px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+  width: 32px;
+  height: 26px;
+}
+.input-expand-zone.hidden {
+  display: none;
+}
+.input-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0;
+  visibility: hidden;
+  transform: scale(var(--control-fold-scale));
+  pointer-events: none;
+  transition: var(--transition-control);
+}
+.input-expand-zone:hover .input-expand-btn,
+.input-expand-btn:hover {
+  opacity: 1;
+  visibility: visible;
+  transform: scale(1);
+  pointer-events: auto;
+}
+.input-expand-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-modifier-hover);
+}
+.input-expand-btn .lucide {
+  width: 12px;
+  height: 12px;
+}
+
+/* ── Dialog textarea expand toggle (top-right, hover-revealed) ───────── */
+/* Hit area tucked into the container's top-right corner (`.input-wrapper`
+   already establishes the positioning context): only that corner reveals the
+   toggle.  UNIFIED with the composer's `.input-expand-zone`: both zones now
+   share the SAME corner insets — top 5px, inline-end 5px — and the zone is
+   sized to the 28×28 `.btn-icon` it hosts, so one control never sits at two
+   different insets across the app. */
+.dialog-expand-zone {
+  position: absolute;
+  top: 5px;
+  inset-inline-end: 5px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  width: 28px;
+  height: 28px;
+}
+
+/* Deliberately no bespoke transition here: the button is a plain `.btn-icon`,
+   so it inherits `transition: all var(--transition-fast)` and its reveal is
+   byte-for-byte the composer button's motion (no extra scale/curve). */
+.dialog-input-expand {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.dialog-expand-zone:hover .dialog-input-expand,
+.dialog-input-expand:hover,
+.dialog-input-expand:focus-visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+/* During a fold / a measurement frame the min/max clamps are lifted so
+   `height` is free to interpolate (or snap for a probe). Without that the
+   browser resolves the bounds in the very recalculation that arms the
+   transition: the used height is pinned from frame zero and the fold snaps.
+   `ea-fold-no-anim` is the shared mute class from the one fold driver;
+   typing keeps its instant auto-grow outside these frames. */
+.input-wrapper--dialog textarea.setting-rich-text.is-expand-anim,
+.input-wrapper--dialog textarea.setting-rich-text.ea-fold-no-anim,
+.input-wrapper--dialog textarea.setting-rich-text.ea-fold-glide,
+.prompt-input.ea-fold-glide {
+  min-height: 0 !important;
+  max-height: none !important;
+}
+
+/* Expanded: the textarea takes over most of the dialog.  `!important` beats
+   the inline height written by the dialogs' auto-grow handlers; the clamps are
+   lifted here too so the fixed height survives the animation class leaving. */
+.input-wrapper--dialog.is-expanded textarea.setting-rich-text {
+  height: min(470px, 50vh) !important;
+  min-height: 0 !important;
+  max-height: none !important;
+}
+
+/* ── Expandable editor inside a dialog: shrink to fit, never scroll ─────────
+   An expandable editor exists only inside the form dialogs (`_showFormDialog`:
+   command / skill / rules / agent) and the automation dialog.  Opening one must
+   never (a) push the dialog out of the app, (b) paint a scrollbar, or (c) change
+   the content width · in EITHER dialog flavour.
+
+   1. The dialog becomes a viewport-bounded flex column that clips, so it can
+      never leave the app bounds.  `100vh - 96px` is the wide dialog's own 48px
+      margins (i.e. its real height), and the cap a plain dialog was missing.
+   2. `.dialog-body` is the flex column that hands out the space.  Every direct
+      child is rigid except the row that owns the editor · the sole shrinkable
+      item.  A roomy dialog leaves the editor at its design height
+      (`min(470px, 50vh)`, see the rule above); a cramped one squeezes it down,
+      so the *editor* absorbs the shortage instead of the dialog scrolling.
+   3. The wrapper fills whatever the row was given and the textarea is capped to
+      that space, so the content can never overflow the body: no scrollbar, ever.
+      A plain dialog's body has no scroll track, so clipping it is width-neutral;
+      a wide dialog's body already reserves a gutter (`scrollbar-gutter: stable`)
+      and keeps `overflow-y: auto` to hold that reservation · constant width.
+
+   This contract is PERMANENT · keyed on the mere presence of
+   `.input-wrapper--dialog`, not on `.is-expanded` / `.is-expand-anim`.  The
+   first attempt keyed it on the animation classes, which flipped body, row and
+   wrapper from block to flex in the very frame the expand click landed: three
+   simultaneous layout-mode changes repainted the whole card mid-glide and the
+   wrapper's new `overflow: hidden` sheared the textarea's focus ring off, which
+   read as "the border got re-rendered" and the margins stopped collapsing for
+   one frame (everything below jumped).  With the contract static, expanding
+   animates ONLY the textarea's inline height · nothing else relayouts.
+
+   Corollary: a dialog body under this contract is a flex container, so
+   vertical margins of its direct children no longer collapse.  Every dialog
+   that owns an expandable editor must therefore use ONE-SIDED vertical
+   margins on `.dialog-body > *` (the `.model-form-row { margin-bottom }`
+   pattern) · a two-sided margin pair would render differently from block
+   flow and shift the folded layout. */
+.toast-dialog:has(.input-wrapper--dialog) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 96px);
+  overflow: hidden;
+}
+.toast-dialog:has(.input-wrapper--dialog) .dialog-body {
+  flex: 1 1 0%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* A plain dialog's body had no gutter before expansion, so clipping keeps the
+   folded and expanded widths identical.  The wide body is left at its base
+   `overflow-y: auto` + `scrollbar-gutter: stable` on purpose. */
+.toast-dialog:not(.dialog-wide):has(.input-wrapper--dialog) .dialog-body {
+  overflow: hidden;
+}
+/* Rigid by default - */
+.toast-dialog:has(.input-wrapper--dialog) .dialog-body > * {
+  flex: 0 0 auto;
+}
+/* ·the row owning the editor is the only item allowed to give up space - */
+.toast-dialog:has(.input-wrapper--dialog) .dialog-body > *:has(.input-wrapper--dialog) {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* ·its label stays rigid while the wrapper absorbs the row - */
+.toast-dialog:has(.input-wrapper--dialog) .dialog-body > *:has(.input-wrapper--dialog) > * {
+  flex: 0 0 auto;
+}
+/* ·the wrapper fills whatever the row was given.  It is left un-clipped (no
+   `overflow: hidden`) · nothing can overflow it anyway: the textarea below is
+   capped to it, and the field carries no outward focus ring for clipping to
+   shear. */
+.toast-dialog:has(.input-wrapper--dialog) .dialog-body > *:has(.input-wrapper--dialog) > .input-wrapper--dialog {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* ·and the textarea is capped to the space it was handed.  Specificity beats the
+   `max-height: none !important` of the `.is-expanded` / `.is-expand-anim` rules
+   above, so the cap survives the glide (the animation still runs, just clamped). */
+.toast-dialog:has(.input-wrapper--dialog) .dialog-body > *:has(.input-wrapper--dialog) > .input-wrapper--dialog textarea.setting-rich-text {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 100% !important;
+}
+
+/* Plain (non-wide) dialogs are covered by the shared contract above; the only
+   flavour-specific piece is the `overflow: hidden` leg scoped to them. */
+
+.prompt-input.expanded {
+  /* The expanded height must be fixed: with min/max only, the real height is driven by the content
+     line count (hugging 220px with little content, growing to 620px with a lot), so every expansion
+     differed. Fixed to min(280px, 45vh): a constant 280px in a normal window (~11-12 lines of body
+     text), with vh only as a safe fallback for short windows. Overflow scrolls inside the box. */
+  height: min(280px, 45vh);
+  min-height: 0;
+  max-height: none;
+}
+
+/* The composer's fold now reads the ONE shared transition on `.prompt-input`
+   in design-system.css — no temporary per-tick class, no second curve. */
+
+/* ── Setting rich text (based on prompt-input UI + outer margin) ─────────── */
+.setting-rich-text {
+  width: 100%;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 14.5px;
+  outline: none;
+  padding: 10px 12px;
+  min-height: 80px;
+  max-height: 320px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-y: auto;
+  resize: none;
+  box-sizing: border-box;
+  /* Same border easing as the composer's wrapper (`.input-wrapper`: border-color
+     on `--transition-slow`) so the accent tint glides in rather than popping. */
+  transition: var(--transition-control-base);
+}
+/* Size variants for the shared rich-text field. The base carries a compact
+   default (80px) for prompts; command editors use --md and large content
+   editors (skill / rule / directives) use --lg. Replaces the scattered inline
+   `style="min-height:..."` so the three sizes stay consistent app-wide. */
+.setting-rich-text--md { min-height: 150px; }
+.setting-rich-text--lg { min-height: 300px; }
+
+/* ── Scrollbar must not eat the field's rounded corners ───────────────────────
+   `::-webkit-scrollbar` is laid out as a square strip inside the border and is
+   NOT clipped by the scroller's own `border-radius`.  The global thumb is
+   `var(--border)` · the very same colour as the field border · so a thumb parked
+   at an end paints a straight bar PAST the 6px corner arc: scrolled to the top
+   the top-right corner flattens out, scrolled to the bottom the bottom-right one
+   does, and the corner reads as "the border got pinched away".
+
+   Shortening the track with `margin` is the only inset Blink actually honours
+   here (`border` + `background-clip` on `::-webkit-scrollbar-thumb` is silently
+   ignored · measured, see tmp/richtext-scrollbar/).  A 5px end margin parks the
+   thumb below/above the arc · whose reach along the thumb's own 4px band is
+   - .7px · and, unlike widening the scrollbar, changes neither the track width
+   nor the field's layout. */
+.setting-rich-text::-webkit-scrollbar-track {
+  margin: 5px 0;
+}
+
+/* ── Dialog input containers (prompt-input style) ────────────── */
+/* Inside a form dialog the wrapper must NOT be its own nested card · that
+   double-boxes the prompt field against the dialog.  It only lays out the
+   textarea now; the textarea carries its own input chrome (see below) so the
+   field matches every other `.model-form-input` in the form. */
+.input-wrapper--dialog {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+}
+.input-wrapper--dialog .prompt-input {
+  font-size: 13px;
+  min-height: 40px;
+  padding: 0;
+}
+.input-wrapper .setting-rich-text {
+  border: none;
+  border-radius: 0;
+  padding: 4px 0;
+  min-height: 80px;
+  max-height: 200px;
+}
+/* The textarea itself becomes the input box · same chrome as
+   `.model-form-input` so the prompt field no longer reads as a nested card
+   inside the dialog.  The `!important` height clamps from the expand rules
+   still win; `border`/`background` here override the base
+   `.input-wrapper .setting-rich-text { border: none }` rule. */
+.input-wrapper--dialog .setting-rich-text {
+  font-size: 13px;
+  padding: 10px 12px;
+  /* Input edge: the faint light hairline (--border-control), not --border —
+     on dark paper the plain border melted into the fill and the field lost
+     its outline. */
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  /* Control fill, matching the base .setting-rich-text (was paper). */
+  background: var(--bg-input);
+  color: var(--text-primary);
+  resize: none;
+}
+.input-wrapper--dialog .setting-rich-text:focus {
+  border-color: var(--focus-ring);
+  outline: none;
+}
+/* Defensive: the dialog wrapper must stay flat even though `.input-wrapper`
+   now only tints its border.  No focus-ring shadow is painted anywhere. */
+.input-wrapper--dialog:focus-within {
+  box-shadow: none;
+}
+.input-wrapper--dialog .prompt-placeholder {
+  inset-inline-start: 14px;
+  top: 10px;
+  font-size: 13px;
+}
+
+.prompt-placeholder {
+  position: absolute;
+  inset-inline-start: 4px;
+  top: 4px;
+  color: var(--text-muted);
+  font-size: 14.5px;
+  line-height: 1.55;
+  pointer-events: none;
+  user-select: none;
+  z-index: var(--z-base);
+  padding: 0;
+  transition: var(--transition-control);
+}
+
+.prompt-placeholder.hidden {
+  opacity: 0;
+}
+

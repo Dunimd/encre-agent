@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -27,6 +28,8 @@ mirrors at activation time (engine compatibility range, core activation
 tier, lucide icon, engine-side danger levels), while ``get_tools`` /
 ``get_skills`` keep the code side of the dual track.
 """
+
+from __future__ import annotations
 
 from pathlib import Path
 
@@ -64,11 +67,20 @@ def _load_skill_md(path: Path) -> dict:
 
 
 class _GrepPlugin(EncrePlugin):
+    """Plugin carrier for the ``grep`` tool.
+
+    The static :attr:`manifest` class attribute describes identity, packaging
+    metadata, the tools and skills this plugin contributes, and the engine-side
+    danger levels. The harness reads the manifest when building the plugin
+    registry; :meth:`get_tools` and :meth:`get_skills` return the executable
+    objects the harness should register.
+    """
+
     manifest = PluginManifest(
         name="ea-tool-grep",
         display_name="Grep",
         version="0.5.1",
-        description="EA (Encre Agent) system-default tools: ripgrep-powered content search.",
+        description="EA (Encre Agent) system-default tools: Rust-kernel content search.",
         icon="text-search",
         author="Dunimd Team <dunimd@outlook.com>",
         license="Apache-2.0",
@@ -90,6 +102,11 @@ class _GrepPlugin(EncrePlugin):
     )
 
     def get_tools(self) -> list:
+        """Return the tool objects contributed by this plugin.
+
+        The harness calls this once during registry construction and treats the
+        returned list as the authoritative set of tools this plugin exposes.
+        """
         from ea_tool_grep.tool import grep_tool
 
         return [grep_tool]
@@ -131,4 +148,10 @@ class _GrepPlugin(EncrePlugin):
 
 
 def create_plugin() -> EncrePlugin:
+    """Build a fresh :class:`_GrepPlugin` instance for the harness to register.
+
+    A new instance is constructed on every call rather than caching a
+    module-level singleton so concurrent sessions and plugin reloads never
+    share mutable plugin state.
+    """
     return _GrepPlugin()

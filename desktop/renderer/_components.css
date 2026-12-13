@@ -20,6 +20,18 @@
  * Non-compliance may result in service termination or legal liability.
  */
 
+/* ── Theme-swapped raster assets (brand logos) ──────────────────────
+   Each logo ships as a dark/light pair (`*-dm.svg` / `*-lm.svg`). The pair
+   is toggled by the same `data-theme` attribute that drives every colour
+   token, so a mark can never lag behind the theme: the old JS `src` swap
+   captured the theme once at boot and went stale on later changes.
+   The selectors carry one extra class of specificity because the asset is
+   sometimes a direct child of a sized container (`.ea-loader > img` sets
+   `display: block` at 0,1,1) and the hidden half must still win. */
+:root:not([data-theme="light"]) .theme-mark--light { display: none; }
+html[data-theme="light"] .theme-mark--dark { display: none; }
+html[data-theme="light"] .theme-mark--light { display: inline-block; }
+
 .btn-icon,
 .section-add-btn,
 .tab-close,
@@ -56,10 +68,10 @@
   color: var(--text-primary);
 }
 
-/* 特有尺寸覆盖 — 各按钮原始大小 */
+/* Component-specific size overrides — each button's original size */
 .btn-icon               { width: 28px; height: 28px; }  /* padding:6px + 16px icon */
 .btn-icon.btn-sm        { width: 24px; height: 24px; }  /* padding:4px */
-.btn-icon.input-btn     { color: var(--text-muted); }   /* muted 变体 */
+.btn-icon.input-btn     { color: var(--text-muted); }   /* muted variant */
 .btn-icon.input-btn:hover { color: var(--text-secondary); background: transparent; }
 
 .si-tab-close           { width: 18px; height: 18px; }
@@ -70,7 +82,7 @@
 .tab-action-btn--term,
 .tab-action-btn--term,
 .tab-action-btn--term.danger  { width: 24px; height: 24px; border-radius: 0; }
-/* tab-action-btn 悬停红色 (danger 变体) */
+/* tab-action-btn hover red (danger variant) */
 .tab-action-btn.danger:hover { color: var(--error) !important; }
 
 .msg-action             { padding: 4px; border-radius: var(--radius-sm); }
@@ -100,8 +112,8 @@
 }
 
 
-/* ── 2. 列表条目（flex 行 + hover/active 状态） ────────────────
-   合并来源: .nav-item (L465) / .settings-nav-item (L4102)
+/* ── 2. List rows (flex row + hover/active states) ─────────────
+   Merged from: .nav-item (L465) / .settings-nav-item (L4102)
    / .sidebar-settings-back-btn (L3848)
    ──────────────────────────────────────────────────────────────── */
 .nav-item,
@@ -137,20 +149,20 @@
   color: var(--text-primary);
 }
 
-/* active 状态：只有真正的可选择行拿底板。`.nav-item.active` 是侧栏顶部的
-   “新建任务”行，它表示“当前就是聊天视图”而非列表选中，保持透明
-   （权威规则在 styles.css）。 */
+/* active state: only genuinely selectable rows get the plate. `.nav-item.active`
+   is the sidebar's "New task" row — it means "this is the chat view", not a
+   list selection, so it stays transparent (authoritative rule in styles.css). */
 .settings-nav-item.active {
   background: var(--item-selected-bg);
   color: var(--text-primary);
 }
 
-/* 特有区别 */
+/* Component-specific differences */
 .nav-item            { font-size: 13.5px; font-weight: 500; }
 .settings-nav-item    { font-size: 13px; padding: 7px 10px; }
 .sidebar-settings-back-btn { font-size: 12.5px; font-weight: 500; padding: 6px 12px; }
 
-/* 列表条目中的 lucide 图标统一定宽 */
+/* lucide icons inside list rows share one width */
 .nav-item .lucide,
 .settings-nav-item .lucide,
 .sidebar-settings-back-btn .lucide {
@@ -160,10 +172,19 @@
 }
 .sidebar-settings-back-btn .lucide { width: 14px; height: 14px; }
 
+/* Settings sidebar custom marks (no lucide equivalent) fill the same slot. */
+.settings-nav-item .ember-dots {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.settings-nav-item .ember-dots svg { width: 16px; height: 16px; display: block; }
 
-/* ── 3. 分区标题 ───────────────────────────────────────────────
-   合并来源: .sidebar-section-title (L526) / .si-section-title (L1243)
-   注意: .settings-section-title 结构不同（13px, 非 uppercase, 带 margin-top）
+
+/* ── 3. Section titles ────────────────────────────────────────
+   Merged from: .sidebar-section-title (L526) / .si-section-title (L1243)
+   Note: .settings-section-title differs (13px, not uppercase, has margin-top)
    ─────────────────────────────────────────────────────────────── */
 .sidebar-section-title,
 .si-section-title {
@@ -184,8 +205,8 @@
 }
 
 
-/* ── 4. 空状态 ─────────────────────────────────────────────────
-   合并来源: .sidebar-section-empty (L550) / .session-empty (L851)
+/* ── 4. Empty states ──────────────────────────────────────────
+   Merged from: .sidebar-section-empty (L550) / .session-empty (L851)
    / .search-empty (L994) / .si-empty (L1315, L1974)
    / .si-panel-empty (L1432) / .model-empty (L5422)
    ──────────────────────────────────────────────────────────────── */
@@ -199,7 +220,7 @@
   text-align: center;
 }
 
-/* 各空状态的特有 padding / font-size */
+/* Empty-state-specific padding / font-size */
 .sidebar-section-empty { font-size: 11px; padding: 8px 10px; font-style: italic; }
 .session-empty { font-size: 13px; padding: 16px 12px; }
 .search-empty  { font-size: 13px; padding: 40px 16px; }
@@ -208,8 +229,8 @@
 .model-empty   { font-size: 13px; padding: 20px; }
 
 
-/* ── 5. 分割线 ─────────────────────────────────────────────────
-   合并来源: .si-divider (L1310) / .si-canvas-divider (L1639)
+/* ── 5. Dividers ──────────────────────────────────────────────
+   Merged from: .si-divider (L1310) / .si-canvas-divider (L1639)
    / .context-menu-divider (L3576) / .settings-nav-divider (L3921)
    / .settings-item-divider (L4614)
    ──────────────────────────────────────────────────────────────── */
@@ -238,8 +259,8 @@
 .settings-item-divider { margin: 5px 18px; }
 
 
-/* ── 6. 卡片容器 ───────────────────────────────────────────────
-   合并来源: .si-card (L1264) / .settings-card (L4050) / .model-card (L5105)
+/* ── 6. Card containers ───────────────────────────────────────
+   Merged from: .si-card (L1264) / .settings-card (L4050) / .model-card (L5105)
    ─────────────────────────────────────────────────────────────── */
 .si-card,
 .settings-card,
@@ -249,29 +270,26 @@
   border-radius: var(--radius-md);
 }
 .si-card       { padding: 8px 10px; border-radius: var(--radius-sm); }
-.settings-card { padding: 0; }  /* 内边距由子元素（.settings-item-row）控制 */
+.settings-card { padding: 0; }  /* padding is owned by the child (.settings-item-row) */
 /* `.model-card` base is defined once, in styles.css. */
 
-/* ── Eok 主控台（settings Eok 页）：身份区 / 统计 / 职责 / 授权包 ──
-   品牌图标复用 Encre 的深浅两版 SVG，按 data-theme 切换，不额外生成资源。 */
-.eok-mark--light { display: none; }
-html[data-theme="light"] .eok-mark--dark { display: none; }
-html[data-theme="light"] .eok-mark--light { display: inline-block; }
+/* ── Ember console (settings Ember page): identity / stats / duties / auth packs ──
+   The brand mark uses the shared `.theme-mark--*` asset pair above. */
 
-.eok-console {
+.ember-console {
   display: flex; flex-direction: column; gap: 10px;
   padding: 14px 16px;
   border: 1px solid var(--border); border-radius: var(--radius-lg);
   background: var(--bg-secondary);
   font-size: 12px;
 }
-.eok-console--idle { opacity: 0.75; }
-.eok-identity { display: flex; align-items: center; gap: 10px; }
-.eok-identity-mark { width: 28px; height: 28px; flex: 0 0 auto; }
-.eok-identity-text { flex: 1 1 auto; min-width: 0; }
-.eok-identity-name { font-size: 14px; font-weight: 620; }
-.eok-identity-sub { font-size: 11.5px; color: var(--text-muted); }
-.eok-badge {
+.ember-console--idle { opacity: 0.75; }
+.ember-identity { display: flex; align-items: center; gap: 10px; }
+.ember-identity-mark { width: 28px; height: 28px; flex: 0 0 auto; }
+.ember-identity-text { flex: 1 1 auto; min-width: 0; }
+.ember-identity-name { font-size: 14px; font-weight: 620; }
+.ember-identity-sub { font-size: 11.5px; color: var(--text-muted); }
+.ember-badge {
   flex: 0 0 auto;
   display: inline-flex; align-items: center;
   padding: 1px 8px; border-radius: 999px;
@@ -279,57 +297,57 @@ html[data-theme="light"] .eok-mark--light { display: inline-block; }
   background: var(--bg-primary); color: var(--text-muted);
   border: 1px solid var(--border);
 }
-.eok-badge--on { color: var(--success); border-color: var(--success); }
-.eok-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.eok-stat {
+.ember-badge--on { color: var(--success); border-color: var(--success); }
+.ember-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ember-stat {
   display: flex; flex-direction: column; gap: 2px;
   padding: 7px 9px; border-radius: var(--radius-sm);
   background: var(--bg-primary); border: 1px solid var(--border);
 }
-.eok-stat b { font-size: 15px; font-weight: 620; }
-.eok-stat span { font-size: 10.5px; color: var(--text-muted); }
-.eok-block-title {
+.ember-stat b { font-size: 15px; font-weight: 620; }
+.ember-stat span { font-size: 10.5px; color: var(--text-muted); }
+.ember-block-title {
   font-size: 10.5px; font-weight: 600; color: var(--text-muted);
   text-transform: uppercase; letter-spacing: 0.03em;
 }
-.eok-muted { color: var(--text-muted); font-size: 11.5px; }
-.eok-tasks { display: flex; flex-direction: column; gap: 4px; }
-.eok-duty-row {
+.ember-muted { color: var(--text-muted); font-size: 11.5px; }
+.ember-tasks { display: flex; flex-direction: column; gap: 4px; }
+.ember-duty-row {
   display: flex; gap: 8px; padding: 4px 6px;
   border-radius: var(--radius-sm); background: var(--bg-primary);
 }
-.eok-duty-kind { flex: 0 0 auto; font-weight: 560; }
-.eok-duty-reason {
+.ember-duty-kind { flex: 0 0 auto; font-weight: 560; }
+.ember-duty-reason {
   flex: 1 1 auto; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--text-muted);
 }
-.eok-task-row {
+.ember-task-row {
   display: flex; align-items: center; gap: 8px;
   padding: 4px 6px; border-radius: var(--radius-sm);
   background: var(--bg-primary);
 }
-.eok-task-kind {
+.ember-task-kind {
   flex: 0 0 auto; font-size: 10.5px; font-weight: 600;
   color: var(--text-muted); text-transform: uppercase;
 }
-.eok-task-subject {
+.ember-task-subject {
   flex: 1 1 auto; min-width: 0; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap;
 }
-.eok-veto-btn { flex: 0 0 auto; font-size: 11px; padding: 1px 8px; }
-.eok-runs { display: flex; flex-direction: column; gap: 3px; }
-.eok-run-row {
+.ember-veto-btn { flex: 0 0 auto; font-size: 11px; padding: 1px 8px; }
+.ember-runs { display: flex; flex-direction: column; gap: 3px; }
+.ember-run-row {
   display: flex; align-items: baseline; gap: 8px;
   padding: 3px 6px; border-radius: var(--radius-sm);
   background: var(--bg-primary); font-size: 11px;
 }
-.eok-run-time { flex: 0 0 auto; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.eok-run-kind { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.eok-run-status { flex: 0 0 auto; color: var(--text-muted); }
+.ember-run-time { flex: 0 0 auto; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.ember-run-kind { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ember-run-status { flex: 0 0 auto; color: var(--text-muted); }
 
-/* 目标模型选择组件的容器：直接套用多模态切换卡片的背景（bg-secondary），
-    深浅色主题无需单独处理。 */
+/* Target-model selector container: reuses the multimodal switch card's background
+    (bg-secondary); light and dark themes need no separate handling. */
 .model-selection-card {
   background: var(--bg-secondary);
   border-radius: var(--radius-md);
@@ -345,8 +363,8 @@ html[data-theme="light"] .eok-mark--light { display: inline-block; }
    The state class is owned by `setCollapsed()`; no local transition here. */
 
 
-/* ── 7. 徽章 / 计数标签 ────────────────────────────────────────
-   合并来源: .si-badge (L1254) / .si-status (L1321)
+/* ── 7. Badges / count labels ─────────────────────────────────
+   Merged from: .si-badge (L1254) / .si-status (L1321)
    / .ws-session-count (L655) / .si-panel-badge (L1389)
    ──────────────────────────────────────────────────────────────── */
 .si-badge,
@@ -381,7 +399,7 @@ html[data-theme="light"] .eok-mark--light { display: inline-block; }
   line-height: 16px;
 }
 
-/* --active 变体（用于 .model-active-tag 等） */
+/* --active variant (used by .model-active-tag and others) */
 .model-active-tag {
   font-size: 10px;
   font-weight: 600;
@@ -393,12 +411,12 @@ html[data-theme="light"] .eok-mark--light { display: inline-block; }
 }
 
 
-/* ── 8. 对话框系统 ─────────────────────────────────────────────
-   合并来源: .encre-dialog-overlay (L3672) / .toast-overlay (L4484)
+/* ── 8. Dialog system ─────────────────────────────────────────
+   Merged from: .encre-dialog-overlay (L3672) / .toast-overlay (L4484)
    / #rename-dialog-overlay (L3583)
    ──────────────────────────────────────────────────────────────── */
 
-/* 遮罩层 */
+/* Overlay scrim */
 .toast-overlay,
 #rename-dialog-overlay {
   position: fixed;
@@ -418,7 +436,7 @@ html[data-theme="light"] .eok-mark--light { display: inline-block; }
   z-index: var(--z-dialog);
 }
 
-/* 对话框卡片 */
+/* Dialog card */
 .toast-dialog,
 #rename-dialog {
   background: var(--bg-secondary);
@@ -463,7 +481,7 @@ html[data-theme="light"] .eok-mark--light { display: inline-block; }
   gap: 14px;
 }
 
-/* 标题 */
+/* Title */
 .encre-dialog-title,
 .toast-title,
 .rename-dialog-header h3 {
@@ -481,7 +499,7 @@ html[data-theme="light"] .eok-mark--light { display: inline-block; }
   margin: 0;
 }
 
-/* 主体文字 */
+/* Body text */
 .encre-dialog-body,
 .dialog-body {
   margin: 0 0 18px;
@@ -490,7 +508,7 @@ html[data-theme="light"] .eok-mark--light { display: inline-block; }
   line-height: 1.55;
 }
 
-/* 输入框 */
+/* Input field */
 .encre-dialog-input,
 .toast-input,
 #rename-dialog-input,
@@ -528,7 +546,7 @@ html[data-theme="light"] .eok-mark--light { display: inline-block; }
 }
 .sidebar-settings-search-input::placeholder { color: var(--text-muted); }
 
-/* 底部按钮行 */
+/* Footer button row */
 .encre-dialog-footer,
 .dialog-footer,
 .rename-dialog-actions,
@@ -538,7 +556,7 @@ html[data-theme="light"] .eok-mark--light { display: inline-block; }
   justify-content: flex-end;
 }
 
-/* 对话框按钮 */
+/* Dialog buttons */
 .encre-dialog-btn,
 .toast-btn,
 .btn-primary,
@@ -679,11 +697,11 @@ html[data-theme="light"] .eok-mark--light { display: inline-block; }
 }
 
 
-/* ── 9. 下拉菜单 / 右键菜单 ───────────────────────────────────
-   合并来源: .context-menu (L3548) / .mention-dropdown / .settings-dropdown (L4663)
+/* ── 9. Dropdown / context menus ──────────────────────────────
+   Merged from: .context-menu (L3548) / .mention-dropdown / .settings-dropdown (L4663)
    ──────────────────────────────────────────────────────────────── */
 
-/* 菜单容器 */
+/* Menu container */
 .context-menu,
 .tab-add-dropdown,
 .mention-dropdown,
@@ -721,7 +739,7 @@ html[data-theme="light"] .eok-mark--light { display: inline-block; }
    dropdown shares the single encre enter/exit motion. */
 .settings-dropdown.open { display: block; }
 
-/* 菜单项 */
+/* Menu item */
 .context-menu-item,
 .tab-add-item,
 .mention-dropdown-item,
@@ -763,7 +781,7 @@ html[data-theme="light"] .eok-mark--light { display: inline-block; }
   pointer-events: none;
 }
 
-/* 选中态：tinted plate carries the accent identity; the text itself stays
+/* Selected state: the tinted plate carries the accent identity; the text itself stays
    --text-primary because accent-on-accent-light does not reach 4.5:1. */
 .settings-dropdown-item.selected {
   background: var(--accent-light);
@@ -774,7 +792,7 @@ html[data-theme="light"] .eok-mark--light { display: inline-block; }
   width: 14px; height: 14px;
 }
 
-/* 危险项 */
+/* Danger item */
 .context-menu-item-danger {
   color: var(--error);
 }
@@ -783,8 +801,8 @@ html[data-theme="light"] .eok-mark--light { display: inline-block; }
 }
 
 
-/* ── 10. 文字截断 ──────────────────────────────────────────────
-   合并各处 overflow:hidden + text-overflow:ellipsis + white-space:nowrap
+/* ── 10. Text truncation ──────────────────────────────────────
+   Merged everywhere overflow:hidden + text-overflow:ellipsis + white-space:nowrap
    ────────────────────────────────────────────────────────────── */
 .session-preview,
 .ws-name,
@@ -807,63 +825,53 @@ html[data-theme="light"] .eok-mark--light { display: inline-block; }
      clickable from the very first paint, before any JS runs. */
   z-index: 5;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
   background: var(--bg-primary);
-  gap: 32px;
 }
 
-/* Error state: the logo is animated with transform only (GPU-composited),
-   so the slide from viewport-center to the upper band is perfectly smooth
-   regardless of layout. The splash logo is a 50px square, so the vertical
-   center is (50vh - 25px) from the top edge. */
-#splash-screen .ea-loader {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
+/* ONE flow stack: the loader and the error block are laid out in normal flow
+   inside this container, and #splash-screen centres the stack on both axes.
+   There are no per-component absolute poses: when the error block folds open
+   (the shared `.ea-collapse` grid transition), the stack grows and the
+   re-centred layout computes the logo's new position live every frame — that
+   re-centring IS the "logo slides up" motion. */
+.splash-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 560px;
+  width: calc(100% - 48px);
+  box-sizing: border-box;
+}
+
+.splash-stack .ea-loader {
+  width: 140px;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
-  transform: translateY(calc(50vh - 25px));
-  transition: var(--transition-control);
-  pointer-events: none;
 }
 
-#splash-screen.splash-error-active .ea-loader {
-  transform: translateY(160px);
+.splash-stack .ea-loader > img {
+  width: 100%;
 }
 
+/* Error block = the shared fold source: `.ea-collapse` (grid 1fr) collapses
+   to 0fr with `.is-collapsed`, the inner fades on the same motion token, and
+   the stack's re-centring carries the logo along. Spacing lives INSIDE the
+   fold (content padding) so a collapsed block contributes no gap. */
 .splash-error {
+  width: 100%;
+}
+
+.splash-error-content {
   display: flex;
-  position: absolute;
-  top: 238px;
-  left: 50%;
   flex-direction: column;
   align-items: stretch;
-  max-width: 560px;
-  width: calc(100% - 48px);
-  padding: 0;
-  box-sizing: border-box;
-  /* Hidden state: faded out and shifted down. Toggling splash-error-active
-     expands the whole block (title + detail + restart) into place. */
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transform: translateX(-50%) translateY(18px);
-  transition: opacity var(--duration-choreo) var(--easing-standard),
-    transform var(--duration-choreo) var(--easing-standard),
-    visibility 0s linear var(--duration-choreo);
-}
-
-#splash-screen.splash-error-active .splash-error {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  transform: translateX(-50%) translateY(0);
-  /* Enter only after the logo has finished sliding into the upper band. */
-  transition: var(--transition-control);
+  /* Gap between the logo and the error copy — kept tight so the folded-open
+     block reads as one unit under the mark. */
+  padding-top: 14px;
 }
 
 .splash-error-title {
@@ -882,8 +890,11 @@ html[data-theme="light"] .eok-mark--light { display: inline-block; }
   width: 100%;
 }
 
-/* No fixed height, no scroll: the error detail grows to fit its content. */
+/* Capped height: a long backend trace scrolls inside the block instead of
+   pushing the stack off-centre. */
 .splash-error-detail {
+  max-height: 32vh;
+  overflow-y: auto;
   font-size: 12px;
   color: var(--text-muted);
   line-height: 1.5;
@@ -925,24 +936,13 @@ body.splash-mode #session-bar {
   visibility: hidden;
 }
 
-/* Pre-painted splash logo (index.html). The document is dark until JS applies
-   the stored theme, so the dark-mode mark is the default; the pair keeps the
-   logo readable if the theme lands light before the real loader mounts. */
-.splash-preload .splash-preload-light {
-  display: none;
-}
-
-html[data-theme="light"] .splash-preload .splash-preload-dark {
-  display: none;
-}
-
-html[data-theme="light"] .splash-preload .splash-preload-light {
-  display: block;
-}
+/* Pre-painted splash logo (index.html): the document is dark until JS applies
+   the stored theme, so the dark-mode mark is the default; the shared
+   `.theme-mark--*` pair keeps it readable if the theme lands light first. */
 
 /* ── 12. Segmented mode switch (shared by main app + tray popup) ─────
    Single source of truth: both the top-bar mode switch in the main app
-   and the tray popup's "Chats / iWork" segment control use these class
+   and the tray popup's "Chats / Workspace" segment control use these class
    names. The pattern is the tray's original "filled track + lighter
    pill" design, just at a taller height:
 

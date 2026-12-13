@@ -34,10 +34,12 @@ the task description and acceptance criteria with a safe default ceiling
 (20 attempts, 3600s) for long-running goals. :class:`GoalResult` is the
 mutable progress container the runner fills in as it executes, and
 :class:`GoalEvent` is the observer-facing payload emitted on each state
-transition. :class:`EncreGoalRunner` is a self-contained orchestrator that
-receives every subsystem at construction time, and :class:`EncreGoalLoop` is
-the thin agent-facing wrapper that enforces its own input guards while
-delegating config and subsystem references to the attached agent.
+transition. :class:`EncreGoalRunner` is a policy/controller that drives
+attempts through an injected turn executor (the default
+:class:`DelegationGoalExecutor` submits each attempt to the single delegation
+engine), and :class:`EncreGoalLoop` is the thin agent-facing wrapper that
+enforces its own input guards while resolving the agent's delegation engine at
+execution time.
 """
 
 import tempfile
@@ -376,46 +378,31 @@ class TestEncreGoalRunnerConstruction:
     late-binding surprises.
     """
 
-    def test_verify_construction_with_config_only_creates_all_subsystems(self):
-        """Assert config-only construction wires non-None default subsystems."""
+    def test_verify_construction_with_config_only_creates_policy_controller(self):
+        """Assert config-only construction yields a policy with no execution runtime."""
         from encre.config import EncreConfig
         from encre.goal import EncreGoalRunner
 
-        # The runner must be fully operational without explicit dependency injection,
-        # so every subsystem must be materialized from the config alone.
+        # The runner is policy only: it never constructs a loop or session, so
+        # construction must not require any execution subsystem.
         config = EncreConfig(model="gpt-5.6", backend_type="openai")
         runner = EncreGoalRunner(config=config)
         assert runner is not None
         assert runner.config is config
-        assert runner.tool_registry is not None
-        assert runner.hook_system is not None
-        assert runner.safety is not None
-        assert runner.telemetry is not None
+        assert runner.executor is None
 
-    def test_verify_construction_with_all_params_preserves_identity(self):
-        """Assert explicitly provided subsystems are stored by identity, not replaced."""
+    def test_verify_injected_executor_is_stored_by_identity(self):
+        """Assert an explicitly injected turn executor is stored verbatim."""
         from encre.config import EncreConfig
         from encre.goal import EncreGoalRunner
-        from encre.hooks.system import EncreHookSystem
-        from encre.safety import EncreSafetyEngine
-        from encre.tools.registry import ToolRegistry
 
-        # Injected subsystems may carry pre-registered state such as hooks and tool
-        # registrations, so the runner must keep the caller's instances verbatim.
+        # The executor is the execution seam: the controller must use the
+        # caller's instance rather than wrapping it in another runtime.
         config = EncreConfig(model="claude-sonnet-4-20250514", backend_type="anthropic")
-        tools = ToolRegistry()
-        hooks = EncreHookSystem()
-        safety = EncreSafetyEngine(config)
+        executor = object()
 
-        runner = EncreGoalRunner(
-            config=config,
-            tool_registry=tools,
-            hook_system=hooks,
-            safety=safety,
-        )
-        assert runner.tool_registry is tools
-        assert runner.hook_system is hooks
-        assert runner.safety is safety
+        runner = EncreGoalRunner(config=config, executor=executor)
+        assert runner.executor is executor
 
     def test_verify_evaluator_system_prompt_is_nonempty_string_with_expected_keywords(self):
         """Assert the evaluator system prompt is a non-empty string with expected keywords."""
@@ -541,8 +528,8 @@ class TestEncreGoalLoopConstruction:
         assert loop._max_attempts == 5
         assert loop._timeout_seconds == 600
 
-    def test_verify_runner_delegates_config_and_subsystem_references_to_agent(self):
-        """Assert the internal runner shares the agent's config and subsystem instances."""
+    def test_verify_runner_delegates_config_reference_to_agent(self):
+        """Assert the internal runner shares the agent's config, not a copy."""
         from encre.config import EncreConfig
         from encre.goal import EncreGoalLoop
 
@@ -568,13 +555,12 @@ class TestEncreGoalLoopConstruction:
                 self.skill_registry = EncreSkillRegistry()
                 self.telemetry = EncreTelemetry(enabled=False)
 
-        # The runner must operate on the agent's own registrations and hook handlers,
-        # so it shares subsystem state instead of duplicating it.
+        # The runner is policy only, so it shares the config needed to build the
+        # evaluator; execution resolves through the agent's delegation engine.
         agent = MockAgent()
         loop = EncreGoalLoop(agent=agent)
         assert loop.runner.config is agent.config
-        assert loop.runner.tool_registry is agent.tool_registry
-        assert loop.runner.hook_system is agent.hook_system
+        assert loop.runner.executor is None
 
     @pytest.mark.asyncio
     async def test_verify_execute_raises_when_description_is_missing(self):
@@ -613,3 +599,117 @@ class TestEncreGoalLoopConstruction:
         with pytest.raises(ValueError, match="description"):
             # No description is supplied at construction or execution time.
             await loop.execute()
+
+
+class TestGoalPolicyExecution:
+    """Pin the policy-only execution contract.
+
+    The controller must not build its own runtime: it raises without a turn
+    executor, and the delegation-backed executor folds the child's streamed
+    events into the text and verification evidence the evaluator sees.
+    """
+
+    @pytest.mark.asyncio
+    async def test_verify_run_requires_a_turn_executor(self):
+        """Assert ``run`` fails fast instead of spawning an implicit loop."""
+        from encre.config import EncreConfig
+        from encre.goal import EncreGoalRunner, GoalDefinition
+
+        runner = EncreGoalRunner(
+            config=EncreConfig(model="gpt-5.6", backend_type="openai")
+        )
+        goal = GoalDefinition(description="Do work", success_criteria="It works")
+
+        with pytest.raises(RuntimeError, match="turn executor"):
+            await runner.run(goal)
+
+    @pytest.mark.asyncio
+    async def test_verify_delegation_executor_forwards_one_request_and_folds_evidence(self):
+        """Assert one delegation per attempt and evidence pairing by client id."""
+        from encre.contracts.delegation import DelegationResult
+        from encre.goal import DelegationGoalExecutor
+        from encre.modes.mode_profiles import AgentMode
+        from encre.utils.types import TextDelta, ToolProgress, ToolResult
+
+        class FakeDelegation:
+            """Capture the request and replay a realistic child event stream."""
+
+            def __init__(self):
+                """Initialize the capture list."""
+                self.requests = []
+
+            async def delegate(self, request):
+                """Replay events through the callback the executor supplied."""
+                self.requests.append(request)
+                await request.event_callback(TextDelta(text="working "))
+                await request.event_callback(
+                    ToolProgress(id="t1", tool_name="test_run", status="running")
+                )
+                await request.event_callback(
+                    ToolResult(id="t1", content="3 passed", is_error=False)
+                )
+                await request.event_callback(TextDelta(text="done"))
+                return DelegationResult(content="done")
+
+        delegation = FakeDelegation()
+        executor = DelegationGoalExecutor(delegation)
+        turn = await executor.run_turn("continue the goal", mode=AgentMode.GENERAL)
+
+        assert len(delegation.requests) == 1
+        request = delegation.requests[0]
+        assert request.prompt == "continue the goal"
+        assert request.mode == AgentMode.GENERAL
+        assert request.origin_metadata["surface"] == "goal"
+        assert turn.output == "working \n[Tool: 3 passed]done"
+        assert turn.evidence == [("test_run", True, "3 passed")]
+        assert turn.error == ""
+
+    @pytest.mark.asyncio
+    async def test_verify_runner_drives_attempts_through_injected_executor(self):
+        """Assert the controller never builds a loop and reports the verdict."""
+        from encre.config import EncreConfig
+        from encre.goal import (
+            EncreGoalRunner,
+            GoalDefinition,
+            GoalEvent,
+            GoalStatus,
+            GoalTurn,
+        )
+
+        class FakeExecutor:
+            """Return a fixed turn and record the prompts it received."""
+
+            def __init__(self):
+                """Initialize the prompt capture list."""
+                self.prompts = []
+
+            async def run_turn(self, prompt, *, mode=None):  # noqa: ARG002
+                """Record the prompt and return one successful attempt."""
+                self.prompts.append(prompt)
+                return GoalTurn(output="attempt output")
+
+        runner = EncreGoalRunner(
+            config=EncreConfig(model="gpt-5.6", backend_type="openai")
+        )
+        # The evaluator is a real backend in production; the policy logic under
+        # test only needs its verdict, so stub the model call end to end.
+        runner._make_evaluator_backend = lambda _goal: object()
+
+        async def _evaluate(_evaluator, _goal, _trace, _evidence):
+            """Return a met verdict for the policy transition under test."""
+            return {"met": True, "reasoning": "Criteria verified."}
+
+        runner._evaluate = _evaluate
+        executor = FakeExecutor()
+        events: list[GoalEvent] = []
+        goal = GoalDefinition(description="Do work", success_criteria="It works")
+
+        result = await runner.run(goal, on_attempt=events.append, executor=executor)
+
+        assert result.status == GoalStatus.SUCCESS
+        assert result.attempts == 1
+        assert result.final_output == "attempt output"
+        assert len(executor.prompts) == 1
+        assert "GOAL: Do work" in executor.prompts[0]
+        assert events[-1].status == GoalStatus.SUCCESS
+

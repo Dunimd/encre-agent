@@ -24,13 +24,13 @@
  * The session trace page -- the data center's read-only conversation
  * inspector, laid out exactly like a network debugger (Chrome Network):
  *
- *   [duration strip: 辅助 row / 工具 row, gutter labels + drag range select]
- *   [flat event stream]  |  [detail panel: 概述/代码/结果/Schema/计时]
+ *   [duration strip: assistant row / tool row, gutter labels + drag range select]
+ *   [flat event stream]  |  [detail panel: Overview/Code/Result/Schema/Timing]
  *
  * The strip is a range selector: dragging across it shades a time window
  * and the stream below filters to the events inside it (a plain click
  * clears the range, a click on a segment selects that event). The stream
- * is one row per event -- a status dot, the `第 N 轮` label at turn starts,
+ * is one row per event -- a status dot, the `Round N` label at turn starts,
  * the role pill, then either narration text or `# name args → result` with
  * the result right-aligned (failures tinted red). Clicking a row (or a
  * strip segment) opens the five-tab detail card in the right-hand panel;
@@ -41,7 +41,7 @@
 import { t } from "../i18n.js";
 import { escapeHtml } from "../../core/text.js";
 import { renderCrumbs } from "../../ui/crumbs.js";
-import { emptyState, lucideIcon } from "../../ui/primitives.js";
+import { emptyState, lucideIcon, statusDot } from "../../ui/primitives.js";
 import { handleCodeCopyClick } from "../../chat/chat_markdown.js";
 import { escapeAttr } from "./list.js";
 import { MODULES } from "./registry.js";
@@ -58,7 +58,7 @@ export interface TracePageOptions {
   onRoot(): void;
 }
 
-/** Bodies longer than this fold behind a 显示全部 toggle. */
+/** Bodies longer than this fold behind a "Show all" toggle. */
 const FOLD_THRESHOLD = 2000;
 
 /** Minimum gap between live overview re-fetches while a session answers. */
@@ -114,7 +114,7 @@ function relOffset(from: number | string, to: number | string): string {
   return `${sign}${m}:${String(s).padStart(2, "0")}.${String(frac).padStart(3, "0")}`;
 }
 
-/** `YYYY-MM-DD HH:MM:SS.mmm` -- the 计时 tab's start-time stamp, precise
+/** `YYYY-MM-DD HH:MM:SS.mmm` -- the timing tab's start-time stamp, precise
  *  to the millisecond like the reference inspector. */
 function exactStamp(ms: number): string {
   const d = new Date(ms);
@@ -273,8 +273,8 @@ export class TracePage {
       { label: t("settings.dataCenter"), onActivate: () => this.opts.onRoot() },
       { label: t("datacenter.category.runtime"), onActivate: () => this.opts.onBack() },
       // The module level follows the entry path: a conversation opened from
-      // a workspace reads 工作区, one opened from the sessions list reads
-      // 会话 -- same trace page, breadcrumb follows where you came from.
+      // a workspace reads Workspace, one opened from the sessions list reads
+      // Sessions -- same trace page, breadcrumb follows where you came from.
       { label: t(MODULES[this.opts.moduleId]?.labelKey ?? "datacenter.module.sessions"), onActivate: () => this.opts.onBack() },
       { label: name === undefined ? this.opts.sid.slice(0, 8) : name || this.opts.sid.slice(0, 8) },
     ]);
@@ -287,7 +287,7 @@ export class TracePage {
    * next follows immediately, so the blocks always fill the whole strip;
    * each block's width is its own duration's share of the run, and an
    * instant event gets the minimum sliver. The box holds FOUR rows --
-   * 系统提示词 / 助手 / 用户 / 工具 -- and dragging ANYWHERE inside the
+   * System prompt / Assistant / User / Tool -- and dragging ANYWHERE inside the
    * box shades a window on this stream-order scale and filters the list
    * to it; a plain click on empty box clears the range, a click on a
    * block selects that event in the stream.
@@ -329,8 +329,8 @@ export class TracePage {
       const width = Math.max(0.5, pct(s.end) - left);
       return `<button class="dc-strip-seg${err}" data-ev="${s.i}" data-tooltip="${escapeAttr(label)}" style="left:${left}%;width:${width}%"></button>`;
     };
-    // One row per role, in hierarchy order -- 系统提示词 / 助手 / 用户 /
-    // 工具 -- every event lands in exactly its own row, at the same
+    // One row per role, in hierarchy order -- System prompt / Assistant / User /
+    // Tool -- every event lands in exactly its own row, at the same
     // stream-order x as the other rows. The role is carried by the row's
     // hue (and the segment tooltip), not by a printed label.
     const rows: Array<{ cls: string; pick: (s: { ev: TraceEvent }) => boolean }> = [
@@ -406,7 +406,7 @@ export class TracePage {
       if (ev.kind === "call") {
         const err = ev.error ? " is-error" : "";
         html.push(`<div class="dc-trace-row dc-trace-row--tool${err}${sel}" data-ev="${idx}">`
-          + `<span class="dc-trace-dot"></span>`
+          + statusDot(err ? "status-dot--attention" : "")
           + turn
           + `<span class="badge badge-info">${escapeHtml(t("datacenter.traceRoleTool"))}</span>`
           + `<span class="dc-trace-row-text"><span class="dc-trace-row-call"><span class="dc-trace-row-name"># ${escapeHtml(ev.name ?? "")}</span> ${escapeHtml(rowClip(ev.args ?? ""))}</span>`
@@ -418,7 +418,7 @@ export class TracePage {
       } else {
         const role = ev.role ?? "";
         html.push(`<div class="dc-trace-row dc-trace-row--${escapeAttr(role)}${ev.error ? " is-error" : ""}${sel}" data-ev="${idx}">`
-          + `<span class="dc-trace-dot"></span>`
+          + statusDot(ev.error ? "status-dot--attention" : "")
           + turn
           + `<span class="badge">${escapeHtml(roleLabel(role))}</span>`
           + `<span class="dc-trace-row-text"><span class="dc-trace-row-msg">${escapeHtml(rowClip(ev.preview ?? ""))}</span></span>`
@@ -522,10 +522,10 @@ export class TracePage {
 
     // Per-tab body. Title: the call's name, or the text's first line.
     const title = (ev.kind === "call" ? (ev.name ?? "") : (body.split("\n")[0] ?? "")).slice(0, 120);
-    // 层级: where the event came from. A tool call's parent is the
+    // Level: where the event came from. A tool call's parent is the
     // assistant message that issued it -- the nearest assistant msg event
     // in the same turn -- and that row is clickable, walking one level up
-    // exactly like the reference's `助手消息 >` breadcrumb.
+    // exactly like the reference's `assistant message >` breadcrumb.
     const roleLabel0 = ev.kind === "call"
       ? t("datacenter.traceLvlAssistant")
       : ev.role === "assistant" ? t("datacenter.traceLvlAssistant")
@@ -572,7 +572,7 @@ export class TracePage {
     let content = "";
     if (this.tab === "overview") {
       // Real-agent layout: heading, where the event sits, then the actual
-      // payload. No status/start/duration rows here -- facts live in 计时,
+      // payload. No status/start/duration rows here -- facts live in Timing,
       // errors are already carried by the result text and the row tint.
       const blocks: string[] = [];
       if (title) blocks.push(`<div class="dc-trace-dtitle">${escapeHtml(title)}</div>`);

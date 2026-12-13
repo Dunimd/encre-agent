@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
@@ -87,7 +86,9 @@ def _get_peer_dialogue_prompt() -> str:
     global _peer_dialogue_prompt_cache
     if _peer_dialogue_prompt_cache is None:
         try:
-            _peer_dialogue_prompt_cache = PromptLoader().load("peer_dialogue", category="blocks") or ""
+            _peer_dialogue_prompt_cache = (
+                PromptLoader().load("peer_dialogue", category="blocks") or ""
+            )
         except Exception:
             _peer_dialogue_prompt_cache = ""
     return _peer_dialogue_prompt_cache
@@ -118,8 +119,8 @@ def _parse_handoff(final_text: str) -> tuple[dict[str, Any], str]:
     handoff: dict[str, Any] = {"summary": "", "artifacts": [], "next_actions": []}
     cleaned = final_text
     match = None
-    for match in _HANDOFF_RE.finditer(final_text):
-        pass  # keep the LAST block if the model emitted several
+    for _candidate in _HANDOFF_RE.finditer(final_text):
+        match = _candidate  # keep the LAST block if the model emitted several
     if match is not None:
         try:
             parsed = json.loads(match.group(1))
@@ -173,14 +174,27 @@ def apply_sub_agent_handoff(
     next_actions = [str(a) for a in (handoff.get("next_actions") or []) if str(a).strip()]
     if not next_actions:
         return result
-    result = result + "\n\nSub-agent follow-ups (pending):\n" + "\n".join(
-        f"- {a}" for a in next_actions[:5]
+    result = (
+        result
+        + "\n\nSub-agent follow-ups (pending):\n"
+        + "\n".join(f"- {a}" for a in next_actions[:5])
     )
     working_set = getattr(loop, "_working_set", None)
     if working_set is not None and hasattr(working_set, "record_sub_agent_handoff"):
         with contextlib.suppress(Exception):
             working_set.record_sub_agent_handoff(sub_agent_session_id or "", handoff)
     return result
+
+
+#: Memory tools a machine-initiated (``origin="autonomy"``) run may call.
+#: They write through the graph's regular candidate path, so dedupe,
+#: provenance, the arbitration funnel and the gateway veto still apply.
+_AUTONOMY_MEMORY_TOOLS = frozenset({"memory_create", "memory_update", "memory_link"})
+
+#: Per-run ceiling on autonomy memory proposals.  Self-produced runs observe
+#: their own output, so an unbounded write channel would let one run reinforce
+#: its own beliefs; the budget keeps a run from amplifying itself.
+_AUTONOMY_MAX_MEMORY_WRITES = 8
 
 
 class SubAgentRunner:
@@ -297,8 +311,7 @@ class SubAgentRunner:
         if self._hook_system is not None:
             try:
                 _tool_names = [
-                    getattr(tool, "name", "")
-                    for tool in self._tool_registry.list_tools().values()
+                    getattr(tool, "name", "") for tool in self._tool_registry.list_tools().values()
                 ]
             except Exception:
                 _tool_names = []
@@ -335,23 +348,26 @@ class SubAgentRunner:
             # reply language": resolve the main preference first (its own
             # "auto" falls through to the application language).
             _main_pref = getattr(self._config, "language_preference", None) or "auto"
-            _follow_lang = _main_pref if _main_pref != "auto" else (getattr(self._config, "language", "") or "")
+            _follow_lang = (
+                _main_pref
+                if _main_pref != "auto"
+                else (getattr(self._config, "language", "") or "")
+            )
             _sub_lang_block = _sub_agent_language_block(_sub_lang, _follow_lang)
         except Exception:
             _sub_lang_block = ""
         if _sub_lang_block:
-            system_prompt = f"{system_prompt}\n\n{_sub_lang_block}" if system_prompt else _sub_lang_block
+            system_prompt = (
+                f"{system_prompt}\n\n{_sub_lang_block}" if system_prompt else _sub_lang_block
+            )
 
-        logger.info("[sub_agent] run | prompt_len=%s | sys_prompt_len=%s | tool_policy=%s",
-                    len(prompt), len(system_prompt), tool_policy)
-        logger.info("[sub_agent] prompt_text=%.300s", prompt)
-
-        from encre.config import EncreConfig
-        from encre.tools.registry import ToolRegistry
-        from encre.tools.runtime import MAX_SUB_AGENT_DEPTH
-        from encre.tools.runtime import (
-            _enforce_tool_policy as _agent_enforce_policy,
+        logger.info(
+            "[sub_agent] run | prompt_len=%s | sys_prompt_len=%s | tool_policy=%s",
+            len(prompt),
+            len(system_prompt),
+            tool_policy,
         )
+        logger.info("[sub_agent] prompt_text=%.300s", prompt)
 
         # Inherit the parent's permission mode unless the caller pinned an
         # explicit one (built-in roles ship ``"bypass"``; named configs may
@@ -362,6 +378,12 @@ class SubAgentRunner:
         # privilege than its parent.  The ranking (bypass > auto >
         # custom/default) lives in the Rust engine so both sides agree.
         from encre import native as _native
+        from encre.config import EncreConfig
+        from encre.tools.registry import ToolRegistry
+        from encre.tools.runtime import MAX_SUB_AGENT_DEPTH
+        from encre.tools.runtime import (
+            _enforce_tool_policy as _agent_enforce_policy,
+        )
 
         _parent_mode = str(getattr(self._config, "permission_mode", "") or "default")
         _sub_mode = _native.permission_clamp_mode(_parent_mode, permission_mode or "")
@@ -374,7 +396,9 @@ class SubAgentRunner:
             max_turns=max_turns,
             permission_mode=_sub_mode,
             backend_type=self._config.backend_type,
-            backend_kwargs=self._config.backend_kwargs,
+            # Own copy: the active-model switch below rewrites context_window
+            # and must never mutate the parent's runtime kwargs.
+            backend_kwargs=dict(self._config.backend_kwargs or {}),
         )
         # Inherit the parent's model registry: the loop wiring resolves the
         # context window / sampling / headers from config.get_active_model().
@@ -388,8 +412,21 @@ class SubAgentRunner:
         # inherited active model; ``None`` keeps following the parent.
         if model_index is not None and 0 <= model_index < len(sub_config.providers):
             sub_config.active_model_index = model_index
+        # An explicit ``model`` may live under a different provider than the
+        # parent's active one (e.g. the evolution long-haul override).  Resolve
+        # it in the inherited registry and make it the sub-config's active
+        # model, so backend_type / api_key / base_url / context window come
+        # from the chosen model instead of the parent's provider credentials.
+        if model and not (api_key or base_url):
+            for idx, candidate in enumerate(sub_config.models):
+                if str(getattr(candidate, "model_id", "")) != str(model):
+                    continue
+                sub_config.active_model_index = idx
+                sub_config.apply_active_model()
+                break
         tool_registry = ToolRegistry()
         from encre.swarm.dialogue import ORCHESTRATOR_TOOL_NAMES
+
         for _tool in self._tool_registry.list_tools().values():
             # Moderation tools belong to the MAIN agent only; sub-agents
             # never inherit them (no escalation surface via tool copying).
@@ -428,19 +465,25 @@ class SubAgentRunner:
         sub_agent.loop.sub_agent_depth = self._sub_agent_depth + 1
         if self._sub_agent_depth >= MAX_SUB_AGENT_DEPTH and tool_registry.get("agent") is not None:
             tool_registry.unregister("agent")
-            logger.info("[sub_agent] depth=%s reached MAX=%s, removed 'agent' tool from sub-agent registry",
-                        self._sub_agent_depth + 1, MAX_SUB_AGENT_DEPTH)
+            logger.info(
+                "[sub_agent] depth=%s reached MAX=%s, removed 'agent' tool from sub-agent registry",
+                self._sub_agent_depth + 1,
+                MAX_SUB_AGENT_DEPTH,
+            )
         sub_agent.config.current_tool_policy = tool_policy
 
         base_emit_pre_tool = sub_agent.loop.hook_system.emit_pre_tool
         if tool_policy in ("readonly", "no_writes"):
+
             def _policy_hook(tool_name: str, _tool_input: dict[str, Any]) -> dict[str, Any] | None:
                 err = _agent_enforce_policy(tool_name, _tool_input)
                 if err is not None:
                     return {"block": True, "block_reason": err}
                 return None
 
-            async def _emit_pre_tool_with_policy(tool_name: str, tool_input: dict[str, Any]) -> dict[str, Any] | None:
+            async def _emit_pre_tool_with_policy(
+                tool_name: str, tool_input: dict[str, Any]
+            ) -> dict[str, Any] | None:
                 result = _policy_hook(tool_name, tool_input)
                 if result is not None:
                     return result
@@ -450,25 +493,36 @@ class SubAgentRunner:
 
         if str((origin_metadata or {}).get("origin") or "") == "autonomy":
             policy_emit_pre_tool = sub_agent.loop.hook_system.emit_pre_tool
+            # Self-produced runs may *propose* beliefs, but they propose into the
+            # graph's regular candidate path -- intake dedupe, provenance
+            # stamping, the arbitration funnel, and the gateway veto all still
+            # apply.  Only the stable profile (the highest-risk write: it lands
+            # structurally in every future prompt) stays user-only.
+            autonomy_memory_writes = 0
 
             async def _emit_pre_tool_autonomy(
                 tool_name: str,
                 tool_input: dict[str, Any],
             ) -> dict[str, Any] | None:
-                memory_write = tool_name in {
-                    "memory_create",
-                    "memory_update",
-                    "memory_link",
-                }
-                profile_write = (
-                    tool_name == "memory_profile" and tool_input.get("value") is not None
-                )
-                if memory_write or profile_write:
+                nonlocal autonomy_memory_writes
+                if tool_name in _AUTONOMY_MEMORY_TOOLS:
+                    if autonomy_memory_writes >= _AUTONOMY_MAX_MEMORY_WRITES:
+                        return {
+                            "block": True,
+                            "block_reason": (
+                                "Autonomy memory budget exhausted for this run "
+                                f"({_AUTONOMY_MAX_MEMORY_WRITES} candidates). "
+                                "Finish with the beliefs already proposed."
+                            ),
+                        }
+                    autonomy_memory_writes += 1
+                    return await policy_emit_pre_tool(tool_name, tool_input)
+                if tool_name == "memory_profile" and tool_input.get("value") is not None:
                     return {
                         "block": True,
                         "block_reason": (
-                            "Autonomy runs may only produce memory candidates "
-                            "through intake."
+                            "The stable user profile is user-authored only; propose the "
+                            "preference through memory_create instead."
                         ),
                     }
                 return await policy_emit_pre_tool(tool_name, tool_input)
@@ -479,11 +533,17 @@ class SubAgentRunner:
 
         if cache_context is not None and hasattr(cache_context, "wrap_prompt"):
             system_prompt = cache_context.wrap_prompt(system_prompt or "")
-            logger.info("[sub_agent] applied cache context from parent session=%s hash=%s",
-                        getattr(cache_context, "parent_session_id", "?"),
-                        getattr(cache_context, "prefix_hash", "?"))
+            logger.info(
+                "[sub_agent] applied cache context from parent session=%s hash=%s",
+                getattr(cache_context, "parent_session_id", "?"),
+                getattr(cache_context, "prefix_hash", "?"),
+            )
 
         sub_agent.session.id = session_id or sub_agent.session.id or str(uuid.uuid4())
+        sub_agent.loop.discovery.inherit_activation(
+            str(getattr(self._session, "id", "") or ""),
+            sub_agent.session.id,
+        )
         saved_session_id = sub_agent.session.id
         sub_agent.session.metadata["channel"] = "sub_agent"
         sub_agent.session.parent_session_id = self._session.id or ""
@@ -523,7 +583,8 @@ class SubAgentRunner:
             )
             _peer_entry = _peer_domain.register_agent(
                 agent_id=saved_session_id,
-                display_name=(origin_metadata or {}).get("role", "") or "agent-" + saved_session_id[:8],
+                display_name=(origin_metadata or {}).get("role", "")
+                or "agent-" + saved_session_id[:8],
                 prompt_snippet=prompt,
                 loop_ref=sub_agent.loop,
             )
@@ -531,7 +592,9 @@ class SubAgentRunner:
                 tool_registry.register(_ptool)
             _peer_block = _get_peer_dialogue_prompt()
             if _peer_block:
-                system_prompt = f"{system_prompt}\n\n{_peer_block}" if system_prompt else _peer_block
+                system_prompt = (
+                    f"{system_prompt}\n\n{_peer_block}" if system_prompt else _peer_block
+                )
 
             async def _peer_pre_model(**_payload: Any):
                 """Drain peer inbox + system notices into the next model call.
@@ -588,11 +651,14 @@ class SubAgentRunner:
         except Exception:
             _peer_entry = None
             _peer_domain = None
-            logger.warning("[sub_agent] peer dialogue wiring failed (degraded: no channel)", exc_info=True)
+            logger.warning(
+                "[sub_agent] peer dialogue wiring failed (degraded: no channel)", exc_info=True
+            )
 
         def _save():
             try:
                 from encre.config import get_data_dir
+
                 # No mkdir here: the injected store creates the directory on
                 # first write, and the in-memory default writes nothing.
                 _dir = get_data_dir() / "sub_agents" / saved_session_id
@@ -600,7 +666,9 @@ class SubAgentRunner:
             except Exception:
                 logger.warning("[sub_agent] failed to persist session", exc_info=True)
 
-        def _stamp_error_on_session(err_detail: str, err_code: str = "", err_category: str = "") -> None:
+        def _stamp_error_on_session(
+            err_detail: str, err_code: str = "", err_category: str = ""
+        ) -> None:
             """Persist turn-scoped error metadata onto the sub-agent session.
 
             Mirrors the main-loop behaviour (loop.py): the red/yellow status
@@ -626,12 +694,17 @@ class SubAgentRunner:
                 if target is not None:
                     target.update(stamp)
                     c = target.get("content", "")
-                    if isinstance(c, str) and "[Backend API Error]" not in c and (err_detail or "").strip():
+                    if (
+                        isinstance(c, str)
+                        and "[Backend API Error]" not in c
+                        and (err_detail or "").strip()
+                    ):
                         target["content"] = c + f"\n\n[Backend API Error]\n{err_detail.strip()}"
                 else:
                     body = f"[Backend API Error]\n{text}"
                     sub_agent.add_message(
-                        "assistant", body,
+                        "assistant",
+                        body,
                         segments=[{"kind": "text", "text": body}],
                         **stamp,
                     )
@@ -663,12 +736,7 @@ class SubAgentRunner:
         EMIT_INTERVAL = 0.08
 
         def _has_uncommitted_draft() -> bool:
-            return bool(
-                draft_content
-                or draft_reasoning
-                or draft_tool_calls
-                or draft_segments
-            )
+            return bool(draft_content or draft_reasoning or draft_tool_calls or draft_segments)
 
         def _reset_draft() -> None:
             draft_content.clear()
@@ -717,10 +785,7 @@ class SubAgentRunner:
                 if m.get("role") == "assistant":
                     current_assistant_id = str(m.get("id") or "")
                     break
-            if (
-                current_assistant_id is not None
-                and current_assistant_id != last_seen_assistant_id
-            ):
+            if current_assistant_id is not None and current_assistant_id != last_seen_assistant_id:
                 last_seen_msg_count = current_count
                 last_seen_assistant_id = current_assistant_id
                 _reset_draft()
@@ -791,7 +856,9 @@ class SubAgentRunner:
                         await _emit_live()
                 elif isinstance(event, ToolCallStart):
                     _flush_text_buffer()
-                    result_parts.append(f"### Tool Start\n- id: `{event.id}`\n- name: `{event.name}`\n")
+                    result_parts.append(
+                        f"### Tool Start\n- id: `{event.id}`\n- name: `{event.name}`\n"
+                    )
                     tc_dict = {
                         "id": event.id,
                         "type": "function",
@@ -810,7 +877,11 @@ class SubAgentRunner:
                     bucket.setdefault(event.key, []).append(event.value)
                 elif isinstance(event, ToolProgress):
                     _flush_text_buffer()
-                    result_parts.append(f"### Tool Progress\n- id: `{event.id}`\n- name: `{event.tool_name}`\n- status: `{event.status}`\n")
+                    result_parts.append(
+                        f"### Tool Progress\n- id: `{event.id}`\n"
+                        f"- name: `{event.tool_name}`\n"
+                        f"- status: `{event.status}`\n"
+                    )
                     if progress_callback is not None and event.sub_agent_messages:
                         with contextlib.suppress(Exception):
                             await progress_callback(event.sub_agent_messages)
@@ -826,7 +897,9 @@ class SubAgentRunner:
                     if len(content) > 2000:
                         content = f"{content[:2000]}\n... (truncated)"
                     result_parts.append(
-                        f"### Tool Result\n- id: `{event.id}`\n- error: `{'yes' if event.is_error else 'no'}`\n\n```text\n{content}\n```\n"
+                        f"### Tool Result\n- id: `{event.id}`\n"
+                        f"- error: `{'yes' if event.is_error else 'no'}`\n\n"
+                        f"```text\n{content}\n```\n"
                     )
                     await _emit_live()
                 elif isinstance(event, Reference):
@@ -844,13 +917,12 @@ class SubAgentRunner:
                     if event.reason == "error":
                         _save()
                         err_detail = str(
-                            getattr(event, "error", "")
-                            or getattr(event, "message", "")
-                            or ""
+                            getattr(event, "error", "") or getattr(event, "message", "") or ""
                         ).strip()
                         return {
                             "content": (
-                                f"Error: Sub-agent failed{(' — ' + err_detail) if err_detail else ''}"
+                                "Error: Sub-agent failed"
+                                f"{(' — ' + err_detail) if err_detail else ''}"
                             ),
                             "error": True,
                             "messages": sub_agent.session.messages,
@@ -900,13 +972,21 @@ class SubAgentRunner:
                 names = [tc.get("function", {}).get("name", "?") for tc in tcs]
                 final_text = f"[Tool calls executed: {', '.join(names)}]"
                 break
-        logger.info("[sub_agent] done session_id={sid} final_len={flen} msgs={mcount} cancelled={cancelled}",
-                      sid=saved_session_id, flen=len(final_text), mcount=len(sub_agent.session.messages), cancelled=cancelled)
+        logger.info(
+            "[sub_agent] done session_id={sid} final_len={flen} "
+            "msgs={mcount} cancelled={cancelled}",
+            sid=saved_session_id,
+            flen=len(final_text),
+            mcount=len(sub_agent.session.messages),
+            cancelled=cancelled,
+        )
         logger.info("[sub_agent] final_text={t:.200s}", t=final_text)
         handoff, cleaned_text = _parse_handoff(final_text)
         if cancelled:
             handoff["summary"] = "Cancelled by user before completion"
-            handoff["next_actions"] = ["Re-dispatch the sub-agent task; the session was interrupted mid-run"]
+            handoff["next_actions"] = [
+                "Re-dispatch the sub-agent task; the session was interrupted mid-run"
+            ]
         content = cleaned_text.strip() or (
             "[Cancelled by user]" if cancelled else "No output from sub-agent"
         )

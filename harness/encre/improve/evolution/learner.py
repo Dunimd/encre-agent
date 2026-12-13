@@ -149,7 +149,7 @@ class EncreEvolutionLearner:
         self._errors: list[ErrorRecord] = []
         if storage_path is None:
             from encre.config import get_data_dir
-            _dir = get_data_dir() / "evolution"
+            _dir = get_data_dir() / "memory" / "evolution"
             _dir.mkdir(parents=True, exist_ok=True)
             storage_path = str(_dir / "state.json")
         self._storage_path = storage_path

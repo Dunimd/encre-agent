@@ -1,21 +1,43 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+"""Probe audio metadata (duration, sample rate, channels) for the skill.
+
+This module inspects an audio file or URL and reports its metadata as
+JSON. Probing is attempted in priority order, so a tool failure falls
+through to the next one:
+
+1. ``ffprobe`` -- most complete, works for local files and URLs.
+2. macOS ``afinfo`` -- local files only, macOS only.
+3. Python ``wave`` module -- ``.wav`` files only.
+
+On success the JSON carries ``duration_seconds``, ``sample_rate``,
+``channels``, ``codec_name``, ``container_format`` and ``probe_tool``; on
+failure it carries ``error``, ``message`` and an optional
+``recommended_next_step``.
+"""
+
 from __future__ import annotations
-
-"""
-inspect_audio.py - 探测音频文件的时长、采样率、声道数等元信息。
-
-用法:
-  python3 inspect_audio.py <audio_file_or_url>
-
-探测优先级:
-  1. ffprobe（最全面，支持本地文件和 URL）
-  2. macOS afinfo（仅本地文件，仅 macOS）
-  3. Python wave 模块（仅 .wav 文件）
-
-返回 JSON:
-  成功: {duration_seconds, sample_rate, channels, codec_name, container_format, probe_tool}
-  失败: {error, message, recommended_next_step?}
-
-"""
 
 import json
 import os
@@ -58,7 +80,14 @@ def run_command(command, timeout_seconds=None):
 
 
 def inspect_with_ffprobe(input_value):
-    """使用 ffprobe 探测音频文件元信息"""
+    """Probe audio metadata with ``ffprobe``.
+
+    ``ffprobe`` is the preferred tool because it handles both local files
+    and remote URLs. A short timeout is applied for URLs so a hung remote
+    does not block the skill indefinitely; the returned error dict carries
+    a ``recommended_next_step`` that points the caller at direct async
+    recognition when the input is already a public URL.
+    """
     timeout_seconds = FFPROBE_URL_TIMEOUT_SECONDS if is_http_url(input_value) else None
     command = [
         "ffprobe", "-v", "error",
@@ -126,7 +155,7 @@ def inspect_with_ffprobe(input_value):
 
 
 def inspect_with_afinfo(input_value):
-    """macOS 专用：通过 afinfo 探测音频文件。"""
+    """Probe audio metadata with macOS ``afinfo`` (local files only)."""
     if platform.system() != "Darwin" or not os.path.isfile(input_value):
         return None
 
@@ -153,7 +182,7 @@ def inspect_with_afinfo(input_value):
 
 
 def inspect_wav_with_wave(input_value):
-    """通过 Python 标准库 wave 模块探测 .wav 文件。"""
+    """Probe ``.wav`` metadata with the Python stdlib ``wave`` module."""
     if not os.path.isfile(input_value) or not input_value.lower().endswith(".wav"):
         return None
 
@@ -188,7 +217,7 @@ def main():
 
     input_value = sys.argv[1]
 
-    # 获取本地文件大小
+    # Capture the local file size (used to enrich each probe result).
     file_size_bytes = None
     if os.path.isfile(input_value):
         file_size_bytes = os.path.getsize(input_value)

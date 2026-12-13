@@ -310,8 +310,8 @@ class ContextBuilder:
 
         ws_name = os.path.basename(ws_path)
 
-        yim_dir = os.path.join(ws_path, ".encre")
-        ws_config_path = os.path.join(yim_dir, "config.json")
+        config_dir = os.path.join(ws_path, ".encre")
+        ws_config_path = os.path.join(config_dir, "config.json")
         ws_config: dict[str, Any] = {}
         if os.path.isfile(ws_config_path):
             try:

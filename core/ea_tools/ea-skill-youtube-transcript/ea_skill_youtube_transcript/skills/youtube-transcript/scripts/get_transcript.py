@@ -3,14 +3,39 @@
 # requires-python = ">=3.10"
 # dependencies = ["youtube-transcript-api>=1.0.0"]
 # ///
-from __future__ import annotations
 
-"""
-Extract transcript from a YouTube video.
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+"""Extract the transcript from a YouTube video.
+
+Resolves either a full YouTube URL or a bare video id, fetches the caption
+track via ``youtube-transcript-api``, and prints it to stdout, optionally
+prefixed with per-snippet timestamps. This is the standalone helper invoked by
+the ``youtube-transcript`` skill runtime.
 
 Usage:
     uv run scripts/get_transcript.py <video_id_or_url> [--timestamps]
 """
+
+from __future__ import annotations
 
 import sys
 import re
@@ -55,6 +80,11 @@ def get_transcript(video_id: str, with_timestamps: bool = False) -> str:
 
 
 def main():
+    """Parse CLI arguments and print the transcript, exiting non-zero on failure.
+
+    Errors are reported to stderr so the caller can distinguish a clean empty
+    output from a genuine failure.
+    """
     parser = argparse.ArgumentParser(description='Get YouTube video transcript')
     parser.add_argument('video', help='YouTube video URL or video ID')
     parser.add_argument('--timestamps', '-t', action='store_true', 

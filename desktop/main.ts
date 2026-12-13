@@ -82,7 +82,7 @@ const childWindows = new Set<BrowserWindow>();
 // once the page finishes loading.
 const childPendingTabs = new WeakMap<BrowserWindow, Array<[string, string]>>();
 // PID file written by the Python service; used to manage its lifecycle.
-const PID_FILE = path.join(DATA_DIR, "yimd.pid");
+const PID_FILE = path.join(DATA_DIR, "encre.pid");
 // In-memory cache for `git status` results keyed by repository path.
 const GIT_STATUS_CACHE = new Map<string, { ts: number; result: any }>();
 // In-memory cache for `git diff` results keyed by "repo::file" string.
@@ -157,7 +157,7 @@ const BROWSER_PARTITION = "persist:encre-browser";
  *  geometry/DPI re-pins below. The tray popup keeps its own compact 0.85. */
 const HOST_ZOOM = 0.85;
 const HOST_ZOOM_LARGE = 0.95;
-const HOST_ZOOM_CACHE_FILE = path.join(DATA_DIR, "ui-interface-size.txt");
+const HOST_ZOOM_CACHE_FILE = path.join(DATA_DIR, "config", "ui-interface-size.txt");
 
 /** Read the persisted interface size before any window is created. Unknown or
  *  missing values fall back to "medium" (0.85). */
@@ -200,7 +200,7 @@ let hostZoom = resolveStartupHostZoom();
 
 // Desktop-Chrome identity for every in-app browser request and page. Electron's
 // stock UA advertises `Electron/x` plus the app name, and plenty of sites (MSN,
-// 微博, 一点资讯 …) sniff that as an unknown/handheld browser and answer with
+// Weibo, Toutiao …) sniff that as an unknown/handheld browser and answer with
 // their mobile H5 build instead of the desktop page. Those H5 builds size
 // everything from a phone-width design (`html { font-size: 13.33vw }` rem
 // schemes), so they swell to several times the intended size in a
@@ -1121,8 +1121,8 @@ function setupBrowserSession(): void {
   });
   // Some APIs (notably geolocation) consult the CHECK layer first, and without
   // a check handler the renderer never learns a denial: a page that fired
-  // getCurrentPosition() sits on its "定位中" indicator forever even though the
-  // request handler said no. Mirror the request gate here so a denied
+  // getCurrentPosition() sits on its "locating" indicator forever even though
+  // the request handler said no. Mirror the request gate here so a denied
   // permission reads as "denied" to navigator.permissions.query() and the call
   // rejects immediately with PERMISSION_DENIED instead of hanging.
   bs.setPermissionCheckHandler((_wc, permission, requestingOrigin, _details) => {
@@ -1301,8 +1301,8 @@ ipcMain.handle("browser:set-permission", async (_event, origin: string, permissi
 });
 
 // Every origin the user has decided on this session. Permission grants are
-// in-memory only (never written to the data root), so the data center's 站点
-// 权限 module reads them from here rather than from core.
+// in-memory only (never written to the data root), so the data center's
+// site-permissions module reads them from here rather than from core.
 ipcMain.handle("browser:list-permissions", async (): Promise<Array<{ origin: string; permission: string; granted: boolean }>> => {
   const out: Array<{ origin: string; permission: string; granted: boolean }> = [];
   try {
@@ -2237,6 +2237,36 @@ function killAllEncreProcesses(): void {
 }
 
 /**
+ * Resolves the interpreter for the in-repo Python backend.
+ *
+ * The runtime dependencies live in the repository-managed virtual environment
+ * (``<repo>/.venv``), which keeps them across host restarts instead of relying
+ * on whatever the system interpreter happens to have installed.  Prefer that
+ * venv, then an explicit ``ENCRE_PYTHON`` override, then the versioned 3.14
+ * binary (uv installs it under ``~/.local/bin``), and finally plain ``python3``.
+ * @param isWin - Whether the host is Windows (venv uses Scripts/python.exe).
+ * @param rootDir - Repository root that may contain the ``.venv`` directory.
+ * @returns The interpreter executable name or absolute path.
+ */
+function resolveBackendPython(isWin: boolean, rootDir: string): string {
+  if (process.env.ENCRE_PYTHON) return process.env.ENCRE_PYTHON;
+  const venvPython = isWin
+    ? path.join(rootDir, ".venv", "Scripts", "python.exe")
+    : path.join(rootDir, ".venv", "bin", "python");
+  if (fs.existsSync(venvPython)) return venvPython;
+  if (isWin) return "python";
+  const pathDirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+  const extraDirs = [path.join(os.homedir(), ".local", "bin")];
+  for (const name of ["python3.14", "python3"]) {
+    for (const dir of [...pathDirs, ...extraDirs]) {
+      const candidate = path.join(dir, name);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return "python3";
+}
+
+/**
  * Spawns the backend service as a detached child process and resolves once it
  * logs "Server ready".  In release mode (PyInstaller bundle exists), launches
  * the standalone `encre-server` executable directly; in development mode,
@@ -2275,7 +2305,7 @@ function startPythonServer(): Promise<void> {
     } else {
       // Development mode: always run the in-repo Python source backend.
       console.log("[server] development mode (unpackaged) -> using system Python source backend");
-      const pythonCmd = isWin ? "python" : "python3";
+      const pythonCmd = resolveBackendPython(isWin, rootDir);
       // The "encre" package spans harness/encre (library) and core/encre
       // (server layer); both trees must be on PYTHONPATH.
       const harnessDir = path.resolve(rootDir, "harness");
@@ -2410,7 +2440,7 @@ async function restartService(event: Electron.IpcMainInvokeEvent): Promise<{ suc
 // Persisted across cold starts: the renderer's localStorage can lose recent
 // writes on a hard kill, so this cache is the boot-time fallback that keeps
 // the first frame in the user's language instead of a guessed one.
-const LOCALE_CACHE_FILE = path.join(DATA_DIR, "ui-locale.txt");
+const LOCALE_CACHE_FILE = path.join(DATA_DIR, "config", "ui-locale.txt");
 
 // True only when the cache file actually held a value from a previous
 // session. When false the startup locale is a default, NOT user data — the
@@ -2452,12 +2482,12 @@ let currentTrayLocale = resolveStartupLocale();
 // own default, so a popup opened before the renderer reports its theme is not
 // briefly dark.
 let currentTrayTheme: "dark" | "light" = "light";
-// Currently active session mode in the tray ("normal" or "iwork").
+// Currently active session mode in the tray ("normal" or "workspace").
 let currentTrayMode = "normal";
 // Cache of all sessions shown in the tray popup.
 let traySessionsCache: any[] = [];
-// Cache of normal/iwork sessions shown in the tray popup.
-let traySessionsBothCache: { normal: any[]; iwork: any[]; workspaces?: any[] } = { normal: [], iwork: [], workspaces: [] };
+// Cache of normal/workspace sessions shown in the tray popup.
+let traySessionsBothCache: { normal: any[]; workspace: any[]; workspaces?: any[] } = { normal: [], workspace: [], workspaces: [] };
 // The floating tray popup window (null when not open).
 let trayPopup: BrowserWindow | null = null;
 
@@ -2502,7 +2532,7 @@ function resolveTrayTheme(themePreference: string): "dark" | "light" {
 
 // File caching the last renderer-reported theme so the next cold start can
 // pre-color the hidden main window before its first paint.
-const THEME_CACHE_FILE = path.join(DATA_DIR, "ui-theme.txt");
+const THEME_CACHE_FILE = path.join(DATA_DIR, "config", "ui-theme.txt");
 
 /**
  * Persists the resolved theme for the next cold start.
@@ -2538,7 +2568,7 @@ function resolveStartupTheme(): "dark" | "light" {
 
 // File caching the last renderer-reported colour skin so the tray popup
 // follows the app's skin across cold starts. Mirrors THEME_CACHE_FILE.
-const SKIN_CACHE_FILE = path.join(DATA_DIR, "ui-skin.txt");
+const SKIN_CACHE_FILE = path.join(DATA_DIR, "config", "ui-skin.txt");
 
 /**
  * The authoritative skin list is the set of palette files in
@@ -2607,7 +2637,7 @@ function sendTrayDataToPopup(): void {
     trayPopup.webContents.send("tray-data", {
       sessions: traySessionsCache,
       sessionsNormal: traySessionsBothCache.normal,
-      sessionsIwork: traySessionsBothCache.iwork,
+      sessionsWorkspace: traySessionsBothCache.workspace,
       workspaces: traySessionsBothCache.workspaces || [],
       activeMode: currentTrayMode,
       locale: currentTrayLocale,
@@ -3921,7 +3951,7 @@ ipcMain.handle("openLogs", async () => {
   }
   // Reveal the active log file in the system file manager; fall back to
   // opening the data directory root when the log file does not exist yet.
-  const logFile = path.join(dataDir, "yimd.log");
+  const logFile = path.join(dataDir, "encre.log");
   if (fs.existsSync(logFile)) {
     shell.showItemInFolder(logFile);
   } else {
@@ -3943,10 +3973,9 @@ ipcMain.handle("getDiagnostics", async () => {
   } catch {}
   const versions = { desktop: desktopVersion, agent: agentVersion };
   const dataDir = getDataDir();
-  // The live log lives at the root of the data directory as ``yimd.log``
-  // (created by ``encre.server.service``). The legacy ``logs/encre.log``
-  // path is no longer used.
-  const logFile = path.join(dataDir, "yimd.log");
+  // The live log lives at the root of the data directory as ``encre.log``
+  // (created by ``encre.server.service``).
+  const logFile = path.join(dataDir, "encre.log");
   let recentLogs: string[] = [];
   if (fs.existsSync(logFile)) {
     try {
@@ -3998,7 +4027,7 @@ ipcMain.handle("getLogs", async (_event, filters: {
   offset?: number;
   limit?: number;
 }) => {
-  const logFile = path.join(getDataDir(), "yimd.log");
+  const logFile = path.join(getDataDir(), "encre.log");
   if (!fs.existsSync(logFile)) return { entries: [], total: 0, fileExists: false, rawLines: 0 };
 
   const fromMs = filters.fromDate ? new Date(filters.fromDate + "T00:00:00").getTime() : 0;
@@ -4084,7 +4113,7 @@ ipcMain.handle("getLogs", async (_event, filters: {
 
 /** Lightweight stat check — does NOT read file content. */
 ipcMain.handle("getLogFileInfo", async () => {
-  const logFile = path.join(getDataDir(), "yimd.log");
+  const logFile = path.join(getDataDir(), "encre.log");
   try {
     const stat = fs.statSync(logFile);
     return { exists: true, size: stat.size, mtimeMs: stat.mtimeMs };
@@ -4109,7 +4138,7 @@ ipcMain.handle("readFileBase64", async (_event, filePath: string) => {
 
 // Clear/truncate the active log file.
 ipcMain.handle("clearLogs", async () => {
-  const logFile = path.join(getDataDir(), "yimd.log");
+  const logFile = path.join(getDataDir(), "encre.log");
   try {
     fs.writeFileSync(logFile, "");
     return { success: true };
@@ -4121,7 +4150,7 @@ ipcMain.handle("clearLogs", async () => {
 /* IPC channel that controls whether the app launches at system startup and reports the current auto-start state. */
 
 // Path to the persisted auto-start preference file.
-const AUTOSTART_FILE = path.join(DATA_DIR, "autostart.json");
+const AUTOSTART_FILE = path.join(DATA_DIR, "config", "autostart.json");
 
 /**
  * Reads the persisted auto-start preference.
@@ -4546,19 +4575,19 @@ ipcMain.on("tray-sessions-update", (_event, sessions: any[]) => {
   sendTrayDataToPopup();
 });
 
-// Receives the split normal/iwork session lists for the tray popup.
-ipcMain.on("tray-sessions-both", (_event, payload: { normal: any[]; iwork: any[]; workspaces?: any[] }) => {
+// Receives the split normal/workspace session lists for the tray popup.
+ipcMain.on("tray-sessions-both", (_event, payload: { normal: any[]; workspace: any[]; workspaces?: any[] }) => {
   traySessionsBothCache = {
     normal: payload.normal || [],
-    iwork: payload.iwork || [],
+    workspace: payload.workspace || [],
     workspaces: payload.workspaces || [],
   };
   sendTrayDataToPopup();
 });
 
-// Updates the active session mode ("normal"/"iwork") for the tray popup.
+// Updates the active session mode ("normal"/"workspace") for the tray popup.
 ipcMain.on("tray-mode", (_event, mode: string) => {
-  currentTrayMode = mode === "iwork" ? "iwork" : "normal";
+  currentTrayMode = mode === "workspace" ? "workspace" : "normal";
   sendTrayDataToPopup();
 });
 
@@ -4736,7 +4765,7 @@ ipcMain.handle("listDirectory", async (_event, dirPath: string) => {
 
 // Returns the per-session files directory, creating it when absent. This is
 // the general-mode explorer root: the renderer binds it exactly like it binds
-// a workspace path in iwork mode, so both modes drive ONE tree component with
+// a workspace path in workspace mode, so both modes drive ONE tree component with
 // only the root differing. Resolving it here (instead of over the WS config
 // snapshot) removes every async frame in between -- a dropped snapshot used
 // to leave the tree permanently empty.
@@ -5849,7 +5878,7 @@ ipcMain.on("agent-takeover", (_event, taken: boolean) => {
 });
 
 /**
- * Task-completion OS notification (对话流 panel toggle drives this).
+ * Task-completion OS notification (conversation-flow panel toggle drives this).
  *
  * Uses Electron's native `Notification`, which renders through each
  * platform's own notification centre — Windows Action Centre / macOS
@@ -6202,7 +6231,7 @@ interface AclRepairEntry {
   attempts: number;
 }
 type AclRepairState = Record<string, AclRepairEntry>;
-const ACL_REPAIR_STATE_FILE = path.join(DATA_DIR, "acl-repair.json");
+const ACL_REPAIR_STATE_FILE = path.join(DATA_DIR, "config", "acl-repair.json");
 /** Bounded retries: a SID that keeps coming back must not grind the disk forever. */
 const ACL_REPAIR_MAX_ATTEMPTS = 3;
 /** Whole-subtree ACL propagation can legitimately take minutes; never truncate it. */
@@ -6360,7 +6389,7 @@ function stripZombieAppContainerAces(): void {
 //
 // `ENCRE_GPU_FALLBACK=1` forces `no-sandbox`; `ENCRE_GPU_FALLBACK=0` forces
 // `hardware` and resets the recorded decision.
-const GPU_STATE_FILE = path.join(DATA_DIR, "gpu-state.json");
+const GPU_STATE_FILE = path.join(DATA_DIR, "cache", "gpu-state.json");
 type GpuMode = "hardware" | "no-sandbox";
 let gpuBootGuardArmed = false;
 let gpuMode: GpuMode = "hardware";

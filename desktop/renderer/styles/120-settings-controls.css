@@ -1,0 +1,1226 @@
+/* ── Knowledge Library (tree + content pane) ─────────────────────── */
+.doc-ext {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  margin-inline-start: 2px;
+}
+
+.doc-row-loading {
+  opacity: 0.65;
+}
+
+.doc-loading-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--border);
+  border-top-color: var(--text-tertiary);
+  border-radius: 50%;
+  animation: spin var(--loop-spin) linear infinite;
+  vertical-align: middle;
+}
+
+.library-shell {
+  display: flex;
+  min-height: 480px;
+  padding: 0;
+  overflow: hidden;
+}
+
+.library-sidebar {
+  width: 240px;
+  flex-shrink: 0;
+  border-inline-end: 1px solid var(--border-light);
+  display: flex;
+  flex-direction: column;
+}
+
+.library-tree {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 8px;
+  scrollbar-gutter: stable;
+}
+
+.lib-tree-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  margin-inline-start: calc(var(--lib-depth, 0) * 14px);
+  color: var(--text-primary);
+  user-select: none;
+}
+
+.lib-tree-item:hover {
+  background: var(--bg-tertiary);
+}
+
+.lib-tree-item.selected {
+  background: var(--accent-light);
+  color: var(--text-primary);
+}
+
+.lib-tree-item.lib-drop-hover {
+  outline: 1.5px dashed var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.lib-twist {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+}
+
+.lib-twist .lucide {
+  width: 12px;
+  height: 12px;
+}
+
+.lib-type-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.lib-tree-item.selected .lib-type-icon {
+  color: var(--text-primary);
+}
+
+.lib-tree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.library-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.library-crumb-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.library-crumbs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  overflow: hidden;
+}
+
+.library-crumb-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.library-view {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+  scrollbar-gutter: stable;
+}
+
+.lib-pane-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lib-pane-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  color: var(--text-primary);
+}
+
+.lib-pane-item:hover {
+  background: var(--bg-tertiary);
+}
+
+.lib-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.lib-doc-toolbar,
+.lib-md-toggle,
+.lib-sheet-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.lib-sheet-actions {
+  gap: 8px;
+}
+
+.lib-save-state {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.lib-doc-body {
+  min-height: 320px;
+  padding: 4px 2px;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--text-primary);
+  outline: none;
+}
+
+.lib-doc-body:focus {
+  outline: none;
+}
+
+.lib-doc-body h1,
+.lib-doc-body h2 {
+  margin: 12px 0 6px;
+}
+
+.lib-doc-body blockquote {
+  border-inline-start: 3px solid var(--border-light);
+  margin: 8px 0;
+  padding-inline-start: 10px;
+  color: var(--text-secondary);
+}
+
+.lib-doc-body pre {
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.lib-md-editor {
+  width: 100%;
+  min-height: 360px;
+  padding: 4px 2px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.7;
+  resize: vertical;
+}
+
+.lib-sheet-wrap {
+  overflow-x: auto;
+}
+
+.lib-sheet-grid {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.lib-sheet-grid td {
+  border: 1px solid var(--border-light);
+  padding: 6px 10px;
+  min-width: 120px;
+  font-size: 13px;
+  color: var(--text-primary);
+  outline: none;
+  vertical-align: top;
+}
+
+.lib-sheet-grid td:focus {
+  border-color: var(--focus-ring);
+  background: var(--bg-secondary);
+}
+
+.lib-source-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow: hidden;
+}
+
+.lib-source-link {
+  color: var(--accent);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lib-source-link:hover {
+  text-decoration: underline;
+}
+
+.lib-att-preview {
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+/* ── Form Dialog (wider variant for complex forms) ───────────────── */
+.toast-dialog.dialog-wide {
+  margin: 48px;
+  flex: 1;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  /* dialog-wide is meant to stretch to the overlay (48px margins on each
+     side); the base max-width would otherwise cap it at 420px. */
+  max-width: none;
+  width: auto;
+}
+
+.toast-dialog.dialog-wide .dialog-body {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 16px 24px;
+  scrollbar-gutter: stable;
+}
+
+.toast-dialog.dialog-wide .dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 14px 24px 18px;
+}
+
+.toast-dialog.dialog-wide .model-form-row {
+  margin-bottom: 18px;
+}
+
+.toast-dialog.dialog-wide .model-form-row:last-child {
+  margin-bottom: 0;
+}
+
+.toast-dialog.dialog-wide .model-form-actions {
+  display: none;
+}
+
+/* style textarea inside dialog-wide */
+.toast-dialog.dialog-wide textarea.model-form-input {
+  min-height: 100px;
+  max-height: 300px;
+  padding: 10px 12px;
+  line-height: 1.55;
+  resize: none;
+  overflow-y: auto;
+}
+
+.toast-dialog.dialog-wide .toast-title {
+  flex-shrink: 0;
+  font-size: 15px;
+  padding: 18px 24px 16px;
+  border-bottom: 1px solid var(--border);
+  margin: 0;
+  background: transparent;
+}
+
+/* model-form-row inside normal (non-wide) dialog */
+.toast-dialog:not(.dialog-wide) .dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  padding-top: 18px;
+  margin-top: 18px;
+}
+
+.toast-dialog:not(.dialog-wide) .model-form-row {
+  margin-bottom: 14px;
+}
+
+.toast-dialog:not(.dialog-wide) .model-form-row:last-child {
+  margin-bottom: 0;
+}
+
+/* ── Toast / Dialog Overlay ──────────────────────────────────────── */
+.toast-overlay {
+  position: fixed;
+  inset: 0;
+  /* Same glass scrim as `.encre-dialog-overlay`: `ui/glass.ts` marks it and
+     lands the sampled material; this is only the pre-paint fallback. */
+  background: var(--glass-tint);
+  backdrop-filter: blur(var(--glass-blur-overlay));
+  -webkit-backdrop-filter: blur(var(--glass-blur-overlay));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: var(--z-toast);
+}
+
+/* Docked toast overlays: when the overlay is mounted inside a positioned
+   view container instead of <body>, cover ONLY that container · the dialog
+   then belongs to the view (hidden with it) instead of the whole app.
+   - #automation-view: the automation create/edit task dialog.
+   - #main-content: the workspace manager dialog (session-scoped). */
+#automation-view > .toast-overlay,
+#main-content > .toast-overlay {
+  position: absolute;
+  z-index: 40;
+}
+
+.toast-dialog {
+  /* Opaque elevated sheet, same as `.encre-dialog-card`: one level above the
+     content paper. `.dialog-wide` / `.panel-editor-dialog` (editor forms)
+     override back to content paper below. */
+  background: var(--surface-secondary);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  min-width: 340px;
+  max-width: 420px;
+}
+
+.toast-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 16px;
+}
+
+/* ── In-panel editors ────────────────────────────────────────────────
+   Create/edit forms used to be full-screen modals, which froze the whole
+   settings view (sidebar included) until they were closed.  Inside settings
+   the editor is a FLOATING CARD over the settings content area: exactly the
+   `.encre-dialog-overlay` pattern · the dimmed, blurred backdrop is appended
+   DIRECTLY to `#main-content` (position: relative, never scrolls) and covers
+   the ENTIRE main content area, while the settings sidebar keeps working.
+   Each panel owns its draft (keyed by `data-panel`): hopping to another
+   panel merely shelves it (`.panel-editor-off`), and coming back re-shows
+   the editor exactly as it was left.  The overlay must NEVER live inside
+   panel content · a fill-forwards `transform` animation or any transform on
+   an ancestor turns that ancestor into the positioning anchor and pins the
+   backdrop to the panel's own 720px column. */
+/* The overlay: fills the whole settings content area (sidebar excluded),
+   dims and blurs everything beneath, and centers the card. */
+.panel-editor {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  /* Same glass scrim as every other modal layer. */
+  background: var(--glass-tint);
+  backdrop-filter: blur(var(--glass-blur-overlay));
+  -webkit-backdrop-filter: blur(var(--glass-blur-overlay));
+  animation: ea-motion-in var(--motion-enter) both;
+}
+/* Editors of inactive panels stay MOUNTED but shelved with `display: none`:
+   the subtree leaves rendering ENTIRELY, so there is no inherited-visibility
+   escape hatch, no per-descendant transition lag and no compositor artifact
+   · nothing can outlive the shell by even one frame.  Re-showing replays the
+   enter animations (backdrop fade-in, card enter) from zero, which is the
+   desired uniform single-surface appearance.  Draft state (input values,
+   listeners) survives because the DOM nodes are kept, only rendering stops. */
+.panel-editor.panel-editor-off {
+  display: none !important;
+}
+/* Unified exit: the backdrop, the card and every control inside dissolve
+   together in one fade · the editor leaves as a single surface instead of
+   the container snapping away while its children are still visible.
+   `:not(.panel-editor-off)` keeps a SHELVED editor hidden while it is being
+   disposed (its fade-out still runs and fires animationend, just invisibly). */
+.panel-editor.closing:not(.panel-editor-off) {
+  display: flex !important;
+  animation: ea-motion-out var(--motion-exit) both;
+  pointer-events: none;
+}
+
+/* The floating card.  `.toast-dialog` / `.encre-dialog-card` / `.dialog-wide`
+   stay on the class list purely as form hooks (`.model-form-*` rules,
+   expand toggle, footer buttons); the card chrome comes from `.toast-dialog`
+   itself · these rules turn the base / `.dialog-wide` stretch-into-overlay
+   geometry into a centered card and out-rank both on source order. */
+.panel-editor .panel-editor-dialog {
+  position: relative;
+  margin: 0;
+  flex: 0 1 auto;
+  align-self: auto;
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  /* Editor form card: content paper, same as `.dialog-wide`. The scrim
+     behind it carries the glass. */
+  background: var(--paper-primary);
+  border: 1px solid var(--border-control);
+  padding: 0;
+}
+
+/* ── Card chrome: back arrow + title on top, body scrolls, footer pinned ──
+   `.toast-title` ships with a bordered header (padding-bottom + border +
+   margin) and `.dialog-wide` re-insets title/body/footer individually;
+   these `.panel-editor`-prefixed rules give both variants one unified,
+   self-contained card padding. */
+.panel-editor .panel-editor-dialog > .toast-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  margin: 0;
+  /* Symmetric: an uneven bottom pad shifted the whole row (arrow + label)
+     off-centre against the divider and made the label read as "sitting low". */
+  padding: 15px 24px;
+  border-bottom: 1px solid var(--border);
+}
+.panel-editor .panel-editor-dialog > .toast-title .panel-editor-back {
+  margin-inline-start: -6px;
+}
+.panel-editor .panel-editor-dialog > .toast-title .panel-editor-title-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* Same box height as the back button (.btn-icon--sm = 24px) with the line
+     stripped of half-leading, so label and icon share one exact centre line
+     instead of each being centred in differently-shaped line boxes. */
+  height: 24px;
+  display: flex;
+  align-items: center;
+  line-height: 1;
+}
+
+/* Keep `.dialog-body` the only scroll track and pin the footer. */
+.panel-editor .panel-editor-dialog > .dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 16px 24px;
+  scrollbar-gutter: stable;
+}
+
+/* A card body opens with its first section heading: drop the heading's 24px
+   top margin (the body padding already is the gap under the header), otherwise
+   the space doubles up and the heading drifts away from its card. */
+.panel-editor .panel-editor-dialog > .dialog-body > .settings-section-title:first-child {
+  margin-top: 0;
+}
+
+.panel-editor .panel-editor-dialog > .dialog-footer {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 14px 24px 18px;
+  border-top: 1px solid var(--border);
+}
+
+/* ── Unified markdown reader kit (.md-reader) ─────────────────────
+   ONE reader surface for every markdown view in the panel-editor family:
+   the memory graph card's reader, the memory detail sub-card, the skill
+   detail/preview dialog, the market skill reader, the library md/clip
+   previews.  The body carries NO frame: the card border is the only
+   chrome.  The content keeps a uniform vertical gap (16px) and a uniform
+   horizontal gap (24px) · deliberately different on the two axes · so
+   lines never kiss the card walls.  The body becomes
+   a flex column that hands every remaining pixel to `.md-reader-content`,
+   which is the ONE scroll track.  The content selector is descendant-based
+   on purpose: it matches a DIRECT child (detail sub-cards) and an
+   intermediate view wrapper (memory's #mem-detail-view) alike · the
+   old per-card "grandchild vs direct child" selectors are what made the
+   standalone memory sub-card unscrollable. */
+.panel-editor .panel-editor-dialog > .dialog-body.md-reader {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  overflow: hidden;
+  padding: 0;
+}
+
+/* Shared content element (with `.msg-text` typography).  The global rule
+   keeps non-frame hosts (library previews, modal fallback) scrollable too. */
+.md-reader-content {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.panel-editor .panel-editor-dialog > .dialog-body.md-reader .md-reader-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  /* Content inset: top/bottom share one gap (16px, the card's vertical
+     rhythm), left/right share another (24px, the side rhythm of
+     title/body/footer) · the two axes deliberately differ.  The inset
+     lives on the SCROLL TRACK, not the body, so the scrollbar sits at the
+     card's true right edge and the content keeps breathing room top and
+     bottom while scrolling. */
+  padding: 16px 24px;
+  max-height: none;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.toast-input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 13px;
+  box-sizing: border-box;
+}
+
+.toast-input:focus {
+  outline: none;
+  border-color: var(--focus-ring);
+}
+
+.toast-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  padding-top: 16px;
+  margin-top: 16px;
+}
+
+/* ── Settings Item Row ───────────────────────────────────────────── */
+.settings-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  gap: 16px;
+}
+
+/* Stacked variant: title/desc on top, control full-width below. Used for
+ * taller controls (rich-text textareas) that need the whole row width.
+ * Align-items:stretch + column so the control column spans edge-to-edge. */
+.settings-item-row--stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.settings-item-row--stacked .settings-item-control--wide {
+  width: 100%;
+}
+
+.settings-item-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-item-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  margin-bottom: 3px;
+}
+
+.settings-item-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.settings-item-row[data-perm-group="tools"] {
+  border-bottom: 1px solid var(--border);
+}
+.settings-item-row[data-perm-group="tools"]:last-of-type {
+  border-bottom: none;
+}
+
+/* ── Permission mode hint ────────────────────────────────────── */
+.permission-mode-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 2px 0 12px;
+  line-height: 1.5;
+}
+
+.settings-item-control {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+/* Path rows (browser download folder): a filesystem path is far longer than
+   the column, so the field takes the slack and truncates while the picker
+   button keeps its size.  The value renders as a read-only field lookalike
+   (same skin as .settings-text-input); it stays muted-empty until a folder
+   has been picked · the OS default is deliberately not displayed. */
+.settings-path-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: min(340px, 56%);
+}
+.settings-path-value {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* Control fill, not the content paper (see .model-form-input). */
+  background: var(--bg-input);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  padding: 5px 6px 5px 12px;
+  font-size: 13px;
+  cursor: default;
+}
+.settings-path-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-path-value[data-empty="1"] .settings-path-text {
+  color: var(--text-muted);
+}
+
+/* Plugin-contributed rows reuse the first-party control markup; these two
+   only add layout that an <input type="text"> gets for free. */
+.settings-textarea {
+  resize: vertical;
+  min-height: 56px;
+  max-height: 200px;
+  line-height: 1.45;
+  /* No spinner gutter on a multi-line field. */
+  padding: 9px 12px;
+}
+
+.settings-item-divider {
+  height: 1px;
+  background: var(--border);
+  /* Flush rule between in-card rows: the rows already carry 14px vertical
+     padding, so the divider needs no extra breathing room of its own. Keep
+     the 18px horizontal inset for in-card row dividers. */
+  margin: 0 18px;
+}
+
+/* Importable-item rows reuse the standard settings-row card; only the
+   trailing checkbox needs sizing + theme accent. */
+.browser-import-one {
+  padding: 4px 14px;
+  font-size: 12px;
+}
+.browser-import-one.is-busy {
+  opacity: 0.8;
+  cursor: progress;
+}
+
+/* Spinner utility for busy buttons (uses the shared `spin` keyframe). */
+.spin {
+  animation: spin var(--loop-spin) linear infinite;
+}
+
+/* ── Settings Dropdown ─────────────────────────────────────────────
+   The dropdown is the single container for every "click to pick one" control. The input area's
+   model / workspace selectors (.input-selector) are its fork; both live in one selector group and
+   share one box model — input-selector overrides only the visible appearance (see the fork block
+   below). Changing padding / border / font-size here moves both forks together */
+.settings-dropdown-wrap {
+  position: relative;
+}
+
+.settings-dropdown-trigger,
+.input-selector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: var(--radius-sm);
+  /* Form-control surface: the mode-locked near-black / pure white, not
+     the chassis or skin tint · the control reads as the same family as
+     text inputs. */
+  background: var(--bg-input);
+  border: 1px solid var(--border-control);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: var(--transition-control);
+  white-space: nowrap;
+  min-width: 120px;
+}
+
+.settings-dropdown-trigger > span,
+.input-selector-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-dropdown-trigger:hover {
+  border-color: var(--text-muted);
+  background: var(--bg-hover);
+}
+
+/* Open trigger: the chevron rotates via the :has() rule below and the
+   surface stays put; the border steps up to the neutral tertiary text
+   colour. It deliberately does NOT use --accent: in the warm skin (zhu)
+   a 1px accent border reads as a system focus/warning ring that is
+   always on while the menu is open. Keyboard focus still gets the
+   accent ring from the shared :focus-visible rule. */
+.settings-dropdown-wrap:has(.settings-dropdown.open) .settings-dropdown-trigger {
+  border-color: var(--text-tertiary);
+  background: var(--bg-hover);
+}
+
+.settings-dropdown-chevron,
+.input-selector-chevron {
+  width: 14px;
+  height: 14px;
+  opacity: 0.5;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  transition: var(--transition-control-base);
+}
+
+.settings-dropdown-wrap:has(.settings-dropdown.open) .settings-dropdown-chevron {
+  transform: rotate(180deg);
+}
+
+/* ── Input-area fork (model / workspace selectors) ──────────────
+   Only the visible parts change: border and background become transparent. The border itself keeps
+   its 1px (colour only), so the container height matches the dropdown trigger exactly and the
+   chevron lands at the same vertical position in both. Horizontally it keeps the input area's
+   compact settings (narrower padding, smaller gaps, no min-width), taking no input-box space */
+.input-selector {
+  gap: 4px;
+  padding: 7px 10px;
+  min-width: 0;
+  font-weight: 500;
+  background: transparent;
+  border-color: transparent;
+}
+
+.input-selector:hover,
+.input-selector:active {
+  background: transparent;
+  border-color: transparent;
+}
+
+.settings-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  inset-inline-end: 0;
+  min-width: 100%;
+  width: max-content;
+  max-width: var(--dd-max-w, calc(100vw - 24px));
+  max-width: var(--dd-max-w, calc(100vw - 24px));
+  /* Dropdown panel = the same mode-locked control surface as its trigger. */
+  background: var(--glass-tint);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  padding: 4px;
+  z-index: var(--z-overlay);
+  display: none;
+  max-height: var(--dd-max-h, 320px);
+  overflow-y: auto;
+  /* Same entrance language as every floating surface (.ea-pop / context menu):
+     fade + a --motion-travel drop on --motion-enter (base + emphasized
+     deceleration). `display` stays in the transition (allow-discrete) so
+     closing plays the exit instead of snapping to display:none. */
+  opacity: 0;
+  transform: translate3d(0, calc(-1 * var(--motion-travel)), 0);
+
+  transition: opacity var(--motion-enter),
+              transform var(--motion-enter),
+              display var(--duration-base) allow-discrete;
+}
+
+.settings-dropdown.open {
+  display: block;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+@starting-style {
+  .settings-dropdown.open {
+    opacity: 0;
+    transform: translate3d(0, calc(-1 * var(--motion-travel)), 0);
+  }
+}
+
+/* Flipped variant: the menu hangs ABOVE its trigger (see `placeDropdown`).
+   Anchor and enter motion mirror the default so both directions read as one
+   and the same control. */
+.settings-dropdown.settings-dropdown--up {
+  top: auto;
+  bottom: calc(100% + 4px);
+  
+  transform: translate3d(0, var(--motion-travel), 0);
+}
+.settings-dropdown.settings-dropdown--up.open {
+  transform: translateY(0) scale(1);
+}
+
+@starting-style {
+  .settings-dropdown.settings-dropdown--up.open {
+    opacity: 0;
+    transform: translate3d(0, var(--motion-travel), 0);
+  }
+}
+
+html[dir="rtl"] .settings-dropdown.settings-dropdown--up {
+  
+}
+
+html[dir="rtl"] .settings-dropdown {
+  
+}
+
+.settings-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  transition: var(--transition-control);
+  margin-bottom: 2px;
+}
+.settings-dropdown-item:last-child {
+  margin-bottom: 0;
+}
+
+.settings-dropdown-item-icon {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  flex-shrink: 0;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.settings-dropdown-item:hover {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+/* Trailing explanation inside an option (and its trigger): dimmed and
+   never wrapped, exactly like the provider label next to a model name. */
+.settings-dropdown-item-hint {
+  margin-inline-start: auto;
+  padding-inline-start: 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+  opacity: 0.9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-dropdown-item.selected {
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
+  color: var(--text-primary);
+}
+
+/* ── Settings Color Picker ─────────────────────────────────────────
+   The single "click to pick a colour" control, same architecture as the unified dropdown: the
+   trigger opens a panel, and the panel anchors/flips by reusing placeDropdown (the flipped class
+   borrows .settings-dropdown--up). The swatch grid + HEX direct entry are first-party; the system
+   colour picker is only a custom escape hatch, reached via a first-party button (hidden native input) */
+.settings-color-picker-wrap {
+  position: relative;
+}
+
+.settings-color-picker-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: var(--transition-control);
+  white-space: nowrap;
+}
+
+.settings-color-picker-trigger:hover {
+  border-color: var(--text-muted);
+  background: var(--bg-hover);
+}
+
+.settings-color-picker-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.settings-color-picker-value {
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+
+.settings-color-picker-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  inset-inline-end: 0;
+  width: 264px;
+  background: var(--glass-tint);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  padding: 10px;
+  z-index: var(--z-overlay);
+  display: none;
+  overflow-y: auto;
+  max-height: var(--dd-max-h, 320px);
+  opacity: 0;
+  transform: translate3d(0, calc(-1 * var(--motion-travel)), 0);
+  
+  transition: opacity var(--motion-enter),
+              transform var(--motion-enter),
+              display var(--duration-base) allow-discrete;
+}
+
+.settings-color-picker-panel.open {
+  display: block;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+@starting-style {
+  .settings-color-picker-panel.open {
+    opacity: 0;
+    transform: translate3d(0, calc(-1 * var(--motion-travel)), 0);
+  }
+}
+
+/* Flipped variant: the panel hangs ABOVE its trigger (placeDropdown's
+   shared flip class), mirroring the dropdown's up-facing motion. */
+.settings-color-picker-panel.settings-dropdown--up {
+  top: auto;
+  bottom: calc(100% + 4px);
+  
+  transform: translate3d(0, var(--motion-travel), 0);
+}
+.settings-color-picker-panel.settings-dropdown--up.open {
+  transform: translateY(0) scale(1);
+}
+
+@starting-style {
+  .settings-color-picker-panel.settings-dropdown--up.open {
+    opacity: 0;
+    transform: translate3d(0, var(--motion-travel), 0);
+  }
+}
+
+/* SV plane: horizontal = saturation, vertical = value.  The two-layer
+   gradient is painted from the current hue by color-picker.ts · pure color
+   math, no preset swatches anywhere. */
+.settings-color-picker-sv {
+  position: relative;
+  height: 140px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  cursor: crosshair;
+  margin-bottom: 8px;
+  touch-action: none;
+  overflow: hidden;
+}
+
+.settings-color-picker-cursor {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+/* Hue strip: the fixed spectral gradient, x position = hue. */
+.settings-color-picker-hue {
+  position: relative;
+  height: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+  margin-bottom: 8px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.settings-color-picker-hue-thumb {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.settings-color-picker-rgb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-color-picker-hex {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+/* One R/G/B channel: the letter sits to the LEFT of its number input
+   (row-reverse · markup order is <input><span>, the letter renders first). */
+.settings-color-picker-chan {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 3px;
+  width: 44px;
+}
+
+.settings-color-picker-chan input {
+  width: 30px;
+  flex: none;
+  height: 28px;
+  padding: 2px 2px;
+  font-size: 12px;
+  text-align: center;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+}
+
+.settings-color-picker-chan input::-webkit-outer-spin-button,
+.settings-color-picker-chan input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.settings-color-picker-chan span {
+  flex: none;
+  font-size: 10px;
+  color: var(--text-secondary);
+  line-height: 1;
+}
+
+/* ── Automation time picker: hour + minute columns ──
+   Two columns of tabular numbers.  Scrollbars are hidden and the picked
+   cell is centred on open, so the panel reads as one control rather than
+   two stray lists. */
+.time-picker-dropdown {
+  padding: 6px;
+  overflow: hidden;
+  max-height: none;
+  width: 100%;
+  min-width: 176px;
+}
+.time-picker-grid {
+  display: flex;
+  gap: 8px;
+}
+.time-picker-col {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  max-height: 216px;
+  overflow-y: auto;
+  padding: 0;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.time-picker-col::-webkit-scrollbar {
+  display: none;
+}
+.time-picker-dropdown .time-picker-cell {
+  justify-content: center;
+  padding: 6px 4px;
+  margin-bottom: 3px;
+  border-radius: var(--radius-sm);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+.time-picker-dropdown .time-picker-cell:last-child {
+  margin-bottom: 0;
+}
+.time-picker-dropdown .time-picker-cell:hover {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+.time-picker-dropdown .time-picker-cell.selected {
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+

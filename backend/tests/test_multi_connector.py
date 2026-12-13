@@ -31,7 +31,7 @@ together:
 1. Saving any session's config must persist the server-canonical adapter
    set, so a connector bound on another connection is not wiped by a
    stale session snapshot.
-2. ``EventRouter.iclaw_context(timeout=...)`` bounds only the lock wait,
+2. ``EventRouter.router_context(timeout=...)`` bounds only the lock wait,
    not the body: a slow platform turn runs to completion, and a contended
    entrant proceeds without the lock after the timeout.
 3. ``GatewayRunner.start_adapter`` exports each adapter's config fields
@@ -160,10 +160,10 @@ def test_persist_config_still_removes_an_unbound_connector(data_dir):
     assert on_disk.get("adapter_qqbot_app_id") == "qq-app"
 
 
-# ---- 2. iclaw_context: the timeout caps only the lock wait -------------------
+# ---- 2. router_context: the timeout caps only the lock wait ------------------
 
 
-def test_iclaw_context_long_body_is_not_cancelled(data_dir):
+def test_router_context_long_body_is_not_cancelled(data_dir):
     """A turn longer than the timeout must run to completion.
 
     The timeout must bound only the lock acquisition, so a platform
@@ -173,14 +173,14 @@ def test_iclaw_context_long_body_is_not_cancelled(data_dir):
     router = EventRouter(SessionManager())
 
     async def scenario() -> str:
-        async with router.iclaw_context(timeout=0.1):
+        async with router.router_context(timeout=0.1):
             await asyncio.sleep(0.3)  # 3x the 0.1s timeout
         return "body-completed"
 
     assert asyncio.run(scenario()) == "body-completed"
 
 
-def test_iclaw_context_contended_lock_times_out_without_lock(data_dir):
+def test_router_context_contended_lock_times_out_without_lock(data_dir):
     """A contended entrant proceeds without the lock after the timeout.
 
     When another coroutine holds the lock, a timed-out entrant must give up
@@ -192,7 +192,7 @@ def test_iclaw_context_contended_lock_times_out_without_lock(data_dir):
         holder_released = asyncio.Event()
 
         async def holder() -> None:
-            async with router.iclaw_context():
+            async with router.router_context():
                 await asyncio.sleep(0.4)
             holder_released.set()
 
@@ -200,11 +200,11 @@ def test_iclaw_context_contended_lock_times_out_without_lock(data_dir):
         await asyncio.sleep(0.05)  # Let the holder acquire the lock first.
 
         started = time.monotonic()
-        async with router.iclaw_context(timeout=0.1):
+        async with router.router_context(timeout=0.1):
             waited = time.monotonic() - started
             # The body executes while the holder still owns the lock: the
             # timed-out entrant proceeded without it.
-            assert router._iclaw_lock.locked()
+            assert router._router_lock.locked()
         # It gave up waiting at ~the timeout rather than blocking behind the
         # holder for its full 0.4s.
         assert 0.08 <= waited < 0.35
@@ -213,7 +213,7 @@ def test_iclaw_context_contended_lock_times_out_without_lock(data_dir):
         assert holder_released.is_set()
         # Once the holder finishes the lock is free -- the timed-out entrant
         # never left it held.
-        assert not router._iclaw_lock.locked()
+        assert not router._router_lock.locked()
 
     asyncio.run(scenario())
 

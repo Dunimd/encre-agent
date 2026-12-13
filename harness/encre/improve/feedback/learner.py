@@ -43,6 +43,7 @@ from encre.storage.io import read_text as read_stored_text, write_text as write_
 @dataclass
 class CorrectionRecord:
     """A user-supplied correction for a specific tool error."""
+
     tool_name: str
     error_type: str
     error_context: str
@@ -82,6 +83,7 @@ class CorrectionRecord:
 
 class EncreFeedbackLearner:
     """Remembers user corrections and recalls them when a tool fails again."""
+
     MAX_RECORDS: int = 100
     STALE_THRESHOLD: int = 5
     REMOVE_THRESHOLD: int = 10
@@ -90,10 +92,9 @@ class EncreFeedbackLearner:
         """Initialise the record list and resolve the storage path."""
         self._records: list[CorrectionRecord] = []
         # ``None`` means "no persistence": load() returns False and save()
-        # is a no-op.  Callers that want persistence pass an explicit path
-        # (iclaw passes ``storage_path=str(fb_path)``).  Previously a missing
-        # path silently resolved to a data-dir default, so a bare
-        # ``EncreFeedbackLearner()`` could still read/write disk state.
+        # is a no-op.  Callers that want persistence pass an explicit path.
+        # A missing path must not silently resolve to a data-dir default,
+        # so a bare ``EncreFeedbackLearner()`` never reads or writes disk.
         self._storage_path: str | None = storage_path
         self._tool_index: dict[str, list[int]] = {}
 
@@ -144,8 +145,8 @@ class EncreFeedbackLearner:
         """Jaccard similarity of context tokens, with a length bonus."""
         if not a or not b:
             return 0.0
-        a_tokens = set(re.findall(r'[a-zA-Z_]\w*', a.lower()))
-        b_tokens = set(re.findall(r'[a-zA-Z_]\w*', b.lower()))
+        a_tokens = set(re.findall(r"[a-zA-Z_]\w*", a.lower()))
+        b_tokens = set(re.findall(r"[a-zA-Z_]\w*", b.lower()))
         if not a_tokens or not b_tokens:
             return 0.0
         intersection = a_tokens & b_tokens
@@ -233,7 +234,7 @@ class EncreFeedbackLearner:
                 [(i, rec) for i, rec in enumerate(self._records)],
                 key=lambda x: (x[1].trigger_count, -x[1].timestamp),
             )
-            to_remove = set(i for i, _ in sorted_records[:len(self._records) - self.MAX_RECORDS])
+            to_remove = set(i for i, _ in sorted_records[: len(self._records) - self.MAX_RECORDS])
             self._records = [rec for i, rec in enumerate(self._records) if i not in to_remove]
             self._rebuild_index()
 
@@ -293,4 +294,4 @@ def cut_str(s: str, max_len: int) -> str:
     """Truncate a string to ``max_len`` characters with an ellipsis."""
     if len(s) <= max_len:
         return s
-    return s[:max_len - 3] + "..."
+    return s[: max_len - 3] + "..."

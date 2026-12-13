@@ -67,11 +67,12 @@ from encre.storage.io import read_json, write_json
 
 logger = get_logger(__name__)
 
-# A snapshot is a full byte copy of the memory root (~150 MB on an active
-# agent). Without a ceiling, one snapshot per new agent/rollback process
-# grows the data dir without bound. Existing snapshots are never touched by
-# this constant -- only newly created snapshots are pruned.
-_MAX_SNAPSHOTS = 50
+# A snapshot is a full byte copy of the memory root (single-digit MB once the
+# layer ledgers are compacted; it was ~150 MB before compaction existed).
+# Without a ceiling, one snapshot per new agent/rollback process grows the data
+# dir without bound. Existing snapshots are never touched by this constant --
+# only newly created snapshots are pruned.
+_MAX_SNAPSHOTS = 10
 _SNAPSHOT_ID_RE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{8}$")
 
 __all__ = [
@@ -381,7 +382,7 @@ class EvolutionWriteGate:
         self._snapshot_root = (
             Path(snapshot_root)
             if snapshot_root is not None
-            else get_data_dir("evolution") / "snapshots"
+            else get_data_dir("memory", "evolution") / "snapshots"
         )
 
     @property
@@ -412,7 +413,15 @@ class EvolutionWriteGate:
         dest = self._snapshot_root / snapshot_id
         try:
             dest.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(self._memory_root, dest / "memory")
+            # The snapshot root lives inside the memory root, so copying the
+            # whole tree would embed the snapshots directory in its own
+            # snapshot -- every pass would then duplicate the previous ones and
+            # grow without bound.  Snapshots are derived data, never state.
+            shutil.copytree(
+                self._memory_root,
+                dest / "memory",
+                ignore=shutil.ignore_patterns(self._snapshot_root.name),
+            )
             write_json(
                 str(dest / "manifest.json"),
                 {

@@ -68,6 +68,13 @@ from pathlib import Path
 from typing import Any
 
 from encre.contracts.delegation import DelegationRequest
+from encre.execution import (
+    ExecutionClaim,
+    ExecutionConflict,
+    ExecutionStatus,
+    LostExecutionOwnership,
+    session_execution_id,
+)
 from encre.events.lifecycle import (
     CheckpointCreated,
     SessionEnded,
@@ -104,7 +111,7 @@ from encre.loop.turn_state.transition import TurnTransition
 from encre.loop.wiring import _LoopWiringMixin
 from encre.tracing import begin_turn_trace, end_turn_trace
 from encre.utils.loop_helpers import build_turn_resume_instruction
-from encre.utils.types import AgentEvent, create_finish, create_system_message
+from encre.utils.types import AgentEvent, Finish, create_finish, create_system_message
 
 logger = get_logger(__name__)
 
@@ -235,13 +242,29 @@ class EncreLoop(
         """
         if self.backend is None:
             logger.warning("Agent run requested but no backend configured")
-            yield create_finish("error", error="No backend configured. Send a 'configure' message first.")
+            yield create_finish(
+                "error",
+                error="No backend configured. Send a 'configure' message first.",
+            )
             return
 
-        async with self._run_lock:
-            if self._run_active:
-                raise RuntimeError("agent run ownership corruption: lock held by an active run")
-            self._run_active = True
+        execution_id = session_execution_id(self.session.id)
+        try:
+            claim = await asyncio.to_thread(
+                self.execution_kernel.claim,
+                execution_id,
+                kind="session_turn",
+                payload={"session_id": self.session.id},
+            )
+        except ExecutionConflict as exc:
+            logger.warning("[run] execution ownership conflict: %s", exc)
+            yield create_finish("error", error=str(exc))
+            return
+
+        heartbeat = asyncio.create_task(self._heartbeat_execution(claim))
+        final_status = ExecutionStatus.COMPLETED
+        final_error = ""
+        try:
             # A saved session can be attached to this loop after construction.
             self._bind_session_sidecars()
             run_cancel = asyncio.Event()
@@ -255,9 +278,62 @@ class EncreLoop(
                     slash_command_mode,
                     slash_commands,
                 ):
+                    if isinstance(event, Finish):
+                        reason = str(event.reason)
+                        if reason == "cancelled":
+                            final_status = ExecutionStatus.CANCELLED
+                        elif reason == "error":
+                            final_status = ExecutionStatus.FAILED
+                            final_error = str(event.error or "agent run failed")
                     yield event
-            finally:
-                self._run_active = False
+            except GeneratorExit:
+                final_status = ExecutionStatus.CANCELLED
+                final_error = "consumer closed the event stream"
+                raise
+            except asyncio.CancelledError:
+                final_status = ExecutionStatus.CANCELLED
+                final_error = "agent run cancelled"
+                raise
+            except BaseException as exc:
+                final_status = ExecutionStatus.FAILED
+                final_error = f"{type(exc).__name__}: {exc}"
+                raise
+        finally:
+            heartbeat.cancel()
+            with contextlib.suppress(BaseException):
+                await heartbeat
+            try:
+                await asyncio.to_thread(
+                    self.execution_kernel.settle,
+                    claim,
+                    final_status,
+                    error=final_error,
+                )
+            except LostExecutionOwnership:
+                logger.warning(
+                    "[run] lost execution fence before settle: %s",
+                    execution_id,
+                )
+
+    async def _heartbeat_execution(self, claim: ExecutionClaim) -> None:
+        """Renew the durable run lease until the execution settles."""
+        interval = max(1.0, float(self.execution_kernel.lease_seconds) / 3.0)
+        while True:
+            await asyncio.sleep(interval)
+            try:
+                await asyncio.to_thread(self.execution_kernel.heartbeat, claim)
+            except LostExecutionOwnership:
+                logger.error(
+                    "[run] execution fence lost during active run: %s",
+                    claim.execution_id,
+                )
+                return
+            except Exception:
+                logger.warning(
+                    "[run] execution heartbeat failed: %s",
+                    claim.execution_id,
+                    exc_info=True,
+                )
 
     async def _run_owned(
         self,

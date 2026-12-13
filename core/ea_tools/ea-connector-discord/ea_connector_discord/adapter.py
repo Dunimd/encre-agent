@@ -135,7 +135,7 @@ class _Snowflake:
 
 VALID_THREAD_AUTO_ARCHIVE_MINUTES = {60, 1440, 4320, 10080}
 _DISCORD_COMMAND_SYNC_POLICIES = {"safe", "bulk", "off"}
-_DISCORD_COMMAND_SYNC_STATE_SUBDIR = "gateway"
+_DISCORD_COMMAND_SYNC_STATE_SUBDIR = "gateway/connectors/discord"
 _DISCORD_COMMAND_SYNC_STATE_FILENAME = "discord_command_sync_state.json"
 _DISCORD_NONCONVERSATIONAL_STATE_FILENAME = "discord_nonconversational_messages.json"
 
@@ -403,9 +403,9 @@ class _DiscordNonConversationalMessageTracker:
     def _state_path(self) -> _Path:
         """Return the on-disk path of the persisted id set.
 
-        Lives beside the command-sync state inside the profile's ``gateway``
-        directory so it inherits profile isolation and is never committed to
-        source control.
+        Lives beside the command-sync state inside the profile's
+        ``gateway/connectors/discord`` directory so it inherits profile
+        isolation and is never committed to source control.
 
         Returns:
             _Path: Absolute path of ``discord_nonconversational_messages.json``.
@@ -2264,8 +2264,9 @@ class DiscordAdapter(BasePlatformAdapter):
     def _command_sync_state_path(self) -> _Path:
         """Return the on-disk path of the persisted slash-command sync state.
 
-        Kept inside the profile's ``gateway`` directory alongside the
-        non-conversational tracker so it follows profile isolation.  The
+        Kept inside the profile's ``gateway/connectors/discord`` directory
+        alongside the non-conversational tracker so it follows profile
+        isolation.  The
         directory is created best-effort; a failure here only means the next
         sync cannot cache its fingerprint.
 

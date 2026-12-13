@@ -1,7 +1,38 @@
-"""
-Byted-Voice-to-Text (ASR) using Volcengine BigModel ASR API.
-Ref: https://www.volcengine.com/docs/6561/1354870
-鉴权: 新版控制台 API Key 方式 https://www.volcengine.com/docs/6561/2119699
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+"""Speech-to-text (ASR) via the Volcano Engine (bytedance) BigModel flash API.
+
+This module is the CLI/entry point used by the byted-voice-to-text skill.
+It recognises audio supplied as a remote URL, a local file, or a Feishu
+``file_key`` (downloaded first through the Feishu file endpoint), posts the
+base64 payload to the flash recognition endpoint, and prints the decoded
+text.
+
+References:
+    * API docs: https://www.volcengine.com/docs/6561/1354870
+    * Authentication: the new-console API-key flow at
+      https://www.volcengine.com/docs/6561/2119699
 """
 
 from __future__ import annotations
@@ -49,24 +80,19 @@ except ImportError:
 # Download Feishu audio file by file_key
 # ============================================================
 def download_feishu_audio(file_key: str, tenant_token: str) -> str:
-    """
-    Download audio file from Feishu via file_key to temp directory.
+    """Download a Feishu audio file by ``file_key`` into a temp file.
 
-    Feishu audio message format:
-      - message_type: "audio"
-      - content: {"file_key": "file_v2_xxxx"}
-      - audio codec: Opus in OGG container
-    """
-    """
-    通过飞书 file_key 下载语音文件到临时目录，返回本地文件路径。
+    Feishu voice messages arrive as ``message_type: "audio"`` with a
+    ``content.file_key`` reference (an Opus-in-OGG container). This helper
+    resolves that key through the Feishu "download file" endpoint
+    (``GET /open-apis/im/v1/files/{file_key}``) and returns a local path.
 
-    飞书语音消息格式：
-      - message_type: "audio"
-      - content: {"file_key": "file_v2_xxxx"}
-      - 音频编码: Opus in OGG 容器
+    Args:
+        file_key: The ``file_v2_xxxx`` key from the message content.
+        tenant_token: Feishu ``tenant_access_token`` for auth.
 
-    调用飞书「下载文件」接口。
-      GET https://open.feishu.cn/open-apis/im/v1/files/{file_key}
+    Returns:
+        Path to the downloaded ``.ogg`` temp file.
     """
     download_url = f"https://open.feishu.cn/open-apis/im/v1/files/{file_key}"
     headers = {
@@ -101,7 +127,24 @@ def file_to_base64(file_path: str) -> str:
 
 
 def _build_headers(appid: str | None = None, token: str | None = None) -> dict:
-    """构建请求头。支持新版控制台(X-Api-Key)和旧版(X-Api-App-Key + X-Api-Access-Key)。"""
+    """Build the request headers for the ASR endpoint.
+
+    Supports both auth flavours the vendor offers: the new-console
+    ``X-Api-Key`` single-header flow when no App ID is configured, and the
+    legacy ``X-Api-App-Key`` + ``X-Api-Access-Key`` pair when an app id is
+    present. A fresh request id and the fixed ``-1`` sequence mark each
+    call as a standalone (non-streaming) request.
+
+    Args:
+        appid: Legacy App ID; when set, the legacy header pair is used.
+        token: API key; defaults to :func:`api_key.get_speech_api_key`.
+
+    Returns:
+        Headers ready to pass to ``requests.post``.
+
+    Raises:
+        PermissionError: When no API key is available.
+    """
     app_id = appid or os.getenv("MODEL_SPEECH_APP_ID", "").strip()
     api_key = token or get_speech_api_key().strip()
 
@@ -133,7 +176,27 @@ def recognize(
     token: str | None = None,
     language: str | None = None,
 ) -> str:
-    """调用火山引擎 BigModel ASR Flash 接口，返回识别文本"""
+    """Recognise speech from a URL or local file and return the transcript.
+
+    Builds the flash ``recognize`` payload (audio as either ``url`` or
+    base64 ``data``, plus an optional ``language`` hint), POSTs it to
+    :data:`ASR_ENDPOINT`, and concatenates the ``text`` fields of the
+    response. The status code travels in the ``X-Api-Status-Code`` header
+    rather than the HTTP status, so that header is checked first.
+
+    Args:
+        audio_url: Remote audio URL; mutually exclusive with ``file_path``.
+        file_path: Local audio path; mutually exclusive with ``audio_url``.
+        appid / token: Credentials, forwarded to :func:`_build_headers`.
+        language: Optional BCP-47 hint such as ``zh-CN``; when omitted the
+            vendor auto-detects.
+
+    Returns:
+        The concatenated recognised text.
+
+    Raises:
+        ValueError: When neither ``audio_url`` nor ``file_path`` is given.
+    """
     headers = _build_headers(appid=appid, token=token)
 
     audio_data: dict = {}

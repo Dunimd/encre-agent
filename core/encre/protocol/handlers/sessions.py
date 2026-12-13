@@ -30,15 +30,14 @@ composed into :class:`encre.transport.ws.EncreWSHandler` (mapped into
 ``_DISPATCH`` under ``ClientListSessions``, ``ClientNewSession``,
 ``ClientDeleteSession``, ``ClientArchiveSession``, ``ClientUnarchiveSession``,
 ``ClientListArchivedSessions``, ``ClientExportSession``,
-``ClientExportSessionsBatch``, ``ClientRenameSession`` and
-``ClientIclawResume``).
+``ClientExportSessionsBatch`` and ``ClientRenameSession``).
 
 Every operation routes through :class:`encre.server.session_manager.
 SessionManager`, which owns the in-memory session table, the on-disk
-index under ``data/sessions/index.json`` and the iwork tree under
-``data/iwork/<ws_id>/sessions/``. Sessions that live inside the gateway's
-:class:`encre.gateway.event_router.EventRouter` session manager (IM adapters
-plus iClaw) are merged in by this module, so the desktop sidebar is a single
+index under ``data/sessions/index.json`` and the workspace tree under
+``data/workspaces/<ws_id>/sessions/``. Sessions that live inside the gateway's
+:class:`encre.gateway.event_router.EventRouter` session manager (IM
+adapters) are merged in by this module, so the desktop sidebar is a single
 view over two independent managers.
 
 The unified snapshot builder :meth:`SessionsHandlers._list_all_sessions` is
@@ -70,7 +69,6 @@ from encre.server.protocol import (
     ClientDeleteSession,
     ClientExportSession,
     ClientExportSessionsBatch,
-    ClientIclawResume,
     ClientListAllSessions,
     ClientListArchivedSessions,
     ClientListSessions,
@@ -78,7 +76,7 @@ from encre.server.protocol import (
     ClientRenameSession,
     ClientUnarchiveSession,
 )
-from encre.server.session_manager import EOK_SESSION_ID
+from encre.server.session_manager import EMBER_SESSION_ID
 
 logger = logging.getLogger("encre.transport.ws")
 
@@ -118,16 +116,16 @@ class SessionsHandlers:
            :meth:`encre.server.session_manager.SessionManager.list_sessions`.
         2. The on-disk session index via ``query_index`` (covers sessions not
            currently loaded in memory).
-        3. The gateway EventRouter's manager and index (IM adapter plus iClaw
+        3. The gateway EventRouter's manager and index (IM adapter
            sessions).
         4. Per-workspace index files under
-           ``data/iwork/<ws_id>/sessions/index.json`` for the iwork channel,
+           ``data/workspaces/<ws_id>/sessions/index.json`` for the workspace channel,
            plus the global session index when the handler is in workspace
            mode -- ``_manager`` only sees the workspace tree in that mode, so
            the global tree has to be read directly.
 
         Args:
-            channel_filter: The channel to keep (``"normal"`` or ``"iwork"``).
+            channel_filter: The channel to keep (``"normal"`` or ``"workspace"``).
                 ``None`` selects the channel implied by the current workspace
                 mode; the tray popup passes an explicit value to fetch both
                 groups.
@@ -138,19 +136,19 @@ class SessionsHandlers:
             icons.
 
         Invariant:
-            The iwork view deliberately spans every registered workspace rather
+            The workspace view deliberately spans every registered workspace rather
             than filtering by the active one, so a workspace picker never hides
             history. Routing channels (``automation``, ``sub_agent``), archived
             sessions, temp chats and orphan index rows are all excluded here.
         """
         channel = channel_filter
         if channel is None:
-            channel = "iwork" if self._workspace_path else "normal"
+            channel = "workspace" if self._workspace_path else "normal"
 
         def _matches(s: dict[str, Any]) -> bool:
             """Return ``True`` when a row belongs to the requested view.
 
-            Only the channel is compared. iwork sessions are not filtered by
+            Only the channel is compared. workspace sessions are not filtered by
             workspace: the sidebar shows every un-archived workspace's history
             at once, each row carrying its owning ``workspace_path`` so the
             renderer can draw the right icon.
@@ -170,9 +168,9 @@ class SessionsHandlers:
             result.append(entry)
             active_ids.add(entry["session_id"])
 
-        # Merge the gateway-managed sessions: IM adapters plus iClaw
-        # conversations live in the EventRouter's own manager, so both its
-        # live list and its on-disk index have to be consulted.
+        # Merge the gateway-managed sessions: IM adapter conversations live in
+        # the EventRouter's own manager, so both its live list and its on-disk
+        # index have to be consulted.
         if self._adapter_manager and self._adapter_manager.router:
             router = self._adapter_manager.router
             for s in router.session_manager.list_sessions():
@@ -198,7 +196,7 @@ class SessionsHandlers:
         # an encrypted-file read plus a per-session meta probe, and with many
         # workspaces the serial walk dominated the snapshot's build time (the
         # sidebar's "workspaces appearing one by one" lag).
-        if channel == "iwork":
+        if channel == "workspace":
             workspaces = _load_workspaces()
 
             def _read_ws_index(ws: dict[str, Any]) -> list[tuple[str, str, dict[str, Any], str, dict[str, Any]]]:
@@ -228,9 +226,9 @@ class SessionsHandlers:
                     return []
                 candidates: list[tuple[str, str, dict[str, Any], str, dict[str, Any]]] = []
                 for sid, entry in ws_index.items():
-                    if sid == EOK_SESSION_ID:
+                    if sid == EMBER_SESSION_ID:
                         continue
-                    ech = entry.get("channel", "iwork") or "iwork"
+                    ech = entry.get("channel", "workspace") or "workspace"
                     if ech in ("automation", "sub_agent"):
                         continue
                     # Skip orphan index rows whose session directory does not
@@ -297,7 +295,7 @@ class SessionsHandlers:
                     if isinstance(g_index, dict):
                         global_sess_dir = str(get_data_dir("sessions"))
                         for sid, entry in g_index.items():
-                            if sid == EOK_SESSION_ID:
+                            if sid == EMBER_SESSION_ID:
                                 continue
                             if sid in active_ids:
                                 continue
@@ -344,7 +342,7 @@ class SessionsHandlers:
         result = [s for s in result if s.get("channel", "normal") not in ("automation", "sub_agent")]
 
         # ==== Workspace-channel filter =====================================
-        expected_channel = ("iwork" if self._workspace_path else "normal") if channel_filter is None else channel_filter
+        expected_channel = ("workspace" if self._workspace_path else "normal") if channel_filter is None else channel_filter
         result = [s for s in result if s.get("channel", "normal") == expected_channel]
 
         # ==== Exclude temp chats from the sidebar ============================
@@ -358,7 +356,7 @@ class SessionsHandlers:
         # is the only authoritative source. In-memory metadata and meta.json
         # can both be missing for archived sessions, and an unreliable value
         # made the sidebar icon flicker between different list paths for the
-        # same conversation. Any iwork row that still has no workspace path is
+        # same conversation. Any workspace row that still has no workspace path is
         # resolved by mapping the ws_id component of its directory back to a
         # registered path.
         ws_id_to_path: dict[str, str] = {}
@@ -369,7 +367,7 @@ class SessionsHandlers:
         except Exception:
             pass
         for _s in result:
-            if _s.get("channel") != "iwork":
+            if _s.get("channel") != "workspace":
                 continue
             _meta = _s.get("metadata") or {}
             if _meta.get("workspace_path") or _meta.get("workspace"):
@@ -377,7 +375,7 @@ class SessionsHandlers:
             _p = None
             try:
                 _d = self._manager._session_dir_path(_s["session_id"])
-                # <data>/iwork/{ws_id}/sessions/{sid}; ws_id = parent.parent.name
+                # <data>/workspace/{ws_id}/sessions/{sid}; ws_id = parent.parent.name
                 _p = ws_id_to_path.get(_d.parent.parent.name)
             except Exception:
                 _p = None
@@ -466,7 +464,7 @@ class SessionsHandlers:
         Registered as a callback on
         :class:`encre.server.session_manager.SessionManager`, so it fires
         whenever any session is created, updated or deleted -- including from
-        gateway adapters (QQ/Telegram) and iClaw flows that never touch this
+        gateway adapters (QQ/Telegram) that never touch this
         handler directly.
 
         The snapshot is scoped to each connection's *own* workspace: a client
@@ -520,7 +518,7 @@ class SessionsHandlers:
             # skipped for the push window only.
             if getattr(state, "suppress_session_broadcast", False):
                 continue
-            channel = "iwork" if state.workspace_path else "normal"
+            channel = "workspace" if state.workspace_path else "normal"
             groups.setdefault(channel, []).append(state.ws)
         return groups
 
@@ -603,20 +601,20 @@ class SessionsHandlers:
             self._drop_connection(ws)
 
     async def _send_sessions_all_sharded(
-        self, ws: Any, normal: list[dict[str, Any]], iwork: list[dict[str, Any]],
+        self, ws: Any, normal: list[dict[str, Any]], workspace: list[dict[str, Any]],
     ) -> None:
         """Push the dual-channel snapshot as a sharded ``sessions:all`` topic.
 
         Args:
             ws: Target socket.
             normal: Sessions in the normal channel.
-            iwork: Sessions in the iwork channel.
+            workspace: Sessions in the workspace channel.
         """
         tagged = []
         for s in normal:
             tagged.append({**s, "channel": "normal"})
-        for s in iwork:
-            tagged.append({**s, "channel": "iwork"})
+        for s in workspace:
+            tagged.append({**s, "channel": "workspace"})
         await self._send_topic_shards(ws, "sessions:all", {}, tagged)
 
     # ==== Client message handlers =======================================
@@ -641,11 +639,11 @@ class SessionsHandlers:
         # the dispatch loop -- other requests and the background resume share
         # this loop.
         sessions = await asyncio.to_thread(self._list_all_sessions)
-        channel = "iwork" if self._workspace_path else "normal"
+        channel = "workspace" if self._workspace_path else "normal"
         await self._send_session_snapshot(ws, channel, sessions)
 
     async def _h_list_all_sessions(self, ws: Any, msg: ClientListAllSessions) -> None:
-        """Return both the normal and iwork session lists at once.
+        """Return both the normal and workspace session lists at once.
 
         The tray popup needs both views in a single round trip, so both
         snapshots are built inside one worker thread call; the second pass is
@@ -660,21 +658,21 @@ class SessionsHandlers:
         # one worker thread (query_index results are memoised, so the second
         # pass is cheap).
         def _build_both():
-            """Build the normal and iwork session lists in one worker thread.
+            """Build the normal and workspace session lists in one worker thread.
 
             ``query_index`` results are memoised, so the second pass is cheap
             -- this keeps both scans off the event loop in a single thread hop
             instead of two.
 
             Returns:
-                A ``(normal, iwork)`` tuple of session lists.
+                A ``(normal, workspace)`` tuple of session lists.
             """
             return (
                 self._list_all_sessions(channel_filter="normal"),
-                self._list_all_sessions(channel_filter="iwork"),
+                self._list_all_sessions(channel_filter="workspace"),
             )
-        normal, iwork = await asyncio.to_thread(_build_both)
-        await self._send_sessions_all_sharded(ws, normal, iwork)
+        normal, workspace = await asyncio.to_thread(_build_both)
+        await self._send_sessions_all_sharded(ws, normal, workspace)
 
     async def _h_new_session(self, ws: Any, msg: ClientNewSession) -> None:
         """Create a fresh session in the current channel context.
@@ -684,7 +682,7 @@ class SessionsHandlers:
         not accumulate empty rows in the on-disk index.
 
         The new session is created with the workspace-scoped config when in
-        iwork mode, tagged with its channel immediately, and its mode/command
+        workspace mode, tagged with its channel immediately, and its mode/command
         state is authoritatively cleared so no stale chip from a previous
         conversation can leak in through a late event.
 
@@ -710,7 +708,7 @@ class SessionsHandlers:
         # Tag the session with its channel immediately so the unified snapshot
         # filters it into the correct sidebar view instead of falling back to
         # the default "normal".
-        self._info.agent.session.metadata["channel"] = "iwork" if self._workspace_path else "normal"
+        self._info.agent.session.metadata["channel"] = "workspace" if self._workspace_path else "normal"
         await self._send(ws, "session_ready", session_id=self._info.session_id, plan_items=[],
                          request_id=msg.request_id,
                          active_model_index=getattr(
@@ -732,7 +730,7 @@ class SessionsHandlers:
         otherwise the row reappears after a reload:
 
         1. The local :class:`SessionManager` (directory + index).
-        2. The gateway EventRouter's manager, for IM/iClaw sessions.
+        2. The gateway EventRouter's manager, for IM adapter sessions.
         3. The per-workspace session index files in
            :mod:`encre.protocol.handlers.workspace_store`.
         4. The ``data/sub_agents/<sid>`` tree plus any scheduler entry, for
@@ -826,7 +824,7 @@ class SessionsHandlers:
                 ids.add(info.session_id)
         archived = await asyncio.to_thread(self._list_archived_sessions)
         ids.update(row.get("session_id", "") for row in archived if isinstance(row, dict))
-        for channel in ("normal", "iwork"):
+        for channel in ("normal", "workspace"):
             listing = await asyncio.to_thread(self._list_all_sessions, channel)
             ids.update(row.get("session_id", "") for row in listing if isinstance(row, dict))
         ids.discard("")
@@ -873,11 +871,16 @@ class SessionsHandlers:
         if not msg.session_id:
             await self._send(ws, "error", message="No session_id provided", code="invalid_request")
             return
-        ok = self._manager.archive_session(msg.session_id)
+        # Archiving rewrites the disk-backed session index; keep that off the
+        # dispatch loop.
+        ok = await asyncio.to_thread(self._manager.archive_session, msg.session_id)
         # Keep the EventRouter's manager in sync so adapter-owned sessions are
         # archived on that side too.
         if self._adapter_manager and self._adapter_manager.router:
-            self._adapter_manager.router.session_manager.archive_session(msg.session_id)
+            await asyncio.to_thread(
+                self._adapter_manager.router.session_manager.archive_session,
+                msg.session_id,
+            )
         # Refresh both views: the archived session drops out of the sidebar
         # list and into the archive list.
         self._broadcast_sessions()
@@ -899,9 +902,13 @@ class SessionsHandlers:
         if not msg.session_id:
             await self._send(ws, "error", message="No session_id provided", code="invalid_request")
             return
-        ok = self._manager.unarchive_session(msg.session_id)
+        # Same disk-backed index rewrite as archiving: offload it.
+        ok = await asyncio.to_thread(self._manager.unarchive_session, msg.session_id)
         if self._adapter_manager and self._adapter_manager.router:
-            self._adapter_manager.router.session_manager.unarchive_session(msg.session_id)
+            await asyncio.to_thread(
+                self._adapter_manager.router.session_manager.unarchive_session,
+                msg.session_id,
+            )
         # The session re-enters the sidebar and leaves the archive view, so
         # both broadcasts are required.
         self._broadcast_sessions()
@@ -945,7 +952,9 @@ class SessionsHandlers:
         try:
             name = self._manager._index.get(msg.session_id, {}).get("name", "") or msg.session_id[:8]
             filename = f"{name}.md"
-            md = EncreSession.export_to_markdown(str(dir_path), name)
+            # Rendering a long transcript to Markdown is unbounded synchronous
+            # work; keep the dispatch loop free while it runs.
+            md = await asyncio.to_thread(EncreSession.export_to_markdown, str(dir_path), name)
             await self._send(ws, "session_exported", session_id=msg.session_id, markdown=md, filename=filename)
         except Exception as e:
             logger.error(f"Export session failed: {e}")
@@ -980,28 +989,38 @@ class SessionsHandlers:
         import zipfile
 
         from encre import EncreSession
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            for sid in msg.session_ids:
-                dir_path = self._manager._session_dir_path(sid)
-                if not dir_path or not dir_path.is_dir():
-                    continue
-                try:
-                    name = self._manager._index.get(sid, {}).get("name", "") or sid[:8]
-                    md = EncreSession.export_to_markdown(str(dir_path), name)
-                    # Nest the entry under the owning workspace's folder name so
-                    # multi-workspace exports stay organised instead of
-                    # flattening into one bag.
-                    ws_path = self._manager._index.get(sid, {}).get("workspace", "") or ""
-                    if ws_path:
-                        ws_dir = os.path.basename(ws_path.rstrip("/\\"))
-                        arcname = f"{ws_dir}/{name}.md"
-                    else:
-                        arcname = f"{name}.md"
-                    zf.writestr(arcname, md)
-                except Exception:
-                    continue
-        zip_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+        # Rendering every selected transcript, deflating the archive and
+        # base64-encoding it is one long synchronous block.  Build it on a
+        # worker thread so a batch export cannot freeze streaming or input.
+        def _build_archive() -> bytes:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                for sid in msg.session_ids:
+                    dir_path = self._manager._session_dir_path(sid)
+                    if not dir_path or not dir_path.is_dir():
+                        continue
+                    try:
+                        name = self._manager._index.get(sid, {}).get("name", "") or sid[:8]
+                        md = EncreSession.export_to_markdown(str(dir_path), name)
+                        # Nest the entry under the owning workspace's folder name so
+                        # multi-workspace exports stay organised instead of
+                        # flattening into one bag.
+                        ws_path = self._manager._index.get(sid, {}).get("workspace", "") or ""
+                        if ws_path:
+                            ws_dir = os.path.basename(ws_path.rstrip("/\\"))
+                            arcname = f"{ws_dir}/{name}.md"
+                        else:
+                            arcname = f"{name}.md"
+                        zf.writestr(arcname, md)
+                    except Exception:
+                        continue
+            return buf.getvalue()
+
+        archive = await asyncio.to_thread(_build_archive)
+        zip_b64 = await asyncio.to_thread(
+            lambda: base64.b64encode(archive).decode("ascii")
+        )
         fname = f"encre-export-{len(msg.session_ids)}-sessions.zip"
         await self._send(ws, "sessions_exported_zip", zip_base64=zip_b64, filename=fname)
 
@@ -1032,34 +1051,3 @@ class SessionsHandlers:
         else:
             await self._send(ws, "error", message="Session not found", code="not_found")
 
-    async def _h_iclaw_resume(self, ws: Any, msg: ClientIclawResume) -> None:
-        """Resume the most recent iClaw session through the EventRouter.
-
-        iClaw conversations are owned by the gateway's
-        :class:`encre.gateway.event_router.EventRouter` manager rather than
-        this handler's desktop manager, so the resume must run inside
-        :func:`EventRouter.iclaw_context` to be recorded against that manager's
-        index. The config is rebuilt with an empty workspace because iClaw is
-        not a workspace-scoped surface.
-
-        No messages are sent when there is nothing to resume; the client simply
-        keeps its empty state.
-        """
-        logger.info("[iclaw] resume requested")
-        router = self._adapter_manager.router if self._adapter_manager else None
-        if router:
-            async with router.iclaw_context():
-                existing = router.session_manager.try_resume_most_recent(
-                    config=replace(self._default_config, workspace=""))
-                if existing is not None:
-                    msgs = self._renderer_session_messages(existing.agent.session)
-                    self._current_session_id = existing.session_id
-                    await self._send(ws, "session_ready",
-                        session_id=existing.session_id, messages=msgs,
-                        context_usage=self.context_usage_payload(existing))
-                    logger.info("[iclaw] resume sent session_ready with %d messages sid=%s",
-                                len(msgs), existing.session_id)
-                else:
-                    logger.info("[iclaw] no session to resume")
-        else:
-            logger.warning("[iclaw] no router available for resume")

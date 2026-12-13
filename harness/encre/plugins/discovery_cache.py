@@ -222,6 +222,12 @@ def _eager_reason(plugin: EncrePlugin) -> str:
     for method in _UNSAFE_METHODS:
         if getattr(cls, method, None) is not getattr(EncrePlugin, method, None):
             return f"overrides {method}"
+    contributes = getattr(plugin.manifest, "contributes", None) or {}
+    if isinstance(contributes, dict) and contributes.get("ui_providers"):
+        # UI providers are published to every connected renderer at activation
+        # time; a deferred (lazy) registration would load the panel's backend
+        # code only on first tool call, so the mount point would stay empty.
+        return "declares ui_providers"
     return ""
 
 
@@ -694,6 +700,11 @@ def build_lazy_plugin(pkg: Any, entry: dict[str, Any]) -> EncrePlugin | None:
     if not _lazy_enabled() or entry.get("eager"):
         return None
     if not isinstance(entry.get("manifest"), dict):
+        return None
+    contributes = entry["manifest"].get("contributes")
+    if isinstance(contributes, dict) and contributes.get("ui_providers"):
+        # Snapshot entries captured before UI providers required the eager path
+        # must be re-imported: lazy registration never publishes providers.
         return None
     try:
         plugin = LazyEaPlugin(pkg, entry)

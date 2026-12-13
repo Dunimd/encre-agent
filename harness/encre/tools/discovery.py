@@ -33,14 +33,13 @@ for the session:
   visible.
 - Everything else -- optional ``ea-tool-*`` plugins, connectors, the skill
   activation tool, and connected MCP servers -- stays registered but hidden.
-  The ``manage`` tool's ``discover`` action finds it by keyword and its
-  ``activate`` action unlocks the matching tool or plugin for the session.
-- Each turn the loop auto-activates the best-matching plugin groups (at most
-  two) so common requests do not need a discovery round-trip.
+  The model searches the installed inventory with ``manage(action="discover")``
+  and exposes the chosen tool or plugin for the session with
+  ``manage(action="activate")``.
 
-The BM25 index powers keyword search and the per-turn group ranking; the
-visibility state lives here because this class is the single owner of the
-model-facing payload.  Registration is no longer activation.
+The BM25 index powers keyword search.  Visibility state lives here because
+this class is the single owner of the model-facing payload; registration is
+never model activation.
 """
 
 from __future__ import annotations
@@ -141,7 +140,14 @@ _TOOL_HINTS: dict[str, dict[str, Any]] = {
     # Code intelligence
     "lsp": {
         "category": "code_intel",
-        "triggers": ["lsp", "language server", "hover", "go to definition", "diagnostics", "rename symbol"],
+        "triggers": [
+            "lsp",
+            "language server",
+            "hover",
+            "go to definition",
+            "diagnostics",
+            "rename symbol",
+        ],
     },
     "git": {
         "category": "code_intel",
@@ -150,11 +156,29 @@ _TOOL_HINTS: dict[str, dict[str, Any]] = {
     # Browser / GUI
     "browser": {
         "category": "gui",
-        "triggers": ["browser", "chromium", "click button", "navigate url", "screenshot page", "cdp"],
+        "triggers": [
+            "browser",
+            "chromium",
+            "click button",
+            "navigate url",
+            "screenshot page",
+            "cdp",
+        ],
     },
     "computer": {
         "category": "gui",
-        "triggers": ["desktop", "windows", "ui automation", "click ui", "type", "screenshot", "screen", "mouse", "keyboard", "observe"],
+        "triggers": [
+            "desktop",
+            "windows",
+            "ui automation",
+            "click ui",
+            "type",
+            "screenshot",
+            "screen",
+            "mouse",
+            "keyboard",
+            "observe",
+        ],
     },
     # Notebook / docs
     "notebook": {
@@ -204,8 +228,33 @@ _TOOL_HINTS: dict[str, dict[str, Any]] = {
         ],
     },
     # Task / scheduling
-    "task": {"category": "task", "triggers": ["task", "schedule task", "background task", "list tasks", "task details", "stop task", "task output", "task result", "update task"]},
-    "cron": {"category": "task", "triggers": ["cron", "schedule", "recurring", "every minute", "every hour", "list cron", "delete cron", "remove schedule"]},
+    "task": {
+        "category": "task",
+        "triggers": [
+            "task",
+            "schedule task",
+            "background task",
+            "list tasks",
+            "task details",
+            "stop task",
+            "task output",
+            "task result",
+            "update task",
+        ],
+    },
+    "cron": {
+        "category": "task",
+        "triggers": [
+            "cron",
+            "schedule",
+            "recurring",
+            "every minute",
+            "every hour",
+            "list cron",
+            "delete cron",
+            "remove schedule",
+        ],
+    },
     # Sub-agent
     "agent": {
         "category": "delegation",
@@ -310,7 +359,15 @@ _TOOL_HINTS: dict[str, dict[str, Any]] = {
     # Chart / visualization
     "chart": {
         "category": "data",
-        "triggers": ["chart", "graph", "plot", "visualization", "bar chart", "pie chart", "line chart"],
+        "triggers": [
+            "chart",
+            "graph",
+            "plot",
+            "visualization",
+            "bar chart",
+            "pie chart",
+            "line chart",
+        ],
     },
     # Diagram / flowchart
     "diagram": {
@@ -340,7 +397,14 @@ _TOOL_HINTS: dict[str, dict[str, Any]] = {
     # Cloud storage
     "cloud_storage": {
         "category": "infra",
-        "triggers": ["cloud storage", "s3", "oss", "upload file", "download file", "object storage"],
+        "triggers": [
+            "cloud storage",
+            "s3",
+            "oss",
+            "upload file",
+            "download file",
+            "object storage",
+        ],
     },
     # GitHub
     "github": {
@@ -355,7 +419,14 @@ _TOOL_HINTS: dict[str, dict[str, Any]] = {
     # Image generation / editing
     "generate_image": {
         "category": "media",
-        "triggers": ["generate image", "create image", "draw", "dalle", "image generation", "text to image"],
+        "triggers": [
+            "generate image",
+            "create image",
+            "draw",
+            "dalle",
+            "image generation",
+            "text to image",
+        ],
     },
     "edit_image": {
         "category": "media",
@@ -487,26 +558,8 @@ class _IndexEntry:
     length: int
 
 
-@dataclass(frozen=True)
-class _PluginGroup:
-    """One activated plugin reduced to what group ranking needs."""
-
-    name: str
-    label: str
-    tools: tuple[str, ...]
-    tokens: frozenset[str]
-
-
 def _bm25_scores(query_tokens: list[str], docs: list[frozenset[str]]) -> list[float]:
-    """Score free-form documents against a tokenized query with BM25.
-
-    Args:
-        query_tokens: Tokenized query terms.
-        docs: One token set per document.
-
-    Returns:
-        One score per document, in input order.
-    """
+    """Score free-form documents against a tokenized query with BM25."""
     if not query_tokens or not docs:
         return [0.0] * len(docs)
     n = len(docs)
@@ -535,10 +588,10 @@ class ToolDiscovery:
     """Model-facing tool surface: search, per-session visibility, activation.
 
     ``BASE_TOOLS`` is always visible.  Optional plugins, connectors, skills and
-    MCP tools stay hidden until the session activates them through ``manage``
-    or the per-turn plugin-group pre-activation.  Visibility only: every
-    registered tool remains executable, so a hidden tool can never be called
-    by mistake and a visible one keeps its normal permission path.
+    MCP tools stay hidden until the session activates them through ``manage``.
+    Visibility is enforced by both the payload builder and the tool execution
+    gate; a hidden tool cannot be invoked by guessing its name.  Visible tools
+    keep their normal permission path.
     """
 
     def __init__(self, registry: ToolRegistry) -> None:
@@ -609,7 +662,9 @@ class ToolDiscovery:
 
     # -- BM25 scoring ----------------------------------------------------------
 
-    def _score(self, query_tokens: list[str], entry: _IndexEntry, k1: float = 1.5, b: float = 0.75) -> float:
+    def _score(
+        self, query_tokens: list[str], entry: _IndexEntry, k1: float = 1.5, b: float = 0.75
+    ) -> float:
         """Compute BM25 relevance score for an entry against query tokens.
 
         Args:
@@ -747,6 +802,30 @@ class ToolDiscovery:
         if self._session_tools.pop(session_id, None) is not None:
             self._payload_cache.clear()
 
+    def is_tool_visible(self, session_id: str, name: str) -> bool:
+        """Return whether *name* is exposed to *session_id*.
+
+        Execution uses this predicate, not merely registry membership, so a
+        hidden tool cannot be invoked by guessing its name.
+        """
+        if name in BASE_TOOLS:
+            return name in self.registry.list_tools()
+        return (
+            name in self._session_tools.get(session_id, set())
+            and name in self.registry.list_tools()
+        )
+
+    def inherit_activation(self, source_session_id: str, target_session_id: str) -> list[str]:
+        """Copy one session's activated optional tools to a child session.
+
+        Sub-agents receive the parent's discovered capabilities without
+        sharing mutable visibility state.  Returns newly visible names.
+        """
+        inherited = set(self._session_tools.get(source_session_id, set()))
+        if not inherited:
+            return []
+        return self.activate_tools(target_session_id, inherited)
+
     def search_plugins(self, query: str, *, top_k: int = 5) -> list[dict[str, Any]]:
         """Search installed plugins (activated or dormant) by manifest text.
 
@@ -789,7 +868,11 @@ class ToolDiscovery:
             docs.append(frozenset(_bm25_tokenize(corpus)))
         scores = _bm25_scores(qtokens, docs)
         ranked = sorted(
-            ((score, manifest) for score, manifest in zip(scores, manifests, strict=True) if score > 0),
+            (
+                (score, manifest)
+                for score, manifest in zip(scores, manifests, strict=True)
+                if score > 0
+            ),
             key=lambda item: item[0],
             reverse=True,
         )[:top_k]
@@ -805,93 +888,6 @@ class ToolDiscovery:
             }
             for score, manifest in ranked
         ]
-
-    def auto_activate_plugins(
-        self,
-        session_id: str,
-        prompt: str,
-        *,
-        top_k: int = 2,
-        min_score: float = 2.0,
-    ) -> list[str]:
-        """Pre-activate the best-matching plugin groups for one turn.
-
-        Only plugins whose tools are currently hidden participate, so the
-        default surface never re-activates.  Best-effort: a missing plugin
-        registry simply yields no pre-activation.
-
-        Args:
-            session_id: Session to unlock the tools for.
-            prompt: This turn's user text, used as the ranking query.
-            top_k: Maximum plugin groups to activate.
-            min_score: BM25 floor; below it the turn stays on the default surface.
-
-        Returns:
-            The names newly unlocked, sorted.
-        """
-        groups = self._plugin_groups()
-        qtokens = _bm25_tokenize(prompt)
-        if not groups or not qtokens:
-            return []
-        scores = _bm25_scores(qtokens, [group.tokens for group in groups])
-        ranked = sorted(
-            (
-                (score, group)
-                for score, group in zip(scores, groups, strict=True)
-                if score >= min_score
-            ),
-            key=lambda item: item[0],
-            reverse=True,
-        )
-        names: list[str] = []
-        for _score, group in ranked[:top_k]:
-            names.extend(group.tools)
-        return self.activate_tools(session_id, names)
-
-    def _plugin_groups(self) -> list[_PluginGroup]:
-        """Activated plugins with their currently registered tools."""
-        try:
-            from encre.pluginapi.plugin_manage import get_shared_plugin_registry
-
-            registry = get_shared_plugin_registry()
-        except Exception:
-            return []
-        if registry is None:
-            return []
-        owners: dict[str, list[str]] = {}
-        for name in self.registry.list_tools():
-            try:
-                owner = registry.tool_owner(name)
-            except Exception:
-                owner = None
-            if owner:
-                owners.setdefault(owner, []).append(name)
-        groups: list[_PluginGroup] = []
-        for owner in sorted(owners):
-            tools = tuple(sorted(owners[owner]))
-            if all(tool in BASE_TOOLS for tool in tools):
-                continue
-            manifest = registry.get_manifest(owner)
-            label = str(getattr(manifest, "display_name", "") or owner)
-            corpus = " ".join(
-                (
-                    owner,
-                    owner.replace("-", " "),
-                    label,
-                    str(getattr(manifest, "description", "") or ""),
-                    " ".join(str(t) for t in (getattr(manifest, "tags", None) or [])),
-                    " ".join(tools),
-                )
-            )
-            groups.append(
-                _PluginGroup(
-                    name=owner,
-                    label=label,
-                    tools=tools,
-                    tokens=frozenset(_bm25_tokenize(corpus)),
-                )
-            )
-        return groups
 
     def get_active_tools_payload(
         self,

@@ -48,6 +48,7 @@ from __future__ import annotations
 # ---------------------------------------------------------------------------
 import argparse
 import concurrent.futures
+import errno
 import json
 import os
 import platform
@@ -63,7 +64,7 @@ ROOT = Path(__file__).resolve().parent
 NATIVE = ROOT / "native"
 DESKTOP = ROOT / "desktop"
 # The Python package "encre" spans two source trees: the pure library lives in
-# harness/encre and the server layer (server/gateway/channels/iclaw) in
+# harness/encre and the server layer (server/gateway/channels/protocol) in
 # core/encre.  PyInstaller needs both on its module search path.
 HARNESS_PKG = ROOT / "harness" / "encre"
 CORE_PKG = ROOT / "core" / "encre"
@@ -151,6 +152,26 @@ def run(cmd, **kw):
     print(f"$ {cmd}")
     cwd = kw.pop("cwd", ROOT)
     subprocess.run(cmd, shell=True, check=True, cwd=cwd, **kw)
+
+
+def rmtree_retry(path: Path) -> None:
+    """Remove a directory tree, retrying transient filesystem errors.
+
+    Network-backed workspaces and overlay mounts intermittently return EAGAIN
+    for ``rmdir`` on deep trees (for example monaco-editor's nested folders),
+    which aborts ``npm ci`` while it clears ``node_modules``.
+    """
+    if not path.exists():
+        return
+    for attempt in range(6):
+        try:
+            shutil.rmtree(path)
+            return
+        except OSError as exc:
+            if exc.errno not in (errno.EAGAIN, errno.EBUSY, errno.ENOTEMPTY):
+                raise
+            time.sleep(0.4 * (attempt + 1))
+    shutil.rmtree(path)
 
 
 # Internal version locations stamped from the root ``version.json`` file.  Keys are
@@ -450,8 +471,16 @@ def install_deps():
     cli_req = "" if (ROOT / "cli").is_dir() else " ea-plugin-cli"
     # The product build ships the optional capabilities (PDF, OCR, desktop
     # automation, cloud backends, platform-native extras); a bare
-    # `pip install encre-harness` stays core-only by design.
-    harness_req = '-e "./harness[pdf,ocr,desktop,aws,windows]"'
+    # `pip install encre-harness` stays core-only by design.  The native group
+    # is OS-specific -- winrt/pywin32 only resolve on Windows, pyobjc only on
+    # macOS -- so pick the one matching this host; asking for the wrong group
+    # installs nothing and silently drops the packaged app's OCR stack.
+    extra_names = ["pdf", "ocr", "desktop", "aws"]
+    if IS_WIN:
+        extra_names.append("windows")
+    elif platform.system() == "Darwin":
+        extra_names.append("macos")
+    harness_req = f'-e "./harness[{",".join(extra_names)}]"'
     run(f'{base} {idx} --no-build-isolation {harness_req} -e ./core{ea_req}{cli_req}')
     # Build tooling ships binary wheels; keep the isolated build env for them.
     run(f'{base} {idx} build pyinstaller')
@@ -564,12 +593,15 @@ def check_prerequisites(command: str) -> None:
             if not IS_WIN and (shutil.which("npm") or shutil.which("npx")):
                 print("      Note: an npm/npx shim from a Windows install is not "
                       "usable inside Linux/WSL.")
-        if not IS_WIN:
+        if platform.system() == "Linux":
             print("      Linux deps: build-essential plus the Electron runtime "
                   "libraries")
             print("      (libwebkit2gtk-4.0-37 libnss3 libatk1.0-0 "
                   "libatk-bridge2.0-0 libcups2 libdrm2 libgtk-3-0 libxss1 "
                   "libasound2).")
+        elif platform.system() == "Darwin":
+            print("      macOS deps: Xcode Command Line Tools "
+                  "(xcode-select --install) for the node-gyp build.")
         sys.exit(1)
 
 
@@ -642,7 +674,19 @@ def build_frontend(locale_list: list[str]) -> None:
     into the bundle (unused locale modules are tree-shaken away).
     """
     print(f"\n=== Building frontend (locales: {locale_list}) ===")
-    run("cd desktop && npm ci")
+    # npm ci clears node_modules before installing.  On network-backed
+    # workspaces that cleanup intermittently dies with EAGAIN on deep trees,
+    # aborting the whole build; force a clean tree and retry.
+    for attempt in range(3):
+        try:
+            run("cd desktop && npm ci")
+            break
+        except subprocess.CalledProcessError:
+            if attempt == 2:
+                raise
+            print("  [!!] npm ci hit a transient filesystem error; "
+                  "cleaning node_modules and retrying")
+            rmtree_retry(DESKTOP / "node_modules")
     env = os.environ.copy()
     env["LOCALES"] = ",".join(locale_list)
     run("cd desktop && node build.js", env=env)
@@ -782,6 +826,30 @@ def build_native(env: dict[str, str]) -> None:
             print(f"  [OK] removed stale native copy from core tree: {stale}")
 
 
+def require_build_secret() -> None:
+    """Abort when the vendor build secret is missing.
+
+    ``_native`` reads ``ENCRE_EA_SECRET`` at compile time through
+    ``option_env!``; a build without it emits an extension whose
+    ``build_secret()`` returns ``None``.  That difference is invisible at build
+    time and only surfaces at runtime, so refuse to compile rather than ship an
+    artifact that silently behaves differently from a release build.
+    """
+    if os.environ.get("ENCRE_EA_SECRET", "").strip():
+        return
+    print("\n[!!] ENCRE_EA_SECRET is not set -- refusing to compile.")
+    print("     The value is baked into _native at compile time "
+          "(option_env! in")
+    print("     native/crates/encre-py/src/lib.rs); a build without it")
+    print("     produces an extension whose build_secret() is None.")
+    print("     Configure it before building:")
+    print("       PowerShell : $env:ENCRE_EA_SECRET = '<secret>'")
+    print("       bash/zsh   : export ENCRE_EA_SECRET='<secret>'")
+    print("       CI         : repository Actions secret ENCRE_EA_SECRET")
+    print("                    (wired in .github/workflows/build-binary.yml)")
+    sys.exit(1)
+
+
 def build(locale_list: list[str] | None = None, publish_vendor: bool = False) -> None:
     """Run the full Encre build pipeline.
 
@@ -807,12 +875,19 @@ def build(locale_list: list[str] | None = None, publish_vendor: bool = False) ->
       12. If ``publish_vendor`` (``--publish-vendor``): upload the official wheels
          to PyPI and open the registry PR (the ONLY step that touches the network).
     """
+    require_build_secret()
     env = os.environ.copy()
     # The project floor is Python 3.14 (see pyproject requires-python), so the
     # abi3 forward-compatibility escape hatch is always on for the Rust build.
     env["PYO3_USE_ABI3_FORWARD_COMPATIBILITY"] = "1"
 
-    target_arch = os.environ.get("TARGET_ARCH", "x64")
+    # Default to the host architecture.  A hardcoded "x64" produced an x64
+    # installer carrying an arm64 _native.so on Apple Silicon, which loads fine
+    # on the build machine and dies on the target one.  CI still overrides it
+    # through TARGET_ARCH.
+    _machine = platform.machine().lower()
+    _host_arch = "arm64" if _machine in ("arm64", "aarch64") else "x64"
+    target_arch = os.environ.get("TARGET_ARCH") or _host_arch
 
     # 0. Stamp every internal version location from the root version.json file so
     # every wheel, crate, and manifest built below carries the same version.
@@ -867,10 +942,29 @@ def build(locale_list: list[str] | None = None, publish_vendor: bool = False) ->
     cmd = "cd desktop && npx electron-builder --publish never"
     if target_arch in ("arm64", "x64"):
         cmd += f" --{target_arch}"
-    run(cmd)
+    # Packaging is strictly local.  Publish tokens (GH_TOKEN and friends) make
+    # electron-builder auto-detect a provider even with --publish never; when
+    # the checkout has no resolvable repository it records a null provider and
+    # the update-info step crashes.
+    eb_env = os.environ.copy()
+    for token in ("GH_TOKEN", "GITHUB_TOKEN", "GITLAB_TOKEN", "KEYGEN_TOKEN",
+                  "BITBUCKET_TOKEN", "BT_TOKEN"):
+        eb_env.pop(token, None)
+    # fpm's rpm template mixes US-ASCII and UTF-8: when the container locale
+    # (e.g. zh_CN.UTF-8) is not generated, Ruby falls back to US-ASCII and the
+    # rpm target aborts with an Encoding::CompatibilityError.  Pin a UTF-8
+    # locale that glibc always provides.
+    # macOS ships no C.UTF-8 locale (its libc only knows en_US.UTF-8), so this
+    # pin is Linux-only; forcing it on Darwin breaks locale lookups instead of
+    # fixing them.
+    if platform.system() == "Linux":
+        eb_env["LANG"] = "C.UTF-8"
+        eb_env["LC_ALL"] = "C.UTF-8"
+    rmtree_retry(DESKTOP / "release")
+    run(cmd, env=eb_env)
 
     # 11. Copy the produced installer(s) up to the repository root for easy access.
-    for pattern in ("EA Setup*", "Encre*Setup*"):
+    for pattern in ("EA-*",):
         for f in (DESKTOP/"release").glob(pattern):
             shutil.copy2(f, ROOT / f.name)
             print(f"  >>> {f.name}")
@@ -1357,7 +1451,7 @@ def clean():
                 shutil.rmtree(p)
             else:
                 p.unlink()
-    for pattern in ("Encre*Setup*", "EA Setup*"):
+    for pattern in ("EA-*", "EA Setup*", "Encre*Setup*"):
         for f in ROOT.glob(pattern):
             f.unlink()
 

@@ -23,13 +23,13 @@
 /**
  * A module's page. Two shapes:
  *
- * - 运行日志 is the run-log table itself — the same view the Encre Agent
+ * - Run log is the run-log table itself — the same view the Encre Agent
  *   Desktop `logs` page mounts (`ui/log_view.ts`), embedded here rather than
  *   reimplemented, so both surfaces stay one component.
  * - every other module is a record table built by `list.ts::buildList` from
  *   the rows core sends, paged, and narrowed by the filter dropdown below.
  *
- * Narrowing is a match, not a search: the automation history's 全部任务
+ * Narrowing is a match, not a search: the automation history's "All tasks"
  * pattern. The registry names one column per module (`ModuleMeta.filter`),
  * its distinct values become the options, and picking one keeps the rows
  * whose value equals it. There is no free-text box, and the dropdown is the
@@ -38,7 +38,7 @@
  * When there is nothing to show, the page renders the app's centered empty
  * state and no table at all — a header over nothing is not an empty state.
  *
- * The breadcrumb is three levels deep (数据中心 / 浏览器 / Cookies) and every
+ * The breadcrumb is three levels deep (Data Center / Browser / Cookies) and every
  * level is clickable.
  */
 
@@ -96,7 +96,7 @@ export class ModulePage {
   readonly moduleId: string;
   private readonly opts: ModulePageOptions;
   private data: ModuleRows | null = null;
-  /** Selected filter value; "" means 全部. */
+  /** Selected filter value; "" means All. */
   private filter = "";
   private page = 1;
   private logView: LogViewHandle | null = null;

@@ -20,6 +20,14 @@
  * Non-compliance may result in service termination or legal liability.
  */
 
+/**
+ * Embedded browser feature.
+ *
+ * Hosts the in-app browser webviews, its bookmarks and downloads flyouts, and
+ * the shared agent-control overlay. Maintains a registry of live BrowserViews
+ * so the `browser` keybind scope targets the most recently interacted one.
+ */
+
 import { EALoader } from "./ealoader.js";
 import { getState, isEnabled, subscribe, showToast } from "../core/state.js";
 import { Dialog } from "../ui/dialog.js";

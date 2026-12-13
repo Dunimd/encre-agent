@@ -77,10 +77,10 @@ jobs:
         with:
           name: encre-${{ matrix.target }}
           path: |
-            *Setup*.exe
-            *Setup*.pkg
-            *Setup*.deb
-            *Setup*.rpm
+            EA-*.exe
+            EA-*.pkg
+            EA-*.deb
+            EA-*.rpm
 
       - name: Upload Python library wheels
         uses: actions/upload-artifact@v4

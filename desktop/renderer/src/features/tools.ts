@@ -33,6 +33,8 @@
 import { getState, subscribe } from "../core/state.js";
 import { scheduleRender } from "../core/render_scheduler.js";
 import { t } from "./i18n.js";
+import { safeCreateIcons } from "../core/ui_boundary.js";
+import { toolIconHtml } from "../chat/tool_meta.js";
 
 /**
  * Builds and owns the tool-call detail panel.
@@ -76,7 +78,8 @@ export class Tools {
    * Paints the detail panel for the active tool call.
    *
    * Hides the panel when nothing is active or the referenced tool call is no
-   * longer found; otherwise shows the name, status icon, parameters and result.
+   * longer found; otherwise shows the tool glyph, name, status, parameters
+   * and result.
    */
   render(): void {
     const state = getState();
@@ -92,8 +95,12 @@ export class Tools {
     }
 
     this.panel.classList.remove("hidden");
-    const statusIcon = toolCall.status === "done" ? "✓" : toolCall.status === "pending" ? "◌" : "●";
-    const statusClass = toolCall.status === "done" ? "done" : toolCall.status === "pending" ? "pending" : "running";
+    const statusLabel = toolCall.status === "done"
+      ? (toolCall.isError ? t("chat.workflowFailed") : t("chat.workflowDone"))
+      : toolCall.status === "pending"
+        ? t("chat.taskPending")
+        : t("chat.workflowRunning");
+    const toolIcon = toolIconHtml(toolCall.name, "detail-tool-icon");
     // Keep the reader's position while one tool's params/result stream in;
     // selecting a different tool starts back at the top.
     const prevTop = this.content.scrollTop;
@@ -101,8 +108,8 @@ export class Tools {
     this.paintedToolId = state.activeToolId;
     this.content.innerHTML = `
       <div class="detail-header">
-        <h3>${toolCall.name}</h3>
-        <span class="detail-status ${statusClass}">${statusIcon}</span>
+        <span class="detail-tool-identity">${toolIcon}<h3>${toolCall.name}</h3></span>
+        <span class="detail-status">${statusLabel}</span>
         <button class="btn-icon btn-icon--md" id="btn-detail-close">&times;</button>
       </div>
       <div class="detail-section">
@@ -118,6 +125,7 @@ export class Tools {
           : `<div class="detail-section"><p>${t("chat.running")}</p></div>`
       }
     `;
+    safeCreateIcons(this.content);
     this.content.scrollTop = sameTool ? prevTop : 0;
 
     const btn = document.getElementById("btn-detail-close");

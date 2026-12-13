@@ -1,7 +1,32 @@
-from __future__ import annotations
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
-"""
-从分镜拆解结果中提取前三秒分镜数据，构造钩子分析上下文。
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+"""Extract the first-three-seconds storyboard segments from a breakdown result.
+
+This helper builds the structured context used by the hook-analysis skill: it
+takes the full multimodal storyboard breakdown of a video and keeps only the
+segments that fall within the first three seconds, which is the window that
+determines whether a hook retains the viewer.
 
 Usage:
     python scripts/analyze_hook_segments.py <breakdown_json_file>
@@ -12,19 +37,28 @@ Examples:
     echo '{"segments":[...]}' | python scripts/analyze_hook_segments.py -
 """
 
+from __future__ import annotations
+
 import json
 import sys
 
 
 def analyze_hook_segments(breakdown_data: dict) -> dict:
-    """
-    提取并分析视频前三秒的分镜数据，为钩子分析提供结构化上下文。
+    """Extract and analyse the first-three-seconds storyboard segments.
+
+    Walks the segment list in time order and accumulates segments until the
+    cumulative end time reaches three seconds, then packs the selected segments
+    (with key-frame images where vision data is available) into a context dict
+    that the caller can hand to a vision-capable model.
 
     Args:
-        breakdown_data: 完整的分镜拆解结果（包含 segments 字段）。
+        breakdown_data: The full storyboard breakdown result (contains a
+            ``segments`` list).
 
     Returns:
-        dict: 前三秒分镜的结构化分析上下文
+        A dict describing the analysed first-three-seconds context, including
+        the selected segments and aggregate statistics. If no segments are
+        present, an error context is returned instead.
     """
     segments = breakdown_data.get("segments", [])
 
@@ -36,7 +70,7 @@ def analyze_hook_segments(breakdown_data: dict) -> dict:
             "segments": [],
         }
 
-    # 提取前三秒分镜
+    # Keep only the segments that fall within the first three seconds.
     first_segments = []
     cumulative_time = 0
 
@@ -47,7 +81,7 @@ def analyze_hook_segments(breakdown_data: dict) -> dict:
         first_segments.append(seg)
         cumulative_time = end_time
 
-    # 构建上下文（统计信息）
+    # Build the context with aggregate statistics over the selected window.
     context = {
         "segment_count": len(first_segments),
         "total_duration": cumulative_time,
@@ -56,7 +90,7 @@ def analyze_hook_segments(breakdown_data: dict) -> dict:
         "segments": [],
     }
 
-    # 填充每个分镜的详细信息
+    # Populate the detail for each retained segment.
     for s in first_segments:
         frame_urls = s.get("frame_urls", [])
 
@@ -76,7 +110,7 @@ def analyze_hook_segments(breakdown_data: dict) -> dict:
             "clip_url": s.get("clip_url", ""),
         }
 
-        # 附带帧图片（vision 可用），取前 3 张
+        # Attach frame images (when vision is available), capped at three.
         if frame_urls:
             segment_info["frame_images"] = [
                 {"type": "image_url", "image_url": {"url": url}}

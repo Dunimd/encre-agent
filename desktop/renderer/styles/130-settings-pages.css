@@ -1,0 +1,487 @@
+/* ── About Panel ──────────────────────────────────────────────── */
+#panel-about.active {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow-y: auto;
+  padding: 18px 22px 16px;
+  gap: 14px;
+}
+
+.about-banner {
+  position: relative;
+  border-radius: var(--radius-lg);
+  padding: 56px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  overflow: hidden;
+  border: 1px solid var(--border-light);
+  box-shadow: var(--shadow-sm);
+  /* The banner used to paint one fixed indigo/cyan/purple gradient in every
+     skin, so it stopped matching the app the moment another skin was picked.
+     It now composes from the active skin's own chassis gradient (--page,
+     provided by themes/<skin>.css) plus an accent wash. Ink defines no
+     --page, so it falls back to the neutral chassis pair and reads as a
+     monochrome banner · the same "skin" rule as every other surface. */
+  background-color: var(--bg-secondary);
+  background-image:
+    radial-gradient(110% 160% at 20% 0%,
+      color-mix(in srgb, var(--accent) 22%, transparent), transparent 62%),
+    var(--page, linear-gradient(135deg, var(--bg-secondary), var(--bg-tertiary)));
+  background-size: 220% 220%;
+  animation: aboutGradientShift var(--loop-ambient) var(--easing-standard) infinite;
+}
+
+@keyframes aboutGradientShift {
+  0%   { background-position: 0% 50%; }
+  50%  { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+.about-banner-glow {
+  position: absolute;
+  top: -60%;
+  inset-inline-start: -20%;
+  width: 140%;
+  height: 220%;
+  pointer-events: none;
+  filter: blur(24px);
+  background:
+    radial-gradient(circle at 30% 30%, rgba(255,255,255,0.22), transparent 55%),
+    radial-gradient(circle at 70% 70%, rgba(255,255,255,0.14), transparent 60%);
+  animation: aboutGlowDrift var(--loop-drift) var(--easing-standard) infinite;
+}
+
+@keyframes aboutGlowDrift {
+  0%, 100% { transform: translate(0, 0) scale(1); opacity: 0.9; }
+  50%      { transform: translate(8%, 5%) scale(var(--control-hover-scale-peak)); opacity: 1; }
+}
+
+.about-banner-title {
+  position: relative;
+  width: 280px;
+  height: 40px;
+  background-image: url("../assets/EA-dm.svg");
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+}
+
+[data-theme="light"] .about-banner-title {
+  background-image: url("../assets/EA-lm.svg");
+}
+
+.about-info-card {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  padding: 4px 0;
+  overflow: hidden;
+}
+
+.about-info-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  font-size: 13px;
+  line-height: 1.4;
+  border-bottom: 1px solid var(--border);
+  gap: 12px;
+}
+
+.about-info-row:last-child {
+  border-bottom: none;
+}
+
+.about-info-row:hover {
+  background: var(--bg-hover);
+}
+
+.about-info-label {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.about-info-value {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  text-align: end;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 60%;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.about-info-value-truncate {
+  max-width: 180px;
+}
+
+.about-info-row-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.about-info-action {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  padding: 3px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: var(--transition-control-base);
+  flex-shrink: 0;
+}
+
+.about-info-action:hover {
+  border-color: var(--text-primary);
+  color: var(--text-primary);
+  background: var(--accent-light);
+}
+
+.about-links-card {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  padding: 6px 0;
+  overflow: hidden;
+}
+
+.about-links-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  padding: 10px 16px 6px;
+}
+
+.about-links-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 6px 0;
+}
+
+.about-link-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 11px 16px;
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-family: inherit;
+  text-align: start;
+  cursor: pointer;
+  gap: 12px;
+  transition: var(--transition-control);
+}
+
+.about-link-row:hover {
+  background: var(--bg-hover);
+}
+
+.about-link-row:active {
+  background: var(--accent-light);
+}
+
+.about-link-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.about-link-icon .lucide {
+  width: 16px;
+  height: 16px;
+}
+
+.about-link-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.about-link-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.about-link-chevron .lucide {
+  width: 14px;
+  height: 14px;
+}
+
+.about-actions {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.about-action-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 6px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: var(--transition-control-base);
+}
+
+.about-action-btn:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+  background: var(--bg-hover);
+  transform: translateY(-1px);
+}
+
+.about-action-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+}
+
+.about-action-icon .lucide {
+  width: 18px;
+  height: 18px;
+}
+
+.about-action-label {
+  text-align: center;
+  white-space: nowrap;
+}
+
+.about-copyright {
+  margin-top: auto;
+  padding: 8px 8px 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  text-align: center;
+  line-height: 1.6;
+  flex-shrink: 0;
+}
+
+/* ── Diagnostics Dialog Table ─────────────────────────────────────── */
+.diag-section {
+  margin-bottom: 12px;
+}
+.diag-info-row {
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--text-secondary);
+}
+.diag-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 6px;
+  color: var(--text-primary);
+}
+.diag-table-wrap {
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+}
+.diag-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  font-family: "Cascadia Code", "JetBrains Mono", "Consolas", monospace;
+}
+.diag-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-secondary);
+  padding: 4px 8px;
+  text-align: start;
+  border-bottom: 1px solid var(--border-light);
+  color: var(--text-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.diag-table td {
+  padding: 2px 8px;
+  border-bottom: 1px solid var(--border-light);
+  vertical-align: top;
+  word-break: break-all;
+}
+.diag-table tbody tr:hover {
+  background: var(--bg-hover);
+}
+.diag-line-num {
+  width: 36px;
+  min-width: 36px;
+  text-align: end;
+  color: var(--text-muted);
+  user-select: none;
+}
+.diag-line {
+  color: var(--text-secondary);
+}
+/* ── Responsive Layout ──────────────────────────────────────────── */
+@media (max-width: 920px) {
+  /* The sidebar stays in flex flow at all widths · no position: absolute,
+     no transform: translateX. Main-area is always pushed right by the
+     sidebar's actual width (or freed up when collapsed). Only typography
+     and padding tweaks live in this breakpoint. */
+
+  #message-list {
+    max-width: 100%;
+    padding: 20px 20px 36px;
+  }
+
+  .input-wrapper {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  #header-bar {
+    padding: 0 12px;
+  }
+
+  #input-area {
+    padding: 0 12px 20px;
+  }
+
+  #message-list {
+    padding: 16px 14px 28px;
+    gap: 16px;
+  }
+
+  .welcome-title {
+    font-size: 20px;
+  }
+}
+
+.theme-card.active {
+  border-color: var(--accent);
+  background: var(--bg-hover);
+}
+
+.theme-card .lucide {
+  width: 24px;
+  height: 24px;
+  color: var(--text-secondary);
+}
+
+.theme-card.active .lucide {
+  color: var(--text-primary);
+}
+
+.theme-card-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.theme-card.active .theme-card-label {
+  color: var(--text-primary);
+}
+
+/* ── Scrollbar: proximity-revealed bars ────────────────────────────
+   Scrollbars are invisible by default.  ONE global pointer listener
+   (ui/scrollbar-reveal.ts) marks the scroll container under the cursor
+   with [data-scroll-reveal] when the pointer approaches the scrollbar's
+   own edge (right = vertical bar, bottom = horizontal bar) · only then
+   do the bars paint.  The 4px strip is the element's own scrollbar box,
+   so revealing never shifts layout, and because the mechanism is
+   attribute-driven it automatically covers every scroller in the app,
+   including dynamically created ones and markdown renderers. */
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+  background: transparent;
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: var(--radius-md);
+}
+
+[data-scroll-reveal]::-webkit-scrollbar-thumb {
+  background: var(--border);
+}
+
+[data-scroll-reveal]::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* #chat-container never paints a native bar: the right-edge turn indicator
+   (ChatScrollIndicator / #chat-scroll-indicator) already shows the scroll
+   position and is draggable, so a second bar next to it is pure noise.
+   Scrollability itself is untouched. */
+#chat-container {
+  scrollbar-width: none;
+}
+#chat-container::-webkit-scrollbar {
+  display: none;
+}
+
+/* ── Responsive sidebar collapse ─────────────────────────────────── */
+#app.sidebar-collapsed #sidebar {
+  /* Collapse via width rather than transform so the sidebar stays in flex
+     flow and main-area is always pushed right (never overlaid). Motion lives
+     in the ONE shared `#sidebar` rule in design-system.css. */
+  width: 0;
+  min-width: 0;
+}
+
+/* Automation is a demoted content-area page now: the sidebar stays visible,
+   so the old "collapse sidebar while automation is open" rule is gone. */
+
+@media (max-width: 768px) {
+  /* Sidebar stays in flex flow at all widths · it always pushes main-area
+     right rather than overlaying it. */
+
+  #message-list {
+    padding: 14px 18px;
+  }
+
+  .welcome-title {
+    font-size: 20px;
+  }
+}
+

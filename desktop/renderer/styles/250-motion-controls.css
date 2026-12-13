@@ -1,0 +1,157 @@
+/* ══ Motion policy · runtime levels (core/motion.ts) ══════════════════
+   The Unified Motion block above owns HOW everything moves. This block owns
+   WHETHER it moves: <html> carries exactly one of `motion-full` /
+   `motion-lite` / `motion-off`, decided once per boot from device signals
+   (prefers-reduced-motion, CPU/memory tier) and downgraded at runtime while
+   the main thread stays saturated (samples from the long-task observer and
+   the render scheduler's slow flushes).
+
+   `lite` keeps functional feedback (spinners, loaders, progress, state
+   pulses) and stops the purely decorative infinite loops below. `off`
+   collapses every animation and transition to a near-zero duration · state
+   still lands instantly, nothing moves. `off` is driven ONLY by the user's
+   `prefers-reduced-motion` preference: runtime load saturates at `lite`, so
+   ordinary one-shot transitions never land as an instant jump. `streaming`
+   is orthogonal: it gates the chat's decorative loops only while a turn is
+   producing output. ══ */
+
+:root.motion-lite .chat-status-bar .status-shimmer,
+:root.motion-lite .chat-view .timeline-notice-shimmer,
+:root.motion-lite .usage-shimmer-bar,
+:root.motion-lite .usage-metric-shimmer,
+:root.motion-lite .usage-chart-canvas-wrap .usage-chart-shimmer,
+:root.motion-lite .btn-stop.cancelling,
+:root.motion-lite .about-banner,
+:root.motion-lite .about-banner-glow {
+  animation: none;
+}
+
+:root.streaming .chat-status-bar .status-shimmer,
+:root.streaming .chat-view .timeline-notice-shimmer {
+  animation: none;
+}
+
+:root.motion-off *,
+:root.motion-off *::before,
+:root.motion-off *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* ══ Unified expand/collapse · the one collapse step ══════════════════ - 
+   Every collapsible surface in the app shares `--motion-collapse`
+   (design-system.css): tool strips and terminal output interpolate their
+   real height (interpolate-size, hover-gated so streaming auto-expand stays
+   instant); chevrons/arrows rotate on the same step; and bodies that toggle
+   via display (agent / artifacts / review files · no height to interpolate)
+   get the same feel from a one-shot fade-and-settle, compositor-only, also
+   hover-gated. The gate is deliberate: a class toggle the user clicked
+   animates, a class toggle the streaming loop performed does not · exactly
+   the contract the strip bodies already follow. ══ */
+
+
+
+/* Arrows that had only an `.expanded` rotation rule (no base transition)
+   snapped instantly; give them the shared step. */
+.agent-card .arrow,
+.artifacts-card .arrow {
+  
+}
+
+.agent-wrap:hover.expanded .agent-body,
+.artifacts-card:hover.expanded .artifacts-body,
+.review-file:hover.expanded .review-file-body {
+  animation: ea-motion-in var(--motion-enter) both;
+}
+
+/* ══ Control motion base · every interactive control, one feel ════════ - 
+   Full-app audit: these control families change background/border/colour/
+   shadow on hover, active or toggled state with NO transition anywhere  - 
+   the state visibly snapped. This block hands each of them the shared
+   control step (--transition-control: colour/border/shadow/opacity/
+   transform at --duration-fast). It only fills gaps: any component-specific
+   transition rule elsewhere still wins by specificity. Deliberately NOT
+   transitioned: elements whose transform the JS drives per-frame (header
+   tab drag, pool-cycle drag preview) and `transition: none !important`
+   opt-outs that already exist for the same reason. ══ */
+
+.mode-chip,
+.command-chip,
+.session-crumb,
+.session-checkbox,
+.user-item,
+.strip-item,
+.terminal-card,
+.lib-tree-item,
+.lib-pane-item,
+.lib-source-link,
+.assist-icon-cell,
+.si-diff-review,
+.summary-panel-link,
+.sp-ref-header,
+.sp-ref-link,
+.sp-ref-item-action,
+.sp-artifact-item,
+.sp-artifact-review,
+.sp-todo-done-header,
+.time-picker-dropdown .time-picker-cell,
+.input-expand-zone,
+.dialog-expand-zone,
+.dialog-input-expand,
+.window-btn-close,
+.batch-color-accent,
+.batch-color-danger,
+.tab-action-btn,
+.tab-add-btn,
+.tab-action-btn--term,
+.encre-menu-item-danger,
+.context-menu-item-danger,
+.btn--danger,
+.btn-empty,
+.about-info-row,
+.diag-table tbody tr {
+  transition: var(--transition-control);
+}
+
+/* Second audit wave · controls surfaced by the deeper hover sweep. Same
+   contract: fill the gap with the shared control step; bases that already
+   transition (btn-icon variants, nav-item states) are not repeated. */
+.strip,
+.msg-text tr,
+.history-timeline-item,
+.media-tool,
+.media-progress-wrap,
+.media-volume,
+.model-form-input-wrap,
+.model-get-apikey-link,
+.model-table-row--file,
+.toggle-switch,
+.q-action-btn--ghost,
+.ai-header,
+.chat-view .timeline-notice-info,
+.si-editor-wrap,
+.si-review-tree-file,
+.si-office-ppt-thumb,
+.si-office-ppt-nav button,
+[data-scroll-reveal]::-webkit-scrollbar-thumb {
+  transition: var(--transition-control);
+}
+
+/* Third wave · browser chrome, agent control, market, archive, workspace
+   manager, chat content hover actions. Same shared control step. */
+.browser-nav-btn,
+.browser-settings-btn,
+.browser-star-btn,
+.agent-control-btn,
+.agent-control-agree,
+.archive-item-actions .archive-action-delete,
+.workspace-mgr-icon-upload,
+.market-top-btn-primary,
+.market-pill-go,
+.market-author,
+.agent-wrap,
+.msg-content {
+  transition: var(--transition-control);
+}
+

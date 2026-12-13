@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ea-tool-task"
 version = "0.5.1"
-description = "EA (Encre Agent) — system-default task tool (create, list, get, output, stop, update)."
+description = "EA (Encre Agent) — system-default task tool (create, list, get, output, stop)."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [

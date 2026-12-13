@@ -1,0 +1,604 @@
+/* ── Review modal card (spec / plan generation review) ───────────
+   Unified review prompt: when a spec/plan is generated, show a
+   "document generated, proceed - " card with a file-list of the
+   generated sections and cancel/execute buttons. Mirrors the standard modal
+   pattern; the outer border carries the mode colour (spec purple). */
+
+/* ── Review file rows (shared by plan & spec cards, inside question-card) ── */
+.review-file {
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.review-file-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  user-select: none;
+  transition: var(--transition-control-base);
+}
+.review-file-row:hover { background: var(--bg-hover); }
+.review-file-icon {
+  width: 24px; height: 24px;
+  background: var(--accent-light);
+  border-radius: var(--radius-sm);
+  display: flex; justify-content: center; align-items: center;
+  flex-shrink: 0;
+}
+.review-file-name { font-size: 13px; color: var(--tool-text); font-family: var(--font-mono); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-file-arrow { width: 12px; height: 12px; color: var(--text-secondary); flex-shrink: 0;  }
+.review-file.expanded .review-file-arrow { transform: rotate(180deg); }
+.review-file-body {
+  display: none;
+  padding: 4px 18px 12px 18px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--tool-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.review-file.expanded .review-file-body { display: block; }
+
+.review-feedback { margin-top: 10px; font-size: 12.5px; color: var(--text-secondary); }
+
+/* ── Star button (bookmark toggle) ──
+   Sits INSIDE the address field, pinned to its trailing edge, and matches the
+   settings gear's resting colour so the toolbar reads as one control family.
+   `position:absolute` keeps it out of the field's flex flow: the input keeps
+   its full typing width and only reserves padding for it. */
+.browser-star-btn {
+  position: absolute;
+  inset-inline-end: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  /* Stack above the url input: without this the input's own paint layer can
+     sit over the star in some zoom/DPI cases and swallow every click. */
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  /* Identical resting colour to .browser-settings-btn and .browser-nav-btn  - 
+     all four toolbar controls read as one family. */
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.browser-star-btn svg {
+  /* Same optical weight as the gear's 15px glyph. */
+  width: 15px;
+  height: 15px;
+  transition: var(--transition-control);
+}
+
+.browser-star-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.browser-star-btn:active {
+  background: var(--bg-hover);
+}
+
+/* Bookmarked: same gold as before, expressed as a fill on the vector so the
+   stroke keeps the colour instead of the button changing shape/weight. */
+.browser-star-btn.starred {
+  color: #f59e0b;
+}
+
+.browser-star-btn.starred svg {
+  fill: currentColor;
+}
+
+.browser-nav-bar.browser-compact .browser-star-btn {
+  width: 20px;
+  height: 20px;
+}
+
+.browser-nav-bar.browser-compact .browser-star-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.browser-nav-bar.browser-compact .browser-url-field .browser-url-input {
+  padding-inline-end: 26px;
+}
+
+/* ── Markdown Preview ── */
+.markdown-preview-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 20px;
+  background: var(--bg-primary);
+}
+.markdown-preview-body :where(h1, h2, h3, h4, h5, h6) {
+  margin-top: 1.2em;
+  margin-bottom: 0.5em;
+  color: var(--text-primary);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.markdown-preview-body h1 { font-size: 1.5em; border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }
+.markdown-preview-body h2 { font-size: 1.3em; border-bottom: 1px solid var(--border); padding-bottom: 0.25em; }
+.markdown-preview-body h3 { font-size: 1.15em; }
+.markdown-preview-body p { margin: 0.6em 0; line-height: 1.65; color: var(--text-primary); }
+.markdown-preview-body ul, .markdown-preview-body ol { margin: 0.5em 0; padding-inline-start: 1.8em; color: var(--text-primary); }
+.markdown-preview-body li { margin: 0.2em 0; line-height: 1.6; }
+.markdown-preview-body code {
+  font-family: var(--font-mono, "Cascadia Code", "Fira Code", "JetBrains Mono", monospace);
+  font-size: 0.88em;
+  padding: 0.15em 0.4em;
+  border-radius: var(--radius-xs);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+.markdown-preview-body pre {
+  margin: 0.8em 0;
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  overflow-x: auto;
+  border: 1px solid var(--border);
+}
+.markdown-preview-body pre code {
+  padding: 0;
+  background: none;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.markdown-preview-body .code-block-wrapper pre {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+}
+/* The code block carries its own 14px/16px inner padding (the `pre` above is
+   stripped to 0), so the generic `pre code { padding: 0 }` above must not
+   apply here. */
+.markdown-preview-body .code-block-wrapper pre > code {
+  padding: 14px 16px;
+}
+.markdown-preview-body blockquote {
+  margin: 0.6em 0;
+  padding: 0.2em 0.8em;
+  border-left: 3px solid var(--accent);
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+}
+.markdown-preview-body table {
+  border-collapse: collapse;
+  margin: 0.8em 0;
+  width: 100%;
+  font-size: 13px;
+}
+.markdown-preview-body th, .markdown-preview-body td {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: start;
+}
+.markdown-preview-body th {
+  background: var(--bg-secondary);
+  font-weight: 600;
+}
+.markdown-preview-body img {
+  max-width: 100%;
+  border-radius: var(--radius-xs);
+}
+.markdown-preview-body a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.markdown-preview-body a:hover {
+  text-decoration: underline;
+}
+.markdown-preview-body hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 1.2em 0;
+}
+.markdown-preview-raw {
+  margin: 0;
+  font-family: var(--font-mono, "Cascadia Code", "Fira Code", "JetBrains Mono", monospace);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+	.cookie-detail-row {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.cookie-detail-row:last-child {
+  border-bottom: none;
+}
+.cookie-detail-name {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--text-primary);
+  word-break: break-all;
+}
+.cookie-detail-value {
+  font-size: 12px;
+  color: var(--text-secondary);
+  word-break: break-all;
+  margin-top: 2px;
+  font-family: monospace;
+}
+.cookie-detail-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+/* ── Workspace Manager Overlay ───────────────────────────────────── */
+/* Reuses the project's standard .toast-dialog sizing and .btn-icon /
+   .btn / .btn--primary / .btn--danger components for a unified look. */
+/* ── Workspace manager as a Settings page ────────────────────────────
+   The very same manager component also mounts INLINE inside the settings
+   workspace panel, as an ordinary page (no popup).  The modal styles above —
+   a fixed dimmed backdrop and a centred 420px card — must not apply there:
+   the panel itself is the page, the manager is a full-height column, and its
+   dropdowns / context menus have to be free to overflow the container. */
+.settings-panel .workspace-mgr-page {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  background: transparent;
+}
+
+/* ── Workspace manager as a page · settings look ─────────────────────
+   The manager was drawn for the floating card: a header bar with its own
+   border, and a stack of rows that each hover as a tile.  Inside settings
+   that reads as a modal squeezed into a page.  The panel is the page, so
+   the wrapper follows the settings section grammar instead — a title row,
+   then one `.settings-card` (same background / border / radius as every
+   other panel) with hairline-separated rows.  Only the wrappers change:
+   the per-workspace edit form and the archive rows keep their own styles. */
+/* Inside a Settings panel the manager's header is the shared section-title
+   row: monitor glyph + bold label, NO divider bar underneath — the settings
+   panels don't draw one under their titles.  The list itself is the shared
+   `.model-table` (renderWorkspaceRow), so no wrapper overrides are needed. */
+.settings-panel .workspace-mgr-header {
+  flex-shrink: 0;
+  padding: 0 2px;
+  border-bottom: none;
+}
+
+/* Body hugs the title row like the other panels (`.model-table` is already a
+   full-width card), instead of the floating dialog's 6px inset. */
+.settings-panel .workspace-mgr-body {
+  padding: 10px 2px 0;
+}
+
+/* List page (model-provider grammar): the section title + `.settings-card`
+   ARE the page, so the body drops its inset and lets them own the spacing. */
+.settings-panel .workspace-mgr-body--page {
+  padding: 0;
+}
+
+/* Workspace rows reuse the model / hook table grammar; the colored icon chip
+   and the currently-open highlight are the only additions. */
+.model-cell-name:has(.workspace-mgr-item-icon) .model-name-wrap {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.model-cell-name .workspace-mgr-item-icon {
+  flex-shrink: 0;
+}
+
+.workspace-mgr-dialog {
+  width: 420px;
+  min-height: 500px;
+  max-height: 720px;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* The manager overlay must stack above regular toast-overlays (z-index 9999)
+   so that dialogs opened from within it (e.g. delete confirmation) stay
+   beneath the manager. */
+#workspace-mgr-overlay {
+  z-index: var(--z-overlay);
+}
+
+/* The manager context menu must float above the toast overlay backdrop
+   (z-index 9999) so right-click actions stay visible and clickable. */
+#workspace-mgr-context-menu {
+  z-index: var(--z-context);
+}
+
+.workspace-mgr-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.workspace-mgr-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workspace-mgr-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.workspace-mgr-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  scrollbar-gutter: stable;
+  /* Flex so empty states (si-empty-center) can stretch to fill the body and
+     center BOTH horizontally and vertically · a plain min-height:100% inside
+     a scroll container can collapse and leave the empty state top-aligned. */
+  display: flex;
+  flex-direction: column;
+}
+
+/* Fixed footer for the workspace settings view. Mirrors the model-edit
+   dialog's button bar: right-aligned, no top separator. */
+.workspace-mgr-footer {
+  flex-shrink: 0;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px 16px;
+}
+
+.workspace-mgr-body > .si-empty-center {
+  flex: 1;
+  min-height: 0;
+}
+
+.workspace-mgr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* Trailing actions on an archived-conversation row (restore + delete).
+   Reuses the sidebar session-row layout (ws-tree-session-item), so only the
+   right-aligned button group needs its own styles. */
+.archive-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.archive-item-actions .btn-icon {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--text-muted);
+  border-radius: var(--radius-sm);
+}
+/* Hover feedback uses the shared row-state token, same as the context menu. */
+.archive-item-actions .btn-icon:hover {
+  background: var(--item-selected-bg);
+  color: var(--text-primary);
+}
+.archive-item-actions .archive-action-delete:hover {
+  color: var(--error);
+}
+
+/* Plain list item, mirroring the sidebar session list style. */
+.workspace-mgr-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 13px;
+  transition: var(--transition-control);
+}
+
+.workspace-mgr-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.workspace-mgr-item.active {
+  background: var(--item-selected-bg);
+  color: var(--text-primary);
+}
+
+.workspace-mgr-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+/* Small square icon at the start of each workspace row in the manager list
+   (reuses the same img/letter content as the settings view, at list size). */
+.workspace-mgr-item-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  user-select: none;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.workspace-mgr-item-icon .workspace-mgr-icon-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.workspace-mgr-item-icon .workspace-mgr-icon-letter {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--control-on-accent);
+  line-height: 1;
+}
+
+.workspace-mgr-item-count {
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.workspace-mgr-settings {
+  display: flex;
+  flex-direction: column;
+  /* Trailing breathing room below the last card: the model-pool card grows
+     when its list expands and would otherwise sit flush against the dialog's
+     bottom edge once the body is scrolled to the end. */
+  padding: 0 0 16px;
+}
+
+/* Read-only folder path inside the settings form. */
+#wsmgr-path-input {
+  cursor: text;
+}
+
+/* Compact square icon (workspace settings view); the small round button
+   pinned to its bottom-right corner opens the image picker. */
+.workspace-mgr-icon-row {
+  display: flex;
+  justify-content: center;
+  padding: 4px 8px 12px;
+}
+
+.workspace-mgr-icon-wrap {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+}
+
+.workspace-mgr-icon {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.workspace-mgr-icon-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.workspace-mgr-icon-letter {
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--control-on-accent);
+  line-height: 1;
+}
+
+.workspace-mgr-icon-upload {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--control-on-accent);
+  border: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.workspace-mgr-icon-upload .lucide {
+  width: 12px;
+  height: 12px;
+}
+
+.workspace-mgr-icon-upload:hover {
+  filter: brightness(1.1);
+}
+
+.workspace-mgr-form-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 9px 8px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.workspace-mgr-form-row:last-of-type {
+  border-bottom: none;
+}
+
+.workspace-mgr-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-light);
+}
+
+.workspace-mgr-form-label {
+  flex-shrink: 0;
+  width: 90px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding-top: 1px;
+}
+
+.workspace-mgr-form-value {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-primary);
+  word-break: break-all;
+}
+
+.workspace-mgr-form-value-path {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+

@@ -38,7 +38,7 @@
  *  - Sub-pages (`subPage: true`) ALWAYS show the top-bar back arrow, even
  *    when a save/cancel footer exists (arrow and footer may coexist).
  *  - Main pages: the arrow is the exit by default; when the page ships
- *    保存/取消 buttons the footer owns that exit, so the arrow is
+ *    Save/Cancel buttons the footer owns that exit, so the arrow is
  *    suppressed — `back: true` re-enables it, `back: false` re-hides it on
  *    a real-time page.  When the arrow is hidden the title simply starts
  *    at the card's left edge — the arrow's spot — on its own: hiding is
@@ -65,7 +65,7 @@ export interface PanelEditorOptions {
 }
 
 /** The arrow rule, as a function: sub-pages always, explicit `back` wins on
- *  main pages, otherwise the arrow shows only when there is no 保存/取消
+ *  main pages, otherwise the arrow shows only when there is no Save/Cancel
  *  footer (real-time pages exit through the arrow). */
 export function panelBackVisibility(chrome?: PanelEditorOptions): boolean {
   const isSubPage = chrome?.subPage === true;
@@ -120,7 +120,7 @@ export interface PanelEditorHandle {
   /** The unified exit: prompt-if-dirty (only when a footer exists), then
    *  `onClose`.  Same routine the arrow and cancel button run. */
   requestClose(): Promise<void>;
-  /** Close without any prompt — for 保存 handlers that already committed. */
+  /** Close without any prompt — for Save handlers that already committed. */
   close(): void;
 }
 
@@ -235,10 +235,10 @@ export function mountPanelEditor(host: HTMLElement, opts: MountPanelEditorOpts):
   }
 
   // ── Dirty state + unified exit guard ─────────────────────────────────
-  // ONLY pages that own 保存/取消 buttons prompt on the way out — their
-  // changes are pending until 保存 commits them.  Real-time pages
+  // ONLY pages that own Save/Cancel buttons prompt on the way out — their
+  // changes are pending until Save commits them.  Real-time pages
   // (`footer: "none"`) persisted every change the moment it was made, so
-  // the arrow closes silently — no "舍弃更改" nag.  (Sub-pages route the
+  // the arrow closes silently — no "discard changes" nag.  (Sub-pages route the
   // arrow through capture listeners BEFORE this handler; the guard here is
   // the editor-level exit, unchanged.)
   const baselines = opts.baselines ?? new Map<HTMLElement, string>();

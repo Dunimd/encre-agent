@@ -32,6 +32,8 @@
 
 **Encre Agent Harness** — Encre Agent 下面的可嵌入 Python 运行时。它负责回合循环、模型适配器、工具执行、权限判定、记忆、委派与插件契约。`native/` 下的 Rust 工作区（Encre Agent Core）通过 `_native` 扩展提供原生引擎。
 
+Internal codename: **Firmiana**.
+
 </div>
 
 <h2 align="center">🤖 什么是 Encre Agent Harness？</h2>
@@ -186,8 +188,8 @@ Harness 不从运行时本体或桌面导入任何东西。依赖方向只有一
 `encre/improve/` 让记忆图长大，而不是堆积日志：
 
 - `evolution.engine.SelfEvolutionEngine` —— 一套生命周期、一份配置来源、一条审计链
-- `eok.governor.EokGovernor` —— 唯一心跳，按顺序跑控制请求、承诺扫描、梦境窗口与自主任务；任何活跃循环有回合在飞时它主动让出
-- `eok.bus.EokTriggerBus` + `eok.gate.EokGate` —— 带门禁、带证据类型的主动报告
+- `autonomy.governor.AutonomyGovernor` —— 唯一心跳，按顺序跑控制请求、承诺扫描、梦境窗口与自主任务；任何活跃循环有回合在飞时它主动让出
+- `autonomy.bus.ProactiveReportBus` + `autonomy.gate.ProactiveReportGate` —— 带门禁、带证据类型的主动报告
 - `learning.engine.LearningEngine`、`learning.skill_generator.SkillGenerator` —— 通过验证的教训可以升级成技能
 - `feedback.learner.EncreFeedbackLearner` —— 基于 Jaccard 相似度的纠错匹配
 - `verification.SkillVerifier`、`eval.EvalRunner` —— 技能必须先通过验证才能出厂
@@ -221,7 +223,7 @@ Harness 不从运行时本体或桌面导入任何东西。依赖方向只有一
 | 分组 | 函数 |
 |:------|:------|
 | **文件** | `read_file`、`glob`、`grep`、`search_codebase`、`path_guard_validate` |
-| **补丁** | `compute_diff`、`apply_diff` |
+| **补丁** | `compute_diff`、`apply_diff`、`diff_ops`、`unified_diff` |
 | **Token** | `count_tokens`、`count_message_tokens` |
 | **Shell** | `execute_shell`、`sandbox_execute`、`sandbox_read_file`、`sandbox_write_file` |
 | **权限** | `permission_check*`、`permission_set_mode`、`permission_static_verdict`、插件策略相关函数 |

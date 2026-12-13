@@ -1249,13 +1249,13 @@ class GoogleChatAdapter(BasePlatformAdapter):
         """
         override = os.getenv("ENCRE_HOME")
         if override:
-            return _Path(override) / "google_chat_bot_id.json"
+            return _Path(override) / "gateway" / "connectors" / "google_chat" / "google_chat_bot_id.json"
         try:
             from encre.pluginapi.system import get_data_dir
 
-            return get_data_dir(ensure=False) / "google_chat_bot_id.json"
+            return get_data_dir("gateway", "connectors", "google_chat", ensure=False) / "google_chat_bot_id.json"
         except Exception:  # pragma: no cover - defensive
-            return _Path.home() / ".dunimd" / "encre" / "google_chat_bot_id.json"
+            return _Path.home() / ".dunimd" / "encre" / "gateway" / "connectors" / "google_chat" / "google_chat_bot_id.json"
 
     def _load_cached_bot_id(self) -> Optional[str]:
         """Read the persisted bot ``users/{id}`` resource name, or ``None``.

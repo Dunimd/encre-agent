@@ -1,24 +1,48 @@
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+"""Detect and (optionally) install ``ffmpeg`` / ``ffprobe`` for the skill.
+
+This module builds an install plan for the audio toolchain the
+byted-voice-to-text skill needs. Detection is cross-platform (brew on
+macOS, winget/choco on Windows, apt-get/dnf/yum/zypper on Linux) and is
+deliberately restricted to package-manager sources -- it never downloads
+from GitHub, npm, or a manual zip, so ``source_policy`` is always
+``package_manager_only``.
+
+Usage:
+    # Detect only (prints JSON)
+    python3 ensure_ffmpeg.py
+    # Detect + auto install
+    python3 ensure_ffmpeg.py --execute
+
+The emitted JSON carries ``status`` (``already_available``,
+``installable``, ``installed``, ``failed`` or ``blocked``), the resolved
+``ffmpeg_path`` / ``ffprobe_path`` on success, the ``commands`` that
+would run or ran, and ``source_policy``.
+"""
+
 from __future__ import annotations
-
-"""
-ensure_ffmpeg.py - 自动检测并安装 ffmpeg / ffprobe。
-
-用法:
-  # 仅检测（输出 JSON）
-  python3 ensure_ffmpeg.py
-
-  #  Detect + auto install
-
-  python3 ensure_ffmpeg.py --execute
-
-返回 JSON:
-  status: "already_available" | "installable" | "installed" | "failed" | "blocked"
-  ffmpeg_path / ffprobe_path: 可执行文件路径 (成功时)
-  commands: 将要/已经执行的安装命令
-  source_policy: 始终为 "package_manager_only"（不从 GitHub/npm 下载）
-
-"""
 
 import json
 import os

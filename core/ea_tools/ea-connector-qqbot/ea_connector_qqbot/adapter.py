@@ -3770,7 +3770,7 @@ class QQAdapter(BasePlatformAdapter):
             border=2,
         )
         qr.add_data(url)
-        # Styled PIL image (WeChat/QQ "个性"): rounded modules on a clean
+        # Styled PIL image (WeChat/QQ "custom" style): rounded modules on a clean
         # white field.  pyzbar-verified: native size, 240×240 downscale and
         # center-logo occlusion all decode correctly.
         img = qr.make_image(

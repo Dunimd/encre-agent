@@ -62,6 +62,8 @@ import contextlib
 import json
 import logging
 import os
+import threading
+from collections import OrderedDict
 from typing import Any
 
 from encre.server.protocol import (
@@ -92,40 +94,62 @@ def _message_text(m: dict[str, Any]) -> str:
     return ""
 
 
-def _build_search_texts(dpath: str) -> list[dict[str, Any]]:
-    """Extract searchable user/assistant texts from one session directory.
+# Conversation-search corpus cache.
+#
+# The desktop search box asks once per keystroke, and a cold scan reads and
+# decrypts every turn file of every session.  The parsed corpus is immutable
+# per session unless a turn file is added or rewritten, so it is kept keyed by
+# the turn-file signature (path + mtime + size).  This is read-only data, hence
+# the plain lock; nothing here may hold the lock while doing disk I/O.
+_SEARCH_TEXT_CACHE: OrderedDict[str, tuple[tuple[Any, ...], list[dict[str, Any]]]] = OrderedDict()
+_SEARCH_CACHE_LOCK = threading.Lock()
+_SEARCH_CACHE_SESSIONS = 64
+_SEARCH_CACHE_MAX_CHARS = 4_000_000
 
-    Reads every ``turn_*.json`` in *dpath* in filename order and returns the
-    plain text of each user and assistant message, pre-lowercased for
-    case-insensitive substring matching by the caller.
+
+def _turn_file_signature(dpath: str) -> list[tuple[str, tuple[int, int]]]:
+    """List ``turn_*.json`` files plus a cheap change signature per file.
 
     Args:
-        dpath: The session directory to scan.  May contain either plaintext or
-            encrypted turn files.
+        dpath: Session directory to list.
 
     Returns:
-        One dict per searchable message with ``role``, ``text`` and a
-        lowercased ``low`` mirror used only for matching.  Empty if nothing is
-        readable.
-
-    Note:
-        Turn files are JSON arrays of message dicts; anything that is not a
-        list of dicts, that fails to parse, or that fails to decrypt is
-        skipped rather than raised, because one corrupt session must not make
-        the whole search come back empty.  Content can also be a list of
-        content blocks, in which case only the ``text`` blocks are joined --
-        image and tool blocks carry no searchable prose.
+        ``(path, (mtime_ns, size))`` pairs in filename order.  Unreadable
+        entries are skipped; an unreadable directory yields an empty list.
     """
     import pathlib
 
+    try:
+        entries = [p for p in pathlib.Path(dpath).iterdir() if p.name.startswith("turn_")]
+    except OSError:
+        return []
+    out: list[tuple[str, tuple[int, int]]] = []
+    for p in sorted(entries):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        out.append((str(p), (st.st_mtime_ns, st.st_size)))
+    return out
+
+
+def _read_search_texts(files: list[str]) -> list[dict[str, Any]]:
+    """Decrypt and parse the given turn files into searchable messages.
+
+    Args:
+        files: Turn-file paths to read.
+
+    Returns:
+        One dict per searchable message with ``role``, ``text`` and a
+        lowercased ``low`` mirror used only for matching.
+    """
     from encre.crypto import decrypt
 
     msgs: list[dict[str, Any]] = []
-    for fpath in sorted(pathlib.Path(dpath).iterdir()):
-        if not fpath.name.startswith("turn_"):
-            continue
+    for fpath in files:
         try:
-            raw = fpath.read_text(encoding="utf-8").strip()
+            with open(fpath, encoding="utf-8") as fh:
+                raw = fh.read().strip()
         except OSError:
             continue
         if not raw:
@@ -152,6 +176,52 @@ def _build_search_texts(dpath: str) -> list[dict[str, Any]]:
             )
             if text:
                 msgs.append({"role": role, "text": text, "low": text.lower()})
+    return msgs
+
+
+def _build_search_texts(dpath: str) -> list[dict[str, Any]]:
+    """Extract searchable user/assistant texts from one session directory.
+
+    Reads every ``turn_*.json`` in *dpath* in filename order and returns the
+    plain text of each user and assistant message, pre-lowercased for
+    case-insensitive substring matching by the caller.  Results are cached by
+    the turn-file signature so the per-keystroke search does not re-read and
+    re-decrypt an unchanged session.
+
+    Args:
+        dpath: The session directory to scan.  May contain either plaintext or
+            encrypted turn files.
+
+    Returns:
+        One dict per searchable message with ``role``, ``text`` and a
+        lowercased ``low`` mirror used only for matching.  Empty if nothing is
+        readable.
+
+    Note:
+        Turn files are JSON arrays of message dicts; anything that is not a
+        list of dicts, that fails to parse, or that fails to decrypt is
+        skipped rather than raised, because one corrupt session must not make
+        the whole search come back empty.  Content can also be a list of
+        content blocks, in which case only the ``text`` blocks are joined --
+        image and tool blocks carry no searchable prose.  Sessions whose corpus
+        exceeds the cache budget are still searched, just not cached, so one
+        giant transcript cannot pin unbounded memory.
+    """
+    signature = tuple(_turn_file_signature(dpath))
+    if not signature:
+        return []
+    with _SEARCH_CACHE_LOCK:
+        cached = _SEARCH_TEXT_CACHE.get(dpath)
+        if cached is not None and cached[0] == signature:
+            _SEARCH_TEXT_CACHE.move_to_end(dpath)
+            return cached[1]
+    msgs = _read_search_texts([path for path, _sig in signature])
+    if sum(len(m["text"]) for m in msgs) <= _SEARCH_CACHE_MAX_CHARS:
+        with _SEARCH_CACHE_LOCK:
+            _SEARCH_TEXT_CACHE[dpath] = (signature, msgs)
+            _SEARCH_TEXT_CACHE.move_to_end(dpath)
+            while len(_SEARCH_TEXT_CACHE) > _SEARCH_CACHE_SESSIONS:
+                _SEARCH_TEXT_CACHE.popitem(last=False)
     return msgs
 
 
@@ -281,8 +351,12 @@ class HistoryHandlers:
             response whose ``seq`` is behind the one it is waiting on.  Without
             the echo, a slow old search could overwrite the results of a newer
             one.
+
+            The scan itself runs on a worker thread: it walks every session
+            directory and may decrypt turn files, which must never stall the
+            connection's dispatch loop while other frames are waiting.
         """
-        results = self._do_search(msg.query)
+        results = await asyncio.to_thread(self._do_search, msg.query)
         await self._send(ws, "search_results", results=results, seq=msg.seq)
 
     async def _h_rollback_log(self, ws: Any, msg: ClientRollbackLog) -> None:

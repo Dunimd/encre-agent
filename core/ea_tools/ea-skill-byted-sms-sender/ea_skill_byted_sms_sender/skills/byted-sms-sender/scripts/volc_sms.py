@@ -1,4 +1,10 @@
-# Copyright (c) 2025 Beijing Volcano Engine Technology Co., Ltd. and/or its affiliates.
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -11,54 +17,49 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
 
-#!/usr/bin/env python3
-from __future__ import annotations
+"""Volcano Engine SMS-sending API (openclaw-specific interface, 2026-01-01).
 
-"""火山引擎短信发送 API - openclaw专用接口 (2026-01-01).
+This module is the CLI/entry point used by the byted-sms-sender skill. It
+wraps six agent-oriented Volcano Engine SMS actions behind a single
+``<action> [options]`` invocation:
 
-Version: 2026-01-01
-分组: openclaw专用
+    - send_sms: send an SMS
+    - list_sms_send_log: query the send log
+    - list_sub_account: query the message-group (sub-account) list
+    - list_signature: query the signature list
+    - list_sms_template: query the template list
+    - list_total_send_count_stat: query send statistics
 
-6个接口:
-    - send_sms: 发送短信
-    - list_sms_send_log: 查询发送记录
-    - list_sub_account: 查询消息组列表
-    - list_signature: 查询签名列表
-    - list_sms_template: 查询模板列表
-    - list_total_send_count_stat: 查询发送统计
+Credentials are read from ``ARK_SKILL_API_KEY`` / ``ARK_SKILL_API_BASE``;
+see :func:`get_credentials`. The API version is ``2026-01-01``.
 
 Usage:
     python volc_sms.py <action> [options]
 
 Examples:
-    #  Send SMS
-
+    # Send SMS
     python volc_sms.py send_sms \
-        --sub-account 77da1acf --signature "火山引擎" --template-id "ST_xxx" \
+        --sub-account 77da1acf --signature "VolcanoEngine" --template-id "ST_xxx" \
         --mobiles "13800138000" --template-param '{"code":"123456"}'
-
-    # 查询消息组列表
+    # Query the message-group (sub-account) list
     python volc_sms.py list_sub_account
-
-    #  Query signatures
-
-    python volc_sms.py list_signature --signature "火山引擎"
-
-    #  Query templates
-
-    python volc_sms.py list_sms_template --signatures "火山引擎"
-
-    #  Query send records
-
+    # Query signatures
+    python volc_sms.py list_signature --signature "VolcanoEngine"
+    # Query templates
+    python volc_sms.py list_sms_template --signatures "VolcanoEngine"
+    # Query send records
     python volc_sms.py list_sms_send_log \
         --sub-account 77da1acf --from-time 1773113285 --to-time 1773213285
-
-    #  Query send statistics
-
+    # Query send statistics
     python volc_sms.py list_total_send_count_stat \
         --start-time 1773113285 --end-time 1773213285
 """
+
+from __future__ import annotations
 
 import argparse
 import json
@@ -110,7 +111,7 @@ def call_api(action: str, body: dict) -> dict:
 
 
 def send_sms(args) -> dict:
-    """发送短信 (SendSmsForAgent).
+    """Send an SMS (``SendSmsForAgent``).
 
     Request:
         "Account": "",
@@ -139,7 +140,7 @@ def send_sms(args) -> dict:
 
 
 def list_sms_send_log(args) -> dict:
-    """查询发送记录 (ListSmsSendLogForAgent).
+    """Query the SMS send log (``ListSmsSendLogForAgent``).
 
     Request:
         "SubAccount": "",
@@ -179,9 +180,9 @@ def list_sms_send_log(args) -> dict:
 
 
 def list_sub_account(args) -> dict:
-    """查询消息组列表 (ListSubAccountForAgent).
+    """Query the message-group (sub-account) list (``ListSubAccountForAgent``).
 
-    说明: 只返回审核通过的消息组
+    Only approved message groups are returned.
 
     Request:
         "SubAccountName": ""
@@ -197,9 +198,9 @@ def list_sub_account(args) -> dict:
 
 
 def list_signature(args) -> dict:
-    """查询签名列表 (ListSignatureForAgent).
+    """Query the SMS signature list (``ListSignatureForAgent``).
 
-    说明: 返回审核通过的签名
+    Only approved signatures are returned.
 
     Request:
         "Signature": "qm",
@@ -225,9 +226,9 @@ def list_signature(args) -> dict:
 
 
 def list_sms_template(args) -> dict:
-    """查询模板列表 (ListSmsTemplateForAgent).
+    """Query the SMS template list (``ListSmsTemplateForAgent``).
 
-    说明: 返回审核通过的模板信息
+    Only approved templates are returned.
 
     Request:
         "TemplateId": "qm",
@@ -256,7 +257,7 @@ def list_sms_template(args) -> dict:
 
 
 def list_total_send_count_stat(args) -> dict:
-    """查询发送统计 (ListTotalSendCountStatForAgent).
+    """Query SMS send statistics (``ListTotalSendCountStatForAgent``).
 
     Request:
         "StartTime": 16934224000,

@@ -115,7 +115,6 @@ def _session_has_tool_work(messages: list[dict[str, Any]]) -> bool:
     return False
 
 
-
 logger = get_logger(__name__)
 
 # --- Permission gating ------------------------------------------------------
@@ -138,7 +137,7 @@ class PhaseToolsMixin:
         allows never reaches ``ask``.  When the safety engine still asks, it
         wants a human decision, and an autonomy self-run has no human to
         answer -- so the call fails closed instead of hanging the run.  This
-        is not a per-Eok allow-list; plugin configuration remains the single
+        is not a per-Ember allow-list; plugin configuration remains the single
         source of which tools exist.
 
         Returns:
@@ -147,9 +146,7 @@ class PhaseToolsMixin:
         if getattr(permission, "behavior", "") != "ask":
             return permission
         try:
-            origin = str(
-                (getattr(self.session, "metadata", None) or {}).get("origin") or ""
-            )
+            origin = str((getattr(self.session, "metadata", None) or {}).get("origin") or "")
         except Exception:
             return permission
         if origin != "autonomy":
@@ -191,13 +188,15 @@ class PhaseToolsMixin:
         if t.slash_command_mode == "spec" and self.spec_engine is not None:
             _current = self.spec_engine.current_spec
             t.spec_approved = _current is not None and (
-                hasattr(_current, "status") and getattr(_current.status, "value", None) == "approved"
+                hasattr(_current, "status")
+                and getattr(_current.status, "value", None) == "approved"
             )
             if not t.spec_approved:
                 # Override the spec mode instruction so the model knows to
                 # wait for approval before implementing.
                 yield create_system_message(
-                    "Specification is pending approval. Write tools are blocked. Wait for user to approve the spec before implementing.",
+                    "Specification is pending approval. Write tools are blocked. "
+                    "Wait for user to approve the spec before implementing.",
                     kind="spec",
                 )
         t.prepared = []
@@ -217,7 +216,9 @@ class PhaseToolsMixin:
                     args = {}
                     err_msg = f"Error: Invalid JSON arguments: {raw_args[:200]}"
                     yield create_tool_result(id=client_id, content=err_msg, is_error=True)
-                    self.session.add_tool_result(tc["id"], err_msg, is_error=True, client_id=client_id)
+                    self.session.add_tool_result(
+                        tc["id"], err_msg, is_error=True, client_id=client_id
+                    )
                     t.turn_events += 1
                     self._emit_tool_call(
                         tool_name=tc["name"],
@@ -264,7 +265,45 @@ class PhaseToolsMixin:
                 yield create_tool_call_end(id=client_id)
                 t.turn_events += 1
                 t.prepared.append(
-                    {"id": tc["id"], "client_id": client_id, "name": tc["name"], "args": args, "tool": None, "skip": True, "error": err_msg}
+                    {
+                        "id": tc["id"],
+                        "client_id": client_id,
+                        "name": tc["name"],
+                        "args": args,
+                        "tool": None,
+                        "skip": True,
+                        "error": err_msg,
+                    }
+                )
+                continue
+
+            if not self.discovery.is_tool_visible(self.session.id, tc["name"]):
+                err_msg = (
+                    f"Error: Tool '{tc['name']}' is not active in this session. "
+                    "Use manage(action='discover', query=...) to find the capability, "
+                    "then manage(action='activate', name=...) before calling it."
+                )
+                yield create_tool_result(id=client_id, content=err_msg, is_error=True)
+                self.session.add_tool_result(tc["id"], err_msg, is_error=True, client_id=client_id)
+                t.turn_events += 1
+                self._emit_tool_call(
+                    tool_name=tc["name"],
+                    latency_ms=0,
+                    success=False,
+                    error_message=err_msg,
+                )
+                yield create_tool_call_end(id=client_id)
+                t.turn_events += 1
+                t.prepared.append(
+                    {
+                        "id": tc["id"],
+                        "client_id": client_id,
+                        "name": tc["name"],
+                        "args": args,
+                        "tool": tool,
+                        "skip": True,
+                        "error": err_msg,
+                    }
                 )
                 continue
 
@@ -292,7 +331,15 @@ class PhaseToolsMixin:
                 yield create_tool_call_end(id=client_id)
                 t.turn_events += 1
                 t.prepared.append(
-                    {"id": tc["id"], "client_id": client_id, "name": tc["name"], "args": args, "tool": tool, "skip": True, "error": err_msg}
+                    {
+                        "id": tc["id"],
+                        "client_id": client_id,
+                        "name": tc["name"],
+                        "args": args,
+                        "tool": tool,
+                        "skip": True,
+                        "error": err_msg,
+                    }
                 )
                 continue
 
@@ -312,9 +359,12 @@ class PhaseToolsMixin:
             ):
                 # Markdown artifacts are the spec phase's deliverable: writing
                 # them stays allowed pre-approval (submit_review presents them).
-                _md_artifact = tc["name"] in ("file_write", "write_file", "writeFile", "file_edit") and str(
-                    args.get("file_path", "") or ""
-                ).lower().endswith(".md")
+                _md_artifact = tc["name"] in (
+                    "file_write",
+                    "write_file",
+                    "writeFile",
+                    "file_edit",
+                ) and str(args.get("file_path", "") or "").lower().endswith(".md")
                 if not _md_artifact:
                     # An approved standing spec goal also opens the gate: the
                     # spec engine's status is in-memory and is lost on reload,
@@ -328,7 +378,9 @@ class PhaseToolsMixin:
                     "for user review first."
                 )
                 yield create_tool_result(id=client_id, content=_spec_msg, is_error=True)
-                self.session.add_tool_result(tc["id"], _spec_msg, is_error=True, client_id=client_id)
+                self.session.add_tool_result(
+                    tc["id"], _spec_msg, is_error=True, client_id=client_id
+                )
                 t.turn_events += 1
                 self._emit_tool_call(
                     tool_name=tc["name"],
@@ -443,7 +495,9 @@ class PhaseToolsMixin:
                 )
                 yield create_tool_progress(id=p["client_id"], tool_name=p["name"], status="blocked")
                 yield create_tool_result(id=p["client_id"], content=retry_msg, is_error=True)
-                self.session.add_tool_result(p["id"], retry_msg, is_error=True, client_id=p["client_id"])
+                self.session.add_tool_result(
+                    p["id"], retry_msg, is_error=True, client_id=p["client_id"]
+                )
                 t.turn_events += 1
                 self._emit_tool_call(
                     tool_name=p["name"],
@@ -468,7 +522,9 @@ class PhaseToolsMixin:
                 # Degrade to ask: a crashed permission check must never
                 # translate into silent approval.
                 logger.error("Permission check failed for tool %s: %s", p["name"], _perm_exc)
-                permission = PermissionAsk(reason="Permission check unavailable; confirm to proceed.")
+                permission = PermissionAsk(
+                    reason="Permission check unavailable; confirm to proceed."
+                )
             permission = self._non_interactive_ask(permission)
             perm_source = "engine"
             perm_matched = str(getattr(permission, "rule", "") or "")
@@ -489,10 +545,16 @@ class PhaseToolsMixin:
                 },
             )
             if permission.behavior == "deny":
-                deny_reason = getattr(permission, "reason", "") or _permission_reason(p["name"]) or "Permission denied by policy."
+                deny_reason = (
+                    getattr(permission, "reason", "")
+                    or _permission_reason(p["name"])
+                    or "Permission denied by policy."
+                )
                 yield create_tool_progress(id=p["client_id"], tool_name=p["name"], status="denied")
                 yield create_tool_result(id=p["client_id"], content=deny_reason, is_error=True)
-                self.session.add_tool_result(p["id"], deny_reason, is_error=True, client_id=p["client_id"])
+                self.session.add_tool_result(
+                    p["id"], deny_reason, is_error=True, client_id=p["client_id"]
+                )
                 t.turn_events += 1
                 self._emit_tool_call(
                     tool_name=p["name"],
@@ -512,7 +574,9 @@ class PhaseToolsMixin:
                 # \brm\s+.*-(?:[a-z]*r[a-z]*f|rf)\b").  Fall back
                 # to a generic message if the engine didn't supply
                 # one.
-                permission_reason = getattr(permission, "reason", "") or _permission_reason(p["name"])
+                permission_reason = getattr(permission, "reason", "") or _permission_reason(
+                    p["name"]
+                )
                 await self.hook_system.emit_permission_request(p["name"], permission_reason)
                 yield create_permission_request(
                     tool_name=p["name"],
@@ -523,7 +587,9 @@ class PhaseToolsMixin:
                 if not permission_granted:
                     err_msg = "Permission denied by user."
                     yield create_tool_result(id=p["client_id"], content=err_msg, is_error=True)
-                    self.session.add_tool_result(p["id"], err_msg, is_error=True, client_id=p["client_id"])
+                    self.session.add_tool_result(
+                        p["id"], err_msg, is_error=True, client_id=p["client_id"]
+                    )
                     t.turn_events += 1
                     self._emit_tool_call(
                         tool_name=p["name"],
@@ -542,7 +608,9 @@ class PhaseToolsMixin:
                 block_reason = pre_hook.get("block_reason") or f"Blocked by hook: {p['name']}"
                 yield create_tool_progress(id=p["client_id"], tool_name=p["name"], status="blocked")
                 yield create_tool_result(id=p["client_id"], content=block_reason, is_error=True)
-                self.session.add_tool_result(p["id"], block_reason, is_error=True, client_id=p["client_id"])
+                self.session.add_tool_result(
+                    p["id"], block_reason, is_error=True, client_id=p["client_id"]
+                )
                 t.turn_events += 1
                 self._emit_tool_call(
                     tool_name=p["name"],
@@ -570,9 +638,13 @@ class PhaseToolsMixin:
                 _pre_bash = await self.hook_system.emit_pre_bash(_bash_cmd)
                 if _pre_bash and _pre_bash.get("block"):
                     _bash_reason = _pre_bash.get("block_reason") or "Blocked by hook: bash"
-                    yield create_tool_progress(id=p["client_id"], tool_name=p["name"], status="blocked")
+                    yield create_tool_progress(
+                        id=p["client_id"], tool_name=p["name"], status="blocked"
+                    )
                     yield create_tool_result(id=p["client_id"], content=_bash_reason, is_error=True)
-                    self.session.add_tool_result(p["id"], _bash_reason, is_error=True, client_id=p["client_id"])
+                    self.session.add_tool_result(
+                        p["id"], _bash_reason, is_error=True, client_id=p["client_id"]
+                    )
                     t.turn_events += 1
                     self._emit_tool_call(
                         tool_name=p["name"],
@@ -586,7 +658,11 @@ class PhaseToolsMixin:
                     p["error"] = _bash_reason
                     continue
                 _bash_mi = (_pre_bash or {}).get("modified_input") or {}
-                if isinstance(p["args"], dict) and isinstance(_bash_mi.get("command"), str) and _bash_mi["command"]:
+                if (
+                    isinstance(p["args"], dict)
+                    and isinstance(_bash_mi.get("command"), str)
+                    and _bash_mi["command"]
+                ):
                     p["args"]["command"] = _bash_mi["command"]
 
             # ── goal_complete: the model's explicit end of goal mode ──
@@ -597,10 +673,15 @@ class PhaseToolsMixin:
                         "In spec mode the review decides when implementation may proceed."
                     )
                     yield create_tool_result(id=p["client_id"], content=_gc_err, is_error=True)
-                    self.session.add_tool_result(p["id"], _gc_err, is_error=True, client_id=p["client_id"])
+                    self.session.add_tool_result(
+                        p["id"], _gc_err, is_error=True, client_id=p["client_id"]
+                    )
                     t.turn_events += 1
                     self._emit_tool_call(
-                        tool_name=p["name"], latency_ms=0, success=False, error_message=_gc_err,
+                        tool_name=p["name"],
+                        latency_ms=0,
+                        success=False,
+                        error_message=_gc_err,
                     )
                     yield create_tool_call_end(id=p["client_id"])
                     t.turn_events += 1
@@ -613,7 +694,9 @@ class PhaseToolsMixin:
                 self.session.add_tool_result(p["id"], _gc_ok, client_id=p["client_id"])
                 t.turn_events += 1
                 self._emit_tool_call(
-                    tool_name=p["name"], latency_ms=0, success=True,
+                    tool_name=p["name"],
+                    latency_ms=0,
+                    success=True,
                 )
                 yield create_tool_call_end(id=p["client_id"])
                 t.turn_events += 1
@@ -649,7 +732,10 @@ class PhaseToolsMixin:
                     )
                     t.turn_events += 1
                     self._emit_tool_call(
-                        tool_name=p["name"], latency_ms=0, success=False, error_message=result,
+                        tool_name=p["name"],
+                        latency_ms=0,
+                        success=False,
+                        error_message=result,
                     )
                     yield create_tool_call_end(id=p["client_id"])
                     t.turn_events += 1
@@ -661,13 +747,12 @@ class PhaseToolsMixin:
                 # _build_review_from_args); normal and goal modes just show the
                 # card so the user can approve or redirect the finished work
                 # without first entering spec mode.
-                review = self._build_review_from_args(
-                    p["args"], mode_now, p["client_id"]
-                )
+                review = self._build_review_from_args(p["args"], mode_now, p["client_id"])
                 if review is None:
                     logger.warning(
                         "[review] submit_review produced no card: mode=%s args=%r",
-                        mode_now, p["args"],
+                        mode_now,
+                        p["args"],
                     )
                     result = (
                         "Error: submit_review produced no review card because "
@@ -676,10 +761,15 @@ class PhaseToolsMixin:
                         "submit_review again with their real paths."
                     )
                     yield create_tool_result(id=p["client_id"], content=result, is_error=True)
-                    self.session.add_tool_result(p["id"], result, is_error=True, client_id=p["client_id"])
+                    self.session.add_tool_result(
+                        p["id"], result, is_error=True, client_id=p["client_id"]
+                    )
                     t.turn_events += 1
                     self._emit_tool_call(
-                        tool_name=p["name"], latency_ms=0, success=False, error_message=result,
+                        tool_name=p["name"],
+                        latency_ms=0,
+                        success=False,
+                        error_message=result,
                     )
                     yield create_tool_call_end(id=p["client_id"])
                     t.turn_events += 1
@@ -690,7 +780,10 @@ class PhaseToolsMixin:
                 # the desktop renders the review card from it.
                 logger.info(
                     "[review] card shown: review=%s call=%s mode=%s files=%d",
-                    review.review_id, p["client_id"], mode_now, len(review.files),
+                    review.review_id,
+                    p["client_id"],
+                    mode_now,
+                    len(review.files),
                 )
                 yield create_system_message(
                     f"__review__:{json.dumps(review.__dict__, ensure_ascii=False)}",
@@ -704,7 +797,8 @@ class PhaseToolsMixin:
                     await asyncio.wait_for(self._review_event.wait(), timeout=1800.0)
                 except TimeoutError:
                     self._review_decision = (
-                        False, "The review request timed out; the user has not decided yet.",
+                        False,
+                        "The review request timed out; the user has not decided yet.",
                     )
                     # Nothing waits on the card any more -- retire it, or it
                     # keeps offering a decision that goes nowhere.
@@ -720,7 +814,9 @@ class PhaseToolsMixin:
                 approved, feedback = self._review_decision or (False, "")
                 logger.info(
                     "[review] resolved: review=%s approved=%s feedback=%r",
-                    review.review_id, approved, feedback[:80],
+                    review.review_id,
+                    approved,
+                    feedback[:80],
                 )
                 if approved:
                     result = (
@@ -744,7 +840,9 @@ class PhaseToolsMixin:
                 self.session.add_tool_result(p["id"], result, client_id=p["client_id"])
                 t.turn_events += 1
                 self._emit_tool_call(
-                    tool_name=p["name"], latency_ms=0, success=True,
+                    tool_name=p["name"],
+                    latency_ms=0,
+                    success=True,
                 )
                 yield create_tool_call_end(id=p["client_id"])
                 t.turn_events += 1
@@ -972,7 +1070,9 @@ class PhaseToolsMixin:
                         args = {}
                         err_msg = f"Error: Invalid JSON arguments: {raw_args[:200]}"
                         yield create_tool_result(id=client_id, content=err_msg, is_error=True)
-                        self.session.add_tool_result(tc["id"], err_msg, is_error=True, client_id=client_id)
+                        self.session.add_tool_result(
+                            tc["id"], err_msg, is_error=True, client_id=client_id
+                        )
                         t.turn_events += 1
                         yield create_tool_call_end(id=client_id)
                         t.turn_events += 1
@@ -984,7 +1084,23 @@ class PhaseToolsMixin:
                 if tool is None:
                     err_msg = f"Error: Unknown tool: {tc['name']}"
                     yield create_tool_result(id=client_id, content=err_msg, is_error=True)
-                    self.session.add_tool_result(tc["id"], err_msg, is_error=True, client_id=client_id)
+                    self.session.add_tool_result(
+                        tc["id"], err_msg, is_error=True, client_id=client_id
+                    )
+                    t.turn_events += 1
+                    yield create_tool_call_end(id=client_id)
+                    t.turn_events += 1
+                    continue
+
+                if not self.discovery.is_tool_visible(self.session.id, tc["name"]):
+                    err_msg = (
+                        f"Error: Tool '{tc['name']}' is not active in this session. "
+                        "Activate it through manage before calling it."
+                    )
+                    yield create_tool_result(id=client_id, content=err_msg, is_error=True)
+                    self.session.add_tool_result(
+                        tc["id"], err_msg, is_error=True, client_id=client_id
+                    )
                     t.turn_events += 1
                     yield create_tool_call_end(id=client_id)
                     t.turn_events += 1
@@ -994,7 +1110,9 @@ class PhaseToolsMixin:
                 if _schema_err:
                     err_msg = f"Error: invalid arguments for tool '{tc['name']}': {_schema_err}"
                     yield create_tool_result(id=client_id, content=err_msg, is_error=True)
-                    self.session.add_tool_result(tc["id"], err_msg, is_error=True, client_id=client_id)
+                    self.session.add_tool_result(
+                        tc["id"], err_msg, is_error=True, client_id=client_id
+                    )
                     t.turn_events += 1
                     self._emit_tool_call(
                         tool_name=tc["name"],
@@ -1017,7 +1135,8 @@ class PhaseToolsMixin:
                 ):
                     _current = self.spec_engine.current_spec
                     t.spec_approved = _current is not None and (
-                        hasattr(_current, "status") and getattr(_current.status, "value", None) == "approved"
+                        hasattr(_current, "status")
+                        and getattr(_current.status, "value", None) == "approved"
                     )
                     _spec_block = not t.spec_approved
                 if _spec_block:
@@ -1027,7 +1146,9 @@ class PhaseToolsMixin:
                         "for user review first."
                     )
                     yield create_tool_result(id=client_id, content=_spec_msg, is_error=True)
-                    self.session.add_tool_result(tc["id"], _spec_msg, is_error=True, client_id=client_id)
+                    self.session.add_tool_result(
+                        tc["id"], _spec_msg, is_error=True, client_id=client_id
+                    )
                     t.turn_events += 1
                     self._emit_tool_call(
                         tool_name=tc["name"],
@@ -1065,11 +1186,15 @@ class PhaseToolsMixin:
                     if self._cancelled():
                         break
                     if not _tool_retry_allowed(p, self._recent_tool_names):
-                        retry_msg = "Blocked repeated high-risk tool retry. " + p.get("semantics", {}).get(
-                            "safe_fallback", "Gather more context before retrying."
+                        retry_msg = "Blocked repeated high-risk tool retry. " + p.get(
+                            "semantics", {}
+                        ).get("safe_fallback", "Gather more context before retrying.")
+                        yield create_tool_result(
+                            id=p["client_id"], content=retry_msg, is_error=True
                         )
-                        yield create_tool_result(id=p["client_id"], content=retry_msg, is_error=True)
-                        self.session.add_tool_result(p["id"], retry_msg, is_error=True, client_id=p["client_id"])
+                        self.session.add_tool_result(
+                            p["id"], retry_msg, is_error=True, client_id=p["client_id"]
+                        )
                         t.turn_events += 1
                         self._emit_tool_call(
                             tool_name=p["name"],
@@ -1089,8 +1214,12 @@ class PhaseToolsMixin:
                     except Exception as _perm_exc:
                         # Degrade to ask: a crashed permission check must
                         # never translate into silent approval.
-                        logger.error("Permission check failed for tool %s: %s", p["name"], _perm_exc)
-                        permission = PermissionAsk(reason="Permission check unavailable; confirm to proceed.")
+                        logger.error(
+                            "Permission check failed for tool %s: %s", p["name"], _perm_exc
+                        )
+                        permission = PermissionAsk(
+                            reason="Permission check unavailable; confirm to proceed."
+                        )
                     permission = self._non_interactive_ask(permission)
                     perm_source = "engine"
                     perm_matched = str(getattr(permission, "rule", "") or "")
@@ -1110,9 +1239,17 @@ class PhaseToolsMixin:
                         },
                     )
                     if permission.behavior == "deny":
-                        deny_reason = getattr(permission, "reason", "") or _permission_reason(p["name"]) or "Permission denied by policy."
-                        yield create_tool_result(id=p["client_id"], content=deny_reason, is_error=True)
-                        self.session.add_tool_result(p["id"], deny_reason, is_error=True, client_id=p["client_id"])
+                        deny_reason = (
+                            getattr(permission, "reason", "")
+                            or _permission_reason(p["name"])
+                            or "Permission denied by policy."
+                        )
+                        yield create_tool_result(
+                            id=p["client_id"], content=deny_reason, is_error=True
+                        )
+                        self.session.add_tool_result(
+                            p["id"], deny_reason, is_error=True, client_id=p["client_id"]
+                        )
                         t.turn_events += 1
                         self._emit_tool_call(
                             tool_name=p["name"],
@@ -1127,18 +1264,26 @@ class PhaseToolsMixin:
                         continue
 
                     if permission.behavior == "ask":
-                        permission_reason = getattr(permission, "reason", "") or _permission_reason(p["name"])
+                        permission_reason = getattr(permission, "reason", "") or _permission_reason(
+                            p["name"]
+                        )
                         await self.hook_system.emit_permission_request(p["name"], permission_reason)
                         yield create_permission_request(
                             tool_name=p["name"],
                             reason=permission_reason,
                         )
                         permission_granted = await self._request_permission(p["name"])
-                        await self.hook_system.emit_permission_response(p["name"], permission_granted)
+                        await self.hook_system.emit_permission_response(
+                            p["name"], permission_granted
+                        )
                         if not permission_granted:
                             err_msg = "Permission denied by user."
-                            yield create_tool_result(id=p["client_id"], content=err_msg, is_error=True)
-                            self.session.add_tool_result(p["id"], err_msg, is_error=True, client_id=p["client_id"])
+                            yield create_tool_result(
+                                id=p["client_id"], content=err_msg, is_error=True
+                            )
+                            self.session.add_tool_result(
+                                p["id"], err_msg, is_error=True, client_id=p["client_id"]
+                            )
                             t.turn_events += 1
                             self._emit_tool_call(
                                 tool_name=p["name"],
@@ -1154,9 +1299,15 @@ class PhaseToolsMixin:
 
                     pre_hook = await self.hook_system.emit_pre_tool(p["name"], p["args"])
                     if pre_hook and pre_hook.get("block"):
-                        block_reason = pre_hook.get("block_reason") or f"Blocked by hook: {p['name']}"
-                        yield create_tool_result(id=p["client_id"], content=block_reason, is_error=True)
-                        self.session.add_tool_result(p["id"], block_reason, is_error=True, client_id=p["client_id"])
+                        block_reason = (
+                            pre_hook.get("block_reason") or f"Blocked by hook: {p['name']}"
+                        )
+                        yield create_tool_result(
+                            id=p["client_id"], content=block_reason, is_error=True
+                        )
+                        self.session.add_tool_result(
+                            p["id"], block_reason, is_error=True, client_id=p["client_id"]
+                        )
                         t.turn_events += 1
                         self._emit_tool_call(
                             tool_name=p["name"],
@@ -1177,13 +1328,21 @@ class PhaseToolsMixin:
                     # Bash gate for secondary tools (same contract as the
                     # primary path above).
                     if p["name"] == "bash" and not p.get("skip"):
-                        _bash_cmd = p["args"].get("command", "") if isinstance(p["args"], dict) else ""
+                        _bash_cmd = (
+                            p["args"].get("command", "") if isinstance(p["args"], dict) else ""
+                        )
                         _pre_bash = await self.hook_system.emit_pre_bash(_bash_cmd)
                         if _pre_bash and _pre_bash.get("block"):
                             _bash_reason = _pre_bash.get("block_reason") or "Blocked by hook: bash"
-                            yield create_tool_progress(id=p["client_id"], tool_name=p["name"], status="blocked")
-                            yield create_tool_result(id=p["client_id"], content=_bash_reason, is_error=True)
-                            self.session.add_tool_result(p["id"], _bash_reason, is_error=True, client_id=p["client_id"])
+                            yield create_tool_progress(
+                                id=p["client_id"], tool_name=p["name"], status="blocked"
+                            )
+                            yield create_tool_result(
+                                id=p["client_id"], content=_bash_reason, is_error=True
+                            )
+                            self.session.add_tool_result(
+                                p["id"], _bash_reason, is_error=True, client_id=p["client_id"]
+                            )
                             t.turn_events += 1
                             self._emit_tool_call(
                                 tool_name=p["name"],
@@ -1197,7 +1356,11 @@ class PhaseToolsMixin:
                             p["error"] = _bash_reason
                             continue
                         _bash_mi = (_pre_bash or {}).get("modified_input") or {}
-                        if isinstance(p["args"], dict) and isinstance(_bash_mi.get("command"), str) and _bash_mi["command"]:
+                        if (
+                            isinstance(p["args"], dict)
+                            and isinstance(_bash_mi.get("command"), str)
+                            and _bash_mi["command"]
+                        ):
                             p["args"]["command"] = _bash_mi["command"]
 
             # Execute secondary tools sequentially
@@ -1228,7 +1391,9 @@ class PhaseToolsMixin:
                     # every tool_use still receives a tool_result.
                     _cascade_err = f"Tool execution was cancelled: {_cascade_reason}"
                     yield create_tool_result(id=p["client_id"], content=_cascade_err, is_error=True)
-                    self.session.add_tool_result(p["id"], _cascade_err, is_error=True, client_id=p["client_id"])
+                    self.session.add_tool_result(
+                        p["id"], _cascade_err, is_error=True, client_id=p["client_id"]
+                    )
                     t.turn_events += 1
                     self._emit_tool_call(
                         tool_name=p["name"],
@@ -1249,19 +1414,28 @@ class PhaseToolsMixin:
                             "In spec mode the review decides when implementation may proceed."
                         )
                         yield create_tool_result(id=p["client_id"], content=_gc2, is_error=True)
-                        self.session.add_tool_result(p["id"], _gc2, is_error=True, client_id=p["client_id"])
+                        self.session.add_tool_result(
+                            p["id"], _gc2, is_error=True, client_id=p["client_id"]
+                        )
                         t.turn_events += 1
                         self._emit_tool_call(
-                            tool_name=p["name"], latency_ms=0, success=False, error_message=_gc2,
+                            tool_name=p["name"],
+                            latency_ms=0,
+                            success=False,
+                            error_message=_gc2,
                         )
                     else:
                         self._mode_mgr.complete_goal_mode()
-                        _gc2 = "Goal marked complete. Goal mode has ended; give a short final report."
+                        _gc2 = (
+                            "Goal marked complete. Goal mode has ended; give a short final report."
+                        )
                         yield create_tool_result(id=p["client_id"], content=_gc2)
                         self.session.add_tool_result(p["id"], _gc2, client_id=p["client_id"])
                         t.turn_events += 1
                         self._emit_tool_call(
-                            tool_name=p["name"], latency_ms=0, success=True,
+                            tool_name=p["name"],
+                            latency_ms=0,
+                            success=True,
                         )
                         p["result"] = _gc2
                     yield create_tool_call_end(id=p["client_id"])
@@ -1286,7 +1460,9 @@ class PhaseToolsMixin:
                     # events (converged from the retired ToolPipeline).
                     _progress_chunks: list[str] = []
 
-                    def _on_tool_progress(chunk: str, _chunks: list[str] = _progress_chunks) -> None:
+                    def _on_tool_progress(
+                        chunk: str, _chunks: list[str] = _progress_chunks
+                    ) -> None:
                         _chunks.append(chunk)
 
                     _emitter_token = set_progress_emitter(_on_tool_progress)

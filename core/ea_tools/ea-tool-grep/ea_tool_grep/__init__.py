@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -20,7 +21,18 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA grep Plugin package (system-default)."""
+"""Package: ea_tool_grep.
+
+Public entry point for the ``ea-tool-grep`` plugin. The package init re-exports
+the ``create_plugin`` factory and the ``grep_tool`` object so the harness can
+register the plugin without importing sub-modules directly. Both names are
+exposed through :data:`__all__` to remain the documented, stable API of this
+package. Importing the package is intentionally cheap: it only pulls in the
+plugin definition, never the search kernel's native bindings.
+"""
+
+from __future__ import annotations
+
 from ea_tool_grep.plugin import create_plugin
 from ea_tool_grep.tool import grep_tool
 

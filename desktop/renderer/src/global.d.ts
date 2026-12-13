@@ -120,12 +120,12 @@ interface ElectronAPI {
   appearanceInterfaceSize(size: "medium" | "large"): void;
   trayPopupAction(action: string | null, sessionId: string | null): void;
   traySessionsUpdate(sessions: any[]): void;
-  traySessionsBothUpdate(payload: { normal: any[]; iwork: any[]; workspaces?: any[] }): void;
+  traySessionsBothUpdate(payload: { normal: any[]; workspace: any[]; workspaces?: any[] }): void;
   trayModeUpdate(mode: string): void;
   onTrayData(callback: (data: {
     sessions: any[];
     sessionsNormal?: any[];
-    sessionsIwork?: any[];
+    sessionsWorkspace?: any[];
     activeMode?: string;
     locale: string;
     theme: string;

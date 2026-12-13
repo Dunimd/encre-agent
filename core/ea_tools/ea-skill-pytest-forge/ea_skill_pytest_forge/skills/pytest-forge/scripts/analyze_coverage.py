@@ -1,22 +1,49 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+"""Test-coverage blind-spot analyzer (pytest-forge sub-capability).
+
+Consumes a Python source file plus an optional existing test file or
+directory, and produces a blind-spot analysis report (report.md) plus a
+directly runnable gap-test skeleton (test_<module>_gaps.py).
+
+Works in tandem with generate_tests.py:
+  1) generate_tests.py seeds volume from scratch (smoke tests for all functions).
+  2) analyze_coverage.py fills gaps (finds functions/methods not covered by the
+     existing tests, ranks them by risk, and auto-generates skeletons for gaps).
+
+Design principles:
+- The primary path measures real line coverage with coverage.py; if coverage is
+  unavailable or the test run fails, it degrades to static name matching.
+- When no tests are provided, everything is treated as a blind spot (equivalent
+  to prompting the user to start from scratch with generate_tests.py).
+- Reuses generate_tests.build_test_file for gap skeletons, guaranteeing the
+  output is always syntactically valid and runnable.
+- All exceptions are swallowed into a readable hint; the tool itself never crashes.
+"""
+
 from __future__ import annotations
 
-"""
-测试覆盖率盲区分析器（pytest-forge 子能力）
-科大讯飞 AI 数据智能分析与应用 Skill 开发挑战赛 · 方向二：测试与质量保障。
-
-输入：Python 源码文件 + （可选的）现有测试文件/目录
-输出：盲区分析报告 report.md + 可直接运行的缺口测试骨架 test_<模块>_gaps.py
-
-与 generate_tests.py 形成「组合拳」：
-  1) generate_tests.py 从零铺量（为所有函数生成冒烟测试）
-  2) analyze_coverage.py 查漏补缺（找出现有测试中未覆盖的函数/方法，按风险排序，并自动为缺口补骨架）
-
-设计原则：高鲁棒性
-- 主路径用 coverage.py 实测行覆盖；coverage 不可用或测试运行失败时自动降级为静态名称匹配
-- 未提供任何测试 → 视为全部盲区（等价于提示用 generate_tests.py 从零生成），不崩溃
-- 复用 generate_tests.build_test_file 生成缺口骨架，保证语法永远合法、可运行
-- 所有异常被吞掉并给出可读提示，工具自身零崩溃
-"""
 import ast
 import json
 import os
@@ -26,7 +53,7 @@ import subprocess
 import datetime
 import traceback
 
-# 加载 generate_tests 模块（pytest 生成器）
+# Load the generate_tests module (the pytest generator).
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 GEN_PATH = os.path.join(SCRIPT_DIR, "generate_tests.py")
 _spec = __import__("importlib.util").util.spec_from_file_location("utg_generate", GEN_PATH)
@@ -37,10 +64,10 @@ SPECIAL_DUNDERS = {"__str__", "__len__", "__repr__", "__eq__", "__getitem__"}
 
 
 # --------------------------------------------------------------------------- #
-# 单元提取（分支 / 复杂度 / __init__）
+# Unit extraction (branches / complexity / __init__)
 # --------------------------------------------------------------------------- #
 def count_branches(node):
-    """统计分支/决策点数量，作为复杂度权重。"""
+    """Count branch/decision points as a complexity weight."""
     c = 0
     for n in ast.walk(node):
         if isinstance(n, (ast.If, ast.For, ast.AsyncFor, ast.While,
@@ -51,6 +78,7 @@ def count_branches(node):
 
 
 def make_unit(node, qual, kind, parent=None):
+    """Describe a single testable unit (function or method)."""
     name = node.name
     exposure = 0.4 if (name.startswith("_") and not name.startswith("__")) else 1.0
     return {
@@ -69,6 +97,7 @@ def make_unit(node, qual, kind, parent=None):
 
 
 def is_testable_method(m):
+    """Return True if a class member is worth generating tests for."""
     if not isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)):
         return False
     if m.name == "__init__":
@@ -79,6 +108,7 @@ def is_testable_method(m):
 
 
 def extract_units(tree):
+    """Collect every testable function and method in the module."""
     units = []
     for n in tree.body:
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -92,10 +122,10 @@ def extract_units(tree):
 
 
 # --------------------------------------------------------------------------- #
-# 测试发现 / 覆盖分类
+# Test discovery / coverage classification
 # --------------------------------------------------------------------------- #
 def find_test_files(tests_path):
-    """返回测试文件路径列表；tests_path 可为文件或目录。"""
+    """Return the list of test file paths; tests_path may be a file or directory."""
     if tests_path is None:
         return []
     if os.path.isfile(tests_path):
@@ -110,6 +140,7 @@ def find_test_files(tests_path):
 
 
 def read_test_source(files):
+    """Concatenate the source of every test file that can be read."""
     chunks = []
     for f in files:
         try:
@@ -121,7 +152,7 @@ def read_test_source(files):
 
 
 def coverage_run(src_abs, tests_path, out_dir):
-    """用 coverage.py（Python API）精确测量单个源码文件的行覆盖。
+    """Measure real line coverage of a single source file with coverage.py.
 
     Key points:
     - Use `include=[src_abs]` to lock onto the file under test and avoid pulling
@@ -143,7 +174,7 @@ def coverage_run(src_abs, tests_path, out_dir):
         rc = pytest.main([tests_path, "-q", "-p", "no:cacheprovider"])
         cov.stop()
         data = cov.get_data()
-        # normcase 归一化（Windows 大小写不敏感）
+        # normcase normalization (Windows is case-insensitive)
         key = None
         for mf in data.measured_files():
             if os.path.normcase(os.path.abspath(mf)) == os.path.normcase(src_abs):
@@ -164,7 +195,7 @@ def coverage_run(src_abs, tests_path, out_dir):
 
 def classify(units, mode, src_abs, tests_path, test_src, out_dir):
     """
-    返回 (covered_map, ratio_map, mode_used)
+    Returns (covered_map, ratio_map, mode_used)
     covered_map: qual -> bool
     ratio_map:   qual -> float (0~1)
     """
@@ -175,7 +206,7 @@ def classify(units, mode, src_abs, tests_path, test_src, out_dir):
         if cov_result is not None:
             mode_used = "coverage"
         elif mode == "coverage":
-            # coverage 失败 → 标注模式（全盲区）
+            # coverage failed -> flag mode (everything is a blind spot)
             mode_used = "coverage(失败→全盲区)"
 
     if cov_result is not None:
@@ -183,7 +214,7 @@ def classify(units, mode, src_abs, tests_path, test_src, out_dir):
         covered = {}
         ratio = {}
         for u in units:
-            # 排除 def 签名行（import 时也会执行，不算覆盖）
+            # Exclude the def signature line (it runs on import, not coverage).
             body = set(range(u["start"], u["end"] + 1))
             if u["end"] > u["start"]:
                 body.discard(u["start"])
@@ -192,14 +223,14 @@ def classify(units, mode, src_abs, tests_path, test_src, out_dir):
                 covered[u["qual"]] = len(hit) > 0
                 ratio[u["qual"]] = len(hit) / max(1, len(body))
             else:
-                # 单行 def 无可执行 body（import 时不产生行命中）
-                # 回退为静态名称匹配
+                # Single-line def has no executable body (no line hit on import).
+                # Fall back to static name matching.
                 name_hit = u["name"] in test_src
                 covered[u["qual"]] = name_hit
                 ratio[u["qual"]] = 1.0 if name_hit else 0.0
         return covered, ratio, mode_used
 
-    # 静态降级（名称匹配）
+    # Static degradation (name matching)
     mode_used = "static(名称匹配)" if mode_used != "coverage(失败→全盲区)" else mode_used
     covered = {}
     ratio = {}
@@ -211,15 +242,16 @@ def classify(units, mode, src_abs, tests_path, test_src, out_dir):
 
 
 # --------------------------------------------------------------------------- #
-# 缺口骨架（复用 generate_tests.build_test_file）
+# Gap skeleton (reuses generate_tests.build_test_file)
 # --------------------------------------------------------------------------- #
 def build_gap_targets(units, tree, gap_quals):
+    """Build test targets covering only the units that are still blind spots."""
     targets = []
-    # 先处理顶层函数
+    # Handle top-level functions first.
     for u in units:
         if u["kind"] == "func" and u["qual"] in gap_quals:
             targets.append(gen.make_func_target(u["node"]))
-    # 方法按 parent 类归组
+    # Group methods under their parent class.
     seen = set()
     for u in units:
         if u["kind"] == "method" and u["qual"] in gap_quals:
@@ -239,13 +271,15 @@ def build_gap_targets(units, tree, gap_quals):
 
 
 # --------------------------------------------------------------------------- #
-# &
+# Prioritization and reporting
 # --------------------------------------------------------------------------- #
 def priority_score(u, ratio):
+    """Score a blind spot: higher means it should be tested first."""
     return (1.0 - ratio) * (1.0 + 0.15 * u["branches"]) * u["exposure"]
 
 
 def prio_tag(score):
+    """Map a priority score to a coarse high/medium/low label."""
     if score >= 2.0:
         return "🔴 高"
     if score >= 1.0:
@@ -254,6 +288,7 @@ def prio_tag(score):
 
 
 def reason_text(u, ratio):
+    """Build the human-readable reason column for the priority table."""
     parts = ["覆盖率 %.0f%%" % (ratio * 100)]
     if u["branches"] >= 3:
         parts.append("分支复杂(%d)" % u["branches"])
@@ -267,6 +302,7 @@ def reason_text(u, ratio):
 
 def write_report(path, stats, units, covered_map, ratio_map, blind_sorted,
                  gap_test_rel, mode_used, no_tests, tests_path):
+    """Render the Markdown blind-spot analysis report."""
     L = []
     L.append("# Test Coverage Blind-Spot Analysis Report (pytest-forge)")
     L.append("")
@@ -286,7 +322,7 @@ def write_report(path, stats, units, covered_map, ratio_map, blind_sorted,
              % ("yes (over %d units, took first %d)" % (gen.MAX_FUNCS, gen.MAX_FUNCS) if stats["truncated"] else "no"))
     L.append("")
 
-    # 明细表
+    # Detail table
     L.append("## 逐项覆盖明细")
     L.append("")
     L.append("| 单元 | 类型 | 行区间 | 分支数 | 覆盖率 | 状态 |")
@@ -299,7 +335,7 @@ def write_report(path, stats, units, covered_map, ratio_map, blind_sorted,
                  % (u["qual"], typ, rng, u["branches"], ratio_map[u["qual"]] * 100, st))
     L.append("")
 
-    # 优先级表
+    # Priority table
     L.append("## 盲区补测优先级（按风险排序）")
     L.append("")
     if not blind_sorted:
@@ -316,7 +352,7 @@ def write_report(path, stats, units, covered_map, ratio_map, blind_sorted,
                  "分值越高越应优先补测。")
     L.append("")
 
-    # 缺口骨架
+    # Gap skeleton
     L.append("## 缺口测试骨架")
     L.append("")
     if gap_test_rel:
@@ -345,6 +381,7 @@ def write_report(path, stats, units, covered_map, ratio_map, blind_sorted,
 
 # --------------------------------------------------------------------------- #
 def main():
+    """CLI entry point: analyze coverage gaps and emit a report plus gap tests."""
     ap = argparse.ArgumentParser(description="测试覆盖率盲区分析器")
     ap.add_argument("-i", "--input", required=True, help="Python 源码文件路径")
     ap.add_argument("-t", "--tests", default=None,
@@ -359,7 +396,7 @@ def main():
         print("[ERROR] 输入文件不存在: %s" % src_path, file=sys.stderr)
         return 2
 
-    # -t 未指定时，尝试同目录 test_<模块>.py
+    # When -t is omitted, look for a sibling test_<module>.py.
     tests_path = os.path.abspath(args.tests) if args.tests else None
     no_tests = False
     if not tests_path:
@@ -387,7 +424,7 @@ def main():
     try:
         tree = ast.parse(source, filename=src_path)
     except SyntaxError as e:
-        # 语法错误 → 直接写报告
+        # Syntax error -> write the report directly.
         with open(report_path, "w", encoding="utf-8") as f:
             f.write("# 测试覆盖率盲区分析报告\n\n"
                     "> 源码存在语法错误（行 %s）：%s。无法解析提取单元，请先修复源码。\n"
@@ -421,7 +458,7 @@ def main():
         u["score"] = priority_score(u, ratio_map[u["qual"]])
     blind_sorted = sorted(blind, key=lambda u: -u["score"])
 
-    # （自动生成缺口骨架）
+    # (Auto-generate the gap skeleton.)
     gap_test_rel = None
     if gap_quals:
         try:

@@ -1,0 +1,691 @@
+/* ── Settings: Usage Stats Dashboard ──────────────────────────────── */
+.usage-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 100%;
+  box-sizing: border-box;
+  text-align: center;
+  padding: 60px 20px;
+  color: var(--text-muted);
+}
+.usage-empty-icon {
+  font-size: 40px;
+  margin-bottom: 12px;
+  opacity: 0.3;
+}
+.usage-empty-text {
+  font-size: 14px;
+}
+
+.usage-metrics {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 16px 24px;
+  margin-bottom: 16px;
+}
+.usage-metric {
+  flex: 1;
+  text-align: center;
+  min-width: 0;
+  position: relative;
+}
+.usage-metric-value {
+  display: block;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+.usage-metric-label {
+  display: block;
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.usage-metric-vr {
+  width: 1px;
+  height: 32px;
+  background: var(--border);
+  flex-shrink: 0;
+  margin: 0 8px;
+}
+
+.usage-chart-box {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px;
+}
+.usage-chart-box--compact {
+  padding: 10px;
+}
+.settings-section-title .usage-groupby-seg {
+  margin-inline-start: auto;
+}
+.usage-chart-row {
+  display: flex;
+  gap: 16px;
+}
+.usage-chart-box-half {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Unified bar chart legend · uses design-system surface, border and
+ * radius tokens. */
+.usage-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}
+.usage-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  max-width: 100%;
+}
+/* Overflow chip: "+N" for groups beyond the top-8 legend entries. */
+.usage-legend-item--more {
+  color: var(--text-tertiary);
+  font-weight: 500;
+  cursor: default;
+}
+.usage-model-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+.usage-legend-name {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+/* Heatmap ramp · used inside the activity heatmap.  Each level is
+ * exposed as a CSS variable so light/dark can override it without
+ * touching TS code.  The TS code mixes `--accent` over `--usage-hm-base`
+ * so the heatmap follows the active skin; the two surfaces below are the
+ * per-mode bases for that mix. */
+:root {
+  /* Light theme: empty cell = off-white, more activity = brand green. */
+  --usage-hm-base: #ffffff;
+  --usage-hm-empty: #f3f4f6;
+  --usage-hm-border: rgba(15, 23, 42, 0.08);
+  /* Shimmer sweep color for metric loading skeletons (dark gray on light). */
+  --usage-shimmer: rgba(15, 23, 42, 0.12);
+}
+[data-theme="dark"], :root:not([data-theme="light"]) {
+  /* Dark theme: empty cell = mid-gray, more activity = brand green. */
+  --usage-hm-base: #1f2227;
+  --usage-hm-empty: #2a2d31;
+  --usage-hm-border: rgba(224, 226, 242, 0.18);
+  /* Shimmer sweep color for metric loading skeletons (light gray on dark). */
+  --usage-shimmer: rgba(224, 226, 242, 0.16);
+}
+
+/* Activity heatmap container + stats row.  These follow the same
+ * panel / card pattern as the bar chart: surface = --bg-secondary,
+ * divider = --border. */
+.usage-heatmap-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 2px;
+  margin-bottom: var(--space-2);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-tertiary);
+  font-family: var(--font-sans);
+}
+.usage-heatmap-stats--compact {
+  margin-bottom: var(--space-1);
+  font-size: 10px;
+}
+.usage-heatmap-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 0 var(--space-1);
+}
+.usage-heatmap-num {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.usage-heatmap-stat-divider {
+  width: 1px;
+  height: 10px;
+  background: var(--border);
+  align-self: center;
+}
+
+.usage-heatmap-scroll {
+  width: 100%;
+  overflow-x: auto;
+  padding-bottom: var(--space-1);
+}
+
+/* Chart.js canvas wrapper: parent must be position:relative with an
+   explicit height when maintainAspectRatio is false. */
+.usage-chart-canvas-wrap {
+  position: relative;
+  width: 100%;
+  height: 220px;
+}
+
+/* Skeleton shimmer placeholder shown while the daily bar chart is being
+ * built / refreshed / re-grouped.  Industry-standard "transparent -> gray ->
+ * transparent" sweep moving left -> right (reuses the project shimmerWave
+ * keyframes).  Kept light & transparent per design review: small radius and a
+ * low-opacity sweep with no solid gray block behind it. */
+.usage-chart-canvas-wrap .usage-chart-shimmer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  transition: var(--transition-control);
+  z-index: 1;
+}
+.usage-chart-canvas-wrap.is-ready .usage-chart-shimmer {
+  opacity: 0;
+  pointer-events: none;
+}
+.usage-chart-canvas-wrap canvas {
+  opacity: 0;
+  transition: var(--transition-control);
+}
+.usage-chart-canvas-wrap.is-ready canvas {
+  opacity: 1;
+}
+
+/* Group toggle (by model / not by model) cross-fade.  The .is-switching class fades
+ * the chart, its title and the legend out; the loading shimmer is deliberately
+ * NOT touched (it only shows on a real async refresh), so a plain group toggle
+ * reads as a smooth dissolve · mirroring the app's mode-switch motion · instead
+ * of a reload flicker.  The dataset / legend / title swap happens while the
+ * canvas is invisible, then the class is removed and the new state fades back
+ * in.  Honours prefers-reduced-motion via --transition-fast. */
+.usage-chart-box .usage-legend {
+  transition: var(--transition-control);
+}
+.usage-chart-canvas-wrap.is-switching canvas,
+.usage-chart-box.is-switching .usage-legend {
+  opacity: 0;
+}
+.usage-shimmer-bar {
+  height: 12px;
+  border-radius: var(--radius-2xs);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(140, 144, 156, 0.18) 50%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmerWave var(--loop-shimmer) ease-in-out infinite;
+}
+.usage-shimmer-bar.bar-1 { width: 100%; }
+.usage-shimmer-bar.bar-2 { width: 78%; }
+.usage-shimmer-bar.bar-3 { width: 92%; }
+.usage-shimmer-bar.bar-4 { width: 64%; }
+
+/* Metric cells show a matching shimmer bar (instead of the number) while the
+ * metrics row is loading.  Overlaid on the value's slot (no layout shift).
+ * Same light / transparent treatment as the chart skeleton. */
+.usage-metric-shimmer {
+  display: none;
+  position: absolute;
+  /* Vertically center the shimmer inside the value slot it replaces:
+     .usage-metric-value is font-size:22px / line-height:1.2 (~26.4px tall,
+     center at 13.2px). The 14px shimmer is centered there so it sits exactly
+     where the number was. Previous top:0 pinned it to the cell top, reading
+     as "shifted up". 7px = half of this shimmer's 14px height. */
+  top: calc(22px * 1.2 / 2 - 7px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 56px;
+  height: 14px;
+  border-radius: var(--radius-2xs);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--usage-shimmer) 50%,
+    transparent 100%
+  );
+  background-size: 100% 100%;
+  animation: shimmerPulse var(--loop-shimmer) ease-in-out infinite;
+}
+.usage-metrics.is-loading .usage-metric-value { visibility: hidden; }
+.usage-metrics.is-loading .usage-metric-shimmer { display: block; }
+
+/* Metric shimmer: a centered, symmetric "transparent · gray · transparent"
+ * bar whose opacity gently pulses. Unlike the sweeping shimmerWave keyframes
+ * this never parks a gray band on one side, so the left/right falloff stays
+ * uniform. Color tracks the theme via --usage-shimmer. */
+@keyframes shimmerPulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .usage-shimmer-bar { animation: none; background: rgba(140, 144, 156, 0.18); }
+  .usage-metric-shimmer { animation: none; background: var(--usage-shimmer); }
+}
+
+.usage-heatmap-legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 10px;
+  color: var(--text-tertiary);
+  font-family: var(--font-sans);
+}
+.usage-heatmap-legend--compact {
+  margin-top: var(--space-1);
+}
+.usage-heatmap-legend svg {
+  display: block;
+}
+
+/* Cell hover · keep the pointer cursor so the box still reads as
+ * interactive, but no visual overlay/shadow/glow on hover (the old
+ * brightness + drop-shadow produced a theme-independent whitish halo
+ * over the cell in both light and dark themes). Hover info is still
+ * available via the delayed custom tooltip. */
+.usage-hm-cell {
+  cursor: pointer;
+}
+
+/* Donut chart */
+.donut-wrap {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.donut-svg {
+  flex-shrink: 0;
+  width: 140px;
+}
+.donut-legend {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.donut-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+.donut-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.donut-legend-label {
+  flex: 1;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.donut-legend-value {
+  color: var(--text-primary);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+/* ── Workflow Progress Card ─────────────────────────────────────── */
+
+.workflow-card {
+  width: 98%;
+  margin: 4px auto;
+  padding: 8px 10px;
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-light, rgba(128, 128, 128, 0.15));
+}
+
+.workflow-card-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.workflow-card-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.workflow-card-goal {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflow-card-badge {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--radius-md);
+  flex-shrink: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.workflow-progress-bar {
+  width: 100%;
+  height: 3px;
+  background: var(--bg-hover);
+  border-radius: 2px;
+  margin-bottom: 4px;
+  overflow: hidden;
+}
+
+.workflow-progress-fill {
+  height: 100%;
+  border-radius: 2px;
+  transition: width var(--duration-slow);
+}
+
+/* Two meanings, one look (same track, same green):
+   `.indeterminate` · we are waiting on something outside our control, so the
+   sweep loops; `.completing` · the action does run to its end, so the bar
+   fills exactly once and stays full until the reply lands. */
+.workflow-progress-fill.indeterminate {
+  width: 40%;
+  background: var(--success);
+  transition: none;
+  animation: workflow-progress-indeterminate var(--loop-progress) var(--easing-standard) infinite;
+}
+
+.workflow-progress-fill.completing {
+  width: 100%;
+  transform-origin: left center;
+  background: var(--success);
+  transition: none;
+  /* --progress-hold mirrors MIN_BAR_MS in features/market.ts: the fill's own
+     length is how long the bar is guaranteed to stay on screen. */
+  animation: workflow-progress-complete var(--loop-hold) var(--easing-emphasized) forwards;
+}
+
+@keyframes workflow-progress-indeterminate {
+  from { transform: translateX(-100%); }
+  to   { transform: translateX(250%); }
+}
+
+@keyframes workflow-progress-complete {
+  from { transform: scaleX(0); }
+  to   { transform: scaleX(1); }
+}
+
+.workflow-progress-text {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.workflow-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wf-task {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 0;
+}
+
+.wf-task-name {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wf-task-status {
+  font-size: 9.5px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  text-transform: capitalize;
+}
+
+/* ── References Panel ────────────────────────────────── */
+
+.si-ref-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 6px;
+}
+
+.si-ref-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 6px;
+  border-radius: var(--radius-xs);
+  cursor: default;
+  transition: var(--transition-control-base);
+}
+
+.si-ref-item:hover {
+  background: var(--bg-hover);
+}
+
+.si-ref-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+
+.si-ref-content {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.si-ref-tool {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.si-ref-summary {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+/* Agent state panel */
+.si-agent-root {
+  display: flex;
+  flex-direction: column;
+}
+
+.si-agent-stage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.si-agent-label,
+.si-agent-k,
+.si-agent-section-title,
+.si-agent-event-key {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.35px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.si-agent-stage-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  background: var(--accent-light);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.si-agent-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.si-agent-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+}
+
+.si-agent-v {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.si-agent-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.si-agent-section + .si-agent-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.si-agent-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.si-agent-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 4px 8px;
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.2;
+  word-break: break-word;
+}
+
+.si-agent-empty-inline {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  line-height: 1.5;
+}
+
+.si-agent-event-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.si-agent-event {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+}
+
+.si-agent-event-title {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.si-agent-event-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.si-agent-event-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: 11px;
+  max-width: 100%;
+}
+

@@ -30,15 +30,6 @@ providing access to the core abstractions used throughout the harness:
   define their schema, input validation, and execution logic.
 - :class:`ToolRegistry` — the central registry that tracks all available
   tools, supports lookup by name, and provides filtering by capability.
-- :class:`ToolSet` and :data:`TOOLSETS` — predefined groupings of tools
-  that can be resolved as a unit, useful for enabling or disabling
-  collections of related tools together (e.g., all browser tools, all
-  file-system tools).
-- :func:`resolve_toolset` — resolves a named toolset to its concrete
-  tool definitions.
-- :func:`list_available_sets` — returns the names of all registered
-  toolsets, useful for CLI and UI discovery.
-
 The tool system is designed around three concerns:
 
 1. **Schema definition** — each tool declares its JSON Schema, which is
@@ -63,18 +54,8 @@ from __future__ import annotations
 
 from encre.tools.base import EncreTool
 from encre.tools.registry import ToolRegistry
-from encre.tools.toolset import (
-    TOOLSETS,
-    ToolSet,
-    list_available_sets,
-    resolve_toolset,
-)
 
 __all__ = [
-    "TOOLSETS",
     "EncreTool",
     "ToolRegistry",
-    "ToolSet",
-    "list_available_sets",
-    "resolve_toolset",
 ]

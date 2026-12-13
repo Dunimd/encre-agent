@@ -76,7 +76,7 @@ Bugs are tracked as [GitHub Issues](https://github.com/mf2023/Encre/issues) (mir
 When you file, include:
 
 - **One-sentence title** that says what is broken, not what you were doing. Good: `EncreAgent.run raises KeyError when tool result is empty`. Bad: `agent broke`.
-- **Layer**: Python gateway / Encre Agent Core / Encre Agent Desktop / Documentation. (Pick exactly one — cross-layer bugs usually need two separate issues.)
+- **Layer**: Encre Agent / Encre Agent Core / Encre Agent Desktop / Documentation. (Pick exactly one — cross-layer bugs usually need two separate issues.)
 - **Exact steps to reproduce**, copy-paste runnable. Numbered list, no narrative.
 - **Observed vs. expected behavior.** Quote error messages verbatim, including stack traces.
 - **Environment**: OS, Python version, Node version, Rust version (`rustc --version`), Encre Agent commit hash, backend provider + model, permission mode.
@@ -85,7 +85,7 @@ When you file, include:
 **Example template:**
 
 ```markdown
-**Layer:** Python gateway
+**Layer:** Encre Agent
 **Title:** `web_search` returns empty list for queries with non-ASCII characters
 
 **Steps:**
@@ -204,7 +204,7 @@ python build.py
 If `build.py` is unavailable in your environment (e.g. you are working on documentation only), the manual equivalent is:
 
 ```bash
-# Python gateway (editable install)
+# Encre Agent (editable install)
 pip install -e .
 pip install -e ".[dev]"           # adds pytest, ruff, mypy, pre-commit
 
@@ -445,7 +445,6 @@ encre/
 │   │   ├── learning/          # Skill generation & consolidation
 │   │   ├── rules/             # Rules loader
 │   │   ├── thinking/          # Thinking-config parser
-│   │   ├── iclaw/             # iClaw CLI runner
 │   │   ├── git/               # Git repo + diff utilities
 │   │   └── utils/             # IDs, token counting, type helpers
 │   └── tests/                 # pytest suite (configured by pyproject.toml)

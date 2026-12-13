@@ -20,6 +20,16 @@
  * Non-compliance may result in service termination or legal liability.
  */
 
+/**
+ * File features: icons, attachment chips and composer restoration.
+ *
+ * Resolves the seti/codicon glyph for a file or folder path, encodes/decodes
+ * inline attachment placeholders (`<attach n="..."/>`) and renders them as
+ * chips, and rebuilds the composer (with its attachment chips at their inline
+ * positions) after a message edit or rollback. The placeholder regex and name
+ * helpers are shared with the chat renderers.
+ */
+
 import { insertChipsAtCaret, wireChipClose, chipIconHtml } from "../ui/chip.js";
 import { terminalIconDataUri } from "../ui/icons.js";
 import { lucideIcon } from "../ui/primitives.js";

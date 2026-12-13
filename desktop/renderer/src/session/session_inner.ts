@@ -58,12 +58,12 @@ import { getDefaultHomepage } from "../features/browser.js";
 import { MarkdownPreviewView } from "../chat/markdown_preview.js";
 import { MediaViewer } from "../chat/media-viewer.js";
 import { isSubappView, mountSubappView, subappTabIcon } from "../features/subapp.js";
-import { hideAnimated, showAnimated } from "../ui/animate.js";
+import { hideAnimated, removeAnimated, showAnimated } from "../ui/animate.js";
 import { showSelectionActionBarFor } from "../ui/selection-action-bar.js";
 import { registerDockSource, refreshDocks, type PendingRow, type PendingRowAction } from "../features/pending-dock.js";
 import { escapeText } from "../core/text.js";
 import { parseJson, tryParseJson } from "../core/json.js";
-import { emptyState, emptyStateWithSub, lucideIcon, siPanel } from "../ui/primitives.js";
+import { emptyState, emptyStateWithSub, lucideIcon, siPanel, statusDot } from "../ui/primitives.js";
 import { mountOfficeViewer } from "./office_viewer.js";
 
 /** True in the Encre Agent Desktop Subwindow (ESD). That window has no session
@@ -88,7 +88,7 @@ export interface TabDef {
   filePath?: string;     /** for editor/markdown tabs: file path */
   line?: number;         /** for code tabs: 1-based line to reveal on open */
   mediaType?: string;    /** for media tabs: "image" | "video" (when path has no known ext) */
-  state?: string;        /** breathing light: "running" | "awaiting_approval" | "permission" | "" */
+  state?: string;        /** status light: "running" | "awaiting_approval" | "permission" | "done" | "" */
   defLabel?: boolean;    /** label is the built-in translated default — re-translated on locale change */
 }
 
@@ -902,14 +902,14 @@ export class SessionInner {
       } else {
         iconHtml = `${lucideIcon(tabIcon(tab.type, tab.shellPath), "lucide lucide-xs", "flex-shrink:0")}`;
       }
-      const stateCls = tab.state === "running" ? "session-running" : tab.state === "awaiting_approval" ? "session-waiting" : tab.state === "permission" ? "session-orange" : "";
+      const stateMod = tab.state === "running" ? "status-dot--active" : (tab.state === "awaiting_approval" || tab.state === "permission") ? "status-dot--attention" : tab.state === "done" ? "status-dot--done" : "";
       /* mode-chip pattern: NO close element in the DOM.  `closable` arms the
          × pseudo-element over the icon slot; `dirty` swaps the icon for a
          pre-rendered `circle` marker in the same slot (CSS gates which one
          shows).  The icon element itself carries the close click. */
       const flagCls = `${tab.closable ? " closable" : ""}${isDirty ? " dirty" : ""}`;
       return `<button class="tab${activeCls}${flagCls}" data-tab="${tab.id}" data-idx="${i}" draggable="true">
-        <span class="tab-icon-wrap">${stateCls ? `<span class="${stateCls} tab-indicator-pos"></span>` : ""}${iconHtml}${lucideIcon("circle", "lucide tab-dirty-dot")}</span>
+        <span class="tab-icon-wrap">${stateMod ? statusDot(`${stateMod} tab-indicator-pos`) : ""}${iconHtml}${lucideIcon("circle", "lucide tab-dirty-dot")}</span>
         <span class="tab-label">${this.esc(tab.label)}</span>
       </button>`;
     }).join("");
@@ -1127,16 +1127,7 @@ export class SessionInner {
       if (dismissed) return;
       dismissed = true;
       document.removeEventListener("click", closeHandler);
-      // Play the shared exit motion first so this menu fades out like every
-      // other floating surface instead of snapping away.
-      shellDropdown.classList.add("closing");
-      const onEnd = (ev: AnimationEvent): void => {
-        if (ev.target !== shellDropdown) return;
-        shellDropdown.removeEventListener("animationend", onEnd);
-        shellDropdown.remove();
-      };
-      shellDropdown.addEventListener("animationend", onEnd);
-      setTimeout(() => shellDropdown.remove(), 300);
+      removeAnimated(shellDropdown, undefined, "closing");
     }
     shellDropdown.querySelectorAll(".tab-add-item").forEach((item) => {
       item.addEventListener("click", async () => {
@@ -2306,14 +2297,10 @@ export class SessionInner {
           EALoader.destroyMounted(statsEl as HTMLElement);
           statsEl.innerHTML = "";
         }
-        treeEl.querySelectorAll(".si-review-tree-file").forEach((el) => {
-          el.addEventListener("click", () => {
-            const path = (el as HTMLElement).dataset.path;
-            if (path) load(path);
-          });
-        });
         if (typeof (window as any).lucide !== "undefined") {
-          (window as any).lucide.createIcons({ root: panel });
+          // Only the freshly rebuilt tree needs icons created; scanning the
+          // whole panel (and a potentially huge diff body) is wasted layout.
+          (window as any).lucide.createIcons({ root: treeEl });
         }
         return;
       }
@@ -2415,9 +2402,15 @@ export class SessionInner {
               const absPath = /^[a-zA-Z]:[\\/]/.test(filePath) || filePath.startsWith("/")
                 ? filePath.replace(/\\/g, "/")
                 : `${ws.replace(/[/\\]+$/, "")}/${filePath.replace(/\\/g, "/")}`;
-              const fr = await api.readFile(absPath);
-              if (fr && !fr.is_binary && typeof fr.content === "string" && fr.content) {
-                diffOut = expandDiffToFullFile(diffOut, fr.content);
+              // Full-file context is a convenience, not a reason to shuttle a
+              // multi-megabyte generated/minified file through IPC and layout.
+              // Above this budget the compact hunk diff is shown instead.
+              const stat = api.statFile ? await api.statFile(absPath) : null;
+              if (!stat || stat.size <= 4_000_000) {
+                const fr = await api.readFile(absPath);
+                if (fr && !fr.is_binary && typeof fr.content === "string" && fr.content) {
+                  diffOut = expandDiffToFullFile(diffOut, fr.content, this._reviewMaxLines());
+                }
               }
             } catch { /* fall back to compact diff */ }
           }
@@ -2442,19 +2435,20 @@ export class SessionInner {
         ? ""
         : `<span class="si-review-stat-add">+${adds}</span> <span class="si-review-stat-del">-${dels}</span>`;
 
-      treeEl.querySelectorAll(".si-review-tree-file").forEach((el) => {
-        el.addEventListener("click", () => {
-          const path = (el as HTMLElement).dataset.path;
-          if (path) load(path, false);
-        });
-      });
-
       if (typeof (window as any).lucide !== "undefined") {
-        (window as any).lucide.createIcons({ root: panel });
+        (window as any).lucide.createIcons({ root: treeEl });
       }
     };
 
     this._reviewLoad = load;
+    // One delegated handler for the panel's lifetime. The tree is rebuilt on
+    // every git status/diff round, so rebinding two listeners per row there
+    // both re-walked the whole tree and piled up handlers on detached nodes.
+    treeEl.addEventListener("click", (ev) => {
+      const row = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".si-review-tree-file");
+      const path = row?.dataset.path;
+      if (path && this._reviewLoad) void this._reviewLoad(path, false);
+    });
 
     // Build action dropdown items (right dropdown - functional actions).
     // refresh is a plain action; the rest are toggles with a checkmark.
@@ -3893,6 +3887,15 @@ export class SessionInner {
         if (!a.isDirectory && b.isDirectory) return 1;
         return a.name.localeCompare(b.name);
       });
+      // Prefetch expanded children in parallel. The recursive walk still
+      // renders in order, but the IPC round-trips no longer serialize: a
+      // deeply expanded tree used to take one request-latency per folder.
+      const expandedChildren = sorted.filter(
+        (e) => e.isDirectory && expandedDirs.has(joinPath(dirPath, e.name)),
+      );
+      if (expandedChildren.length > 1) {
+        await Promise.all(expandedChildren.map((e) => fetchDir(joinPath(dirPath, e.name))));
+      }
       const indent = depth * 8;
       /* A row that is currently an inline editor: either the entry being
          created inside this folder, or an entry being renamed in place. */
@@ -3934,7 +3937,7 @@ export class SessionInner {
         }
         if (entry.isDirectory) {
           const isExp = expandedDirs.has(fullPath);
-          out.push(`<div class="si-tree-entry" data-path="${this.esc(fullPath)}" data-dir="true" style="padding-left:${indent}px">
+          out.push(`<div class="si-tree-entry" draggable="true" data-path="${this.esc(fullPath)}" data-dir="true" style="padding-left:${indent}px">
             <span class="si-tree-chevron${isExp ? " expanded" : ""}">${lucideIcon("chevron-right", "lucide lucide-xs")}</span>
             <span class="si-tree-icon"><img src="${getFolderIcon(entry.name, isExp)}" class="icon" style="width:14px;height:14px"></span>
             <span class="si-tree-name">${this.esc(entry.name)}</span>
@@ -3943,7 +3946,7 @@ export class SessionInner {
             await renderRecursive(fullPath, depth + 1, out);
           }
         } else {
-          out.push(`<div class="si-tree-entry" data-path="${this.esc(fullPath)}" data-file="true" style="padding-left:${indent}px">
+          out.push(`<div class="si-tree-entry" draggable="true" data-path="${this.esc(fullPath)}" data-file="true" style="padding-left:${indent}px">
             <span class="si-tree-chevron" style="visibility:hidden">${lucideIcon("chevron-right", "lucide lucide-xs")}</span>
             <span class="si-tree-icon"><img src="${getFileIcon(entry.name)}" class="icon" style="width:14px;height:14px"></span>
             <span class="si-tree-name">${this.esc(entry.name)}</span>
@@ -3973,14 +3976,14 @@ export class SessionInner {
       forceTreeRender = false;
       const st = getState();
       // Root selection, in priority order, each candidate VALIDATED on disk:
-      //   1. the bound workspace, but only in iwork mode (a stale workspace
-      //      path or a lingering "iwork" flag must not hijack general mode),
+      //   1. the bound workspace, but only in workspace mode (a stale workspace
+      //      path or a lingering "workspace" flag must not hijack general mode),
       //   2. this session's files directory.
       // Both feed the same tree component; only the root differs. An
       // unvalidated root would win the race and leave general mode blank.
       const sid = st.sessionId;
       const candidates: string[] = [];
-      if (st.workspaceMode === "iwork" && st.activeWorkspace) {
+      if (st.workspaceMode === "workspace" && st.activeWorkspace) {
         candidates.push(st.activeWorkspace);
       }
       const sessionDir = sid ? await resolveSessionRoot(sid) : "";
@@ -4055,45 +4058,51 @@ export class SessionInner {
       lastTreeHtml = html;
       treeBody.innerHTML = html;
 
-      treeBody.querySelectorAll(".si-tree-entry[data-dir]").forEach((el) => {
-        el.addEventListener("click", async () => {
-          const path = (el as HTMLElement).dataset.path!;
+      /* Delegated tree interaction.  Every render replaces the rows, so
+         binding handlers per row (2-6 each) re-walked the tree and piled up
+         listeners on detached nodes.  One set of listeners on the stable
+         container survives every rebuild. */
+      if (!treeBody.dataset.treeWired) {
+        treeBody.dataset.treeWired = "1";
+        const rowOf = (target: EventTarget | null): HTMLElement | null =>
+          (target as HTMLElement | null)?.closest<HTMLElement>(".si-tree-entry[data-path]") ?? null;
+
+        treeBody.addEventListener("click", (ev: MouseEvent) => {
+          const el = rowOf(ev.target);
+          const path = el?.dataset.path;
+          if (!el || !path) return;
           treeBody.querySelectorAll(".si-tree-entry.selected").forEach((s) => s.classList.remove("selected"));
-          (el as HTMLElement).classList.add("selected");
-          if (expandedDirs.has(path)) {
-            expandedDirs.delete(path);
+          el.classList.add("selected");
+          if (el.hasAttribute("data-dir")) {
+            void (async () => {
+              if (expandedDirs.has(path)) {
+                expandedDirs.delete(path);
+              } else {
+                await fetchDir(path);
+                expandedDirs.add(path);
+              }
+              persistExpandState();
+              await renderTree();
+            })();
           } else {
-            await fetchDir(path);
-            expandedDirs.add(path);
+            this.openFileInEditor(path);
           }
-          persistExpandState();
-          await renderTree();
         });
-        (el as HTMLElement).addEventListener("contextmenu", (ev: MouseEvent) => {
-          showTreeCtx(ev, (el as HTMLElement).dataset.path!, true, el as HTMLElement);
-        });
-      });
 
-      treeBody.querySelectorAll(".si-tree-entry[data-file]").forEach((el) => {
-        el.addEventListener("click", () => {
-          treeBody.querySelectorAll(".si-tree-entry.selected").forEach((s) => s.classList.remove("selected"));
-          (el as HTMLElement).classList.add("selected");
-          const filePath = (el as HTMLElement).dataset.path!;
-          this.openFileInEditor(filePath);
+        treeBody.addEventListener("contextmenu", (ev: MouseEvent) => {
+          const el = rowOf(ev.target);
+          const path = el?.dataset.path;
+          if (!el || !path) return;
+          showTreeCtx(ev, path, el.hasAttribute("data-dir"), el);
         });
-        (el as HTMLElement).addEventListener("contextmenu", (ev: MouseEvent) => {
-          showTreeCtx(ev, (el as HTMLElement).dataset.path!, false, el as HTMLElement);
-        });
-      });
 
-      /* Drag-and-drop: rows are drag sources; folder rows and the empty tree
-         area are drop targets (move the entry there).  Dropping on the chat
-         composer attaches the path — see the drop handler in files.ts. */
-      treeBody.querySelectorAll<HTMLElement>(".si-tree-entry[data-path]").forEach((el) => {
-        el.setAttribute("draggable", "true");
-        el.addEventListener("dragstart", (ev: DragEvent) => {
-          const srcPath = el.dataset.path;
-          if (!srcPath || !ev.dataTransfer) return;
+        /* Drag-and-drop: rows are drag sources; folder rows and the empty tree
+           area are drop targets (move the entry there).  Dropping on the chat
+           composer attaches the path — see the drop handler in files.ts. */
+        treeBody.addEventListener("dragstart", (ev: DragEvent) => {
+          const el = rowOf(ev.target);
+          const srcPath = el?.dataset.path;
+          if (!el || !srcPath || !ev.dataTransfer) return;
           treeDragPath = srcPath;
           ev.dataTransfer.effectAllowed = "copyMove";
           ev.dataTransfer.setData("application/x-encre-path", srcPath);
@@ -4112,45 +4121,49 @@ export class SessionInner {
           ev.dataTransfer.setDragImage(ghost, 16, 14);
           window.setTimeout(() => ghost.remove(), 0);
         });
-        el.addEventListener("dragend", () => {
-          el.classList.remove("dragging");
+
+        treeBody.addEventListener("dragend", () => {
+          treeBody.querySelectorAll(".dragging").forEach((node) => node.classList.remove("dragging"));
           treeDragPath = null;
         });
-      });
-      treeBody.querySelectorAll<HTMLElement>(".si-tree-entry[data-dir]").forEach((el) => {
-        el.addEventListener("dragover", (ev: DragEvent) => {
-          if (!treeDragPath || treeDragPath === el.dataset.path) return;
-          ev.preventDefault();
-          ev.stopPropagation();
-          if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
-          el.classList.add("drag-over");
-        });
-        el.addEventListener("dragleave", () => el.classList.remove("drag-over"));
-        el.addEventListener("drop", async (ev: DragEvent) => {
-          ev.preventDefault();
-          ev.stopPropagation();
-          el.classList.remove("drag-over");
-          const target = el.dataset.path;
-          if (target) await moveTreeEntry(target);
-        });
-      });
-      if (!treeBody.dataset.dndWired) {
-        treeBody.dataset.dndWired = "1";
+
         treeBody.addEventListener("dragover", (ev: DragEvent) => {
           if (!treeDragPath) return;
-          ev.preventDefault();
-          if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
-          treeBody.classList.add("drag-root");
+          const el = rowOf(ev.target);
+          if (el && el.hasAttribute("data-dir") && el.dataset.path !== treeDragPath) {
+            ev.preventDefault();
+            if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
+            el.classList.add("drag-over");
+            return;
+          }
+          if (!el) {
+            ev.preventDefault();
+            if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
+            treeBody.classList.add("drag-root");
+          }
         });
+
         treeBody.addEventListener("dragleave", (ev: DragEvent) => {
-          if (ev.target === treeBody) treeBody.classList.remove("drag-root");
+          const el = rowOf(ev.target);
+          if (el) el.classList.remove("drag-over");
+          else if (ev.target === treeBody) treeBody.classList.remove("drag-root");
         });
+
         treeBody.addEventListener("drop", async (ev: DragEvent) => {
+          const el = rowOf(ev.target);
+          if (el) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            el.classList.remove("drag-over");
+            if (el.hasAttribute("data-dir") && el.dataset.path) await moveTreeEntry(el.dataset.path);
+            return;
+          }
           treeBody.classList.remove("drag-root");
           if (!treeDragPath || !rootPath) return;
           ev.preventDefault();
           await moveTreeEntry(rootPath);
         });
+
         // A drag that ends outside the tree (composer, another panel, or the
         // OS) never fires the tree's own leave/drop handlers, which used to
         // leave the drop-target plate painted over the whole explorer.  Clear
@@ -4764,7 +4777,7 @@ export class SessionInner {
     addAttachments([att]);
   }
 
-  private _reviewLoad: ((filePath?: string) => Promise<void>) | null = null;
+  private _reviewLoad: ((filePath?: string, forceRefresh?: boolean) => Promise<void>) | null = null;
   private _reviewMode: "git" | "artifact" = "git";
   private _reviewFilter: string = "all";
   private _reviewArtifact: ArtifactItem | null = null;
@@ -4776,6 +4789,9 @@ export class SessionInner {
   // renderer lifetime. The oldest entry is evicted first (Map insertion
   // order), which also keeps the hot entries (recent diffs) resident.
   private cachePut(cache: Map<string, string>, key: string, value: string, max = 300): void {
+    // Do not let one giant rendered diff pin megabytes of HTML: the cap alone
+    // bounds entry count, not memory.
+    if (value.length > 2_000_000) return;
     if (cache.size >= max) {
       const oldest = cache.keys().next().value;
       if (oldest !== undefined) cache.delete(oldest);
@@ -5055,23 +5071,21 @@ export class SessionInner {
     }
   }
 
-  /** Set the breathing light state for a tab by id. */
-  public setTabState(tabId: string, state: "" | "running" | "awaiting_approval" | "permission"): void {
+  /** Set the status light state for a tab by id. */
+  public setTabState(tabId: string, state: "" | "running" | "awaiting_approval" | "permission" | "done"): void {
     const tab = this.tabs.find(t => t.id === tabId);
     if (tab) tab.state = state;
     const btn = this.tabList.querySelector(`.tab[data-tab="${tabId}"]`);
     if (!btn) return;
     const wrap = btn.querySelector(".tab-icon-wrap") as HTMLElement;
     if (!wrap) return;
-    let dot = wrap.querySelector(".tab-indicator-pos") as HTMLElement;
+    let dot = wrap.querySelector("svg.tab-indicator-pos") as SVGElement | null;
     if (state) {
-      const cls = state === "running" ? "session-running" : state === "awaiting_approval" ? "session-waiting" : "session-orange";
+      const mod = state === "running" ? "status-dot--active" : (state === "awaiting_approval" || state === "permission") ? "status-dot--attention" : "status-dot--done";
       if (!dot) {
-        dot = document.createElement("span");
-        dot.className = cls + " tab-indicator-pos";
-        wrap.insertBefore(dot, wrap.firstChild);
+        wrap.insertAdjacentHTML("afterbegin", statusDot(`${mod} tab-indicator-pos`));
       } else {
-        dot.className = cls + " tab-indicator-pos";
+        dot.setAttribute("class", `status-dot ${mod} tab-indicator-pos`);
       }
     } else {
       if (dot) dot.remove();
@@ -5615,7 +5629,7 @@ export class SessionInner {
   }
 
   private renderProjectRulesPanel(st: ReturnType<typeof getState>): string {
-    if (st.workspaceMode !== "iwork") return "";
+    if (st.workspaceMode !== "workspace") return "";
     const rules = st.projectRules || [];
     let bodyHTML: string;
     if (rules.length === 0) {

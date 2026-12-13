@@ -60,8 +60,8 @@ def _cache_paths() -> tuple[Path, Path]:
     from encre.paths import get_data_dir
 
     return (
-        get_data_dir("integrity.json", ensure=False),
-        get_data_dir("integrity_hash_cache.json", ensure=False),
+        get_data_dir("cache", "integrity.json", ensure=False),
+        get_data_dir("cache", "integrity_hash_cache.json", ensure=False),
     )
 
 

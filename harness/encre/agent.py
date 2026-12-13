@@ -443,9 +443,7 @@ class EncreAgent:
         # neither collaborator; a host that registered nothing keeps both
         # ``None`` and the agent writes no persona files.
         if self.profile_system is None and self.soul_system is None:
-            self.profile_system, self.soul_system = create_persona(
-                str(get_data_dir() / "memory")
-            )
+            self.profile_system, self.soul_system = create_persona(str(get_data_dir() / "memory"))
         self.safety = safety or EncreSafetyEngine(
             self.config, workspace=str(self.config.workspace or "")
         )
@@ -573,8 +571,7 @@ class EncreAgent:
         self._mcp_tools: list[Any] = []
         self._mcp_initialized = False
         # Skill-learning engine: crystallises repeated tool patterns into
-        # auto-generated skills.  Previously only iClaw wired this; here we
-        # make it available on the main agent path too (started lazily on
+        # auto-generated skills on the main agent path (started lazily on
         # first run, fed after each run, stopped on close).
         from encre.improve.learning.engine import LearningEngine
 
@@ -673,13 +670,14 @@ class EncreAgent:
         # so the full tool/skill set is registered without blocking construction.
         await self.ensure_plugins_loaded()
         try:
-            from encre.improve.eok.governor import get_shared_eok_governor
+            from encre.improve.autonomy.governor import get_shared_autonomy_governor
 
-            get_shared_eok_governor(
+            governor = get_shared_autonomy_governor(
                 getattr(self.loop, "evolution_engine", None)
-            ).ensure_started()
+            )
+            governor.ensure_started()
         except Exception:
-            logger.debug("[agent] eok governor start failed", exc_info=True)
+            logger.debug("[agent] ember governor start failed", exc_info=True)
         # Lazy-init MCP connections on first run
         if not self._mcp_initialized:
             await self._init_mcp()
@@ -1519,8 +1517,9 @@ class EncreAgent:
 
         The goal loop repeatedly runs the agent against the same prompt
         until the success criteria are met, a max attempt count is hit,
-        or the timeout expires.  It is a thin wrapper around the normal
-        :meth:`run` path with a retry-and-check loop on top.
+        or the timeout expires. Each attempt is delegated through the
+        loop's single delegation engine and judged by an evaluator model;
+        the goal layer itself is policy only and never builds a loop.
         """
         from encre.goal import EncreGoalLoop
 

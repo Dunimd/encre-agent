@@ -48,7 +48,7 @@ import {
     settingsItemInfo,
     settingsItemRow,
     settingsItemControl,
-    modelEmpty,
+    emptyCenter,
     modelTableCell,
     modelFormRow,
     modelFormLabel,
@@ -451,8 +451,8 @@ export function renderGitImpl(this: any): void {
  *  Every control
  *  here is the same primitive the other settings panels use: the shared
  *  dropdown for the workspace picker, the `model-table` list with `iconButton`
- *  row actions, `modelEmpty` for the empty / loading / error states,
- *  `btn-add-model-top` for "Add", `_showFormDialog` for the create form and
+ *  row actions, `emptyCenter` for the empty / loading / error states,
+ *  title-row `btn-icon` for "Add", `_showFormDialog` for the create form and
  *  the isolation dialog, and
  *  `Dialog.confirm` / `Dialog.alert` for confirmation and errors.  Operations
  *  hit the Python admin `/git/worktree/*` routes through the Electron
@@ -480,20 +480,17 @@ export function renderWorktreesImpl(this: any): void {
     panel.innerHTML = `
       <div class="settings-section-title">
         ${lucideIcon("git-fork", "lucide section-title-icon")} ${t("settings.worktreesTitle")}
-        <button class="btn-icon flex-spacer" id="wt-isolation-settings" data-tooltip="${t("settings.worktreesIsolationTitle")}">
-          ${lucideIcon("settings")}
-        </button>
-      </div>
-      ${settingsCard()}
-        <div class="model-manage-header">
+        <div class="worktrees-header-actions">
           ${this.renderDropdown("wt-workspace", wsOptions, selected, () => {})}
-          <button class="btn-add-model-top" id="wt-add-btn">
+          <button type="button" class="btn-icon" id="wt-add-btn" data-tooltip="${t("settings.worktreesAdd")}">
             ${lucideIcon("plus")}
-            <span>${t("settings.worktreesAdd")}</span>
+          </button>
+          <button type="button" class="btn-icon" id="wt-isolation-settings" data-tooltip="${t("settings.worktreesIsolationTitle")}">
+            ${lucideIcon("settings")}
           </button>
         </div>
-        <div id="wt-list">${modelEmpty(`<span class="doc-loading-spinner"></span><span>${t("settings.worktreesLoading")}</span>`)}</div>
-      </div>`;
+      </div>
+      <div id="wt-list" class="settings-list-host">${emptyCenter(`<span class="doc-loading-spinner"></span><span>${t("settings.worktreesLoading")}</span>`)}</div>`;
 
     // The workspace picker reuses the chat model switcher's borderless
     // `.input-selector` trigger instead of the boxed settings select.
@@ -539,7 +536,7 @@ export function renderWorktreesImpl(this: any): void {
     const renderRows = (wts: WorktreeEntry[]): void => {
       if (!listEl) return;
       if (!wts.length) {
-        listEl.innerHTML = modelEmpty(lucideIcon("git-fork") + `<span>${t("settings.worktreesEmpty")}</span>`);
+        listEl.innerHTML = emptyCenter(lucideIcon("git-fork") + `<span>${t("settings.worktreesEmpty")}</span>`);
         return;
       }
       const rows = wts.map((wt) => {
@@ -561,7 +558,7 @@ export function renderWorktreesImpl(this: any): void {
             </div>
           </div>`;
       }).join("");
-      listEl.innerHTML = `
+      listEl.innerHTML = settingsCard() + `
         <div class="model-table">
           <div class="model-table-header">
             ${modelTableCell("name")}${t("settings.name")}</div>
@@ -569,7 +566,7 @@ export function renderWorktreesImpl(this: any): void {
             ${modelTableCell("actions")}${t("settings.actions")}</div>
           </div>
           ${rows}
-        </div>`;
+        </div>` + "</div>";
       if (typeof (window as any).lucide !== "undefined") {
         (window as any).lucide.createIcons({ root: listEl });
       }
@@ -599,7 +596,7 @@ export function renderWorktreesImpl(this: any): void {
     const loadList = async (): Promise<void> => {
       if (!listEl) return;
       if (!selected) {
-        listEl.innerHTML = modelEmpty(lucideIcon("git-fork") + `<span>${t("settings.worktreesEmpty")}</span>`);
+        listEl.innerHTML = emptyCenter(lucideIcon("git-fork") + `<span>${t("settings.worktreesEmpty")}</span>`);
         return;
       }
       // Re-entering the panel (or a settings repaint) must not re-run the
@@ -610,18 +607,18 @@ export function renderWorktreesImpl(this: any): void {
         renderRows(cached.worktrees);
         return;
       }
-      listEl.innerHTML = modelEmpty(`<span class="doc-loading-spinner"></span><span>${t("settings.worktreesLoading")}</span>`);
+      listEl.innerHTML = emptyCenter(`<span class="doc-loading-spinner"></span><span>${t("settings.worktreesLoading")}</span>`);
       try {
         const res = await (window as any).electronAPI?.gitWorktreeList(selected);
         if (res?.error) {
-          listEl.innerHTML = modelEmpty(lucideIcon("triangle-alert") + `<span>${this.esc(res.error)}</span>`);
+          listEl.innerHTML = emptyCenter(lucideIcon("triangle-alert") + `<span>${this.esc(res.error)}</span>`);
           return;
         }
         const wts = (res?.worktrees || []) as WorktreeEntry[];
         this._wtCache = { workspace: selected, worktrees: wts };
         renderRows(wts);
       } catch (e) {
-        listEl.innerHTML = modelEmpty(lucideIcon("triangle-alert") + `<span>${this.esc((e as Error).message)}</span>`);
+        listEl.innerHTML = emptyCenter(lucideIcon("triangle-alert") + `<span>${this.esc((e as Error).message)}</span>`);
       }
     };
 
@@ -663,6 +660,6 @@ export function renderWorktreesImpl(this: any): void {
     void loadList();
     } catch (e) {
       // Never let a Worktrees render error abort the whole settings init.
-      panel.innerHTML = modelEmpty(lucideIcon("triangle-alert") + `<span>${this.esc((e as Error).message)}</span>`);
+      panel.innerHTML = emptyCenter(lucideIcon("triangle-alert") + `<span>${this.esc((e as Error).message)}</span>`);
     }
 }

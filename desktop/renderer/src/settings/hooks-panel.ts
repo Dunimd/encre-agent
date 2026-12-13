@@ -1,5 +1,5 @@
 /**
- * Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+ * Copyright В© 2025-2026 Wenze Wei. All Rights Reserved.
  *
  * This file is part of Encre Agent.
  * The Encre Agent project belongs to the Dunimd Team.
@@ -47,9 +47,9 @@
  * hot-reloads the live agent and echoes back ``mode_hooks_list``.
  *
  * Layout and controls are the house CRUD pattern (``model-panels.ts``, the
- * skills panel): section title -> ``settingsCard()`` ->
- * ``model-manage-header`` -> ``model-table``, and the row editor is the
- * shared form dialog built from ``modelFormRow`` + the shared dropdown.
+ * skills panel): section title, mode switch and contextual add action ->
+ * ``settingsCard()`` -> ``model-table``, and the row editor is the shared
+ * form dialog built from ``modelFormRow`` + the shared dropdown.
  *
  * Like the other panel modules, every export receives the settings panel
  * instance as `this`.
@@ -59,7 +59,7 @@ import { getState } from "../core/state.js";
 import { send } from "../core/ws.js";
 import type { ModeHookEntry, ModeHookScope, ModeHookWorkspace } from "../core/types.js";
 import {
-  modelEmpty,
+  emptyState,
   modelFormHelpButton,
   modelFormLabel,
   modelFormRow,
@@ -170,7 +170,20 @@ export function renderHooksPanelImpl(this: any): void {
   const tabs = SCOPES.map(
     (s) => `<button class="seg-item${scope === s ? " active" : ""}" data-hook-scope="${s}">${escapeHtml(scopeLabel(s))}</button>`,
   ).join("");
-  const tabStrip = `<div class="seg settings-hooks-tabs" role="tablist">${tabs}</div>`;
+  const addButton = scope === "workspace"
+    ? `<button type="button" class="btn-icon" id="btn-add-hook-workspace" disabled
+        data-tooltip="${escapeHtml(t("settings.hooksAddDisabledHint"))}">
+        ${lucideIcon("plus")}
+      </button>`
+    : `<button type="button" class="btn-icon" id="btn-add-hook" data-hook-add-scope="${scope}"
+        data-tooltip="${escapeHtml(t("settings.hooksAdd"))}">
+        ${lucideIcon("plus")}
+      </button>`;
+  const tabStrip = `
+    <div class="settings-hooks-actions">
+      ${addButton}
+      <div class="seg" role="tablist">${tabs}</div>
+    </div>`;
 
   const html = scope === "workspace" ? renderWorkspaceList(tabStrip) : renderScopeTable(scope, tabStrip);
 
@@ -181,8 +194,8 @@ export function renderHooksPanelImpl(this: any): void {
   }
 }
 
-/** The panel heading and the mode tabs share one row: the title on the
- * left, the scope strip pinned right. */
+/** The panel heading and the scope switcher share one row: the title on the
+ * left, the segmented tabs and their contextual add action pinned right. */
 function panelHeader(tabStrip: string): string {
   return `
     <div class="settings-section-title">
@@ -194,49 +207,32 @@ function panelHeader(tabStrip: string): string {
 
 /** General / automation: one flat table of hooks. */
 function renderScopeTable(scope: ModeHookScope, tabStrip: string): string {
+  const hooks = entriesFor(scope);
+  const content = hooks.length === 0
+    ? emptyState("webhook", t("settings.hooksEmpty"))
+    : settingsCard() + renderHookTable(hooks) + "</div>";
   return `
     ${panelHeader(tabStrip)}
-    ${settingsCard()}
-      <div class="model-manage-header">
-        <div class="model-manage-desc">${escapeHtml(t("settings.hooksDesc"))}</div>
-        <button class="btn-add-model-top" id="btn-add-hook">
-          ${lucideIcon("plus")}
-          <span>${escapeHtml(t("settings.hooksAdd"))}</span>
-        </button>
-      </div>
-      ${renderHookTable(entriesFor(scope))}
-    </div>`;
+    ${content}`;
 }
 
 /** Work mode, level 1: every configured workspace, one row each.
  *
  * The "add hook" button is shown for parity with the other two tabs but
- * disabled: hooks belong to a workspace, so you open one (�? and add them
+ * disabled: hooks belong to a workspace, so you open one (в†? and add them
  * there instead of at the top level.
  */
 function renderWorkspaceList(tabStrip: string): string {
+  const rows = workspaces();
+  const content = rows.length === 0
+    ? emptyState("folder-tree", t("settings.hooksNoWorkspaces"))
+    : settingsCard() + renderWorkspaceTable(rows) + "</div>";
   return `
     ${panelHeader(tabStrip)}
-    ${settingsCard()}
-      <div class="model-manage-header">
-        <div class="model-manage-desc">${escapeHtml(t("settings.hooksDesc"))}</div>
-        <button class="btn-add-model-top" id="btn-add-hook-workspace" disabled
-          data-tooltip="${escapeHtml(t("settings.hooksAddDisabledHint"))}">
-          ${lucideIcon("plus")}
-          <span>${escapeHtml(t("settings.hooksAdd"))}</span>
-        </button>
-      </div>
-      ${renderWorkspaceTable(workspaces())}
-    </div>`;
+    ${content}`;
 }
 
 function renderWorkspaceTable(rows: ModeHookWorkspace[]): string {
-  if (!rows.length) {
-    return modelEmpty(
-      lucideIcon("folder-tree") + `<span>${escapeHtml(t("settings.hooksNoWorkspaces"))}</span>`,
-    );
-  }
-
   let rowsHtml = "";
   for (const w of rows) {
     const on = w.enabled !== false;
@@ -277,10 +273,6 @@ function renderWorkspaceTable(rows: ModeHookWorkspace[]): string {
 }
 
 function renderHookTable(hooks: ModeHookEntry[]): string {
-  if (!hooks.length) {
-    return modelEmpty(lucideIcon("webhook") + `<span>${escapeHtml(t("settings.hooksEmpty"))}</span>`);
-  }
-
   let rowsHtml = "";
   for (const h of hooks) {
     const on = h.enabled !== false;
@@ -326,7 +318,7 @@ function bindPanel(panel: HTMLElement, host: any, v: HooksViewState): void {
     });
   });
 
-  // ── Work mode: the workspace list ─────────────────────────────────────
+  // в”Ђв”Ђ Work mode: the workspace list в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
   panel.querySelectorAll<HTMLElement>("[data-hook-ws-open]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const row = workspaceRow(String(btn.dataset.hookWsOpen || ""));
@@ -355,18 +347,23 @@ function bindPanel(panel: HTMLElement, host: any, v: HooksViewState): void {
     });
   });
 
-  // ── Hooks of the active list (flat scope) ─────────────────────────────
-  const hooks = entriesFor(v.scope);
+  // в”Ђв”Ђ Hooks of the active list (flat scope) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+  // Capture the rendered scope so an async dialog/save never follows the
+  // shared view state after the user switches tabs.
+  const scope = v.scope;
+  const hooks = entriesFor(scope);
 
-  panel.querySelector<HTMLButtonElement>("#btn-add-hook")?.addEventListener("click", () => {
-    openHookDialog(host, v, undefined);
+  const addButton = panel.querySelector<HTMLButtonElement>("#btn-add-hook");
+  addButton?.addEventListener("click", () => {
+    const addScope = (addButton.dataset.hookAddScope || scope) as ModeHookScope;
+    openHookDialog(host, addScope, undefined);
   });
 
   panel.querySelectorAll<HTMLElement>("[data-hook-edit]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const id = btn.dataset.hookEdit;
       const entry = hooks.find((e) => e.id === id);
-      if (entry) openHookDialog(host, v, entry);
+      if (entry) openHookDialog(host, scope, entry);
     });
   });
 
@@ -378,7 +375,7 @@ function bindPanel(panel: HTMLElement, host: any, v: HooksViewState): void {
       if (!(await Dialog.confirm(t("common.confirmDeleteTitle"), t("common.confirmDelete", { name })))) {
         return;
       }
-      send({ type: "delete_mode_hook", scope: v.scope, hook_id: id });
+      send({ type: "delete_mode_hook", scope, hook_id: id });
     });
   });
 
@@ -389,7 +386,7 @@ function bindPanel(panel: HTMLElement, host: any, v: HooksViewState): void {
       if (!entry) return;
       send({
         type: "save_mode_hook",
-        scope: v.scope,
+        scope,
         hook: { ...entry, enabled: input.checked },
       });
     });
@@ -772,8 +769,8 @@ function openWorkspaceHooksDialog(host: any, w: ModeHookWorkspace): void {
   });
 }
 
-/** Row editor �?the shared create/edit form of every settings table. */
-function openHookDialog(host: any, v: HooksViewState, entry?: ModeHookEntry): void {
+/** Row editor вЂ?the shared create/edit form of every settings table. */
+function openHookDialog(host: any, scope: ModeHookScope, entry?: ModeHookEntry): void {
   const isEdit = !!entry;
   const esc = (value: unknown): string => escapeHtml(value ?? "");
 
@@ -842,7 +839,7 @@ function openHookDialog(host: any, v: HooksViewState, entry?: ModeHookEntry): vo
       { hintKey: "settings.hooksTimeoutDesc" },
     )}`;
 
-  const title = isEdit ? `${t("settings.hooksEdit")} · ${hookLabel(entry!)}` : scopeLabel(v.scope);
+  const title = isEdit ? `${t("settings.hooksEdit")} В· ${hookLabel(entry!)}` : scopeLabel(scope);
   const { overlay, close } = host._showFormDialog(title, bodyHtml, true);
 
   let eventType = entry?.event_type || HOOK_EVENTS[0];
@@ -887,7 +884,7 @@ function openHookDialog(host: any, v: HooksViewState, entry?: ModeHookEntry): vo
       enabled: entry ? entry.enabled !== false : true,
       name: name,
     };
-    send({ type: "save_mode_hook", scope: v.scope, hook: hook });
+    send({ type: "save_mode_hook", scope, hook: hook });
     close();
   });
 }

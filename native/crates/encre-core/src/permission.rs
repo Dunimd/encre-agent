@@ -727,11 +727,6 @@ const IMMUNE_PATH_BASENAMES: &[&str] = &[
     ".gitconfig",
 ];
 
-/// Substrings that flag a raw shell token as a candidate immune target during
-/// the defensive catch-all scan.
-const IMMUNE_TOKEN_HINTS: &[&str] =
-    &[".git/", ".ssh/", ".claude/", ".bashrc", ".zshrc", ".gitconfig"];
-
 /// Tool names whose primary effect is mutating the filesystem (or running a
 /// shell that can).  The immune floor applies to this family only.
 const WRITE_TOOLS: &[&str] = &[
@@ -850,7 +845,7 @@ pub fn matches_immune_path(raw_path: &str) -> Option<String> {
         format!("/{norm}")
     };
     for frag in IMMUNE_PATH_FRAGMENTS {
-        if probe.contains(frag) {
+        if probe.contains(frag) || probe.ends_with(frag.trim_end_matches('/')) {
             return Some(frag.trim_matches('/').to_string());
         }
     }
@@ -962,11 +957,6 @@ fn extract_immune_candidate_paths(args: &str) -> Vec<String> {
             for caps in res.sed_inplace.captures_iter(cmd) {
                 if let Some(m) = caps.get(1) {
                     out.push(m.as_str().to_string());
-                }
-            }
-            for tok in cmd.split_whitespace() {
-                if IMMUNE_TOKEN_HINTS.iter().any(|hint| tok.contains(hint)) {
-                    out.push(tok.to_string());
                 }
             }
         }
@@ -1147,7 +1137,21 @@ fn normalize_command_text(raw: &str) -> String {
             _ => out.push(ch),
         }
     }
-    out
+    benign_redirects()
+        .replace_all(&out, " $1")
+        .into_owned()
+}
+
+/// Redirects whose only effect is discarding stream output. These are routine
+/// in shell pipelines and must not trigger filesystem-write blacklist rules.
+fn benign_redirects() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?:[012]?>>?|&>>?)\s*/dev/(?:null|stdout|stderr)(\s|;|&|\||$)",
+        )
+        .expect("valid benign-redirect regex")
+    })
 }
 
 // ---------------------------------------------------------------------------

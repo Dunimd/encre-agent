@@ -469,9 +469,9 @@ def _account_dir(encre_home: str) -> Path:
         encre_home: Root data directory, typically from `encre.config.get_data_dir`.
 
     Returns:
-        The ``weixin/accounts`` directory path.
+        The ``gateway/connectors/weixin/accounts`` directory path.
     """
-    path = Path(encre_home) / "weixin" / "accounts"
+    path = Path(encre_home) / "gateway" / "connectors" / "weixin" / "accounts"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -2312,7 +2312,7 @@ class WeixinAdapter(BasePlatformAdapter):
                 border=2,
             )
             qr.add_data(url)
-            # Styled PIL image (WeChat/QQ "个性"): rounded modules on a clean
+            # Styled PIL image (WeChat/QQ "custom" style): rounded modules on a clean
             # white field.  pyzbar-verified: native size, 240×240 downscale
             # and center-logo occlusion all decode correctly.
 

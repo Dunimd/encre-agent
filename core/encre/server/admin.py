@@ -21,8 +21,6 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-from __future__ import annotations
-
 """HTTP admin surface for the running Encre server process.
 
 This module is the non-WebSocket half of the server.  :func:`handle_admin` is
@@ -61,6 +59,8 @@ Public API:
 Also imported for the handshake gate in :mod:`encre.server.app`:
     * :func:`_origin_is_local`
 """
+
+from __future__ import annotations
 
 import json
 import logging
@@ -229,18 +229,22 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
 
     parsed = urlparse(path)
     base_path = parsed.path
-    query = parse_qs(parsed.query)
+    # Empty values are meaningful for evolution model overrides ("follow the
+    # session model"); keep them only for that route's merge-write handling.
+    query = parse_qs(parsed.query, keep_blank_values=base_path == "/evolution/config")
 
     if base_path == "/health" or base_path == "/":
         # Liveness probe.  ``active_sessions`` is a snapshot, not a count of
         # in-flight turns; the desktop main process polls this to decide
         # whether the backend it launched is worth talking to.
         uptime = time.time() - _start_time
-        return _json_response({
-            "status": "ok",
-            "uptime_seconds": round(uptime, 1),
-            "active_sessions": manager.active_count,
-        })
+        return _json_response(
+            {
+                "status": "ok",
+                "uptime_seconds": round(uptime, 1),
+                "active_sessions": manager.active_count,
+            }
+        )
 
     if base_path == "/config":
         # The configuration is split across encrypted JSON files under
@@ -248,6 +252,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
         # monolithic encrypted blob directly always raised and returned "{}"
         # no matter what was configured, so the store is the only path.
         from encre import config_store
+
         return _json_response(_redact_secrets(config_store.load_config()))
 
     if base_path == "/reload":
@@ -266,7 +271,8 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             fresh = EncreConfig.from_file()
         except Exception as exc:
             return _json_response(
-                {"error": f"could not load configuration: {exc}"}, 500,
+                {"error": f"could not load configuration: {exc}"},
+                500,
             )
 
         reloaded: list[dict[str, Any]] = []
@@ -277,37 +283,49 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             # collaborator set being replaced.
             reload_fn = getattr(getattr(info.agent, "loop", None), "reload", None)
             if not callable(reload_fn):
-                skipped.append({
-                    "session_id": info.session_id, "reason": "no reloadable loop",
-                })
+                skipped.append(
+                    {
+                        "session_id": info.session_id,
+                        "reason": "no reloadable loop",
+                    }
+                )
                 continue
             if info.agent_task is not None and not info.agent_task.done():
-                skipped.append({
-                    "session_id": info.session_id, "reason": "turn in flight",
-                })
+                skipped.append(
+                    {
+                        "session_id": info.session_id,
+                        "reason": "turn in flight",
+                    }
+                )
                 continue
             try:
                 report = reload_fn(fresh)
             except Exception as exc:
-                skipped.append({
-                    "session_id": info.session_id,
-                    "reason": f"{type(exc).__name__}: {exc}",
-                })
+                skipped.append(
+                    {
+                        "session_id": info.session_id,
+                        "reason": f"{type(exc).__name__}: {exc}",
+                    }
+                )
                 continue
             reloaded.append({"session_id": info.session_id, **report.to_payload()})
 
-        return _json_response({
-            "ok": True,
-            "reloaded": len(reloaded),
-            "skipped": skipped,
-            "sessions": reloaded,
-        })
+        return _json_response(
+            {
+                "ok": True,
+                "reloaded": len(reloaded),
+                "skipped": skipped,
+                "sessions": reloaded,
+            }
+        )
 
     if base_path == "/sessions":
-        return _json_response({
-            "sessions": manager.list_sessions(),
-            "total": manager.active_count,
-        })
+        return _json_response(
+            {
+                "sessions": manager.list_sessions(),
+                "total": manager.active_count,
+            }
+        )
 
     if base_path == "/stats":
         # "Running" means anything whose persisted state is not idle, which
@@ -316,12 +334,14 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
         sessions = manager.list_sessions()
         running = sum(1 for s in sessions if s.get("state", "idle") != "idle")
         uptime = time.time() - _start_time
-        return _json_response({
-            "uptime_seconds": round(uptime, 1),
-            "total_sessions": len(sessions),
-            "running_sessions": running,
-            "idle_sessions": len(sessions) - running,
-        })
+        return _json_response(
+            {
+                "uptime_seconds": round(uptime, 1),
+                "total_sessions": len(sessions),
+                "running_sessions": running,
+                "idle_sessions": len(sessions) - running,
+            }
+        )
 
     if base_path.startswith("/sessions/") and base_path.endswith("/cancel"):
         session_id = base_path.split("/")[2]
@@ -339,11 +359,13 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
         # unresolved stale id.  Advisory only -- killing a zombie needs an
         # explicit POST to /sessions/<id>/cancel.
         zombies = manager.sweep_zombie_sessions()
-        return _json_response({
-            "ok": True,
-            "zombies": zombies,
-            "threshold_seconds": ZOMBIE_SILENCE_SECONDS,
-        })
+        return _json_response(
+            {
+                "ok": True,
+                "zombies": zombies,
+                "threshold_seconds": ZOMBIE_SILENCE_SECONDS,
+            }
+        )
 
     if base_path == "/evolution/config":
         # Self-evolution panel config (dream consolidation + environment
@@ -358,48 +380,61 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             logger.error("evolution config unavailable: %s", exc)
             return _json_response({"error": "evolution config store unavailable"}, 503)
 
-        defaults = {
-            "dream_enabled": True,
-            "dream_hour": 0,
-            "env_app_scan": False,
-            "env_file_scan": False,
-            "autonomy_enabled": True,
-            "autonomy_daily_budget": 6,
-            "autonomy_quiet_start": 0,
-            "autonomy_quiet_end": 7,
-            "autonomy_idle_after": 1800.0,
-            "evolution_model": "",
-            "evolution_longhaul_model": "",
-        }
-        cfg = {**defaults, **load_evolution_config()}
+        cfg = load_evolution_config()
+        config_keys = set(cfg)
         touched = False
-        int_keys = ("dream_hour", "autonomy_daily_budget", "autonomy_quiet_start", "autonomy_quiet_end")
-        str_keys = ("evolution_model", "evolution_longhaul_model")
-        for key in (
-            "dream_enabled", "dream_hour", "env_app_scan", "env_file_scan",
-            "autonomy_enabled", "autonomy_daily_budget",
-            "autonomy_quiet_start", "autonomy_quiet_end", "autonomy_idle_after",
-            "evolution_model", "evolution_longhaul_model",
-        ):
+        bool_keys = {
+            "dream_enabled",
+            "env_app_scan",
+            "env_file_scan",
+            "autonomy_enabled",
+            "idle_consolidation",
+            "dream_tools_enabled",
+            "dream_tool_write",
+            "deep_exploration",
+            "proactive_report_enabled",
+        }
+        hour_keys = {
+            "dream_hour",
+            "autonomy_quiet_start",
+            "autonomy_quiet_end",
+            "proactive_report_quiet_start",
+            "proactive_report_quiet_end",
+        }
+        int_ranges = {
+            "autonomy_daily_budget": (0, 48),
+            "autonomy_max_turns": (1, 32),
+            "dream_tool_budget": (0, 200),
+            "deep_tool_budget": (0, 400),
+            "proactive_report_daily_budget": (0, 100),
+        }
+        float_ranges = {
+            "autonomy_idle_after": (60.0, 24 * 3600.0),
+            "autonomy_tick": (30.0, 3600.0),
+            "dream_min_interval_hours": (0.5, 168.0),
+            "proactive_report_min_gap_seconds": (0.0, 24 * 3600.0),
+        }
+        str_keys = {"evolution_model", "evolution_longhaul_model"}
+        for key in config_keys:
             raw = query.get(key, [None])[0]
             if raw is None:
                 continue
             try:
-                if key in int_keys:
-                    value = int(str(raw).strip())
-                    if key == "dream_hour":
-                        value = max(0, min(23, value))
-                    elif key in ("autonomy_quiet_start", "autonomy_quiet_end"):
-                        value = max(0, min(23, value))
-                    elif key == "autonomy_daily_budget":
-                        value = max(0, min(48, value))
-                elif key == "autonomy_idle_after":
-                    value = max(60.0, min(24 * 3600.0, float(str(raw).strip())))
+                if key in bool_keys:
+                    value = str(raw).strip().lower() in ("1", "true", "on", "yes")
+                elif key in hour_keys:
+                    value = max(0, min(23, int(str(raw).strip())))
+                elif key in int_ranges:
+                    low, high = int_ranges[key]
+                    value = max(low, min(high, int(str(raw).strip())))
+                elif key in float_ranges:
+                    low, high = float_ranges[key]
+                    value = max(low, min(high, float(str(raw).strip())))
                 elif key in str_keys:
                     # A designated model name; an empty value clears the override.
                     value = str(raw).strip()[:200]
                 else:
-                    value = str(raw).strip().lower() in ("1", "true", "on", "yes")
+                    continue
             except (TypeError, ValueError):
                 return _json_response({"error": f"{key} has a bad value"}, 400)
             cfg[key] = value
@@ -436,11 +471,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             logger.error("evolution snapshot unavailable: %s", exc)
             return _json_response({"error": "evolution snapshot store unavailable"}, 503)
         try:
-            return _json_response(
-                evolution_snapshot(
-                    store=_live_store, queue=_live_queue, persist=False
-                )
-            )
+            return _json_response(evolution_snapshot(store=_live_store, queue=_live_queue, persist=False))
         except Exception as exc:  # surface the failure plainly
             logger.error("evolution snapshot failed: %s", exc)
             return _json_response({"error": str(exc)}, 500)
@@ -487,6 +518,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"error": _ws_err}, 400)
         try:
             from encre import EncreGitRepo
+
             repo = EncreGitRepo(workspace=workspace)
             output = repo.get_porcelain_status()
             return _json_response({"output": output})
@@ -503,6 +535,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
         file_path = query.get("file", [None])[0]
         try:
             from encre import EncreGitRepo
+
             repo = EncreGitRepo(workspace=workspace)
             output = repo.get_diff_ex(filter_type=filter_type, file_path=file_path)
             return _json_response({"output": output})
@@ -511,6 +544,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
 
     if base_path == "/git/commit":
         import subprocess
+
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
         if _ws_err:
@@ -524,8 +558,12 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
         try:
             result = subprocess.run(
                 ["git", "commit", "-m", message],
-                capture_output=True, text=True, encoding="utf-8",
-                errors="replace", cwd=workspace, timeout=15,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=workspace,
+                timeout=15,
             )
             if result.returncode != 0:
                 return _json_response({"error": result.stderr.strip()})
@@ -535,6 +573,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
 
     if base_path == "/git/push":
         import subprocess
+
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
         if _ws_err:
@@ -543,24 +582,38 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             # When no upstream tracking is set, auto-configure origin/HEAD.
             check = subprocess.run(
                 ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-                capture_output=True, text=True, encoding="utf-8",
-                errors="replace", cwd=workspace, timeout=15,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=workspace,
+                timeout=15,
             )
             if check.returncode != 0:
                 branch = subprocess.run(
                     ["git", "branch", "--show-current"],
-                    capture_output=True, text=True, encoding="utf-8",
-                    errors="replace", cwd=workspace, timeout=10,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    cwd=workspace,
+                    timeout=10,
                 ).stdout.strip()
                 if branch:
                     subprocess.run(
                         ["git", "push", "--set-upstream", "origin", branch],
-                        capture_output=True, cwd=workspace, timeout=60,
+                        capture_output=True,
+                        cwd=workspace,
+                        timeout=60,
                     )
             result = subprocess.run(
                 ["git", "push"],
-                capture_output=True, text=True, encoding="utf-8",
-                errors="replace", cwd=workspace, timeout=60,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=workspace,
+                timeout=60,
             )
             if result.returncode != 0:
                 return _json_response({"error": result.stderr.strip()})
@@ -570,6 +623,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
 
     if base_path == "/git/pull":
         import subprocess
+
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
         if _ws_err:
@@ -578,25 +632,39 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             # When no upstream tracking is set, auto-configure origin/HEAD.
             check = subprocess.run(
                 ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-                capture_output=True, text=True, encoding="utf-8",
-                errors="replace", cwd=workspace, timeout=15,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=workspace,
+                timeout=15,
             )
             if check.returncode != 0:
                 # No upstream: wire the branch to origin/HEAD explicitly.
                 branch = subprocess.run(
                     ["git", "branch", "--show-current"],
-                    capture_output=True, text=True, encoding="utf-8",
-                    errors="replace", cwd=workspace, timeout=10,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    cwd=workspace,
+                    timeout=10,
                 ).stdout.strip()
                 if branch:
                     subprocess.run(
                         ["git", "branch", "--set-upstream-to", f"origin/{branch}", branch],
-                        capture_output=True, cwd=workspace, timeout=15,
+                        capture_output=True,
+                        cwd=workspace,
+                        timeout=15,
                     )
             result = subprocess.run(
                 ["git", "pull"],
-                capture_output=True, text=True, encoding="utf-8",
-                errors="replace", cwd=workspace, timeout=60,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=workspace,
+                timeout=60,
             )
             if result.returncode != 0:
                 return _json_response({"error": result.stderr.strip()})
@@ -606,6 +674,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
 
     if base_path == "/git/behind":
         import subprocess
+
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
         if _ws_err:
@@ -613,8 +682,12 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
         try:
             branch_res = subprocess.run(
                 ["git", "branch", "--show-current"],
-                capture_output=True, text=True, encoding="utf-8",
-                errors="replace", cwd=workspace, timeout=10,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=workspace,
+                timeout=10,
             )
             branch = branch_res.stdout.strip() if branch_res.returncode == 0 else ""
             if not branch:
@@ -624,20 +697,32 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             # nothing.
             remote_res = subprocess.run(
                 ["git", "ls-remote", "--heads", "origin", branch],
-                capture_output=True, text=True, encoding="utf-8",
-                errors="replace", cwd=workspace, timeout=30,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=workspace,
+                timeout=30,
             )
             if remote_res.returncode != 0 or not remote_res.stdout.strip():
                 return _json_response({"behind": -1, "error": "no remote"})
             subprocess.run(
                 ["git", "fetch", "origin", branch],
-                capture_output=True, text=True, encoding="utf-8",
-                errors="replace", cwd=workspace, timeout=30,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=workspace,
+                timeout=30,
             )
             behind_res = subprocess.run(
                 ["git", "rev-list", "--count", f"HEAD..origin/{branch}"],
-                capture_output=True, text=True, encoding="utf-8",
-                errors="replace", cwd=workspace, timeout=15,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=workspace,
+                timeout=15,
             )
             behind = int(behind_res.stdout.strip()) if behind_res.returncode == 0 else 0
             return _json_response({"behind": behind})
@@ -646,6 +731,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
 
     if base_path == "/git/pr":
         import subprocess
+
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
         if _ws_err:
@@ -654,19 +740,31 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             # Push first so the remote branch is created.
             push_res = subprocess.run(
                 ["git", "push"],
-                capture_output=True, text=True, encoding="utf-8",
-                errors="replace", cwd=workspace, timeout=60,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=workspace,
+                timeout=60,
             )
             # Resolve the origin URL and the current branch to build a compare link.
             url_res = subprocess.run(
                 ["git", "remote", "get-url", "origin"],
-                capture_output=True, text=True, encoding="utf-8",
-                errors="replace", cwd=workspace, timeout=10,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=workspace,
+                timeout=10,
             )
             branch_res = subprocess.run(
                 ["git", "branch", "--show-current"],
-                capture_output=True, text=True, encoding="utf-8",
-                errors="replace", cwd=workspace, timeout=10,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=workspace,
+                timeout=10,
             )
             origin = url_res.stdout.strip() if url_res.returncode == 0 else ""
             branch = branch_res.stdout.strip() if branch_res.returncode == 0 else ""
@@ -676,19 +774,24 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             # useful (branch already pushed, message already up to date), so
             # the URL is returned in the error response as well.
             if push_res.returncode != 0 and "Everything up-to-date" not in (push_res.stderr or ""):
-                return _json_response({
-                    "error": push_res.stderr.strip(),
+                return _json_response(
+                    {
+                        "error": push_res.stderr.strip(),
+                        "compare_url": compare_url,
+                    }
+                )
+            return _json_response(
+                {
+                    "output": push_res.stdout or "Pushed.",
                     "compare_url": compare_url,
-                })
-            return _json_response({
-                "output": push_res.stdout or "Pushed.",
-                "compare_url": compare_url,
-            })
+                }
+            )
         except Exception as e:
             return _json_response({"error": str(e)})
 
     if base_path == "/git/worktree/list":
         import subprocess
+
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
         if _ws_err:
@@ -701,8 +804,12 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             # worktree as a row without re-parsing git's human format.
             result = subprocess.run(
                 ["git", "worktree", "list", "--porcelain"],
-                capture_output=True, text=True, encoding="utf-8",
-                errors="replace", cwd=workspace, timeout=15,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=workspace,
+                timeout=15,
             )
             if result.returncode != 0:
                 return _json_response({"error": result.stderr.strip()})
@@ -716,12 +823,12 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
                     entry = {}
                     continue
                 if line.startswith("worktree "):
-                    entry = {"path": line[len("worktree "):].strip()}
+                    entry = {"path": line[len("worktree ") :].strip()}
                 elif line.startswith("HEAD "):
-                    entry["head"] = line[len("HEAD "):].strip()
+                    entry["head"] = line[len("HEAD ") :].strip()
                 elif line.startswith("branch "):
                     # Strip the leading ``refs/heads/`` for display.
-                    ref = line[len("branch "):].strip()
+                    ref = line[len("branch ") :].strip()
                     entry["branch"] = ref.removeprefix("refs/heads/")
                 elif line.strip() == "detached":
                     entry["detached"] = True
@@ -735,6 +842,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
 
     if base_path == "/git/worktree/add":
         import subprocess
+
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
         if _ws_err:
@@ -753,8 +861,12 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             cmd.append(wt_path.strip())
             result = subprocess.run(
                 cmd,
-                capture_output=True, text=True, encoding="utf-8",
-                errors="replace", cwd=workspace, timeout=60,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=workspace,
+                timeout=60,
             )
             if result.returncode != 0:
                 return _json_response({"error": result.stderr.strip()})
@@ -764,6 +876,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
 
     if base_path == "/git/worktree/remove":
         import subprocess
+
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
         if _ws_err:
@@ -782,8 +895,12 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             cmd.append(wt_path.strip())
             result = subprocess.run(
                 cmd,
-                capture_output=True, text=True, encoding="utf-8",
-                errors="replace", cwd=workspace, timeout=30,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=workspace,
+                timeout=30,
             )
             if result.returncode != 0:
                 return _json_response({"error": result.stderr.strip()})

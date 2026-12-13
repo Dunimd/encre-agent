@@ -42,7 +42,7 @@
  *
  * Navigation mirrors the automation sub-pages: the home page and the category
  * page swap wholesale inside the tab, and the breadcrumb's root is the way
- * back. Reached from 设置 → 数据 → 数据中心.
+ * back. Reached from Settings → Data → Data Center.
  */
 
 import { onLocaleChange } from "../i18n.js";
@@ -131,7 +131,7 @@ export function mountDataCenter(container: HTMLElement): DataCenterHandle {
       onRoot: showHome,
       onOpenSession: (sid: string) => showTrace(categoryId, moduleId, sid),
       // A workspace's conversation opens INSIDE the workspace branch: the
-      // breadcrumb reads 数据中心/运行时/工作区/<会话>, never the sessions
+      // breadcrumb reads Data Center/Runtime/Workspace/<session>, never the sessions
       // module — the entry path stays visible rather than the storage location.
       onOpenWorkspaceSession: (sid: string) => showTrace(categoryId, "workspaces", sid),
     });

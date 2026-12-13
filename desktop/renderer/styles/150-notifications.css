@@ -1,0 +1,614 @@
+/* ── Agents View ─────────────────────────────────────────────────── */
+.agents-container {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 32px 40px;
+  max-width: 700px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.agents-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+
+.agents-header h2 {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.agents-count {
+  font-size: 12px;
+  color: var(--text-muted);
+  background: var(--bg-tertiary);
+  padding: 2px 10px;
+  border-radius: var(--radius-full);
+}
+
+.agents-list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.agents-list > .si-empty-center {
+  flex: 1 0 auto;
+  min-height: 0;
+}
+
+/* ── Notification Bell ───────────────────────────────────────────── */
+.notification-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  min-width: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+/* ── Notification Toasts (bottom-right cards) ─────────────────── */
+.notification-toast-container {
+  position: fixed;
+  bottom: 12px;
+  inset-inline-end: 12px;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 10px;
+  z-index: var(--z-notification);
+  pointer-events: none;
+}
+
+.notification-toast {
+  background: var(--glass-tint);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  padding: 16px 20px;
+  width: 440px;
+  min-height: 100px;
+  pointer-events: auto;
+  opacity: 0;
+  transform: translateX(20px);
+  transition: var(--transition-control-base);
+  cursor: default;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.notification-toast.visible {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.notification-toast.removing {
+  opacity: 0;
+  transform: translateX(20px);
+}
+
+.notification-toast-actions {
+  position: absolute;
+  top: 10px;
+  inset-inline-end: 10px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.notification-toast-actions button {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: var(--transition-control);
+}
+
+.notification-toast-actions .lucide {
+  width: 12px;
+  height: 12px;
+}
+
+.notification-toast-actions button:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.notification-toast-message {
+  font-size: 14px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  margin: 0;
+  flex: 1;
+  padding-inline-end: 60px;
+}
+
+.notification-toast-source {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding-top: 10px;
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+/* ── Notification Panel (bell dropdown) ─────────────────────── */
+.notification-panel {
+  position: fixed;
+  width: 400px;
+  max-height: 480px;
+  overflow-y: auto;
+  background: var(--glass-tint);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  z-index: 1001;
+  animation: ea-motion-in var(--transition-fast) both;
+  display: flex;
+  flex-direction: column;
+}
+
+.notification-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px 10px;
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  background: transparent;
+  z-index: 1;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+}
+
+.notification-panel-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+/* Notification panel header tool buttons · unified as compact icon buttons
+   (list back / clear all / detail back / copy share one style) */
+.notification-panel-back,
+.notification-panel-clear,
+.notification-detail-back,
+.notification-detail-copy {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  transition: var(--transition-control);
+}
+.notification-panel-back .lucide,
+.notification-panel-clear .lucide,
+.notification-detail-back .lucide,
+.notification-detail-copy .lucide {
+  width: 12px;
+  height: 12px;
+}
+
+.notification-panel-back:hover,
+.notification-detail-back:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+/* Clear all · destructive action, hover shows red */
+.notification-panel-clear:hover {
+  color: var(--error);
+  background: color-mix(in srgb, var(--error) 8%, transparent);
+}
+
+.notification-detail-copy:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.notification-section-label {
+  padding: 10px 16px 4px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-muted);
+}
+
+.notification-panel-item {
+  display: flex;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-light);
+  transition: var(--transition-control);
+  cursor: pointer;
+  position: relative;
+}
+
+.notification-panel-item:hover {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+.notification-panel-item:last-child {
+  border-bottom: none;
+}
+
+.notification-panel-item .notification-panel-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.notification-panel-item.error .notification-panel-icon { color: var(--error); }
+.notification-panel-item.warning .notification-panel-icon { color: var(--warning); }
+.notification-panel-item.success .notification-panel-icon { color: var(--success); }
+.notification-panel-item.info .notification-panel-icon { color: var(--text-primary); }
+
+.notification-panel-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.notification-panel-item-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 2px;
+  line-height: 1.3;
+}
+
+.notification-panel-item-msg {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.notification-panel-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+}
+
+.notification-panel-item-source {
+  font-size: 10px;
+  color: var(--accent);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.notification-panel-item-time {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.notification-panel-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: stretch;
+}
+
+.notification-panel-dismiss {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: var(--transition-control);
+  align-self: center;
+}
+
+.notification-panel-item:hover .notification-panel-dismiss {
+  opacity: 1;
+}
+
+.notification-panel-dismiss:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+/* ── Notification Detail View ────────────────────────────────────── */
+.notification-detail {
+  display: block;
+}
+
+.notification-detail-header {
+  flex-shrink: 0;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  background: var(--bg-secondary);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.notification-detail-body {
+  padding: 16px 18px 20px;
+}
+
+.notification-detail-media {
+  width: 100%;
+  max-height: 320px;
+  overflow: hidden;
+  background: var(--bg-tertiary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+
+.media-viewer-img {
+  width: 100%;
+  height: auto;
+  max-height: 320px;
+  object-fit: contain;
+  display: block;
+  transition: var(--transition-control-base);
+}
+
+.media-viewer-video {
+  width: 100%;
+  min-height: 100px;
+  height: auto;
+  max-height: 320px;
+  display: block;
+  background: var(--bg-tertiary);
+}
+
+.media-viewer-toolbar {
+  position: absolute;
+  bottom: 10px;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--toolbar-border);
+  opacity: 0;
+  transition: var(--transition-control-base);
+  z-index: 5;
+  pointer-events: none;
+}
+/* Special mode (activity promo / notification center): only the video
+   volume control. Keep it always visible there (no hover-to-reveal). */
+.media-viewer-toolbar--special {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* Reveal the toolbar whenever the cursor is anywhere inside the media
+   container (not only on the media element itself). This avoids the paradox
+   where moving toward the toolbar hides it again. */
+.media-viewer:hover .media-viewer-toolbar,
+.media-viewer:focus-within .media-viewer-toolbar {
+  opacity: 1;
+  pointer-events: auto;
+}
+.media-tool {
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--toolbar-fg);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.media-tool:hover {
+  background: var(--toolbar-hover);
+}
+.media-tool-label {
+  width: auto;
+  min-width: 36px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-family: inherit;
+}
+.media-tool-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--toolbar-border);
+  margin: 0 3px;
+  flex-shrink: 0;
+}
+/* Video: progress bar inside the toolbar · time display by default, bar on hover */
+.media-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.media-progress-time {
+  font-size: 11px;
+  color: var(--toolbar-fg);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.media-progress {
+  position: relative;
+  width: 0;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--toolbar-track);
+  cursor: pointer;
+  flex-shrink: 0;
+  overflow: hidden;
+  transition: width var(--transition-slow);
+}
+.media-progress-wrap:hover .media-progress {
+  width: 120px;
+}
+.media-progress-wrap:hover .media-progress {
+  height: 4px;
+}
+.media-progress-fill {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.media-progress-knob {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  transition: var(--transition-control-base);
+}
+.media-progress-wrap:hover .media-progress-knob {
+  opacity: 1;
+}
+/* Video: vertical volume control (up = louder), icon-only by default */
+.media-volume {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.media-volume-slider {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  height: 96px;
+  width: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--toolbar-border);
+  opacity: 0;
+  visibility: hidden;
+  /* Same tooltip entrance as `.encre-tooltip`: travel up on the canonical
+     enter curve. `translateX(-50%)` stays — it centers the bubble on the
+     slider. */
+  transform: translateX(-50%) translateY(var(--motion-travel));
+  transition: opacity var(--motion-enter), visibility var(--transition-fast), transform var(--motion-enter);
+  pointer-events: none;
+}
+/* Transparent hover bridge between the button and the slider.
+   The slider is positioned above the button (outside .media-volume's
+   bounding box), so hovering the slider would lose :hover on the parent.
+   This ::before bridges the gap so the mouse can reach the slider. */
+.media-volume::before {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  width: 40px;
+  height: 104px;
+  pointer-events: auto;
+}
+.media-volume:hover .media-volume-slider {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+}
+.volume-track {
+  position: relative;
+  width: 4px;
+  height: 64px;
+  border-radius: 2px;
+  background: var(--toolbar-track);
+  cursor: pointer;
+}
+.volume-fill {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-inline-end: 0;
+  bottom: 0;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.volume-thumb {
+  position: absolute;
+  inset-inline-start: 50%;
+  transform: translate(-50%, 50%);
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+
+.notification-detail-icon {
+  width: 36px;
+  height: 36px;
+}
+
+.notification-detail-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 12px;
+  line-height: 1.4;
+}
+
+.notification-detail-msg {
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+  margin-bottom: 16px;
+  white-space: pre-wrap;
+}
+
+.notification-detail-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+  border-top: 1px solid var(--border-light);
+  padding-top: 12px;
+}
+
+.notification-detail-source {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.notification-detail-time {
+  color: var(--text-muted);
+}
+

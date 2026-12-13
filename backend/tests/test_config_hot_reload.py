@@ -311,12 +311,8 @@ def test_config_fingerprint_ignores_api_key_ciphertext():
 
     assert first_ciphertext and second_ciphertext
     assert first_ciphertext != second_ciphertext
-    assert config_fingerprint(config) == config_fingerprint(
-        _config(api_key="sk-not-a-real-key")
-    )
-    assert config_fingerprint(config) != config_fingerprint(
-        _config(api_key="sk-a-different-key")
-    )
+    assert config_fingerprint(config) == config_fingerprint(_config(api_key="sk-not-a-real-key"))
+    assert config_fingerprint(config) != config_fingerprint(_config(api_key="sk-a-different-key"))
 
 
 # ----------------------------------------------------------------------
@@ -510,26 +506,23 @@ def test_reload_does_not_swap_the_backend(data_root):
 # ----------------------------------------------------------------------
 
 
-def test_reload_re_derives_the_mode_profile_and_tool_set(data_root):
-    """A stale profile / tool set is replaced by the freshly derived one.
+def test_reload_re_derives_the_mode_profile(data_root):
+    """A stale profile is replaced by the freshly derived one.
 
     Args:
         data_root: The isolated data directory.
 
     Raises:
-        AssertionError: If the profile or tool set is not re-derived on reload.
+        AssertionError: If the profile is not re-derived on reload.
     """
     from encre.modes.mode_profiles import get_mode_profile
 
     loop = _loop(data_root)
     loop._profile = "stale"
-    loop._tool_set_name = "stale"
 
     loop.reload(_config())
 
     assert loop._profile is get_mode_profile(loop.mode)
-    assert loop._tool_set_name == loop._resolve_tool_set_for_mode()
-    assert loop._tool_set_name != "stale"
 
 
 def test_reload_re_resolves_thinking_and_drops_the_prompt_cache(data_root):
@@ -588,7 +581,8 @@ def test_reload_re_reads_an_edited_skill(data_root, tmp_path):
 
     registry = EncreSkillRegistry()
     registry.load_from_dir(
-        str(workspace / ".encre" / "skills"), source=SkillSource.PROJECT,
+        str(workspace / ".encre" / "skills"),
+        source=SkillSource.PROJECT,
     )
     assert registry.lookup("reload-probe").body.strip() == "body-before"
 
@@ -854,7 +848,9 @@ def test_handle_admin_reload_rejects_cross_origin(data_root):
     manager, info = _manager(data_root, _config())
 
     status, body, _headers = handle_admin(
-        "/reload", manager, {"Origin": "https://evil.example"},
+        "/reload",
+        manager,
+        {"Origin": "https://evil.example"},
     )
 
     assert status == 403
@@ -881,9 +877,7 @@ def test_iter_sessions_returns_records_not_a_listing(data_root):
     info.metadata["archived"] = True
 
     assert manager.list_sessions() == []
-    assert [record.session_id for record in manager.iter_sessions()] == [
-        info.session_id
-    ]
+    assert [record.session_id for record in manager.iter_sessions()] == [info.session_id]
 
 
 if __name__ == "__main__":

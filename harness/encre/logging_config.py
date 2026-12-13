@@ -41,7 +41,7 @@ logger so that callers can still call ``logger.success(...)``,
 ``logger.trace(...)`` and pass ``extra=`` without branching on the backend.
 
 Note on file layout: the live log file used by ``encre.server.service`` at
-runtime is ``<data_dir>/yimd.log`` (returned by :func:`get_log_file`), whereas
+runtime is ``<data_dir>/encre.log`` (returned by :func:`get_log_file`), whereas
 :func:`setup_logging` writes its own rotating file to
 ``<data_dir>/logs/encre.log`` unless an explicit path is given.
 """
@@ -199,8 +199,8 @@ def _get_loguru_serializer(json_format: bool = False):
 def get_log_dir():
     """Return the Encre data directory that hosts the active log file.
 
-    The actual log file (``yimd.log``) lives at the root of the data directory
-    (``<data_root>/yimd.log``), not inside a ``logs/`` subdirectory -- that
+    The actual log file (``encre.log``) lives at the root of the data directory
+    (``<data_root>/encre.log``), not inside a ``logs/`` subdirectory -- that
     is the path written by ``encre.server.service`` at runtime.
 
     Returns:
@@ -213,15 +213,15 @@ def get_log_dir():
 def get_log_file():
     """Return the full path to the active log file.
 
-    This is the runtime path ``<data_dir>/yimd.log`` written by the server
+    This is the runtime path ``<data_dir>/encre.log`` written by the server
     service, which differs from the rotating file created by
     :func:`setup_logging`.
 
     Returns:
-        A :class:`pathlib.Path` to ``yimd.log`` inside the data directory.
+        A :class:`pathlib.Path` to ``encre.log`` inside the data directory.
     """
     from encre.config import get_data_dir
-    return get_data_dir() / "yimd.log"
+    return get_data_dir() / "encre.log"
 
 
 def get_recent_logs(n: int = 200) -> list[str]:
@@ -371,9 +371,9 @@ def setup_logging(
             logging.basicConfig(handlers=[_InterceptHandler()], level=logging.NOTSET, force=True)
     else:
         # Fallback: stdlib logging
-        yim_logger = logging.getLogger("encre")
-        yim_logger.setLevel(getattr(logging, level, logging.INFO))
-        yim_logger.handlers.clear()
+        encre_logger = logging.getLogger("encre")
+        encre_logger.setLevel(getattr(logging, level, logging.INFO))
+        encre_logger.handlers.clear()
 
         handler: logging.Handler
         if json_format:
@@ -391,12 +391,12 @@ def setup_logging(
                 datefmt="%Y-%m-%d %H:%M:%S",
             ))
 
-        yim_logger.addHandler(handler)
+        encre_logger.addHandler(handler)
 
         if log_file:
             file_handler = logging.FileHandler(log_file, encoding="utf-8")
             file_handler.setFormatter(handler.formatter)
-            yim_logger.addHandler(file_handler)
+            encre_logger.addHandler(file_handler)
 
 
 class _LoguruCompat:

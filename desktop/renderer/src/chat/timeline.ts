@@ -32,7 +32,7 @@
 import type { Message, ToolCallState, BranchMeta } from "../core/types.js";
 import { getState, toolCallMatchesId } from "../core/state.js";
 import { isToolHidden, metaFor } from "./tool_meta.js";
-import { formatEokTime, formatEokTimeFull, isEokMode, needsTimeSeparator } from "./eok_profile.js";
+import { formatEmberTime, formatEmberTimeFull, isEmberMode, needsTimeSeparator } from "./ember_profile.js";
 import { fmtSize } from "../core/format.js";
 
 /** Per-fork-point branch switcher payload: the sibling branch ids that
@@ -87,11 +87,17 @@ export function buildSubAgentTimeline(msgs: Message[], isRunning?: boolean): Tim
   return timeline;
 }
 
-/** Display density for assistant execution segments. */
-export type ToolTimelineMode = "concise" | "standard" | "detailed" | "full";
+/** How the assistant's execution run (thinking + tool cards) is presented. */
+export type ToolTimelineMode = "folded" | "full";
 
+/**
+ * Two real modes: `folded` wraps a consecutive run of thinking/tool cards in a
+ * single collapsible segment, `full` leaves every card in place, expanded.
+ * The old `concise` / `standard` / `detailed` values all rendered exactly like
+ * `folded`, so they normalize to it.
+ */
 export function normalizeToolTimelineMode(raw: unknown): ToolTimelineMode {
-  return raw === "concise" || raw === "detailed" || raw === "full" ? raw : "standard";
+  return raw === "full" ? "full" : "folded";
 }
 
 /**
@@ -111,7 +117,6 @@ export interface ToolTimelineGroup {
   commandCount: number;
   /** Every other tool call. */
   otherCount: number;
-  runningCount: number;
   /** True once assistant text, a status card or the end of a finished turn
    *  closes this segment. */
   finished: boolean;
@@ -305,7 +310,7 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
       }
       if (msg.mode === "model_switch") {
         // Persisted model-switch record (manual or pool cycling): inline
-        // "模型已从 A 更改为 B" line with the trigger in the tooltip.
+        // "Model changed from A to B" line with the trigger in the tooltip.
         const s = msg.switchInfo;
         items.push({
           kind: "model_switch",
@@ -326,10 +331,10 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
         index: userIndex++,
         mode: msg.mode,
         fileRefs: msg.fileRefs,
-        // Eok reads like a messenger: a time divider marks a long silence, the
+        // Ember reads like a messenger: a time divider marks a long silence, the
         // same rule WeChat uses (gap >= 5 minutes).
-        timeLabel: isEokMode() && needsTimeSeparator(msgTs, prevTs) ? formatEokTime(msgTs) : undefined,
-        timeFull: isEokMode() && needsTimeSeparator(msgTs, prevTs) ? formatEokTimeFull(msgTs) : undefined,
+        timeLabel: isEmberMode() && needsTimeSeparator(msgTs, prevTs) ? formatEmberTime(msgTs) : undefined,
+        timeFull: isEmberMode() && needsTimeSeparator(msgTs, prevTs) ? formatEmberTimeFull(msgTs) : undefined,
       });
     } else if (msg.role === "assistant") {
       const prevIsAssistant = i > 0 && msgs[i - 1].role === "assistant";
@@ -423,10 +428,10 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
               // segments are the model's own deltas, so plain concatenation
               // restores the exact text flow) and the seam disappears.
               const prev = items[items.length - 1];
-              // Eok keeps every answer block separate: a turn may hold several
+              // Ember keeps every answer block separate: a turn may hold several
               // assistant replies (text → tool → text), and each one is its own
               // bubble there, never re-folded into the previous one.
-              if (!isEokMode() && prev && prev.kind === "assistant_text" && prev.messageId === msg.id) {
+              if (!isEmberMode() && prev && prev.kind === "assistant_text" && prev.messageId === msg.id) {
                 prev.content += seg.text || "";
                 prev.isStreaming = msg.isStreaming;
               } else {
@@ -530,7 +535,7 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
   // "Compressing" indicator: while a context compaction is in progress the
   // line is anchored right after the message the compaction consumed (the
   // same position the completed notice lands at), so the SAME line flips
-  // from "正在压缩上下文" to "上下文已压缩" instead of jumping.  When the
+  // from "Compressing context" to "Context compacted" instead of jumping.  When the
   // anchor is unknown it falls back to the live edge.
   for (const ev of st.compactStartingEvents) {
     const at = _anchorInsertIndex(items, ev.anchorId);
@@ -589,20 +594,20 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
   // The resume affordance on an interrupted turn belongs to the tail alone:
   // the moment anything else lands below it (a new user message, or the
   // resumed turn's own output), the card is no longer last in the transcript
-  // and 「继续」 must disappear. Sub-agent threads never get it — resuming
+  // and "Continue" must disappear. Sub-agent threads never get it — resuming
   // there would send the prompt to the main session.
   const tailItem = items[items.length - 1];
   if (tailItem && tailItem.kind === "warning_card" && !st.subAgentView) {
     tailItem.showContinue = true;
   }
 
-  // Eok presentation profile: a messenger thread, not a workbench. The agent
+  // Ember presentation profile: a messenger thread, not a workbench. The agent
   // header, its thinking, its tool cards and every hover/turn action row are
   // removed here — at the source — so every render path that consumes
   // `buildTimeline` (full render, appendTimelineTail, incrementalTextUpdate,
   // buildTimelineHTML) and `buildRenderKey` agree automatically. Errors and
   // interruption/continuation cards stay: they are conversation, not machinery.
-  if (isEokMode()) {
+  if (isEmberMode()) {
     items = items.filter(
       (it) => it.kind !== "ai_header" && it.kind !== "thinking" && it.kind !== "tool",
     );
@@ -614,7 +619,7 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
   // call count: a turn that runs ten tools across several model round-trips
   // without ever answering still collapses to one line. Runs with a single
   // tool call stay untouched -- a summary row for one card is pure loss.
-  // Eok mode has already removed thinking/tool above, so no group forms there.
+  // Ember mode has already removed thinking/tool above, so no group forms there.
   //
   // "Full" means "no segment at all": the steps render exactly as they did
   // before segments existed, so no summary row is emitted.
@@ -646,7 +651,6 @@ function groupToolSegments(items: TimelineItem[], running: boolean): TimelineIte
       run = [];
       return;
     }
-    let runningCount = 0;
     let editCount = 0;
     let commandCount = 0;
     let otherCount = 0;
@@ -655,7 +659,6 @@ function groupToolSegments(items: TimelineItem[], running: boolean): TimelineIte
       if (body === "diff") editCount++;
       else if (body === "terminal") commandCount++;
       else otherCount++;
-      if (!t.tc.isError && t.tc.status !== "done") runningCount++;
     }
     out.push({
       kind: "tool_timeline",
@@ -665,7 +668,6 @@ function groupToolSegments(items: TimelineItem[], running: boolean): TimelineIte
       editCount,
       commandCount,
       otherCount,
-      runningCount,
       // A segment followed by anything (assistant prose, a status card, the
       // next user message) is complete. The trailing segment is only complete
       // once the turn itself is no longer running.
@@ -768,7 +770,7 @@ export function buildRenderKey(timeline: TimelineItem[]): string {
       buf.push(
         "tl", item.id, ";", item.finished ? "1" : "0", ";",
         item.toolCount, "/", item.editCount, "/", item.commandCount,
-        "/", item.otherCount, "/", item.runningCount, ";",
+        "/", item.otherCount, ";",
       );
       for (const child of item.items) {
         if (child.kind === "thinking") {

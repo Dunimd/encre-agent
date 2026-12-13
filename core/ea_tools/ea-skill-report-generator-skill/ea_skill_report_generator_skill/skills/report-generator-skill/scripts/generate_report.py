@@ -1,7 +1,27 @@
-from __future__ import annotations
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
-"""
-整合分镜拆解数据和钩子分析结果，生成 Markdown 视频分析报告。
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+"""Merge storyboard breakdown data and hook-analysis results into a Markdown video report.
 
 Usage:
     python scripts/generate_report.py <breakdown_json> [hook_analysis_json]
@@ -12,21 +32,22 @@ Examples:
     python scripts/generate_report.py breakdown.json hook.json > report.md
 """
 
+from __future__ import annotations
+
 import json
 import sys
 from datetime import datetime
 
 
 def generate_video_report(breakdown_data: dict, hook_analysis: dict = None) -> str:
-    """
-    整合分镜拆解结果和钩子分析结果，生成 Markdown 视频分析报告。
+    """Merge the storyboard breakdown and hook analysis into a Markdown report.
 
     Args:
-        breakdown_data: 分镜拆解的完整结果数据
-        hook_analysis: 前三秒钩子分析结果（可选）
+        breakdown_data: The full storyboard breakdown result data.
+        hook_analysis: The first-three-seconds hook analysis (optional).
 
     Returns:
-        str: Markdown 格式报告
+        str: The Markdown-formatted report.
     """
     if hook_analysis is None:
         hook_analysis = {}
@@ -37,14 +58,13 @@ def generate_video_report(breakdown_data: dict, hook_analysis: dict = None) -> s
     bgm = breakdown_data.get("bgm_analysis") or {}
     scene = breakdown_data.get("scene_analysis") or {}
 
-    #  BGM info
-
+    # BGM info
     music_style = bgm.get("music_style", {}).get("primary", "N/A") if bgm else "N/A"
     emotion = bgm.get("emotion", {}).get("primary", "N/A") if bgm else "N/A"
     tempo = bgm.get("tempo", {}).get("bpm_estimate", "N/A") if bgm else "N/A"
     tempo_pace = bgm.get("tempo", {}).get("pace", "N/A") if bgm else "N/A"
 
-    # 场景信息
+    # Scene info
     primary_scene = scene.get("primary_scene", "N/A") if scene else "N/A"
     video_style = scene.get("video_style", {}).get("overall", "N/A") if scene else "N/A"
     target_audience = (
@@ -98,6 +118,7 @@ def generate_video_report(breakdown_data: dict, hook_analysis: dict = None) -> s
 
 
 def _build_hook_section(hook_analysis: dict) -> str:
+    """Render the first-three-seconds hook-analysis section of the report."""
     if not hook_analysis:
         return "## 前三秒钩子分析\n\n暂无钩子分析数据。"
 
@@ -150,6 +171,7 @@ def _build_hook_section(hook_analysis: dict) -> str:
 
 
 def _build_platform_section(scene: dict) -> str:
+    """Render the platform-recommendation section, or empty when absent."""
     if not scene:
         return ""
     recommendations = scene.get("platform_recommendations", [])
@@ -165,6 +187,7 @@ def _build_platform_section(scene: dict) -> str:
 
 
 def _build_segments_overview(segments: list) -> str:
+    """Render the first ten segments as a compact Markdown table."""
     if not segments:
         return "暂无分镜数据。"
 

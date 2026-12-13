@@ -190,7 +190,7 @@ def _evo_status(loop: Any, kwargs: dict[str, Any]) -> str:
 
 
 def _evo_reflect(loop: Any, kwargs: dict[str, Any]) -> str:
-    """Queue a reflect (dream consolidation) duty for the Eok governor."""
+    """Queue a reflect (dream consolidation) duty for the Ember governor."""
     engine = _evo_engine(loop)
     if engine is None:
         return "Error: no self-evolution engine is bound to this loop."
@@ -1088,10 +1088,10 @@ manage_tool = build_tool(
         "lazy stay lazy, so this no longer cold-starts the whole catalogue. "
         "No arguments.\n"
         "  evo_status      - Report the self-evolution system's liveness: "
-        "engine, Eok governor, pending arbitration tasks (each with the "
-        "task_id evo_veto aims at) and queued Eok duties. No arguments.\n"
+        "engine, Ember governor, pending arbitration tasks (each with the "
+        "task_id evo_veto aims at) and queued Ember duties. No arguments.\n"
         "  evo_reflect     - Queue a reflect (memory consolidation) duty the "
-        "Eok governor runs on its next tick. Optional: reason, scope "
+        "Ember governor runs on its next tick. Optional: reason, scope "
         "('buffer'/'all').\n"
         "  evo_veto        - Apply the user's veto over one evolution "
         "decision: drop a pending arbitration task before it lands, undo a "
@@ -1230,7 +1230,7 @@ manage_tool = build_tool(
                 "type": "string",
                 "description": (
                     "Why the action is taken (for evo_reflect and evo_veto); "
-                    "stamped into the audit trail and reported to Eok."
+                    "stamped into the audit trail and reported to Ember."
                 ),
             },
             "scope": {

@@ -29,8 +29,8 @@
  *
  *   [icon]  Session name .................. [chips]  time  N messages
  *
- * Every row carries the same icon -- what a conversation is (iWork /
- * iClaw / connector platform / archived) is said only by the trailing
+ * Every row carries the same icon -- what a conversation is (Workspace /
+ * connector platform / archived) is said only by the trailing
  * chips, never by the icon. Core already sorted newest-first; core also
  * excluded the machine-initiated kinds and the empty (message-less)
  * sessions, so this file formats only, and never invents a value core
@@ -63,16 +63,16 @@ const PLATFORM_LABELS: Record<string, string> = {
  *  icons -- differentiation is the chips' job alone. */
 const SESSION_ICON = "message-square";
 
-/** Human label for a channel wire value: iWork speaks its display name,
+/** Human label for a channel wire value: Workspace speaks its display name,
  *  connector platforms speak the shared platform table, anything else
  *  passes through unchanged (so unknown future channels stay honest). */
 export function channelLabel(channel: string): string {
-  if (channel === "iwork") return t("datacenter.chipGeneralWork");
+  if (channel === "workspace") return t("datacenter.chipGeneralWork");
   return PLATFORM_LABELS[channel] ?? channel;
 }
 
 /** The trailing chips, all one style: identity first (connector platform
- *  via `row.platform`, else the channel pill for iWork / iClaw), then the
+ *  via `row.platform`, else the channel pill for Workspace), then the
  *  archived state. Desktop sessions stay clean -- no chips at all. */
 function sessionChips(row: Row): string {
   const chips: string[] = [];

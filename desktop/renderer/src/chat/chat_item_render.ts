@@ -40,13 +40,13 @@ import { renderPluginSlot, PLUGIN_SLOTS } from "../plugin_sdk/slots.js";
 import { t } from "../features/i18n.js";
 import { findSlashCommand } from "../ui/slash-commands.js";
 import { iconButton } from "../ui/icon-button.js";
-import { lucideIcon } from "../ui/primitives.js";
+import { lucideIcon, subagentGlyph } from "../ui/primitives.js";
 import { chipBodyHtml } from "../ui/chip.js";
 import { renderMarkdown, escapeHtml } from "./chat_markdown.js";
 import { ATTACH_PLACEHOLDER_RE, decodeAttachName } from "../features/files.js";
-import { getToolSummary, getToolInlineSummary, getToolBodyText, _toolStatusHtml, getAgentName, formatAgentLabel } from "./chat_tool_display.js";
+import { getToolSummary, getToolInlineSummary, getToolBodyText, getAgentName, formatAgentLabel } from "./chat_tool_display.js";
 import { iconFor, labelFor, metaFor, isPluginTool, toolSource, toolIconHtml } from "./tool_meta.js";
-import { isEokMode } from "./eok_profile.js";
+import { isEmberMode } from "./ember_profile.js";
 import { renderPluginError } from "./plugin_error_card.js";
 import { _fmtTokens, fmtSize } from "./timeline.js";
 
@@ -81,15 +81,15 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     }
   }
 
-  /** Eok's per-bubble action row: reply only, revealed on hover. */
-  export function eokReplyActionImpl(this: Chat): string {
-    return `<div class="eok-msg-actions"><button class="btn-icon btn-icon--msg msg-reply-btn" data-tooltip="${t("chat.reply")}">${lucideIcon("corner-down-left", "lucide lucide-sm")}</button></div>`;
+  /** Ember's per-bubble action row: reply only, revealed on hover. */
+  export function emberReplyActionImpl(this: Chat): string {
+    return `<div class="ember-msg-actions"><button class="btn-icon btn-icon--msg msg-reply-btn" data-tooltip="${t("chat.reply")}">${lucideIcon("corner-down-left", "lucide lucide-sm")}</button></div>`;
   }
 
   export function renderAIHeaderImpl(this: Chat, item: TimelineItem): string {
-    // Eok has no agent header: a messenger thread does not name the responder
+    // Ember has no agent header: a messenger thread does not name the responder
     // above every turn.
-    if (isEokMode()) return "";
+    if (isEmberMode()) return "";
     const agentName = t("chat.encreAgent");
     return `<div class="ai-header">
       <span class="ai-name">${agentName}</span>
@@ -134,7 +134,7 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
    */
   function timeSepHtml(short?: string, full?: string): string {
     if (!short) return "";
-    return `<div class="eok-time-sep" data-short="${escapeHtml(short)}" data-full="${escapeHtml(full || short)}" aria-expanded="false">${escapeHtml(short)}</div>`;
+    return `<div class="ember-time-sep" data-short="${escapeHtml(short)}" data-full="${escapeHtml(full || short)}" aria-expanded="false">${escapeHtml(short)}</div>`;
   }
 
   export function renderUserItemImpl(this: Chat, item: TimelineItem): string {
@@ -200,7 +200,7 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
         : `<span class="mode-chip" data-mode="${cmdName}">${chipBodyHtml("wand-2", escapeHtml(cmdName))}</span>`;
       const bubble = `<div class="user-bubble">${cmdBadge}${modeBadge}${displayContent}</div>`;
       return `${timeSepHtml(item.timeLabel, (item as { timeFull?: string }).timeFull)}<div class="user-item" data-user-idx="${item.index}">
-        ${isEokMode() ? `<div class="eok-msg-row">${this.eokReplyAction()}${bubble}</div>` : `${bubble}<div class="user-actions">
+        ${isEmberMode() ? `<div class="ember-msg-row">${this.emberReplyAction()}${bubble}</div>` : `${bubble}<div class="user-actions">
           <button class="btn-icon btn-icon--msg msg-copy-btn" data-tooltip="${t("chat.copy")}">
             ${lucideIcon("copy", "lucide lucide-sm")}
           </button>
@@ -223,7 +223,7 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
         : (bodyText.includes("<terminal>") || bodyText.includes("<mode>")) ? "" : escapeHtml(bodyText);
     const bubble = `<div class="user-bubble">${modeBadge}${termCard}${headCards}${quoteHtml}${contentHtml}</div>`;
     return `${timeSepHtml(item.timeLabel, (item as { timeFull?: string }).timeFull)}<div class="user-item" data-user-idx="${item.index}">
-      ${isEokMode() ? `<div class="eok-msg-row">${this.eokReplyAction()}${bubble}</div>` : `${bubble}<div class="user-actions">
+      ${isEmberMode() ? `<div class="ember-msg-row">${this.emberReplyAction()}${bubble}</div>` : `${bubble}<div class="user-actions">
         <button class="btn-icon btn-icon--msg msg-copy-btn" data-tooltip="${t("chat.copy")}">
           ${lucideIcon("copy", "lucide lucide-sm")}
         </button>
@@ -321,9 +321,6 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     if (item.commandCount > 0) parts.push(t("chat.timelineCommands", { count: item.commandCount }));
     if (item.otherCount > 0) parts.push(t("chat.timelineTools", { count: item.otherCount }));
     const label = parts.join(t("chat.timelineJoin"));
-    // Only a live step earns a marker; a failed step is shown by the step's own
-    // card, never summarised here.
-    const state = item.runningCount > 0 ? `<span class="tool-status-dot running"></span>` : "";
     const children = item.items.map((child) => this.renderItemHTML(child)).join("");
     // The segment is deliberately NOT a `.strip-item`: its steps must keep the
     // plain card rules they get anywhere else in the transcript. Nested inside a
@@ -334,7 +331,6 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
       <div class="tool-timeline-head">
         <span class="tool-timeline-label">${escapeHtml(label)}</span>
         <span class="tool-timeline-chevron">${lucideIcon("chevron-right")}</span>
-        ${state}
       </div>
       <div class="tool-timeline-body">${children}</div>
     </div>`;
@@ -416,7 +412,7 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     const summary = getToolSummary(tc);
     const hasResult = !!tc.result;
     const bodyHtml = hasResult ? getToolBodyText(tc) : "";
-    return `<div class="terminal-card${expanded ? " expanded" : ""}" data-id="${id}">
+    return `<div class="terminal-card${expanded ? " expanded" : ""}" data-id="${id}" data-tool-state="${tc.status}">
       <div class="terminal-card-header">
         <span class="icon-wrap">
           ${termIconHtml}
@@ -436,7 +432,6 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     const iconGlyph = toolIconHtml(tc.name, "semantic");
     const name = labelFor(tc.name, term);
     const summary = getToolSummary(tc);
-    const statusHtml = _toolStatusHtml(tc.status);
     const hasResult = !!tc.result;
     const bodyHtml = hasResult ? getToolBodyText(tc) : "";
     // Wrap the tool icon in an icon-wrap that swaps the semantic icon for
@@ -450,11 +445,10 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     const stopBtn = meta.hide.includes("stop")
       ? ""
       : `<button class="strip-stop-btn" data-running="${tc.status === "running" && meta.body === "terminal"}" data-tool-stop="${tc.id}">${t("chat.stopRun")}</button>`;
-    return `<div class="strip-item${expanded ? " expanded" : ""}" data-id="${id}">
+    return `<div class="strip-item${expanded ? " expanded" : ""}" data-id="${id}" data-tool-state="${tc.status}">
       <div class="strip">
         ${iconHtml}
         <span class="strip-name">${name}</span>
-        <span class="strip-status" data-status="${tc.status}">${statusHtml}</span>
         <span class="strip-summary">${summary ? escapeHtml(summary) : ""}</span>
         ${stopBtn}
       </div>
@@ -468,11 +462,9 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     const iconHtml = toolIconHtml(tc.name, "tool-item-icon");
     const name = labelFor(tc.name, term);
     const summary = getToolInlineSummary(tc);
-    const statusHtml = _toolStatusHtml(tc.status);
-    return `<div class="tool-item" data-id="${id}">
+    return `<div class="tool-item" data-id="${id}" data-tool-state="${tc.status}">
       ${iconHtml}
       <span class="strip-name">${name}</span>
-      <span class="tool-item-status" data-status="${tc.status}">${statusHtml}</span>
       <span class="strip-summary">${summary ? escapeHtml(summary) : ""}</span>
     </div>`;
   }
@@ -483,24 +475,13 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     const isSpecAgent = tc.params.mode === "spec";
     const id = `tc-${tc.id}`;
 
-    // Icon slot. Spec agents keep the lucide `list-checks` glyph; every
-    // other sub-agent gets the 3×3 pixel loader: animated while `running`,
-    // frozen into a static chevron once settled. A finished agent must never
-    // keep shimmering, so the state is baked into `data-running` and kept in
-    // sync incrementally by the renderer (see `chat_render_engine.ts`).
+    // Icon slot. Spec agents keep the lucide `scroll-text` glyph; every other
+    // sub-agent gets the broken-square glyph (top-right and bottom-left corners
+    // open). The tool's own glyph stays visible while it runs; no session
+    // status dot takes its place.
     const iconHtml = isSpecAgent
       ? `<span class="icon-wrap">${lucideIcon("scroll-text", "semantic")}${lucideIcon("chevron-right", "arrow")}</span>`
-      : (() => {
-          const running = tc.status === "running";
-          // chevron wavefront phase: delay = (col + |row - 1|) * 90ms
-          const delays = [90, 180, 270, 0, 90, 180, 90, 180, 270];
-          // settled frame: right-pointing chevron at (0,2) (1,1) (2,2)
-          const chevron = [2, 4, 8];
-          const cells = delays
-            .map((d, i) => `<i${running ? ` style="--sa-d:${d}ms"` : chevron.includes(i) ? ` class="sa-chevron"` : ""}></i>`)
-            .join("");
-          return `<span class="icon-wrap"><span class="sa-loader" data-running="${running}">${cells}</span>${lucideIcon("chevron-right", "arrow")}</span>`;
-        })();
+      : `<span class="icon-wrap">${subagentGlyph()}${lucideIcon("chevron-right", "arrow")}</span>`;
 
     // The summary floating panel is reachable from the session bar; it is NOT
     // repeated on every sub-agent card, where a "list" icon reads as a
@@ -509,7 +490,7 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     if (tasks.length > 1) {
       return tasks.map((task, idx) => {
         const taskName = task.name || `${agentName} ${idx + 1}`;
-return `<div class="strip-item agent-strip" id="${id}" data-id="${id}" data-task-index="${task.index}">
+return `<div class="strip-item agent-strip" id="${id}" data-id="${id}" data-task-index="${task.index}" data-tool-state="${tc.status}">
           <div class="strip" onclick="window.__openSubAgentView('${tc.id}', ${task.index})">
             ${iconHtml}
             <span class="strip-name">${escapeHtml(taskName)}</span>
@@ -518,7 +499,7 @@ return `<div class="strip-item agent-strip" id="${id}" data-id="${id}" data-task
       }).join("");
     }
 
-    return `<div class="strip-item agent-strip" id="${id}" data-id="${id}">
+    return `<div class="strip-item agent-strip" id="${id}" data-id="${id}" data-tool-state="${tc.status}">
       <div class="strip" onclick="window.__openSubAgentView('${tc.id}')">
         ${iconHtml}
         <span class="strip-name">${escapeHtml(agentName)}</span>
@@ -669,7 +650,7 @@ return `<div class="strip-item agent-strip" id="${id}" data-id="${id}" data-task
     // of layout until real text arrives (see chat_render_engine.ts).
     const empty = !contentHtml.trim();
     return `<div class="assistant-text${errorClass}" data-id="${item.id}" data-message-id="${msgId}"${empty ? ` data-empty="1" style="display:none"` : ""}>
-      <div class="msg-text${raw ? " msg-text--raw" : ""}">${contentHtml}</div>${isEokMode() ? this.eokReplyAction() : ""}
+      <div class="msg-text${raw ? " msg-text--raw" : ""}">${contentHtml}</div>${isEmberMode() ? this.emberReplyAction() : ""}
     </div>`;
   }
 
@@ -853,9 +834,10 @@ return `<div class="strip-item agent-strip" id="${id}" data-id="${id}" data-task
 
   export function renderModelSwitchNoticeImpl(this: Chat, item: TimelineItem): string {
     // Model-switch record, two distinct wordings:
-    // - manual selection: "模型已从 A 更改为 B" with a "switched manually"
-    //   tooltip;
-    // - automatic pool cycling: "模型池已自动从 A 切换到 B", and the info
+    // - manual selection: "Model changed from A to B" with a "switched
+    //   manually" tooltip;
+    // - automatic pool cycling: "Model pool automatically switched from A to
+    //   B", and the info
     //   tooltip shows the SAME note the model-pool settings' info icon
     //   shows (server-side prompt cache is isolated per model) -- one
     //   consistent explanation in both places.

@@ -40,9 +40,11 @@ import { Dialog } from "../ui/dialog.js";
 import { flashCopyButton } from "./chat_tool_display.js";
 import { quoteMessage, quoteAuthorFor } from "../ui/selection-action-bar.js";
 import { pickRandomQuote } from "./timeline.js";
-import { isEokMode } from "./eok_profile.js";
+import { isEmberMode } from "./ember_profile.js";
 import { pinBodyTails } from "./chat_render_engine.js";
 import { handleCodeCopyClick } from "./chat_markdown.js";
+import { TransitionHelper } from "../ui/transition-helper.js";
+import { hideAnimated, showAnimated } from "../ui/animate.js";
 
 /** Max preview chars shown for a user message in the rollback/delete confirm. */
 const MESSAGE_PREVIEW_MAX_CHARS = 60;
@@ -176,7 +178,7 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
       return;
     }
 
-    // 「继续」 on an interrupted turn — identical to the user typing the
+    // "Continue" on an interrupted turn — identical to the user typing the
     // resume prompt and pressing send. The timeline only renders the button
     // while the card is the tail of the transcript.
     const continueBtn = target.closest("[data-turn-continue]") as HTMLElement | null;
@@ -278,7 +280,7 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
     // uses the one shared copy behaviour (clipboard + flash + toast).
     if (handleCodeCopyClick(e)) return;
 
-    const timeSep = target.closest(".eok-time-sep") as HTMLElement | null;
+    const timeSep = target.closest(".ember-time-sep") as HTMLElement | null;
     if (timeSep) {
       // WeChat's divider toggles between the clock and the full date.  Both
       // strings are rendered by the timeline (locale-aware Intl), so the click
@@ -294,7 +296,7 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
     const replyBtn = target.closest(".msg-reply-btn");
     if (replyBtn) {
       e.stopPropagation();
-      // Eok's per-bubble action: reuse the selection strip's quote insertion.
+      // Ember's per-bubble action: reuse the selection strip's quote insertion.
       // The text is read from the bubble the button belongs to, so no copy of
       // the message is embedded in the markup.
       const row = replyBtn.closest(".user-item, .assistant-text") as HTMLElement | null;
@@ -553,7 +555,7 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
     // Retire `.anim` once the fold transition has played so it doesn't linger
     // and animate an unrelated later class flip. `transitionend` may not fire
     // if the card is re-rendered mid-transition, so a timeout backs it up.
-    window.setTimeout(() => el.classList.remove("anim"), 320);
+    window.setTimeout(() => el.classList.remove("anim"), TransitionHelper.step("--motion-collapse", 320));
   }
 
   /** Re-generates the assistant reply starting from the preceding user
@@ -616,8 +618,8 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
   }
 
   export function toggleWelcomeImpl(this: Chat, show: boolean): void {
-    if (show) { this.welcomeScreen.classList.remove("hidden"); this.ml.classList.add("hidden"); }
-    else { this.welcomeScreen.classList.add("hidden"); this.ml.classList.remove("hidden"); }
+    if (show) { showAnimated(this.welcomeScreen); hideAnimated(this.ml); }
+    else { hideAnimated(this.welcomeScreen); showAnimated(this.ml); }
   }
 
   /** Scrolls the message list to the bottom (unless the user scrolled up). */
@@ -901,10 +903,10 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
   }
 
   export function _updateStatusBarImpl(this: Chat, running: boolean): void {
-    // Eok is a conversation, not a run monitor: the shimmering "brain cells…"
+    // Ember is a conversation, not a run monitor: the shimmering "brain cells…"
     // line is agent machinery and never belongs in the thread, so the bar is
     // treated as "not running" and hides through the ordinary branch below.
-    if (isEokMode()) running = false;
+    if (isEmberMode()) running = false;
     if (running) {
       this.mountStatusBar();
       if (!this._currentQuote) {

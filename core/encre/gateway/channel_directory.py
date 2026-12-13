@@ -57,7 +57,7 @@ logger = logging.getLogger("encre.gateway.channel_directory")
 # Filesystem location of the persisted snapshot. Computed at import time because
 # :func:`encre.config.get_data_dir` is stable for a process lifetime; the runner
 # imports this module once and reuses the constant.
-DIRECTORY_PATH = Path(get_data_dir()) / "channel_directory.json"
+DIRECTORY_PATH = Path(get_data_dir("gateway")) / "channel_directory.json"
 
 
 class ChannelDirectory:

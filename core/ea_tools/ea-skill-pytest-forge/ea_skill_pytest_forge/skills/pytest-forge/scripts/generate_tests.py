@@ -1,17 +1,41 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+"""Automated unit-test generator (pytest-forge core generator).
+
+Consumes a Python source file path and produces a pytest test file, a
+Markdown report, and optionally the pytest run result.
+
+Design principles:
+- Static AST-based analysis, so the output stays syntactically valid even
+  for complex or incomplete source.
+- If the target module fails to import or fails to parse, the generator
+  emits a runnable all-skip test file plus a clear report instead of
+  crashing, so the generated suite never raises a collection error.
+"""
+
 from __future__ import annotations
 
-"""
-单元测试自动生成 Skill —— 核心生成器
-科大讯飞 AI 数据智能分析与应用 Skill 开发挑战赛 · 方向二：测试与质量保障。
-
-输入：Python 源码文件（路径）
-输出：pytest 测试文件 + Markdown 报告 +（可选）pytest 运行结果
-
-设计原则：高鲁棒性
-- 基于 ast 静态解析，复杂/残缺代码下始终产出「语法合法」的测试文件
-- 目标模块导入失败 / 语法错误 → 生成"可运行但全部 skip"的测试 + 清晰报告，绝不崩溃
-- 生成的测试文件永远能跑起来（无 collection error），符合赛事"无输出崩溃"扣分指标
-"""
 import ast
 import argparse
 import os
@@ -20,7 +44,7 @@ import subprocess
 import datetime
 import traceback
 
-MAX_FUNCS = 60  # 单文件函数/方法上限，超出截断并在报告中说明
+MAX_FUNCS = 60  # Per-file function/method cap; overages are truncated and reported.
 
 NAME_DUMMY = {
     "n": "0", "i": "0", "j": "0", "k": "0", "index": "0", "count": "0",
@@ -33,9 +57,10 @@ NAME_DUMMY = {
 
 
 # --------------------------------------------------------------------------- #
-# 参数与取值推断
+# Parameter and value inference
 # --------------------------------------------------------------------------- #
 def ann_str(node):
+    """Render an annotation AST node to source text, or None on failure."""
     if node is None:
         return None
     try:
@@ -45,7 +70,7 @@ def ann_str(node):
 
 
 def iter_params(func):
-    """yield (name, annotation_str, default_node, kind) for non *args/**kwargs."""
+    """Yield (name, annotation_str, default_node, kind) for non *args/**kwargs."""
     a = func.args
     pos = a.args
     ndef = len(a.defaults)
@@ -57,6 +82,7 @@ def iter_params(func):
 
 
 def ann_dummy(ann):
+    """Pick a safe dummy literal for a type annotation, or None if unknown."""
     a = (ann or "").lower()
     if a in ("int", "integer"):
         return "0"
@@ -78,6 +104,7 @@ def ann_dummy(ann):
 
 
 def name_dummy(name):
+    """Pick a dummy literal by conventional parameter name when no annotation exists."""
     n = (name or "").lower()
     if n in NAME_DUMMY:
         return NAME_DUMMY[n]
@@ -89,7 +116,7 @@ def name_dummy(name):
 
 
 def param_value(name, ann, default_node):
-    """happy-path 取值：优先默认值，其次按注解/名字推断安全 dummy。"""
+    """Resolve a happy-path value: prefer the default, then infer a safe dummy."""
     if default_node is not None:
         try:
             return repr(ast.literal_eval(default_node))
@@ -102,7 +129,7 @@ def param_value(name, ann, default_node):
 
 
 def edge_value(name, ann):
-    """boundary 取值：倾向触发边界行为的输入。"""
+    """Resolve a boundary value biased toward triggering edge-case behavior."""
     a = (ann or "").lower()
     n = (name or "").lower()
     if a in ("int", "integer") or n in ("n", "i", "j", "k", "index", "count", "num"):
@@ -121,6 +148,7 @@ def edge_value(name, ann):
 
 
 def call_args(params, use_edge=False):
+    """Build a comma-separated argument list for the given parameters."""
     parts = []
     for (name, ann, default, kind) in params:
         if name in ("self", "cls"):
@@ -131,9 +159,10 @@ def call_args(params, use_edge=False):
 
 
 # --------------------------------------------------------------------------- #
-# 目标构建（函数 / 类 / 方法）
+# Target construction (functions / classes / methods)
 # --------------------------------------------------------------------------- #
 def make_func_target(node):
+    """Describe a top-level function as a testable target."""
     return {
         "kind": "func",
         "name": node.name,
@@ -143,6 +172,7 @@ def make_func_target(node):
 
 
 def make_class_target(node):
+    """Describe a class and its testable methods as a testable target."""
     init_params = None
     methods = []
     for n in node.body:
@@ -159,6 +189,7 @@ def make_class_target(node):
 
 
 def extract_targets(tree):
+    """Collect every function and class in the module as a target."""
     targets = []
     for n in tree.body:
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -169,9 +200,10 @@ def extract_targets(tree):
 
 
 # --------------------------------------------------------------------------- #
-# 主流程
+# Main flow
 # --------------------------------------------------------------------------- #
 def gen_func_tests(t, mod_name):
+    """Emit happy-path and boundary smoke tests for a function target."""
     out = []
     fname = t["name"]
     is_async = t["async"]
@@ -204,10 +236,11 @@ def gen_func_tests(t, mod_name):
 
 
 def gen_class_tests(t, mod_name):
+    """Emit init and method smoke tests for a class target."""
     out = []
     cname = t["name"]
     init_args = call_args(t["init_params"] or [], False) if t["init_params"] else ""
-    # 工厂函数
+    # Factory helper that tolerates an unknown constructor signature.
     out.append(
         "def _make_%s():\n"
         "    if _TARGET_MOD is None:\n"
@@ -229,7 +262,7 @@ def gen_class_tests(t, mod_name):
         "        pytest.skip(\"%s could not be instantiated (check constructor params)\")\n"
         "    assert inst is not None\n" % (cname, cname, cname)
     )
-    # 方法测试
+    # Method tests
     for m in t["methods"]:
         mname = m["name"]
         is_async = m["async"]
@@ -250,6 +283,7 @@ def gen_class_tests(t, mod_name):
 
 
 def build_test_file(targets, target_path, test_path):
+    """Render the generated test file for the given targets and write it out."""
     mod_name = "_TARGET_MOD"
     parts = []
     parts.append('"""Automatically generated by pytest-forge (科大讯飞测试与质量保障赛道)."""')
@@ -283,6 +317,7 @@ def build_test_file(targets, target_path, test_path):
 
 # --------------------------------------------------------------------------- #
 def read_source(path):
+    """Read the target source, trying common encodings in order of likelihood."""
     last_err = None
     for enc in ("utf-8", "gbk", "gb18030", "latin-1"):
         try:
@@ -294,6 +329,7 @@ def read_source(path):
 
 
 def main():
+    """CLI entry point: generate tests and report for the given source file."""
     ap = argparse.ArgumentParser(description="Unit test auto generator")
     ap.add_argument("-i", "--input", required=True, help="Python source file path")
     ap.add_argument("-o", "--out", default="./ut_output", help="Output dir (default ./ut_output)")
@@ -333,7 +369,7 @@ def main():
         tree = ast.parse(source, filename=src_path)
         stats["parse_ok"] = True
     except SyntaxError as e:
-        # 降级生成占位测试（全部 skip）
+        # Degrade to placeholder tests (all skip) when the source is unparsable.
         placeholder = (
             '"""Automatically generated by pytest-forge."""\n'
             "import pytest\n\n"
@@ -350,7 +386,7 @@ def main():
         return 0
 
     targets = extract_targets(tree)
-    # 截断保护
+    # Truncation guard
     if len(targets) > MAX_FUNCS:
         targets = targets[:MAX_FUNCS]
         stats["truncated"] = True
@@ -386,6 +422,7 @@ def main():
 
 
 def write_report(path, stats, run_note, enc):
+    """Render the Markdown generation report summarizing the run."""
     lines = []
     lines.append("# 单元测试生成报告（pytest-forge）")
     lines.append("")

@@ -1,7 +1,31 @@
-from __future__ import annotations
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
-"""
-上传本地视频文件到火山引擎 TOS 对象存储，返回签名 URL。
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+"""Upload a local video file to Volcano Engine TOS object storage.
+
+Uploads the given local file to the configured TOS bucket and returns a signed
+URL valid for seven days, which downstream steps (such as
+``process_video.py``) can use to fetch the media over HTTP.
 
 Usage:
     python scripts/video_upload.py "<file_path>" [bucket_name]
@@ -10,6 +34,8 @@ Examples:
     python scripts/video_upload.py "/path/to/video.mp4"
     python scripts/video_upload.py "/path/to/video.mp4" "my-bucket"
 """
+
+from __future__ import annotations
 
 import json
 import os
@@ -24,15 +50,15 @@ DEFAULT_REGION = "cn-beijing"
 
 
 def video_upload_to_tos(file_path: str, bucket_name: str = None) -> dict:
-    """
-    将本地视频文件上传到 TOS，返回签名 URL。
+    """Upload a local video file to TOS and return a signed URL.
 
     Args:
-        file_path: 本地视频文件路径
-        bucket_name: TOS 存储桶名称（可选）
+        file_path: Path to the local video file on disk.
+        bucket_name: Optional TOS bucket name; falls back to the configured
+            bucket or ``DEFAULT_BUCKET`` when omitted.
 
     Returns:
-        dict: 包含 video_url 或 error
+        dict: Contains ``video_url`` on success, or ``error`` on failure.
     """
     if bucket_name is None:
         bucket_name = os.getenv("DATABASE_TOS_BUCKET") or os.getenv(

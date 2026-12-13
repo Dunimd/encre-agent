@@ -20,20 +20,26 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 import asyncio
 import contextlib
+import hashlib
 import json
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from encre.execution import (
+    ExecutionConflict,
+    ExecutionStatus,
+    LostExecutionOwnership,
+    get_execution_kernel,
+)
 from encre.logging_config import get_logger
-from encre.storage.io import read_text as read_stored_text, write_text as write_stored_text
-
-logger = get_logger("encre.scheduler")
-
 from encre.scheduler_models import (
     CronSchedule,
     JobExecution,
@@ -43,10 +49,14 @@ from encre.scheduler_models import (
     WakeIntent,
     _build_wake_prompt,
 )
+from encre.storage.io import read_text as read_stored_text
+from encre.storage.io import write_text as write_stored_text
+
+logger = get_logger("encre.scheduler")
 
 
 class CommitmentWatcher:
-    """Core-side consumer of the Eok governor's commitment announcements.
+    """Core-side consumer of the Ember governor's commitment announcements.
 
     The governor's single commitment scan (harness side) writes the stage
     metadata and announces each transition as a ``commitment_due`` surface
@@ -161,16 +171,28 @@ class EncreScheduler:
         self,
         durable_path: str = "",
         poll_interval_seconds: float = 30.0,
+        execution_kernel: Any = None,
     ) -> None:
         self._jobs: dict[str, ScheduledJob] = {}
         if not durable_path:
             from encre.config import get_data_dir
 
-            durable_path = str(get_data_dir() / "jobs.json")
+            durable_path = str(get_data_dir() / "runtime" / "jobs.json")
         self._durable_path = Path(durable_path)
         self._history_path = self._durable_path.with_name("automation_history.json")
-        self._executions: list[JobExecution] = []
+        self._history_namespace = hashlib.sha256(
+            str(self._durable_path).encode("utf-8")
+        ).hexdigest()[:16]
         self._poll_interval = poll_interval_seconds
+        # Short-lived projection caches. The automation panel builds the whole
+        # history on every broadcast, and the poll loop asks for the same data
+        # every tick. Re-reading every durable record file for each of those
+        # calls scales with history size, so projections are memoised briefly
+        # and invalidated on every local mutation.
+        self._history_cache: list[JobExecution] = []
+        self._history_cache_at = 0.0
+        self._latest_cache: dict[str, JobExecution] = {}
+        self._latest_cache_at = 0.0
         # Wall-clock moment this scheduler session began. Recurring jobs only
         # fire for occurrences that fall within this session; occurrences that
         # passed while the process was offline are skipped (never fired late).
@@ -185,8 +207,14 @@ class EncreScheduler:
         self._agent_factory: Callable[[dict[str, Any] | None], Any] | None = None
         self._on_complete: Callable[[ScheduledJob], None] | None = None
         self._on_progress: Callable[[ScheduledJob, str, dict[str, Any]], Awaitable[None]] | None = None
+        self._execution_kernel = execution_kernel or get_execution_kernel()
 
         self._load()
+        try:
+            self._execution_kernel.recover_orphaned()
+            self._recover_interrupted_runs()
+        except Exception:
+            logger.warning("[scheduler] execution recovery failed", exc_info=True)
 
     def schedule(
         self,
@@ -349,60 +377,125 @@ class EncreScheduler:
             self._save()
         return True
 
-    def delete_job_execution_by_session_id(self, session_id: str) -> bool:
-        """Delete any execution record with the given session_id.
+    def _scheduler_records(self) -> list[Any]:
+        """Return durable records owned by the scheduler history surface."""
+        return [
+            record
+            for record in self._execution_kernel.list_records()
+            if record.kind == "scheduler_run"
+            and record.payload.get("namespace") == self._history_namespace
+        ]
 
-        Returns True if an execution was found and removed.
-        """
-        for i, exec_entry in enumerate(self._executions):
-            if exec_entry.session_id == session_id:
-                del self._executions[i]
-                if self._durable_path:
-                    self._save_history()
-                return True
-        return False
-
-    def delete_job_execution(self, entry_id: str) -> str | None:
-        """Delete a single execution record by entry_id (format: job_id_timestamp).
-
-        Returns the session_id of the deleted execution if found, None otherwise.
-        The caller should clean up the sub-agent session directory from disk.
-        """
+    def _find_execution_record(self, entry_id: str) -> Any | None:
+        """Resolve a stable execution id or a legacy ``job_id_timestamp`` id."""
+        record = self._execution_kernel.get(entry_id)
+        if (
+            record is not None
+            and record.kind == "scheduler_run"
+            and record.payload.get("namespace") == self._history_namespace
+        ):
+            return record
         try:
-            job_id, time_str = entry_id.rsplit("_", 1)
-            exec_time = float(time_str)
+            job_id, time_text = entry_id.rsplit("_", 1)
+            wanted = float(time_text)
         except (ValueError, IndexError):
             return None
-        for i, exec_entry in enumerate(self._executions):
-            if exec_entry.job_id == job_id and exec_entry.time is not None and abs(exec_entry.time - exec_time) < 0.001:
-                sid = exec_entry.session_id
-                del self._executions[i]
-                if self._durable_path:
-                    self._save_history()
-                return sid
+        for candidate in self._scheduler_records():
+            projection = JobExecution.from_record(candidate)
+            if (
+                projection.job_id == job_id
+                and abs((projection.time or 0.0) - wanted) < 0.001
+            ):
+                return candidate
         return None
 
-    def rename_job_execution(self, entry_id: str, new_name: str) -> bool:
-        """Rename a single execution record by entry_id (format: job_id_timestamp).
+    def delete_job_execution_by_session_id(self, session_id: str) -> bool:
+        """Delete every durable execution projection for ``session_id``."""
+        removed = False
+        for record in self._scheduler_records():
+            if JobExecution.from_record(record).session_id == session_id:
+                self._execution_kernel.delete(record.execution_id)
+                removed = True
+        if removed:
+            self._invalidate_execution_cache()
+        return removed
 
-        Returns True if the entry was found and renamed, False otherwise.
-        """
-        try:
-            job_id, time_str = entry_id.rsplit("_", 1)
-            exec_time = float(time_str)
-        except (ValueError, IndexError):
+    def delete_job_execution(self, entry_id: str) -> str | None:
+        """Delete one execution record and return its sub-agent session id."""
+        record = self._find_execution_record(entry_id)
+        if record is None:
+            return None
+        session_id = JobExecution.from_record(record).session_id
+        self._execution_kernel.delete(record.execution_id)
+        self._invalidate_execution_cache()
+        return session_id
+
+    def rename_job_execution(self, entry_id: str, new_name: str) -> bool:
+        """Store a per-entry display name on the durable record."""
+        record = self._find_execution_record(entry_id)
+        if record is None:
             return False
-        for exec_entry in self._executions:
-            if exec_entry.job_id == job_id and exec_entry.time is not None and abs(exec_entry.time - exec_time) < 0.001:
-                exec_entry.name = new_name.strip()[:64]
-                if self._durable_path:
-                    self._save_history()
-                return True
-        return False
+        self._execution_kernel.update_payload(
+            record.execution_id,
+            {"custom_name": new_name.strip()[:64]},
+        )
+        self._invalidate_execution_cache()
+        return True
+
+    def _invalidate_execution_cache(self) -> None:
+        """Drop memoised projections after any local execution mutation."""
+        self._history_cache = []
+        self._history_cache_at = 0.0
+        self._latest_cache = {}
+        self._latest_cache_at = 0.0
 
     def get_execution_history(self) -> list[JobExecution]:
-        """Return all execution records sorted by time (newest first)."""
-        return sorted(self._executions, key=lambda e: e.time or 0, reverse=True)
+        """Project all durable firings, newest first.
+
+        The result is memoised for one second because the automation panel
+        rebuilds the full list on every broadcast while the poll loop asks for
+        it every tick; without this, both scale with the number of past runs.
+        """
+        now = time.time()
+        if self._history_cache_at and now - self._history_cache_at < 1.0:
+            return list(self._history_cache)
+        history = [JobExecution.from_record(record) for record in self._scheduler_records()]
+        history.sort(key=lambda entry: entry.time or 0, reverse=True)
+        self._history_cache = history
+        self._history_cache_at = now
+        return list(history)
+
+    def latest_executions(self) -> dict[str, JobExecution]:
+        """Return the newest durable firing projection for each job."""
+        now = time.time()
+        if self._latest_cache_at and now - self._latest_cache_at < 1.0:
+            return dict(self._latest_cache)
+        latest: dict[str, JobExecution] = {}
+        for entry in self.get_execution_history():
+            current = latest.get(entry.job_id)
+            if current is None or (entry.time or 0.0) > (current.time or 0.0):
+                latest[entry.job_id] = entry
+        self._latest_cache = latest
+        self._latest_cache_at = now
+        return dict(latest)
+
+    def projected_job_state(
+        self,
+        job: ScheduledJob,
+        latest: JobExecution | None = None,
+    ) -> JobState:
+        """Overlay an active durable firing on the job definition state.
+
+        ``RUNNING`` is never persisted as a separate local authority: it is
+        derived from the durable firing record. Queued and waiting claims are
+        shown as ``PENDING`` because that is the automation panel's existing
+        label for work that has not produced a terminal result yet.
+        """
+        if latest is None:
+            latest = self.latest_executions().get(job.id)
+        if latest is not None and latest.state in {"RUNNING", "PENDING"}:
+            return JobState.RUNNING if latest.state == "RUNNING" else JobState.PENDING
+        return job.state
 
     def cancel_all(self) -> int:
         """Cancel all jobs. Returns count of cancelled jobs."""
@@ -416,15 +509,29 @@ class EncreScheduler:
         return count
 
     def get_job(self, job_id: str) -> ScheduledJob | None:
-        return self._jobs.get(job_id)
+        """Return a projected view of one job definition.
+
+        The stored definition is never mutated here, so a projected
+        ``RUNNING`` state can never be persisted back as a second authority.
+        """
+        job = self._jobs.get(job_id)
+        if job is None:
+            return None
+        return replace(job, state=self.projected_job_state(job))
 
     def list_jobs(self, state: JobState | None = None, include_finished: bool = False) -> list[ScheduledJob]:
-        """List jobs, optionally filtered by state.
+        """List projected job views, optionally filtered by runtime state.
 
-        By default, CANCELLED jobs and completed/failed ONE_SHOT jobs
-        are excluded to avoid cluttering the UI with stale entries.
+        The returned objects are detached copies; callers may serialize them
+        without writing projection state back into the durable job definition.
+        By default, CANCELLED jobs and completed/failed ONE_SHOT jobs are
+        excluded to avoid cluttering the UI with stale entries.
         """
-        jobs = list(self._jobs.values())
+        latest = self.latest_executions()
+        jobs = [
+            replace(job, state=self.projected_job_state(job, latest.get(job.id)))
+            for job in self._jobs.values()
+        ]
         if state is not None:
             jobs = [j for j in jobs if j.state == state]
         elif not include_finished:
@@ -483,9 +590,14 @@ class EncreScheduler:
             try:
                 now = time.time()
                 due_jobs: list[ScheduledJob] = []
+                # Durable record files are read on a worker thread: a large
+                # history must never stall the shared event loop that also
+                # serves chat streaming.
+                latest = await asyncio.to_thread(self.latest_executions)
 
                 for job in self._jobs.values():
-                    if job.state not in (JobState.PENDING,):
+                    projected_state = self.projected_job_state(job, latest.get(job.id))
+                    if projected_state is not JobState.PENDING:
                         continue
                     if job.suspended:
                         continue
@@ -577,6 +689,149 @@ class EncreScheduler:
         task.add_done_callback(_done)
 
     async def _execute_job(self, job: ScheduledJob) -> None:
+        """Claim one firing and own its durable execution lifecycle."""
+        if self._agent_factory is None:
+            logger.warning("[scheduler] _agent_factory is none, cannot execute job {}", job.id)
+            return
+        try:
+            schedule_claim = self._execution_kernel.claim(
+                f"scheduler:{job.id}",
+                kind="scheduler_job",
+                payload={"job_id": job.id, "name": job.name},
+            )
+        except ExecutionConflict as exc:
+            logger.warning("[scheduler] job {} already owned: {}", job.id, exc)
+            return
+
+        fired_at = time.time()
+        execution_id = f"scheduler_run:{job.id}:{uuid.uuid4().hex}"
+        session_id = None if job.dag_definition else uuid.uuid4().hex
+        execution = JobExecution(
+            time=fired_at,
+            state="RUNNING",
+            result="",
+            session_id=session_id,
+            name=job.name,
+            job_id=job.id,
+            execution_id=execution_id,
+        )
+        try:
+            run_claim = self._execution_kernel.claim(
+                execution_id,
+                kind="scheduler_run",
+                payload={
+                    "namespace": self._history_namespace,
+                    "job_id": job.id,
+                    "name": job.name,
+                    "fired_at": fired_at,
+                    "session_id": session_id or "",
+                },
+            )
+        except ExecutionConflict as exc:
+            logger.warning("[scheduler] firing {} already owned: {}", execution_id, exc)
+            self._settle_schedule_claim(schedule_claim, ExecutionStatus.FAILED, str(exc))
+            return
+        self._invalidate_execution_cache()
+
+        heartbeat = asyncio.create_task(
+            self._heartbeat_claims([schedule_claim, run_claim])
+        )
+        status = ExecutionStatus.FAILED
+        error = ""
+        try:
+            status = await self._execute_claimed_job(job, execution)
+        except asyncio.CancelledError:
+            status = ExecutionStatus.CANCELLED
+            error = "scheduler job cancelled"
+            execution.state = "CANCELLED"
+            execution.result = error
+            raise
+        except BaseException as exc:
+            status = ExecutionStatus.FAILED
+            error = f"{type(exc).__name__}: {exc}"
+            execution.state = "FAILED"
+            execution.result = error
+            raise
+        finally:
+            heartbeat.cancel()
+            with contextlib.suppress(BaseException):
+                await heartbeat
+            self._settle_run_claim(run_claim, status, execution, error)
+            self._settle_schedule_claim(schedule_claim, status, error)
+
+    def _settle_schedule_claim(self, claim: Any, status: ExecutionStatus, error: str) -> None:
+        """Close the per-job scheduler mutex under its current fence."""
+        try:
+            self._execution_kernel.settle(claim, status, error=error)
+        except LostExecutionOwnership:
+            logger.warning(
+                "[scheduler] lost schedule fence for {}",
+                claim.execution_id,
+            )
+
+    def _settle_run_claim(
+        self,
+        claim: Any,
+        status: ExecutionStatus,
+        execution: JobExecution,
+        error: str,
+    ) -> None:
+        """Persist the final history projection on the firing record."""
+        if execution.state == "RUNNING":
+            # Early-return or factory-failure paths never reached the normal
+            # state assignment; settle must not leave a permanent RUNNING row.
+            execution.state = (
+                "COMPLETED"
+                if status is ExecutionStatus.COMPLETED
+                else "CANCELLED"
+                if status is ExecutionStatus.CANCELLED
+                else "FAILED"
+            )
+        try:
+            self._execution_kernel.settle(
+                claim,
+                status,
+                result={
+                    "started_at": execution.time,
+                    "finished_at": time.time(),
+                    "state_label": execution.state,
+                    "result": execution.result[:5000],
+                    "session_id": execution.session_id or "",
+                    "fail_count": execution.fail_count,
+                },
+                error=error,
+            )
+        except LostExecutionOwnership:
+            logger.warning(
+                "[scheduler] lost run fence for {}",
+                claim.execution_id,
+            )
+
+    async def _heartbeat_claims(self, claims: list[Any]) -> None:
+        """Keep the schedule mutex and current firing leases alive."""
+        interval = max(1.0, float(self._execution_kernel.lease_seconds) / 3.0)
+        while True:
+            await asyncio.sleep(interval)
+            for claim in claims:
+                try:
+                    await asyncio.to_thread(self._execution_kernel.heartbeat, claim)
+                except LostExecutionOwnership:
+                    logger.error(
+                        "[scheduler] execution fence lost: {}",
+                        claim.execution_id,
+                    )
+                except Exception:
+                    logger.warning(
+                        "[scheduler] execution heartbeat failed: {}",
+                        claim.execution_id,
+                        exc_info=True,
+                    )
+
+    async def _execute_claimed_job(
+        self,
+        job: ScheduledJob,
+        exec_entry: JobExecution,
+    ) -> ExecutionStatus:
         """Execute a single scheduled job.
 
         Every job execution is ALWAYS a sub-agent -- the same ``agent``
@@ -596,7 +851,9 @@ class EncreScheduler:
         """
         if self._agent_factory is None:
             logger.warning("[scheduler] _agent_factory is None, cannot execute job {}", job.id)
-            return
+            exec_entry.state = "FAILED"
+            exec_entry.result = "agent factory is not configured"
+            return ExecutionStatus.FAILED
 
         logger.debug(
             "[scheduler] _execute_job {} (name={}) starting, state={}, cron={}, last_fired={}",
@@ -607,25 +864,10 @@ class EncreScheduler:
             job.last_fired,
         )
 
-        job.state = JobState.RUNNING
-        job.last_fired = time.time()
-
-        # Lightweight execution record. The full transcript is owned by
-        # the sub-agent session that delegate will create.
-        exec_entry = JobExecution(
-            time=time.time(),
-            state="RUNNING",
-            result="",
-            session_id=uuid.uuid4().hex,
-            fail_count=0,
-            name=job.name,
-            job_id=job.id,
-        )
-        self._executions.append(exec_entry)
+        job.last_fired = exec_entry.time
         job.session_id = exec_entry.session_id
         if self._durable_path:
             self._save()
-            self._save_history()
 
         # Notify frontend immediately that the job is now RUNNING so the
         # automation panel can update its state (status → RUNNING, history
@@ -723,22 +965,19 @@ class EncreScheduler:
 
             if job.dag_definition:
                 # DAG path: each node is a sub-agent run.
-                node_session_ids = await self._execute_dag_job(
+                node_session_ids, dag_succeeded = await self._execute_dag_job(
                     job,
                     parent_agent,
                     _translate_event,
+                    workflow_id=exec_entry.execution_id,
                 )
                 exec_entry.session_id = node_session_ids[0] if node_session_ids else None
                 # The wrapper session is the first node; remaining nodes
                 # are reachable from its context but are also listed
                 # below for the history view.
                 job.session_id = exec_entry.session_id
-                if job.state == JobState.RUNNING:
-                    job.state = JobState.COMPLETED
-                    job.fail_count = 0
-                    exec_entry.state = "COMPLETED"
-                else:
-                    exec_entry.state = "FAILED" if job.state == JobState.FAILED else "PENDING"
+                exec_entry.state = "COMPLETED" if dag_succeeded else "FAILED"
+                exec_entry.fail_count = job.fail_count
                 exec_entry.result = (job.last_result or "")[:5000]
             else:
                 # Non-DAG path: a single sub-agent run. The sub-agent
@@ -838,7 +1077,11 @@ class EncreScheduler:
         # ONE_SHOT stays COMPLETED/FAILED
         if self._durable_path:
             self._save()
-            self._save_history()
+        if exec_entry.state == "COMPLETED":
+            return ExecutionStatus.COMPLETED
+        if exec_entry.state == "CANCELLED":
+            return ExecutionStatus.CANCELLED
+        return ExecutionStatus.FAILED
 
     async def _emit_execution_snapshot(
         self,
@@ -863,13 +1106,13 @@ class EncreScheduler:
         job: ScheduledJob,
         parent_agent: Any,
         event_callback: Any = None,
-    ) -> list[str]:
-        """Execute a scheduled DAG workflow job.
+        workflow_id: str = "",
+    ) -> tuple[list[str], bool]:
+        """Execute a scheduled DAG and return ``(session_ids, success)``.
 
-        Each DAG node is run via :meth:`EncreLoop.delegate` so that
-        every node produces a real sub-agent session persisted under
-        ``<data_dir>/sub_agents/<session_id>/``. The returned list is
-        the ordered session_ids of the nodes, in execution order.
+        ``workflow_id`` is stable for one firing. Reusing it after a process
+        restart lets :class:`DagExecutor` project already settled nodes instead
+        of running them again.
         """
         from encre.dag.executor import DagExecutor
         from encre.swarm.planner import EncreTaskPlanner
@@ -920,11 +1163,12 @@ class EncreScheduler:
             runner=_dag_node_runner,
             max_retries=1,
             retry_delay=1.0,
+            execution_kernel=self._execution_kernel,
         )
 
         dag_result = await executor.run(
             task_tree,
-            context={},
+            context={"workflow_id": workflow_id or f"scheduler-dag:{job.id}:{uuid.uuid4().hex}"},
         )
 
         # Build a human-readable summary for the job record.
@@ -939,13 +1183,17 @@ class EncreScheduler:
                 summary_lines.append(f"    error: {nr.error}")
 
         job.last_result = "\n".join(summary_lines)[:5000]
-        if not dag_result.success:
+        dag_succeeded = bool(dag_result.success)
+        if dag_succeeded:
+            job.fail_count = 0
+            job.state = JobState.COMPLETED
+        else:
             job.fail_count += 1
             if job.fail_count >= job.max_failures:
                 job.state = JobState.FAILED
             else:
                 job.state = JobState.PENDING
-        return node_session_ids
+        return node_session_ids, dag_succeeded
 
     async def _run_dag_node_sub_agent(
         self,
@@ -983,95 +1231,158 @@ class EncreScheduler:
             # Fail-closed: skip the durable save rather than write plaintext.
             logger.error("scheduler: failed to persist jobs", exc_info=True)
 
-    def _save_history(self) -> None:
-        if not self._history_path:
-            return
-        data = [e.to_dict() for e in self._executions]
-        payload = json.dumps(data, indent=2, ensure_ascii=False)
-        try:
-            write_stored_text(self._history_path, payload)
-        except Exception:
-            logger.error("scheduler: failed to persist history", exc_info=True)
+    def _recover_interrupted_runs(self) -> None:
+        """Close expired scheduler firings without touching live owners.
+
+        ``recover_orphaned`` requeues dead claims. A scheduler firing cannot
+        resume its in-process sub-agent after a restart, so its queued record
+        is closed as failed instead of remaining a permanent PENDING overlay.
+        """
+        for record in self._scheduler_records():
+            if not record.status.active or self._execution_kernel.is_record_live(record):
+                continue
+            projection = JobExecution.from_record(record)
+            try:
+                claim = self._execution_kernel.claim(
+                    record.execution_id,
+                    kind="scheduler_run",
+                    payload=dict(record.payload),
+                )
+                self._execution_kernel.settle(
+                    claim,
+                    ExecutionStatus.FAILED,
+                    result={
+                        "started_at": projection.time,
+                        "finished_at": time.time(),
+                        "state_label": "FAILED",
+                        "result": "interrupted by scheduler restart",
+                        "session_id": projection.session_id or "",
+                        "fail_count": projection.fail_count,
+                    },
+                    error="interrupted by scheduler restart",
+                )
+            except (ExecutionConflict, LostExecutionOwnership):
+                continue
+        self._invalidate_execution_cache()
+
+    def _migrate_history(self, entries: dict[tuple[str, float], JobExecution]) -> None:
+        """Import legacy history rows once, then remove the old document.
+
+        Deterministic execution ids make repeated imports idempotent. Rows
+        left active by an unclean shutdown are closed as failed because their
+        original transport task no longer exists.
+        """
+        all_migrated = True
+        for entry in entries.values():
+            identity = f"{entry.job_id}:{entry.time:.6f}"
+            digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
+            execution_id = (
+                entry.execution_id
+                or f"scheduler_run:legacy:{self._history_namespace}:{digest}"
+            )
+            if self._execution_kernel.get(execution_id) is not None:
+                continue
+            state = entry.state.upper()
+            if state in {"RUNNING", "PENDING", "WAITING", "QUEUED"}:
+                state = "FAILED"
+                if not entry.result:
+                    entry.result = "interrupted by scheduler restart"
+            status = {
+                "COMPLETED": ExecutionStatus.COMPLETED,
+                "CANCELLED": ExecutionStatus.CANCELLED,
+            }.get(state, ExecutionStatus.FAILED)
+            try:
+                claim = self._execution_kernel.claim(
+                    execution_id,
+                    kind="scheduler_run",
+                    payload={
+                        "namespace": self._history_namespace,
+                        "job_id": entry.job_id,
+                        "name": entry.name,
+                        "custom_name": entry.name,
+                        "fired_at": entry.time,
+                        "session_id": entry.session_id or "",
+                        "legacy": True,
+                    },
+                )
+                self._execution_kernel.settle(
+                    claim,
+                    status,
+                    result={
+                        "started_at": entry.time,
+                        "state_label": state,
+                        "result": entry.result,
+                        "session_id": entry.session_id or "",
+                        "fail_count": entry.fail_count,
+                    },
+                    error=entry.result if status is ExecutionStatus.FAILED else "",
+                )
+            except (ExecutionConflict, LostExecutionOwnership):
+                continue
+            except Exception:
+                all_migrated = False
+                logger.warning(
+                    "[scheduler] failed to migrate history entry %s",
+                    entry.entry_id,
+                    exc_info=True,
+                )
+        if all_migrated:
+            try:
+                self._history_path.unlink(missing_ok=True)
+            except Exception:
+                logger.warning("[scheduler] failed to remove migrated history", exc_info=True)
 
     def _load(self) -> None:
         if not self._durable_path:
             return
         try:
             raw = read_stored_text(self._durable_path, default="").strip()
-            if not raw:
-                # Empty/corrupted file - reset to a valid empty list.
-                self._jobs = {}
-                return
-            data = json.loads(raw)
+            data = json.loads(raw) if raw else []
+            legacy_history: dict[tuple[str, float], JobExecution] = {}
+            jobs_changed = False
             for item in data:
                 job = ScheduledJob.from_dict(item)
-                # Recover jobs stuck in RUNNING state after a crash/restart.
-                # Recurring jobs should return to PENDING so they can fire again.
+                # Recover job definitions left in RUNNING by an older version.
+                # Current firing state is projected from durable run records.
                 if job.state == JobState.RUNNING:
                     if job.schedule_type == ScheduleType.RECURRING:
                         job.state = JobState.PENDING
                     else:
                         job.state = JobState.FAILED
                         job.fail_count += 1
+                    jobs_changed = True
                 self._jobs[job.id] = job
-                # Migrate legacy executions stored inside the job into the
-                # global history store. This preserves history when upgrading
-                # from older versions and removes duplication.
-                for exec_entry in job.executions:
+                raw_executions = item.get("executions") or []
+                for raw_execution in raw_executions:
+                    exec_entry = JobExecution.from_dict(raw_execution)
                     if exec_entry.job_id == "":
                         exec_entry.job_id = job.id
                     if exec_entry.name == "":
                         exec_entry.name = job.name
-                    # Avoid adding the same execution twice by checking
-                    # the job_id + time composite key.
-                    if not any(
-                        e.job_id == exec_entry.job_id
-                        and e.time is not None
-                        and exec_entry.time is not None
-                        and abs(e.time - exec_entry.time) < 0.001
-                        for e in self._executions
-                    ):
-                        self._executions.append(exec_entry)
-                job.executions = []
-            # Also load the dedicated history file if it exists.
-            raw_history = (
-                read_stored_text(self._history_path, default="").strip()
-                if self._history_path
-                else ""
-            )
+                    legacy_history[(exec_entry.job_id, exec_entry.time)] = exec_entry
+                if raw_executions:
+                    jobs_changed = True
+            # The dedicated history document is the newer, user-edited source
+            # for entries that also exist inside the legacy job document.
+            raw_history = read_stored_text(self._history_path, default="").strip()
             if raw_history:
-                history_data = json.loads(raw_history)
-                for item in history_data:
-                    exec_entry = JobExecution.from_dict(item)
-                    # The dedicated history file is authoritative. It can
-                    # contain a user-renamed execution that has the same
-                    # identity as a legacy record migrated from jobs.json.
-                    # Replace that legacy record instead of discarding the
-                    # newer, user-edited one.
-                    for i, existing in enumerate(self._executions):
-                        if (
-                            existing.job_id == exec_entry.job_id
-                            and existing.time is not None
-                            and exec_entry.time is not None
-                            and abs(existing.time - exec_entry.time) < 0.001
-                        ):
-                            self._executions[i] = exec_entry
-                            break
-                    else:
-                        self._executions.append(exec_entry)
-            # Reconcile executions left in RUNNING state by a crash or
-            # unclean shutdown. A live scheduler always transitions an
-            # execution to COMPLETED or FAILED, so any RUNNING record at
-            # load time was interrupted and never finished -- marking it
-            # FAILED keeps the history timeline from showing an eternal
-            # spinner for a run that can no longer complete.
-            for exec_entry in self._executions:
-                if exec_entry.state == "RUNNING":
-                    exec_entry.state = "FAILED"
-            # Persist the migrated history so the legacy executions are not
-            # lost even if the old job file is overwritten.
-            if self._durable_path and self._executions:
-                self._save_history()
+                try:
+                    for item in json.loads(raw_history):
+                        exec_entry = JobExecution.from_dict(item)
+                        legacy_history[(exec_entry.job_id, exec_entry.time)] = exec_entry
+                except (json.JSONDecodeError, KeyError, TypeError):
+                    # A damaged legacy history document must not discard the
+                    # still-valid job definitions loaded above.
+                    logger.warning(
+                        "[scheduler] ignored unreadable legacy history %s",
+                        self._history_path,
+                        exc_info=True,
+                    )
+            if legacy_history:
+                self._migrate_history(legacy_history)
+                self._invalidate_execution_cache()
+                jobs_changed = True
+            if jobs_changed:
                 self._save()
         except json.JSONDecodeError as e:
             logger.warning(f"Could not parse durable job store {self._durable_path}: {e} - resetting to empty")

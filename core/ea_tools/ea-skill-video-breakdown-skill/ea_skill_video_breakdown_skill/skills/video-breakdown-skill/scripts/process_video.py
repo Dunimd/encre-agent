@@ -1,15 +1,44 @@
-from __future__ import annotations
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
-"""
-视频预处理脚本（独立可执行）。自带音视频处理，无需外部后端服务。需要本机安装 FFmpeg。
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+"""Video preprocessing script (standalone executable).
+
+Downloads a video from a remote URL, probes its metadata with FFprobe, splits
+it into analysis segments, and extracts representative frames with FFmpeg so a
+downstream model can inspect the video content. It performs all audio/video
+handling itself and requires a local FFmpeg installation; no external backend
+service is needed.
+
 Usage:
     python scripts/process_video.py "<video_url>"
 
 Env:
     FFMPEG_BIN, FFPROBE_BIN, VOLCENGINE_ACCESS_KEY, VOLCENGINE_SECRET_KEY,
     VOLC_ASR_APP_ID, VOLC_ASR_ACCESS_KEY, VOLC_ASR_RESOURCE_ID,
-    DATABASE_TOS_BUCKET (或 TOS_BUCKET), DATABASE_TOS_REGION (或 TOS_REGION)
+    DATABASE_TOS_BUCKET (or TOS_BUCKET), DATABASE_TOS_REGION (or TOS_REGION)
 """
+
+from __future__ import annotations
 
 import asyncio
 import json
@@ -27,6 +56,12 @@ import httpx
 
 
 def _run_command(cmd: List[str]) -> str:
+    """Run an external command synchronously and return its trimmed stdout.
+
+    The command is expected to exit successfully; a non-zero exit code raises,
+    which callers rely on to surface probe/FFmpeg failures instead of silently
+    producing corrupt output.
+    """
     process = subprocess.run(
         cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True
     )
@@ -34,6 +69,12 @@ def _run_command(cmd: List[str]) -> str:
 
 
 def _probe_video(ffprobe_bin: str, video_path: Path) -> Dict[str, Any]:
+    """Use FFprobe to read container metadata for the given video file.
+
+    Returns a dict with the keys ``duration``, ``width``, ``height``,
+    ``frame_rate`` and ``size``; fields that the container does not report are
+    left as ``None`` so callers can degrade gracefully.
+    """
     cmd = [
         ffprobe_bin,
         "-v",
@@ -63,6 +104,14 @@ def _probe_video(ffprobe_bin: str, video_path: Path) -> Dict[str, Any]:
 
 
 def _build_segments(duration: float):
+    """Build non-overlapping time segments covering the whole video duration.
+
+    Early segments use short fixed boundaries (0-3-5-10-20s) where visual
+    changes are densest, and later segments grow into 10s windows, so frames are
+    sampled more finely at the start where cuts and transitions are more
+    frequent. Segments shorter than 0.5s are dropped as they cannot hold a
+    meaningful frame.
+    """
     segments = []
     idx = 1
     bps = [0.0, 3.0, 5.0, 10.0, 20.0]
@@ -87,6 +136,13 @@ def _build_segments(duration: float):
 
 
 def _extract_frames(ffmpeg_bin: str, video_path: Path, segments, fps=3):
+    """Extract ``fps`` frames evenly spaced within each segment.
+
+    Frames are written to ``frames/`` next to the video and the produced paths
+    are appended onto each segment's ``frame_paths`` list so the caller can
+    report them. Per-frame failures are swallowed to keep the pipeline resilient
+    to a single bad frame.
+    """
     frames_dir = video_path.parent / "frames"
     frames_dir.mkdir(exist_ok=True)
     for seg in segments:
@@ -119,6 +175,13 @@ def _extract_frames(ffmpeg_bin: str, video_path: Path, segments, fps=3):
 
 
 async def main(video_url: str):
+    """Run the download-probe-segment-extract pipeline and print a JSON result.
+
+    Tool paths and credentials are read from environment variables. The temp
+    working directory is always cleaned up on exit and errors are reported
+    through the JSON payload rather than raised, so the caller can parse a
+    single structured response.
+    """
     ffmpeg_bin = os.getenv("FFMPEG_BIN", "ffmpeg")
     ffprobe_bin = os.getenv("FFPROBE_BIN", "ffprobe")
     temp_dir = Path(tempfile.mkdtemp(prefix="vba_"))

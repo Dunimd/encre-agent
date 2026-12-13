@@ -32,6 +32,8 @@ English | [简体中文](README.zh.md)
 
 **Encre Agent Harness** — the embeddable Python runtime underneath Encre Agent. It runs the turn loop, model adapters, tool execution, permission checks, memory, delegation and the plugin contract. The Rust workspace in `native/` (Encre Agent Core) supplies the native engine through the `_native` extension.
 
+Internal codename: **Firmiana**.
+
 </div>
 
 <h2 align="center">🤖 What is Encre Agent Harness?</h2>
@@ -186,8 +188,8 @@ Built-in file, shell and web tools are declared as ordinary plugin packages in `
 `encre/improve/` grows the memory graph instead of accumulating logs:
 
 - `evolution.engine.SelfEvolutionEngine` — one lifecycle, one config source, one audit chain
-- `eok.governor.EokGovernor` — a single heartbeat that runs control requests, commitment scans, the dream window and autonomy duty in order; it yields whenever a live loop has a turn in flight
-- `eok.bus.EokTriggerBus` + `eok.gate.EokGate` — gated, evidence-typed proactive reports
+- `autonomy.governor.AutonomyGovernor` — a single heartbeat that runs control requests, commitment scans, the dream window and autonomy duty in order; it yields whenever a live loop has a turn in flight
+- `autonomy.bus.ProactiveReportBus` + `autonomy.gate.ProactiveReportGate` — gated, evidence-typed proactive reports
 - `learning.engine.LearningEngine`, `learning.skill_generator.SkillGenerator` — a verified lesson can become a skill
 - `feedback.learner.EncreFeedbackLearner` — Jaccard-based correction matching
 - `verification.SkillVerifier`, `eval.EvalRunner` — a skill ships only after it passes
@@ -221,7 +223,7 @@ Built-in file, shell and web tools are declared as ordinary plugin packages in `
 | Group | Functions |
 |:------|:------|
 | **Files** | `read_file`, `glob`, `grep`, `search_codebase`, `path_guard_validate` |
-| **Patches** | `compute_diff`, `apply_diff` |
+| **Patches** | `compute_diff`, `apply_diff`, `diff_ops`, `unified_diff` |
 | **Tokens** | `count_tokens`, `count_message_tokens` |
 | **Shell** | `execute_shell`, `sandbox_execute`, `sandbox_read_file`, `sandbox_write_file` |
 | **Permissions** | `permission_check*`, `permission_set_mode`, `permission_static_verdict`, plugin policy functions |

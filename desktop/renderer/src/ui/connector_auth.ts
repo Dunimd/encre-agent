@@ -25,7 +25,7 @@
  *
  * The SKELETON is hardcoded here once and applies to EVERY connector: icon
  * pair with a flowing link animation, headline, description, permission
- * list, primary CTA ("前往配置") and the privacy footer.  The connector
+ * list, primary CTA ("Go to configure") and the privacy footer.  The connector
  * contributes only DATA (name, description, permission rows, CTA copy) —
  * the presentation can never fork per adapter.
  *
@@ -80,11 +80,11 @@ export interface ConnectorAuthConfigStage {
   onMount?: (root: HTMLElement) => void;
   /** Show the green-check success surface immediately on open (no form):
    *  the caller already persisted the config and only wants the card's
-   *  "配置成功" confirmation. */
+   *  "configuration successful" confirmation. */
   successOnMount?: boolean;
   /** Manual connectors show a Save button; QR scan shows Cancel only. */
   showSave?: boolean;
-  /** Overrides the Save button label (e.g. "解绑" for a connected QR). */
+  /** Overrides the Save button label (e.g. "unbind" for a connected QR). */
   saveLabel?: string;
   /** Danger styling for the Save button (e.g. the unbind action). */
   saveDanger?: boolean;
@@ -104,7 +104,7 @@ export interface ConnectorAuthSpec {
   connectorIconHtml: string;
   /** Ready-to-use `<img>` markup for the app's own icon tile. */
   appIconHtml?: string;
-  /** Headline override; defaults to `连接 <connectorName>`. */
+  /** Headline override; defaults to `Connect <connectorName>`. */
   title?: string;
   /** Paragraph under the headline. */
   desc?: string;
@@ -125,7 +125,7 @@ export interface ConnectorAuthSpec {
    *  config surface (used when stage 2 lives outside this shell). */
   onContinue?: () => void;
   /** Mount directly in stage 2 (skip the preview): used when the connector
-   *  is already configured, so "开始配置那套" never flashes and the user
+   *  is already configured, so "start configuring that" never flashes and the user
    *  lands straight in the edit surface. */
   startAtConfig?: boolean;
   /** Called when the surface is dismissed/cancelled (either stage). */
@@ -201,7 +201,7 @@ export function openConnectorAuth(spec: ConnectorAuthSpec): { close: () => void;
   const dismiss = (): void => animatedExit(() => spec.onCancel?.());
 
   // Stage 1: ANY click that is not the CTA button dismisses (the user said
-  // "before 前往配置, clicking anywhere except the button exits").  Stage 2:
+  // "before go-to-configure, clicking anywhere except the button exits").  Stage 2:
   // locked — only Cancel/Save close it.
   const onOverlayClick = (e: MouseEvent): void => {
     if (stage === 2) return;
@@ -249,8 +249,8 @@ export function openConnectorAuth(spec: ConnectorAuthSpec): { close: () => void;
       slot.innerHTML = spec.config.html;
       slot.dataset.slot = "config";
     }
-    // The privacy footer belongs to the ENTRY surface only ("进入的界面"):
-    // once the user is configuring, the "安全数据保证" line is gone.
+    // The privacy footer belongs to the ENTRY surface only ("entry screen"):
+    // once the user is configuring, the "secure data guarantee" line is gone.
     privacyEl.style.display = "none";
     // Footer buttons: Cancel always; Save only for manual connectors.
     // A QR-scan surface (no Save, no Unbind yet) carries a lone Cancel —
@@ -283,7 +283,7 @@ export function openConnectorAuth(spec: ConnectorAuthSpec): { close: () => void;
         spec.config.onSave?.(values, slot);
         // Save buttons are explicit commits. A successful config flashes the
         // green-check success before closing (same as scan-connect); the
-        // danger 解绑 action is driven by its own confirm dialog, so it
+        // danger unbind action is driven by its own confirm dialog, so it
         // closes immediately instead of flashing success.
         if (spec.config.saveDanger) {
           animatedExit();

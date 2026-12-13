@@ -3,7 +3,7 @@ At the top of the Encre Agent window there is a three-way mode switcher. You can
 | Mode | Use case | Extra sidebar features |
 | --- | --- | --- |
 | General | Everyday chat, analysis, Q&A | Basic sessions |
-| Work (iWork) | Working on a project folder | Workspaces, code assist |
+| Work (Workspace) | Working on a project folder | Workspaces, code assist |
 | Automation | Scheduled tasks | Automation job management |
 
 ![Mode switcher at the top](/screenshots/mode-switcher.png)
@@ -16,7 +16,7 @@ The default mode. Best for everyday questions, brainstorming, and research that 
 - The sidebar lists all your sessions under "All tasks"
 - Great for any conversation without a specific project context
 
-## Work (iWork) mode
+## Work (Workspace) mode
 
 The agent can genuinely "understand" your project only after you open a folder in a workspace:
 

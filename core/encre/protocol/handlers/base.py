@@ -51,6 +51,7 @@ Public API:
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import time
@@ -80,6 +81,55 @@ from encre import EncreSpecEngine
 from encre import set_search_engine_url
 
 logger = logging.getLogger("encre.transport.ws")
+
+# Frames above this serialised size are encoded off the event loop (see
+# ``BaseWSHandler._send``). ~128 KB of JSON is roughly a millisecond of dumps on
+# a desktop CPU and up to tens of milliseconds on a large export/snapshot.
+_LARGE_FRAME_CHARS = 131_072
+
+
+def _json_size_hint(value: Any, budget: int) -> int:
+    """Approximate the serialised size of ``value``, stopping at ``budget``.
+
+    Only used to decide whether a frame is big enough to deserve a thread hop,
+    so it must be cheap: it walks the payload once, never serialises anything,
+    and aborts as soon as the budget is exhausted (a huge list of messages or a
+    memory graph costs at most ``budget`` steps).
+    """
+    if budget <= 0:
+        return 0
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, (bytes, bytearray)):
+        return len(value) * 2
+    if isinstance(value, bool) or value is None or isinstance(value, (int, float)):
+        return 8
+    if isinstance(value, dict):
+        size = 2
+        for key, item in value.items():
+            size += len(str(key)) + 4
+            size += _json_size_hint(item, budget - size)
+            if size >= budget:
+                return size
+        return size
+    if isinstance(value, (list, tuple)):
+        size = 2
+        for item in value:
+            size += 2 + _json_size_hint(item, budget - size)
+            if size >= budget:
+                return size
+        return size
+    return 32
+
+
+def _payload_is_large(kwargs: dict[str, Any], limit: int = _LARGE_FRAME_CHARS) -> bool:
+    """True when ``kwargs`` would serialise to more than ``limit`` characters."""
+    remaining = limit
+    for value in kwargs.values():
+        remaining -= _json_size_hint(value, remaining)
+        if remaining <= 0:
+            return True
+    return False
 
 # Register the product-layer provider adapters once, before any handler may
 # call ``create_backend``.  Idempotent, so importing this module twice is safe.
@@ -274,7 +324,7 @@ class HandlerBase:
         _manager: The :class:`SessionManager` owning all sessions.
         _default_config: The config template for new sessions.
         _adapter_manager: The gateway runner, if one is wired in.
-        _scheduler: The iClaw scheduler, if available.
+        _scheduler: The automation scheduler, if available.
         _connections_state: The :class:`ConnectionRegistry` owning every live
             connection's state and routing the attributes below to whichever
             connection is currently being dispatched.
@@ -284,7 +334,7 @@ class HandlerBase:
         session_manager: The session manager for this server.
         config: Default config for new sessions, or ``None`` for a fresh one.
         adapter_manager: Optional gateway runner for status broadcasts.
-        scheduler: Optional iClaw scheduler.
+        scheduler: Optional automation scheduler.
     """
 
     def __init__(self, session_manager: SessionManager, config: EncreConfig | None = None, adapter_manager=None, scheduler=None) -> None:
@@ -300,7 +350,7 @@ class HandlerBase:
         self._manager = session_manager
         self._default_config = config
         self._adapter_manager = adapter_manager
-        self._scheduler = scheduler  # EncreScheduler from iClawEngine, if available
+        self._scheduler = scheduler  # EncreScheduler, if available
         # Per-connection state lives in ConnectionState, addressed through this
         # registry. Every name in CONNECTION_SCOPED_ATTRS is proxied below to the
         # connection currently being dispatched, so the two handler mixes can no
@@ -334,6 +384,46 @@ class HandlerBase:
         # cancelled when an unrelated client disconnects, but still held by a
         # strong reference so it is not garbage-collected mid-flight.
         self._background_tasks: set[asyncio.Task[Any]] = set()
+        # Digest of the last unsolicited push per logical plane (memory list,
+        # memory graph, profile, global rules, ...). The run teardown re-pushes
+        # these every turn even when nothing changed; on a big history the
+        # client then re-lays-out the whole graph for identical data.
+        self._push_digests: dict[str, int] = {}
+
+    async def _push_if_changed(self, ws: Any, key: str, msg_type: str, **kwargs: Any) -> bool:
+        """Send an unsolicited state push only when its payload actually changed.
+
+        Turn teardown, profile edits and plugin lifecycle events all push whole
+        file-backed planes (``memory_list``, ``memory_graph``, ``profile_data``,
+        ``global_rules_list``) whether or not the agent touched them. Re-sending
+        an identical multi-KB frame costs a full JSON round-trip on both ends and
+        makes the renderer rebuild the panel -- for the graph that means a layout
+        pass over every node and edge.
+
+        Only *unsolicited* pushes go through here. Responses to an explicit
+        client request must always be sent, even when the payload matches the
+        previous one.
+
+        Args:
+            ws: Target connection.
+            key: Logical plane name; consecutive pushes with the same payload
+                under the same key are dropped.
+            msg_type: Frame type to send when the payload is new.
+            kwargs: Frame payload.
+
+        Returns:
+            ``True`` when the frame was sent, ``False`` when it was suppressed.
+        """
+        try:
+            digest = hash(json.dumps(kwargs, sort_keys=True, default=str))
+        except Exception:
+            digest = None
+        if digest is not None and self._push_digests.get(key) == digest:
+            return False
+        if digest is not None:
+            self._push_digests[key] = digest
+        await self._send(ws, msg_type, **kwargs)
+        return True
 
     def _spawn_background(self, coro) -> asyncio.Task[Any]:
         """Spawn server-owned background work, tracked for the server's lifetime.
@@ -403,10 +493,6 @@ class HandlerBase:
     _tasks = property(
         lambda self: self._connections_state._routed("tasks"),
         lambda self, v: setattr(self._connections_state.current, "tasks", v),
-    )
-    _iclaw_task = property(
-        lambda self: self._connections_state._routed("iclaw_task"),
-        lambda self, v: setattr(self._connections_state.current, "iclaw_task", v),
     )
     _wechat_poll_tasks = property(
         lambda self: self._connections_state._routed("wechat_poll_tasks"),
@@ -500,25 +586,17 @@ class HandlerBase:
     def _queue_backlog_for(self, session_id: str) -> SubmitBacklog | None:
         """Return the backlog that owns *session_id*'s queue.
 
-        The router (adapter/iclaw space) and the desktop handler keep separate
-        backlogs; the session's channel tag decides which one serves it,
-        defaulting to the desktop backlog.
+        Desktop sessions are served by this handler's own backlog; IM adapter
+        traffic is queued through the gateway router, which publishes its own
+        listener in :meth:`_ensure_queue_listener`.
 
         Args:
             session_id: The conversation whose backlog to resolve.
 
         Returns:
-            The owning :class:`SubmitBacklog`, or ``None`` when the session is
-            unknown.
+            The owning :class:`SubmitBacklog`; the desktop backlog when the
+            session is unknown.
         """
-        session = self._manager.get_session(session_id) if session_id else None
-        channel = ""
-        if session is not None:
-            channel = session.agent.session.metadata.get("channel", "") or ""
-        if channel == "iclaw" and self._adapter_manager is not None:
-            router = getattr(self._adapter_manager, "router", None)
-            if router is not None:
-                return router.backlog
         return self._submit_backlog
 
     def _ensure_queue_listener(self) -> None:
@@ -653,7 +731,16 @@ class HandlerBase:
         if state.closed:
             return
         try:
-            payload = serialize_server_message(msg_type, **kwargs)
+            # Big frames (a session export, a batch zip, a history snapshot, a
+            # memory graph) take tens of milliseconds of pure `json.dumps` work.
+            # Running that on the event loop stalls every other connection and
+            # the agent turn itself, so oversized payloads are serialised in a
+            # worker thread. Small frames stay inline: the thread hop would cost
+            # more than the dump for a token delta.
+            if _payload_is_large(kwargs):
+                payload = await asyncio.to_thread(serialize_server_message, msg_type, **kwargs)
+            else:
+                payload = serialize_server_message(msg_type, **kwargs)
         except Exception as exc:
             logger.error("[_send] Failed to encode %s: %s\n%s", msg_type, exc, traceback.format_exc())
             return
@@ -926,7 +1013,8 @@ class HandlerBase:
             paused = bool(meta.get("slash_command_mode_paused", False))
             _pm = getattr(
                 getattr(getattr(session, "agent", None), "loop", None),
-                "_mode_mgr", None,
+                "_mode_mgr",
+                None,
             )
             if _pm is not None and mode and bool(_pm.mode_paused) != paused:
                 _pm.set_run_state(paused)
@@ -1036,7 +1124,8 @@ class HandlerBase:
             paused = bool(es.metadata.get("slash_command_mode_paused", False)) if hasattr(es, "metadata") else False
             _pm = getattr(
                 getattr(getattr(session, "agent", None), "loop", None),
-                "_mode_mgr", None,
+                "_mode_mgr",
+                None,
             )
             if _pm is not None and mode and bool(_pm.mode_paused) != paused:
                 _pm.set_run_state(paused)
@@ -1093,7 +1182,11 @@ class HandlerBase:
             pm.set_drive_prompt(goal_prompt)
 
     async def _apply_mode(
-        self, ws, session, mode: str, prompt: str | None = None,
+        self,
+        ws,
+        session,
+        mode: str,
+        prompt: str | None = None,
     ) -> str:
         """Apply a slash-command mode transition through the single entry point.
 
@@ -1141,10 +1234,7 @@ class HandlerBase:
                 # Fresh (or re-selected) mode: restart the persisted MSM clock.
                 _meta["slash_command_mode_elapsed"] = 0
                 _meta["slash_command_mode_started_at"] = int(time.time() * 1000)
-            elif (
-                not _meta.get("slash_command_mode_started_at")
-                and not _meta.get("slash_command_mode_paused")
-            ):
+            elif not _meta.get("slash_command_mode_started_at") and not _meta.get("slash_command_mode_paused"):
                 # Same-mode re-confirm (e.g. the goal editor saving a new drive
                 # sentence) keeps BOTH the clock and the user's pause decision
                 # untouched — editing the sentence must never make a halted
@@ -1382,14 +1472,14 @@ class HandlerBase:
         default.
 
         Returns:
-            ``"normal"``, ``"iwork"``, or ``"iclaw"``.
+            ``"normal"``, ``"workspace"``, or ``"automation"``.
         """
         try:
             from encre.settings_manager import load_settings
 
             stored = load_settings()
             mode = stored.get("startup_session_mode")
-            if mode in ("normal", "iwork", "iclaw"):
+            if mode in ("normal", "workspace", "automation"):
                 return mode
         except Exception:
             pass
@@ -1432,7 +1522,7 @@ class HandlerBase:
             self._info = self._manager.create_session(config=self._default_config)
             self._current_session_id = self._info.session_id
             # Tag with current channel so _list_all_sessions groups it correctly
-            self._info.agent.session.metadata["channel"] = "iwork" if self._workspace_path else "normal"
+            self._info.agent.session.metadata["channel"] = "workspace" if self._workspace_path else "normal"
             # Restore permission_settings from persisted settings
             try:
                 from encre.settings_manager import load_settings
@@ -1507,6 +1597,42 @@ class HandlerBase:
                 "total_available": 0,
             }
 
+    @staticmethod
+    def _apply_panel_settings(cd: dict[str, Any], panel_config: Any) -> None:
+        """Overlay process-global panel settings and build ``ui_settings``.
+
+        The legacy top-level fields are updated for existing consumers, while
+        the renderer restores from the single ``ui_settings`` bag.  Empty
+        values are omitted except for ``network_proxy_*``, where clearing a
+        field is an intentional edit.  Plugin settings are read from their
+        independent group and merged into the same bag.
+        """
+        from encre import config_store
+
+        panel: dict[str, Any] = {}
+        stored_ui = config_store.load_settings_file()
+        for key in config_store.PANEL_SETTING_KEYS:
+            if not hasattr(panel_config, key):
+                continue
+            value = getattr(panel_config, key)
+            cd[key] = value
+            # An empty value is pushed when the user explicitly persisted it
+            # (a deliberate clear), or for proxy fields.  A never-saved empty
+            # default stays absent so renderer-local fast paths can apply.
+            if (
+                value not in (None, "")
+                or key.startswith("network_proxy_")
+                or (key in stored_ui and value == "")
+            ):
+                panel[key] = value
+        try:
+            panel.update(config_store.load_group("plugin_config"))
+        except Exception:
+            # Plugin settings are additive; their store must not suppress the
+            # rest of the boot-critical config snapshot.
+            logger.warning("[config] failed to load plugin settings for snapshot", exc_info=True)
+        cd["ui_settings"] = panel
+
     def _build_config_data(self, info) -> dict[str, Any]:
         """Build the full config_data payload (CPU-heavy, run in a worker).
 
@@ -1522,11 +1648,19 @@ class HandlerBase:
             The config payload dict.
         """
         cd = info.agent.config.to_dict(encrypt_api_keys=False)
-        se_url = cd.get("default_search_engine_url", "")
-        if se_url:
-            # The search engine is a process-wide default, so apply it as a side
-            # effect while building config data.
-            set_search_engine_url(se_url)
+        # Panel settings are process-global.  The requested session may have
+        # been created before the latest configure patch, so reading those
+        # values from its private config would resurrect stale UI state when
+        # an older conversation is reopened.
+        panel_config = self._default_config or info.agent.config
+        se_url = getattr(panel_config, "default_search_engine_url", None)
+        if se_url is None:
+            se_url = cd.get("default_search_engine_url", "")
+        # The search engine is a process-wide default, so apply it as a side
+        # effect while building config data.  An empty string is intentional
+        # and must clear the runtime override rather than resurrect the old
+        # session value through ``or``.
+        set_search_engine_url(str(se_url or ""))
         if "models" in cd:
             cd["models"] = _inject_context_windows(list(cd["models"]))
         cd["tools_info"] = self._build_tools_info(info)
@@ -1577,6 +1711,9 @@ class HandlerBase:
         # Ship the session's active command (if any) so the frontend can render the
         # command chip on connect or config refresh.
         cd["active_command"] = getattr(info.agent.config, "active_command", None) or info.agent.session.metadata.get("active_command")
+        # One canonical panel list feeds both the legacy top-level fields and
+        # the ui_settings bag; the renderer merges that bag wholesale.
+        self._apply_panel_settings(cd, panel_config)
         return cd
 
     async def _push_all_data(self, ws) -> None:
@@ -1611,7 +1748,7 @@ class HandlerBase:
         """
         info = self._get_or_create_session()
         self._manager.touch(info.session_id)
-        channel = "iwork" if self._workspace_path else "normal"
+        channel = "workspace" if self._workspace_path else "normal"
 
         async def _plane(coro_factory, *, level: int = logging.WARNING) -> None:
             """Run one plane builder + send, isolated from its siblings.
@@ -1633,10 +1770,10 @@ class HandlerBase:
             """Build the config snapshot payload (boot-critical plane).
 
             The send is deliberately NOT part of this coroutine: the renderer
-            derives its channel view (``normal``/``iwork``) from this frame's
+            derives its channel view (``normal``/``workspace``) from this frame's
             ``workspace_mode``, so it must be SENT before the session planes -- a
             ``sessions_list`` that overtakes it is silently dropped by the
-            renderer's channel filter and an iwork user boots with an empty
+            renderer's channel filter and an workspace user boots with an empty
             sidebar. Builds stay parallel; only the send order is pinned.
             """
             # Config data is built in a worker thread: serialising config and
@@ -1660,18 +1797,18 @@ class HandlerBase:
             gone.
 
             Returns:
-                A ``(normal, iwork)`` tuple of session row lists.
+                A ``(normal, workspace)`` tuple of session row lists.
             """
 
             def _build_both():
-                """Build the normal and iwork session lists in one thread.
+                """Build the normal and workspace session lists in one thread.
 
                 Returns:
-                    A ``(normal, iwork)`` tuple of session row lists.
+                    A ``(normal, workspace)`` tuple of session row lists.
                 """
                 return (
                     self._list_all_sessions(channel_filter="normal"),
-                    self._list_all_sessions(channel_filter="iwork"),
+                    self._list_all_sessions(channel_filter="workspace"),
                 )
 
             return await asyncio.to_thread(_build_both)
@@ -1691,7 +1828,7 @@ class HandlerBase:
             await self._send(ws, "workspaces_list", workspaces=workspaces)
 
         async def _push_workspace_config() -> None:
-            """Push the active workspace's config (iwork connections only)."""
+            """Push the active workspace's config (workspace connections only)."""
             if not self._workspace_path:
                 return
             # Push the active workspace's config early so the model selector can
@@ -1781,7 +1918,7 @@ class HandlerBase:
         # (config_data, sessions_list, sessions_all) are awaited and SENT in that
         # order afterwards: builds stay parallel, but the renderer must learn its
         # channel view from ``config_data`` before the channel-filtered
-        # ``sessions_list`` lands, or an iwork boot drops the session list and
+        # ``sessions_list`` lands, or an workspace boot drops the session list and
         # opens with an empty sidebar. ``config_data`` keeps a warning-level
         # failure log because a blank config snapshot is the one failure the
         # frontend cannot work around.
@@ -1796,12 +1933,12 @@ class HandlerBase:
         except Exception as exc:
             logger.warning("[push_all_data] config_data failed: %s", exc)
         try:
-            normal, iwork = await sessions_task
+            normal, workspace = await sessions_task
             # Dual-channel snapshot feeds the tray popup (and the global search
             # cache) through the same unified push -- the tray never needs a
             # separate list_all_sessions request.
-            await self._send_session_snapshot(ws, channel, (iwork if channel == "iwork" else normal))
-            await self._send_sessions_all_sharded(ws, normal, iwork)
+            await self._send_session_snapshot(ws, channel, (workspace if channel == "workspace" else normal))
+            await self._send_sessions_all_sharded(ws, normal, workspace)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -1849,7 +1986,7 @@ class HandlerBase:
             return
         await self._send(ws, name, **{kwarg: payload})
 
-    async def _send_config_patch(self, ws, info, before: dict[str, Any]) -> None:
+    async def _send_config_patch(self, ws, info, before: dict[str, Any]) -> dict[str, Any] | None:
         """Diff the config snapshot against *before* and push only the delta.
 
         The post-change snapshot is built through the same :meth:`_build_config_data`
@@ -1865,7 +2002,8 @@ class HandlerBase:
                 mutated the config.
 
         Returns:
-            None.
+            The sent patch, or ``None`` when there was no effective change or
+            the diff failed and the caller fell back to a full push.
 
         Note:
             A config edit must not re-walk every session index, memory store and
@@ -1886,17 +2024,45 @@ class HandlerBase:
                 patch["active_model_index"] = after.get("active_model_index", 0)
             if not patch:
                 logger.debug("[config_patch] no effective change, nothing to push")
-                return
+                return None
             # Tag the patch with the session it was built from, mirroring the
             # snapshot's session scoping so the frontend can drop patches that
             # describe a session other than the one being viewed.
             patch["session_id"] = info.session_id
             await self._send(ws, "config_patch", config=patch)
+            return patch
         except Exception as exc:
             # Fallback: a failed diff must not leave the frontend stale, so
             # degrade to the full snapshot rather than skipping the refresh.
             logger.warning("[config_patch] diff failed (%s), falling back to full push", exc)
             await self._push_all_data(ws)
+            return None
+
+    async def _broadcast_panel_settings(self, source_ws: Any, patch: dict[str, Any] | None) -> None:
+        """Forward only global panel settings to other desktop connections.
+
+        Model lists, permissions, commands and session fields must not cross
+        socket boundaries: another window may be bound to a different
+        conversation or workspace.  Language is omitted for a connection with
+        an explicit workspace override.
+        """
+        if not patch or not isinstance(patch.get("ui_settings"), dict):
+            return
+        for state in self._connections_state.states():
+            if state.ws is source_ws:
+                continue
+            ui_settings = dict(patch["ui_settings"])
+            workspace = str(getattr(state, "workspace_path", "") or "").strip()
+            if "language" in ui_settings:
+                overrides = _load_workspace_config(workspace) if workspace else {}
+                if "language" in overrides:
+                    ui_settings.pop("language", None)
+            if not ui_settings:
+                continue
+            try:
+                await self._send(state.ws, "config_patch", config={"ui_settings": ui_settings})
+            except Exception:
+                logger.debug("[config_patch] panel relay to another window failed", exc_info=True)
 
     def _cancel_current_task(self, state: ConnectionState) -> None:
         """Cancel the running agent task for the current session (on disconnect).
@@ -1912,8 +2078,6 @@ class HandlerBase:
         Returns:
             None.
         """
-        if state.iclaw_task and not state.iclaw_task.done():
-            state.iclaw_task.cancel()
         if state.current_session_id:
             sess = self._manager.get_session(state.current_session_id)
             if sess and sess.agent_task and not sess.agent_task.done():
@@ -2126,11 +2290,31 @@ class HandlerBase:
             # reverted the fresh value on disk. ``_default_config`` is the
             # canonical copy every ``configure`` patch updates; mirror it in
             # before writing.
+            workspace_path = str(getattr(cfg, "workspace", "") or "").strip()
+            workspace_overrides = _load_workspace_config(workspace_path) if workspace_path else {}
+            language_is_workspace_override = "language" in workspace_overrides
             if default_cfg is not None and default_cfg is not cfg:
-                for key in config_store.UI_SETTING_KEYS:
+                for key in config_store.PANEL_SETTING_KEYS:
+                    if key == "language" and language_is_workspace_override:
+                        continue
                     if hasattr(default_cfg, key) and hasattr(cfg, key):
                         setattr(cfg, key, getattr(default_cfg, key))
             config_to_save = replace(cfg, workspace="")
+            if workspace_path and default_cfg is not None and default_cfg is not cfg:
+                # Project-owned fields must never leak into the global store
+                # via a workspace session's private config snapshot.  Do this
+                # regardless of whether the override file already contains
+                # the key: update_agent writes that file after this save.
+                for global_key in (
+                    "language",
+                    "system_prompt",
+                    "permission_mode",
+                    "max_turns",
+                ):
+                    if hasattr(default_cfg, global_key):
+                        setattr(config_to_save, global_key, getattr(default_cfg, global_key))
+                if hasattr(default_cfg, "default_specialty"):
+                    config_to_save.default_specialty = default_cfg.default_specialty
             # A workspace conversation's model belongs to the project, not to the
             # global config. Writing it here would make the next launch's default --
             # and every other workspace -- inherit this project's choice. Keep the
@@ -2198,9 +2382,9 @@ class HandlerBase:
             from encre.secure_io import write_json
             from encre import default_mcp_config_path
 
-            yim_path = default_mcp_config_path()
-            write_json(yim_path, payload)
-            logger.info("[persist_mcp_json] saved %d servers to %s", len(mcp_data), yim_path)
+            mcp_path = default_mcp_config_path()
+            write_json(mcp_path, payload)
+            logger.info("[persist_mcp_json] saved %d servers to %s", len(mcp_data), mcp_path)
 
             # Claude Code compat location -- must stay plaintext: Claude Code
             # parses this file itself and knows nothing about our crypto.

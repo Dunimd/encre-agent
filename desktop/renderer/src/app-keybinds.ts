@@ -53,7 +53,7 @@ import { lookupShortcut, augmentTitle, formatShortcut } from "./ui/shortcut-disp
 import { scopeAllows } from "./ui/keybind-scope.js";
 import { dispatchBrowserShortcut } from "./features/browser.js";
 import { showRenameDialogForSession } from "./session/session.js";
-import { isEokSession } from "./chat/eok_profile.js";
+import { isEmberSession } from "./chat/ember_profile.js";
 import type { PanelId } from "./settings/settings.js";
 import type { TabDef } from "./session/session_inner.js";
 
@@ -83,8 +83,8 @@ export function initKeybindActionsImpl(this: any): void {
   // ── Session Management ───────────────────────────────────────────
   a["new_session"] = () => {
     this.automationPanel.hide();
-    if (isEokSession(getState().sessionId)) {
-      this.closeEokOverlay();
+    if (isEmberSession(getState().sessionId)) {
+      this.closeEmberOverlay();
       return;
     }
     this.exitTempChat();
@@ -101,7 +101,7 @@ export function initKeybindActionsImpl(this: any): void {
   a["new_temp_chat"] = () => {
     if (getState().tempChat) return;
     // Temp chat is a normal-mode feature; ignore in workspace mode.
-    if (getState().workspaceMode === "iwork") return;
+    if (getState().workspaceMode === "workspace") return;
     this.automationPanel.hide();
     this.exitTempChat();
     this.cleanupContentArea({ keepAutomationFlag: false });
@@ -230,7 +230,7 @@ export function initKeybindActionsImpl(this: any): void {
   a["settings_editor"] = () => openSetting("assist");
   a["settings_review"] = () => openSetting("assist");
   a["settings_browser"] = () => openSetting("assist");
-  a["settings_memory"] = () => openSetting("memory");
+  a["settings_ember"] = () => openSetting("ember");
   a["settings_usage"] = () => openSetting("usage");
   a["settings_about"] = () => openSetting("about");
   a["settings_gateway"] = () => openSetting("gateway");
@@ -442,7 +442,7 @@ export function toggleShortcutsCardImpl(this: any): void {
   }
 
   // Browser/ESD section always renders LAST (separate bottom section,
-  // below 工作区/通知) regardless of persisted keybind order.
+  // below workspace/notifications) regardless of persisted keybind order.
   const catOrder: string[] = [];
   for (const cat of categories.keys()) if (cat !== "browser") catOrder.push(cat);
   if (categories.has("browser")) catOrder.push("browser");
@@ -529,11 +529,11 @@ export function bindKeyboardShortcutsImpl(this: any): void {
       const wasSettingsOpen = document.getElementById("app")?.classList.contains("settings-mode") ?? false;
       const wasSearchOpen = !document.getElementById("search-overlay")?.classList.contains("hidden");
 
-      // Eok: Escape dismisses it back to the ordinary conversation view
-      // (checked before settings/search so an open Eok conversation never
+      // Ember: Escape dismisses it back to the ordinary conversation view
+      // (checked before settings/search so an open Ember conversation never
       // swallows the settings/search dismissal roles below).
-      if (isEokSession(getState().sessionId)) {
-        this.closeEokOverlay();
+      if (isEmberSession(getState().sessionId)) {
+        this.closeEmberOverlay();
         return;
       }
 

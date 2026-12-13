@@ -19,7 +19,7 @@
 
 """Per-plugin persistent state store.
 
-One JSON file per plugin under ``<data>/plugin_state/<safe-name>.json``.
+One JSON file per plugin under ``<data>/plugins/state/<safe-name>.json``.
 The store is deliberately tiny and strict:
 
 - JSON-only values, a hard size cap, atomic replace on every write;
@@ -48,7 +48,7 @@ _KEY_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 def state_path(plugin: str) -> Path:
     """Absolute state-file path for *plugin* (never shared across plugins)."""
     safe = re.sub(r"[^A-Za-z0-9_.-]", "-", plugin)[:120] or "plugin"
-    return get_data_dir("plugin_state") / f"{safe}.json"
+    return get_data_dir("plugins", "state") / f"{safe}.json"
 
 
 class PluginStateStore:

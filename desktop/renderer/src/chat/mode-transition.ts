@@ -21,19 +21,19 @@
  */
 
 import { Workspace } from "../session/workspace.js";
-import { AutomationPanel } from "../session/iclaw.js";
+import { AutomationPanel } from "../session/automation_panel.js";
 import { getState } from "../core/state.js";
 import { TransitionGate } from "../core/transition_gate.js";
 
-export type AppMode = "normal" | "iwork";
+export type AppMode = "normal" | "workspace";
 
 /**
  * ModeTransitionManager — single orchestrator for mode switching (normal ⇄
- * iwork) and for the automation PAGE (a demoted content-area view).
+ * workspace) and for the automation PAGE (a demoted content-area view).
  *
  * Automation is not a mode: it is an overlay page on the content
  * area, orthogonal to the mode state.  It can be opened from normal AND from
- * iwork; in both cases the current mode (seg highlight, workspaceMode, the
+ * workspace; in both cases the current mode (seg highlight, workspaceMode, the
  * workspace itself) stays exactly as it is.  Closing the page simply reveals
  * whatever was underneath.
  *
@@ -57,7 +57,7 @@ export class ModeTransitionManager {
    *  in-panel sub-agent detail (breadcrumb, activeExecution, header buttons)
    *  can be torn down first and not leak into whatever is revealed. */
   private _onLeaveAutomation: () => void;
-  /** Invoked when the automation page opens over the workspace (iwork) —
+  /** Invoked when the automation page opens over the workspace (workspace) —
    *  used by the app to close the task-overview view before the page covers
    *  the area. */
   private _onLeaveWorkspace: () => void;
@@ -83,7 +83,7 @@ export class ModeTransitionManager {
 
   /** The active MODE — automation is a page, never a mode. */
   getCurrentMode(): AppMode {
-    return getState().workspaceMode === "iwork" ? "iwork" : "normal";
+    return getState().workspaceMode === "workspace" ? "workspace" : "normal";
   }
 
   /** True while the automation PAGE covers the content area. */
@@ -102,7 +102,7 @@ export class ModeTransitionManager {
       this._workspace.onModeChange = null;
 
       try {
-        if (target === "iwork") {
+        if (target === "workspace") {
           // Slide the automation page away first (if open) — it must never
           // cover the workspace that is about to come back.
           if (this._automationPanel.isActive) {

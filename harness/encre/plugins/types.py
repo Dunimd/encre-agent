@@ -114,11 +114,9 @@ class PluginManifest:
     # Grouping label for the manifest vocabulary: ``"core"`` and
     # ``"deferred"`` populate two separately-cached lists
     # (``get_core_tools`` / ``get_deferred_tools``) that ``get_all_tools``
-    # merges and hands to the agent in one pass.  With register-as-activate
-    # there is NO deferred zone — every activated plugin's tools are in the
-    # model-facing payload from the first turn, so this field costs no prompt
-    # tokens either way and no on-demand "discover" unlock loads a tool
-    # (see ``agent``'s tool injection comment).
+    # merges and hands to the agent in one pass.  Registration does not make
+    # a tool model-visible: the session discovery surface and ``manage
+    # activate`` control when its schema enters the prompt.
     # "manual" is the only value with teeth: it opts the whole plugin out of
     # automatic startup, so it stays DISCOVERED until an explicit
     # ``manage(plugin_activate)`` or a matching activation event.

@@ -35,9 +35,12 @@
  *   kind "context_menu" -> items surfaced through the shared context menu
  *   kind "search_mode"  -> extra search modes surfaced in the search view
  *
- * Values for settings rows are persisted through the normal `saveSetting`
- * path under `plugin.<plugin>.<key>`, so they ride the exact same storage
- * and sync as first-party settings.
+ * Values for settings rows are persisted in the canonical plugin-config
+ * namespace (`plugin_config/<plugin>/<key>`) — the same encrypted store the
+ * plugin runtime reads through `PluginContext.plugin_config_get` — so a value
+ * set in the panel is immediately visible to the plugin and survives a
+ * restart.  (A `plugin.<plugin>.<key>` key was not an EncreConfig field and
+ * was dropped by the backend, which is why plugin settings never persisted.)
  */
 
 import { getState, showToast } from "../core/state.js";
@@ -195,8 +198,13 @@ export interface SettingsHelpers {
 let _contribs: PluginContribution[] = [];
 const _pluginPages = new Set<string>();
 
+/** Canonical storage key for a settings row. */
+function settingKey(plugin: string, row: PluginSettingRow): string {
+  return `plugin_config/${plugin}/${row.key || row.id}`;
+}
+
 function settingsValue(plugin: string, row: PluginSettingRow): string {
-  const key = `plugin.${plugin}.${row.key || row.id}`;
+  const key = settingKey(plugin, row);
   const stored = (getState().settings as Record<string, unknown>)[key];
   if (stored !== undefined && stored !== null) return String(stored);
   return row.default === undefined ? "" : String(row.default);
@@ -222,7 +230,7 @@ function applyThemeStyles(next: PluginContribution[]): void {
 
 /** Renders one declarative row with the same markup as first-party settings. */
 function renderRow(plugin: string, row: PluginSettingRow, helpers: SettingsHelpers): string {
-  const key = `plugin.${plugin}.${row.key || row.id}`;
+  const key = settingKey(plugin, row);
   const value = settingsValue(plugin, row);
   const info = settingsItemInfo(esc(row.label), row.desc ? esc(row.desc) : "");
   let control = "";

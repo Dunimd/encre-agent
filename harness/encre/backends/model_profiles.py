@@ -53,9 +53,9 @@ gateway, so the fail-open default is the historical full behaviour.
 Profiles only change *behavioural load* (prompt weight, parallel fan-out).
 The tool-visibility filter (``core_tool_patterns``) applies only when the
 user explicitly tiers the model via ``capabilities.tier = "weak"``;
-heuristic light tiers (name markers, small context) keep the full visible
-registry.  Profiles never gate tool *execution*: a model that still manages
-to call a hidden tool succeeds (registration IS activation).
+heuristic light tiers (name markers, small context) keep the full discovered
+surface.  Profiles never grant execution rights: the session visibility gate
+and the permission engine apply independently of model tier.
 """
 
 
@@ -171,7 +171,9 @@ class ModelProfile:
         if not self.core_tool_patterns and self.max_visible_tools is None:
             return names
         if self.core_tool_patterns:
-            kept = [n for n in names if any(fnmatch.fnmatch(n, pat) for pat in self.core_tool_patterns)]
+            kept = [
+                n for n in names if any(fnmatch.fnmatch(n, pat) for pat in self.core_tool_patterns)
+            ]
         else:
             kept = list(names)
         if self.max_visible_tools is not None:
@@ -222,9 +224,9 @@ STRONG_PROFILE = ModelProfile(tier=ModelTier.STRONG)
 # tool-visibility filter.  The core-pattern filter hides every plugin tool
 # (browser, ea-tool-*, MCP contributions) from otherwise capable setups whose
 # model name merely carries a heuristic marker or whose configured context
-# window is small -- silently stripping tools from the payload contradicts
-# the "registration IS activation" contract.  The full core-pattern filter
-# only applies when the user explicitly tiers the model via
+# window is small -- silently stripping tools from the payload would remove
+# capabilities the session has explicitly activated.  The full core-pattern
+# filter only applies when the user explicitly tiers the model via
 # ``capabilities.tier = "weak"``.
 _LIGHT_HEURISTIC_PROFILE = replace(LIGHT_PROFILE, core_tool_patterns=())
 

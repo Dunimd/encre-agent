@@ -1,0 +1,642 @@
+/* ── Collapsible Panels ───────────────────────────────────────────── */
+.si-panels {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 4px 0;
+}
+
+.si-panel {
+  border-bottom: 1px solid var(--border-light);
+}
+
+.si-panel:last-child {
+  border-bottom: none;
+}
+
+.si-panel-header {
+  display: flex;
+  align-items: center;
+  padding: 7px 12px;
+  cursor: pointer;
+  user-select: none;
+  gap: 8px;
+  transition: var(--transition-control);
+  position: relative;
+}
+
+.si-panel-header:hover {
+  background: var(--bg-hover);
+}
+
+.si-panel-header-icon {
+  width: 16px !important;
+  height: 16px !important;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+.si-panel-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  flex: 1;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.si-panel-header:hover .si-panel-title {
+  color: var(--text-primary);
+}
+
+.si-panel-badge {
+  font-size: 10px;
+  color: var(--text-muted);
+  background: var(--bg-hover);
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.si-panel-chevron {
+  color: var(--text-muted);
+  width: 14px !important;
+  height: 14px !important;
+  flex-shrink: 0;
+  transition: var(--transition-control-base);
+  opacity: 0.6;
+}
+
+.si-panel-header.si-panel-collapsed .si-panel-chevron {
+  transform: rotate(-90deg);
+}
+
+/* Folded by the shared `.ea-collapse` rule in design-system.css: no
+   max-height guess and no per-surface animation declaration. */
+.si-panel-body {
+  padding: 0 12px 12px 12px;
+}
+
+.si-panel-body.hidden {
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+
+/* ── Panel Empty State ──────────────────────────────────────────── */
+.si-panel-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: center;
+  padding: 12px 0;
+  line-height: 1.5;
+}
+
+/* ── Context Usage (entry bar + detail subpage) ─────────────────── */
+/* Summary panel detail mode: the context section takes over the card and
+   the stacked sections hide; the back arrow inside restores them. The
+   section's own header hides too · the detail view brings its own. */
+.summary-panel.ctx-detail-mode .summary-panel-section {
+  display: none;
+}
+
+.summary-panel.ctx-detail-mode #summary-context {
+  display: block;
+}
+
+.summary-panel.ctx-detail-mode #summary-context .summary-panel-header {
+  display: none;
+}
+
+/* The context section now lives behind the session-bar ring button: the
+   stacked summary view drops it, the detail subpage (opened from the ring)
+   still owns the card unchanged. */
+.summary-panel:not(.ctx-detail-mode) #summary-context {
+  display: none;
+}
+
+/* Session-bar context ring: a live usage dial in plain CSS — a conic
+   gradient paints the used fraction clockwise from 12 o'clock, a hole
+   (::after, inset:2px) turns the disc into a thin 2px ring. The button
+   deliberately has NO hover/active chrome of its own — the same quiet
+   ring in every state (these ID-weight declarations override
+   .btn-icon:hover / .active); the panel opening IS the feedback.
+   `--ring-pct` (0..100) is fed from JS on every context change. */
+#btn-context-ring,
+#btn-context-ring:hover,
+#btn-context-ring.active {
+  position: relative;
+  background: none;
+  color: var(--text-secondary);
+}
+
+#btn-context-ring .ctx-ring {
+  --ring-pct: 0;
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  /* Palette: used arc = fixed mid gray (readable on every theme/skin);
+     unused track = one faint step off the current paper so it reads as
+     "nothing counted yet" (near-white in light, near-black in dark);
+     hole = the session bar's paper, so the ring grows out of the strip. */
+  --ctx-arc: #7d838d;
+  --ctx-track: #f1f2f4;
+  --ctx-hole: var(--bg-primary);
+  background: conic-gradient(
+    var(--ctx-arc) calc(var(--ring-pct) * 1%),
+    var(--ctx-track) 0
+  );
+}
+
+html:root[data-theme="dark"] #btn-context-ring .ctx-ring {
+  --ctx-track: #2c2c2e;
+}
+
+#btn-context-ring .ctx-ring::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: var(--ctx-hole);
+}
+
+/* Usage figure at the right end of the context section header, styled like
+   the other header links but carrying the tabular usage numbers. */
+.summary-panel-header#summary-context-header {
+  cursor: pointer;
+}
+
+.summary-ctx-usage {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.summary-ctx-usage.is-empty {
+  color: var(--text-muted);
+}
+
+.si-ctx-bar-wrap {
+  padding: 2px 0 10px 0;
+}
+
+.si-ctx-bar {
+  display: flex;
+  height: 4px;
+  border-radius: var(--radius-2xs);
+  overflow: hidden;
+  background: var(--bg-hover);
+}
+
+.si-ctx-bar-lg {
+  padding: 2px 12px 12px 12px;
+}
+
+.si-ctx-bar-lg .si-ctx-bar {
+  height: 6px;
+}
+
+.si-ctx-seg {
+  display: inline-block;
+  height: 100%;
+  min-width: 0;
+}
+
+.si-ctx-seg-system {
+  background: var(--accent);
+}
+
+.si-ctx-seg-messages {
+  background: var(--success);
+}
+
+.si-ctx-seg-tools {
+  background: var(--warning);
+}
+
+.si-ctx-seg-skills {
+  background: #a855f7;
+}
+
+.si-ctx-detail-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 8px 0;
+}
+
+.si-ctx-detail-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  flex: 1;
+}
+
+/* Empty state of the context detail page: shown before the model has run a
+   real turn, when there is no honest composition to draw yet. */
+/* Stats line above the composition bar: total percentage on the left,
+   exact used/window figures on the right. Sits on its own row, never on
+   the title row. */
+.si-ctx-stats {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 0 4px 0;
+}
+
+.si-ctx-stats-pct {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.si-ctx-stats-usage {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.si-ctx-rows {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 0 4px 0;
+}
+
+/* Colour chip in front of each detail line, matching the composition
+   bar segments above so the colour coding reads without a legend. */
+.si-ctx-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+/* Detail lines reuse the summary-panel row recipe (sp-artifact-item):
+   plain label left, small right-aligned figure · no extra icons or bars. */
+.si-ctx-rows .si-ctx-pct {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.si-ctx-line-sub {
+  padding-left: 16px;
+}
+
+.si-ctx-line-sub .sp-artifact-name,
+.si-ctx-line-sub .si-ctx-pct {
+  color: var(--text-muted);
+}
+
+/* ── Progress / Todo Items ──────────────────────────────────────── */
+.si-todo-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.si-todo-item + .si-todo-item {
+  border-top: 1px solid var(--border-light);
+}
+
+.si-todo-icon {
+  width: 14px !important;
+  height: 14px !important;
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.si-todo-done .si-todo-icon {
+  color: var(--success);
+}
+
+.si-todo-done .si-todo-text {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.si-todo-active .si-todo-icon {
+  color: var(--text-primary);
+  animation: spin var(--loop-spin) linear infinite;
+}
+
+.si-todo-pending .si-todo-icon {
+  color: var(--text-muted);
+  opacity: 0.5;
+}
+
+.si-todo-text {
+  word-break: break-word;
+}
+
+/* ── Artifacts / File Diff ──────────────────────────────────────── */
+.si-artifacts-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 0 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.si-artifacts-link {
+  font-size: 11px;
+  color: var(--accent);
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  opacity: 0.8;
+  transition: var(--transition-control-base);
+}
+
+.si-artifacts-link:hover {
+  opacity: 1;
+  text-decoration: underline;
+}
+
+.lucide-xs {
+  width: 12px !important;
+  height: 12px !important;
+}
+
+.si-diff-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.si-diff-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  font-size: 12px;
+  border-radius: var(--radius-sm);
+  transition: var(--transition-control);
+}
+
+.si-diff-file:hover {
+  background: var(--bg-hover);
+}
+
+.si-diff-icon {
+  width: 14px !important;
+  height: 14px !important;
+  flex-shrink: 0;
+}
+
+.si-diff-name {
+  font-family: "JetBrains Mono", "Fira Code", "Cascadia Code", monospace;
+  font-size: 11.5px;
+  color: var(--text-primary);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.si-diff-stats {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+  font-family: "JetBrains Mono", "Fira Code", "Cascadia Code", monospace;
+  font-size: 11px;
+}
+
+.si-diff-add {
+  color: var(--success);
+}
+
+.si-diff-remove {
+  color: var(--error);
+}
+
+.si-diff-review {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+  font-size: 10px;
+  color: var(--editor-tab-text);
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.si-diff-file:hover .si-diff-review {
+  display: inline-flex;
+}
+
+.si-diff-review:hover {
+  color: var(--editor-tab-active-text);
+}
+
+/* ── Canvas / Context Grid ──────────────────────────────────────── */
+.si-canvas-grid {
+  display: flex;
+  flex-direction: column;
+}
+
+.si-canvas-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 0;
+  font-size: 12px;
+}
+
+.si-canvas-label {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.si-canvas-value {
+  color: var(--text-primary);
+  font-family: "JetBrains Mono", "Fira Code", "Cascadia Code", monospace;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.si-canvas-warn {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.si-canvas-pct {
+  color: var(--text-muted);
+  font-weight: 400;
+  font-size: 11px;
+}
+
+/* Context usage progress bar */
+.si-canvas-progress-wrap {
+  padding: 8px 0 4px;
+}
+
+.si-canvas-progress-track {
+  height: 4px;
+  background: var(--bg-hover);
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+}
+
+.si-canvas-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-xs);
+  background: var(--accent);
+  transition: width var(--duration-slow);
+}
+
+.si-canvas-progress-fill.warn {
+  background: var(--warning);
+}
+
+.si-canvas-progress-fill.danger {
+  background: var(--error);
+}
+
+.si-canvas-divider {
+  height: 1px;
+  background: var(--border-light);
+  margin: 5px 0;
+}
+
+/* ── Session Inner · Add Tab Button ──────────────────────────────── */
+/* ── Session Inner · Terminal Panel (VS Code Integrated Terminal style) ─ */
+/* ── Session Inner · Resize Handle ───────────────────────────────── */
+.si-resize-handle {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  cursor: col-resize;
+  z-index: 20;
+  background: transparent;
+  transition: background var(--transition-fast), width var(--transition-fast);
+}
+
+.si-resize-handle:hover,
+.si-resize-handle:active,
+.si-resize-handle.resizing {
+  background: var(--tab-accent);
+  width: 2px;
+}
+
+.si-terminal-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* ── Terminal Tab Variant ── */
+.tab-bar--term {
+  background: var(--bg-primary);
+  border-bottom-color: var(--border);
+}
+.tab--term {
+  color: var(--text-secondary);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 80px;
+  max-width: 160px;
+  user-select: none;
+  border-radius: var(--radius-xs);
+  transition: var(--transition-control);
+  position: relative;
+  overflow: hidden;
+}
+.tab--term:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.tab--term.active {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  border-bottom-color: var(--accent);
+}
+
+.tab-action-btn--term {
+  color: var(--text-secondary);
+}
+.tab-action-btn--term.danger:hover {
+  color: var(--error);
+}
+
+.si-terminal-body {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+  background: var(--bg-primary);
+  /* Breathing room around the terminal grid so text doesn't hug edges. */
+  padding: 6px 10px;
+  box-sizing: border-box;
+}
+
+/* Bell with the visual style: xterm 6 exposes the bell only as an event, so
+   the settings panel's "bell = visual" is one short ring around the grid. */
+@keyframes si-term-bell {
+  0%, 100% { box-shadow: inset 0 0 0 0 rgba(0, 0, 0, 0); }
+  30% { box-shadow: inset 0 0 0 2px var(--accent); }
+}
+.si-terminal-body.si-term-bell {
+  animation: si-term-bell var(--loop-tick) var(--easing-emphasized) 1;
+}
+
+.si-terminal-body .xterm {
+  height: 100%;
+  padding: 0;
+}
+
+.si-terminal-body .xterm .xterm-screen,
+.si-terminal-body .xterm .xterm-viewport {
+  background: var(--bg-primary) !important;
+}
+
+.si-terminal-body .xterm-viewport {
+  background-color: var(--editor-sidebar-bg) !important;
+}
+
+.si-terminal-body .xterm-scrollable-element > .scrollbar > .slider {
+  display: none !important;
+}
+
+/* Terminal empty state */
+/* Terminal empty state: pure display, not clickable. */
+.si-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  font-size: 13px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+/* ── Session Inner · Files Panel (VS Code Tree style) ──────────── */

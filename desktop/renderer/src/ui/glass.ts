@@ -52,14 +52,13 @@ type RGBA = [number, number, number, number];
  * glass, some do not".
  */
 const GLASS_TARGETS: ReadonlyArray<{ selector: string; kind: GlassKind }> = [
-  /* Dialogs: the SCRIM is the glass (diffusion + the skin tint); the dialog
-     card itself is opaque content paper so a form never sits on a tinted
-     pane (styled in `styles.css`). */
+  /* Modal SCRIMS are the glass (diffusion + the skin tint); every dialog CARD
+     itself is opaque — `surface-secondary` for confirm/prompt sheets, content
+     paper for editor forms — so a form never sits on a tinted pane
+     (styled in `styles.css`). */
   { selector: ".encre-dialog-overlay", kind: "sheet" },
-  /* Editor dialogs (model / provider forms) are excluded on purpose: they are
-     reading surfaces and keep the content paper, styled in `styles.css`. */
-  { selector: ".toast-dialog:not(.dialog-wide)", kind: "sheet" },
-  { selector: "#rename-dialog", kind: "sheet" },
+  { selector: ".toast-overlay", kind: "sheet" },
+  { selector: ".panel-editor", kind: "sheet" },
   { selector: ".summary-panel", kind: "sheet" },
   { selector: ".notification-panel", kind: "sheet" },
   /* Menus, dropdowns and anchored panels. */

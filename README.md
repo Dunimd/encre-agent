@@ -32,6 +32,8 @@ English | [简体中文](README.zh.md)
 
 **Encre Agent** — a cross-platform agentic AI client. One Rust native engine, one Python agent library, one Python runtime with 28 chat-platform integrations, 53 LLM providers, 256 plugin packages, and an Electron desktop. Coding, research, desktop automation, scheduled jobs and multi-agent work run on the same turn loop.
 
+**For You.**
+
 </div>
 
 <h2 align="center">🤖 What is Encre Agent?</h2>
@@ -191,7 +193,7 @@ An Electron + TypeScript application:
 - **Chat** — Markdown rendering, syntax highlighting, file attachments
 - **Multi-session** — concurrent chats with branching and fuzzy search
 - **Settings** — models, gateway, agent, MCP servers, skills, rules, memory
-- **iClaw mode** — automation runner with batch operations
+- **Automation** — scheduled and event-driven agent jobs
 - **Embedded terminal** — xterm.js and node-pty with a working-directory browser
 - **Code editor** — Monaco with 16+ languages (TypeScript, JavaScript, Python, Rust, Go, Java, C/C++, PHP, Ruby, Swift, Kotlin, SQL and more)
 - **11 UI languages** — English, Simplified and Traditional Chinese, Japanese, Korean, German, Spanish, Portuguese, Turkish, Arabic, Hebrew, switchable at runtime

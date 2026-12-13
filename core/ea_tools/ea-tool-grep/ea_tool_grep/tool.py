@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# You may not use this file except in compliance with the License.
+# you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -20,19 +21,22 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""High-fidelity grep that uses ripgrep when available, with a Rust-native
-fallback covering the same flag set. The flags mirror the ripgrep CLI so the
-model can rely on familiar semantics regardless of which backend runs."""
+"""High-fidelity grep backed by the Encre Agent Core Rust search kernel.
 
-import asyncio
+There is exactly one search engine: ``native.grep`` (``encre-core/src/search.rs``)
+is invoked in-process, so the tool never spawns an external binary and every
+output mode is formatted from the same structured hits.  The flag surface
+mirrors the ripgrep CLI so the model can rely on familiar semantics.
+"""
+
+from __future__ import annotations
+
 import fnmatch
 import os
 import re
-import shutil
 from typing import Any
 
 from encre.pluginapi import native_glob as _native
-from encre.pluginapi.encoding import decode_bytes
 from encre.pluginapi.ui import RESULT_MATCH_COUNT, ui_dict
 from encre.pluginapi.tools import build_tool
 
@@ -56,7 +60,7 @@ _TYPE_GLOBS: dict[str, list[str]] = {
 
 
 async def _grep_execute(**kwargs: Any) -> str:
-    """Search files for a regex pattern. Uses ripgrep when available, falls back to Python."""
+    """Search files for a regex pattern through the Rust search kernel."""
     pattern = str(kwargs.get("pattern", ""))
     path = str(kwargs.get("path") or ".")
     glob_filter = str(kwargs.get("glob") or "")
@@ -80,29 +84,7 @@ async def _grep_execute(**kwargs: Any) -> str:
     if not pattern:
         return "Error: pattern is required"
 
-    rg = shutil.which("rg")
-    if rg and not multiline:
-        try:
-            return await _run_rg(
-                rg,
-                pattern,
-                path,
-                output_mode,
-                case_insensitive,
-                show_numbers,
-                context_after,
-                context_before,
-                glob_filter,
-                type_filter,
-                head_limit,
-                offset,
-                fixed_strings,
-                word_regexp,
-            )
-        except Exception:
-            pass
-
-    return _run_python(
+    return _search(
         pattern,
         path,
         output_mode,
@@ -121,93 +103,11 @@ async def _grep_execute(**kwargs: Any) -> str:
 
 
 # ------------------------------------------------------------------
-# ripgrep backend
+# Rust search kernel
 # ------------------------------------------------------------------
 
 
-async def _run_rg(
-    rg: str,
-    pattern: str,
-    path: str,
-    output_mode: str,
-    case_insensitive: bool,
-    show_numbers: bool,
-    context_after: int,
-    context_before: int,
-    glob_filter: str,
-    type_filter: str,
-    head_limit: int | None,
-    offset: int,
-    fixed_strings: bool,
-    word_regexp: bool,
-) -> str:
-    """Search using ripgrep (rg) CLI with the given flags and output mode."""
-    args: list[str] = [rg, "--color=never"]
-    if case_insensitive:
-        args.append("-i")
-    if fixed_strings:
-        args.append("-F")
-    if word_regexp:
-        args.append("-w")
-    if output_mode == "files_with_matches":
-        args.append("-l")
-    elif output_mode == "count":
-        args.append("-c")
-    else:
-        if show_numbers:
-            args.append("-n")
-        if context_after:
-            args.extend(["-A", str(context_after)])
-        if context_before:
-            args.extend(["-B", str(context_before)])
-    if glob_filter:
-        args.extend(["-g", glob_filter])
-    if type_filter and type_filter in _TYPE_GLOBS:
-        # Use --type-add to ensure exact alias coverage even when rg
-        # doesn't ship that alias.
-        globs = ",".join(_TYPE_GLOBS[type_filter])
-        args.extend(["--type-add", f"encre:{globs}", "--type", "encre"])
-    args.extend(["--", pattern, path])
-
-    from encre.pluginapi.process import hidden_subprocess_kwargs
-
-    kwargs = hidden_subprocess_kwargs()
-    proc = await asyncio.create_subprocess_exec(
-        *args,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        **kwargs,
-    )
-    try:
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
-    except TimeoutError:
-        proc.kill()
-        await proc.wait()
-        return "Error: grep timed out after 30 seconds"
-    if proc.returncode not in (0, 1):  # 1 = no matches in rg
-        err = decode_bytes(stderr).strip()
-        if err:
-            raise RuntimeError(f"ripgrep failed: {err}")
-    text = decode_bytes(stdout)
-    if offset > 0 or (head_limit is not None and head_limit > 0):
-        lines = text.splitlines()
-        start = max(0, offset)
-        window = lines[start : start + head_limit] if head_limit and head_limit > 0 else lines[start:]
-        if not window:
-            return "(no matches)"
-        dropped = len(lines) - start - len(window)
-        if dropped > 0:
-            window.append(f"... ({dropped} more line(s) truncated)")
-        text = "\n".join(window)
-    return text if text else "(no matches)"
-
-
-# ------------------------------------------------------------------
-# Python backend
-# ------------------------------------------------------------------
-
-
-def _run_python(
+def _search(
     pattern: str,
     path: str,
     output_mode: str,
@@ -223,9 +123,12 @@ def _run_python(
     fixed_strings: bool,
     word_regexp: bool,
 ) -> str:
-    """Fallback grep using the Rust native engine — returns context directly."""
-    # -F: match the literal pattern; -w: require word boundaries. Both are
-    # expressed as regex transforms so the Rust backend needs no new flags.
+    """Run ``native.grep`` and format its structured hits.
+
+    ``-F`` and ``-w`` are expressed as regex transforms so the kernel needs no
+    extra flags: the literal mode escapes the pattern, the whole-word mode
+    wraps it in word-boundary assertions.
+    """
     if fixed_strings:
         pattern = re.escape(pattern)
     if word_regexp:
@@ -335,9 +238,9 @@ def _fmt_content(
 grep_tool = build_tool(
     name="grep",
     description=(
-        "Search files for a regex pattern. Wraps ripgrep when available, with "
-        "a Rust-native fallback covering the same flag set. Use this instead "
-        "of bash `grep`/`rg` -- it returns structured output, supports "
+        "Search files for a regex pattern using the Rust search kernel "
+        "(in-process, no external binary). Use this instead of bash "
+        "`grep`/`rg` -- it returns structured output, supports "
         "context lines (-A/-B/-C), line numbers, multiline patterns, file-type "
         "filtering, glob filters, case-insensitive matching, literal (-F) and "
         "whole-word (-w) matching, head_limit/offset paging, and three output "
@@ -372,7 +275,7 @@ grep_tool = build_tool(
                 "description": (
                     "File type alias (optional): py, python, js, ts, json, md, "
                     "css, html, yaml, rust, go, java, c, cpp, sql. Filters "
-                    "files like ripgrep --type does."
+                    "matches by the file's extension."
                 ),
             },
             "-i": {

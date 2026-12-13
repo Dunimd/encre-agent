@@ -228,6 +228,24 @@ fn compute_diff(old: &str, new: &str) -> String {
     diff::compute_diff(old, new)
 }
 
+/// The line operations of one diff, in order.
+///
+/// Each tuple is ``(tag, old_start, old_end, new_start, new_end)`` with
+/// half-open line indices and ``tag`` one of ``equal`` / ``delete`` /
+/// ``insert`` / ``replace``.  Presentation layers (context / JSON / HTML /
+/// statistics) format these ranges instead of running their own LCS.
+#[pyfunction]
+fn diff_ops(old: &str, new: &str) -> Vec<(String, usize, usize, usize, usize)> {
+    diff::diff_ops(old, new)
+}
+
+/// Standard unified diff (``---`` / ``+++`` headers and ``@@`` hunks).
+#[pyfunction]
+#[pyo3(signature = (old, new, name_old="a", name_new="b", context=3))]
+fn unified_diff(old: &str, new: &str, name_old: &str, name_new: &str, context: usize) -> String {
+    diff::unified_diff(old, new, name_old, name_new, context)
+}
+
 #[pyfunction]
 fn apply_diff(content: &str, diff_str: &str) -> PyResult<String> {
     diff::apply_diff(content, diff_str)
@@ -1387,6 +1405,8 @@ fn _native(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(glob, m)?)?;
     m.add_function(wrap_pyfunction!(count_tokens, m)?)?;
     m.add_function(wrap_pyfunction!(compute_diff, m)?)?;
+    m.add_function(wrap_pyfunction!(diff_ops, m)?)?;
+    m.add_function(wrap_pyfunction!(unified_diff, m)?)?;
     m.add_function(wrap_pyfunction!(apply_diff, m)?)?;
     m.add_function(wrap_pyfunction!(sandbox_execute, m)?)?;
     m.add_function(wrap_pyfunction!(sandbox_read_file, m)?)?;

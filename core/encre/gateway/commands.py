@@ -517,7 +517,7 @@ async def _cmd_sessions(ctx: CommandContext) -> dict[str, Any]:
 
     Scope comes from the routing key derived from the message source, so an
     IM chat only ever sees (and can only resume) sessions it created itself
-    -- desktop normal/iwork sessions and other chats' sessions are outside
+    -- desktop normal/workspace sessions and other chats' sessions are outside
     the key namespace entirely.
     """
     store = ctx.runner.session_store

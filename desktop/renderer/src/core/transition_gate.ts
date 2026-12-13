@@ -22,7 +22,7 @@
 
 /**
  * Single-flight gate shared by every view/mode transition controller
- * (mode switch, iWork enter/exit). One mechanism instead of each controller
+ * (mode switch, Workspace enter/exit). One mechanism instead of each controller
  * hand-rolling its own `_transitioning` boolean + try/finally pair: a
  * transition is either running (further requests are refused) or it is not,
  * and the flag can never be left stuck because the release is in `finally`.

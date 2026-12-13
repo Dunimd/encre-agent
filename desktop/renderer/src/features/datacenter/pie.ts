@@ -25,7 +25,7 @@
  *
  * One slice per category. Hovering a slice makes it grow *and* extend: the
  * slice translates outward along its own bisector while scaling up, so it reads
- * as "变大变长" rather than a uniform zoom. Both numbers are baked into CSS
+ * as "grow and stretch" rather than a uniform zoom. Both numbers are baked into CSS
  * custom properties per slice because the direction differs per slice and CSS
  * cannot compute an angle.
  *

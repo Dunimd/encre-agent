@@ -174,21 +174,6 @@ def _entry_label(entry: Any) -> str:
     return entry.id
 
 
-def _entry_placement(store: Any, entry_id: str, before_long: set[str], before_buf: set[str]) -> str:
-    """Describe where ``intake`` left a node, relative to pre-call pools."""
-    if entry_id in before_long:
-        return "merged into the existing long-term node"
-    if entry_id in before_buf:
-        return "promoted to long-term (independent observation)"
-    if any(e.id == entry_id for e in store.long_term()):
-        return "promoted to long-term"
-    return (
-        "held in the short-term buffer -- it is recallable, but it only "
-        "becomes durable after confirmed outcomes, or once a second "
-        "independent session observes the same statement"
-    )
-
-
 def _evidence_line(entry: Any) -> str:
     """Render one node's evidence ledger (retrieval vs. outcome)."""
     decay = getattr(entry, "decay", None)
@@ -225,7 +210,22 @@ def _new_candidate(
     from encre.pluginapi.memory import MemoryCandidate
 
     session = _resolve_session()
-    metadata: dict[str, Any] = {"origin": "agent_tool", "full_content": content}
+    session_metadata = getattr(session, "metadata", None) or {}
+    # A machine-initiated run (the Ember autonomy heartbeat) carries its origin
+    # on the session face.  Propagate it so the node is classified
+    # machine-generated downstream (protection, arbitration provenance,
+    # rollback scoping) instead of masquerading as a user turn.
+    machine_origin = str(session_metadata.get("origin") or "")
+    metadata: dict[str, Any] = {
+        "origin": machine_origin or "agent_tool",
+        "full_content": content,
+    }
+    if machine_origin:
+        metadata["machine_generated"] = True
+        for _provenance_key in ("origin_run", "origin_plan", "origin_reason", "parent_session_id"):
+            _provenance_value = session_metadata.get(_provenance_key)
+            if _provenance_value:
+                metadata[_provenance_key] = _provenance_value
     # Tag the origin turn so session rollback can purge this node later.
     # ``active_turn`` is the 1-based numbering the end-of-turn judge uses and
     # the rollback boundary compares against: tagging the raw ``turn_count``
@@ -314,12 +314,21 @@ async def _memory_create_execute(**kwargs: Any) -> str:
     mem_dir = _get_memory_dir()
     try:
         store = _layer_store(mem_dir)
-        before_long = {e.id for e in store.long_term()}
-        before_buf = {e.id for e in store.buffer()}
-        entry = store.intake(_new_candidate(content, significance, node_type, reason, keywords, extra_metadata))
-        placement = _entry_placement(store, entry.id, before_long, before_buf)
+        # Manual tool write: commit straight to long-term under the requested
+        # type.  The intake similarity heuristic deduplicates the automatic
+        # conversation stream; an explicit model instruction must never be
+        # re-judged by it (no silent re-routing into another node or layer).
+        entry = store.commit(
+            _new_candidate(content, significance, node_type, reason, keywords, extra_metadata)
+        )
+        placement = (
+            "committed to long-term memory as its own node (manual write skips similarity dedup)"
+        )
         suffix = f", deadline: {deadline_raw}" if deadline_ts is not None else ""
-        return f"Memory node '{entry.id}' (type: {entry.type}, importance: {float(entry.importance):.2f}{suffix}) {placement}."
+        return (
+            f"Memory node '{entry.id}' (type: {entry.type}, "
+            f"importance: {float(entry.importance):.2f}{suffix}) {placement}."
+        )
     except Exception as e:
         return f"Error creating memory: {e}"
 
@@ -366,7 +375,8 @@ async def _memory_read_execute(**kwargs: Any) -> str:
 
     lines = [
         f"Memory node {_entry_label(entry)} ({entry.id})",
-        f"- type: {entry.type} | importance: {float(entry.importance):.2f} | confidence: {float(entry.confidence):.2f} | status: {status}",
+        f"- type: {entry.type} | importance: {float(entry.importance):.2f} | "
+        f"confidence: {float(entry.confidence):.2f} | status: {status}",
         _evidence_line(entry),
     ]
     if link_parts:
@@ -454,10 +464,7 @@ async def _memory_update_execute(**kwargs: Any) -> str:
             keywords=keywords,
         )
         if updated is None:
-            return (
-                f"Error: node '{old.id}' could not be updated "
-                "(it may be protected or archived)."
-            )
+            return f"Error: node '{old.id}' could not be updated (it may be protected or archived)."
         rewritten = bool(content) and content != str(old.content)
         reset = (
             " -- statement replaced, so the evidence ledger was reset: the new "
@@ -544,9 +551,9 @@ async def _memory_search_execute(**kwargs: Any) -> str:
         decay = getattr(entry, "decay", None)
         contradicted = int(getattr(decay, "contradictions", 0) or 0)
         confirmed = int(getattr(decay, "confirmations", 0) or 0)
-        evidence = f", confirmed×{confirmed}" if confirmed else ""
+        evidence = f", confirmed x{confirmed}" if confirmed else ""
         if contradicted:
-            evidence += f", contradicted×{contradicted}"
+            evidence += f", contradicted x{contradicted}"
         lines.append(
             f"{i}. {_entry_label(entry)} [{entry.id}] (type: {entry.type}, "
             f"score: {hit.score:.2f}, confidence: {float(entry.confidence):.2f}, "
@@ -575,7 +582,9 @@ async def _memory_link_execute(**kwargs: Any) -> str:
     try:
         relation = LinkRelation(raw_relation).value
     except ValueError:
-        return f"Unknown relation '{raw_relation}'. Valid relations: {', '.join(_link_relations())}."
+        return (
+            f"Unknown relation '{raw_relation}'. Valid relations: {', '.join(_link_relations())}."
+        )
     try:
         weight = max(0.0, min(2.0, float(weight)))
     except (TypeError, ValueError):
@@ -586,10 +595,14 @@ async def _memory_link_execute(**kwargs: Any) -> str:
         store = _layer_store(mem_dir)
         src = _resolve_entry(store, source)
         if src is None:
-            return f"Source memory '{source}' not found in the graph. Use memory_search to locate it."
+            return (
+                f"Source memory '{source}' not found in the graph. Use memory_search to locate it."
+            )
         tgt = _resolve_entry(store, target)
         if tgt is None:
-            return f"Target memory '{target}' not found in the graph. Use memory_search to locate it."
+            return (
+                f"Target memory '{target}' not found in the graph. Use memory_search to locate it."
+            )
 
         # Supersede is arbitration, not a plain edge: the loser is tombstoned
         # (kept for audit, hidden from recall) and the winner gains the
@@ -609,7 +622,10 @@ async def _memory_link_execute(**kwargs: Any) -> str:
             )
 
         store.link(src.id, tgt.id, relation, weight=weight)
-        return f"Linked '{_entry_label(src)}' --[{relation}]--> '{_entry_label(tgt)}' (weight: {weight:.2f})."
+        return (
+            f"Linked '{_entry_label(src)}' --[{relation}]--> "
+            f"'{_entry_label(tgt)}' (weight: {weight:.2f})."
+        )
     except Exception as e:
         return f"Error linking memories: {e}"
 
@@ -647,16 +663,16 @@ async def _memory_status_execute(**kwargs: Any) -> str:
 
     lines = [
         "Memory graph status:",
-        f"- Long-term nodes: {len(long_term)} (by type: " + (", ".join(f"{k}={v}" for k, v in sorted(by_type.items())) or "none") + ")",
+        f"- Long-term nodes: {len(long_term)} (by type: "
+        + (", ".join(f"{k}={v}" for k, v in sorted(by_type.items())) or "none")
+        + ")",
         f"- Buffered candidates (not yet promoted): {len(buffered)}"
         f" ({awaited} with at least one confirmed outcome)",
         f"- Archived (decayed or contradicted, hidden from recall): {len(archived)}",
         f"- Superseded (tombstoned, audit only): {superseded}",
         f"- Typed edges: {total_links}; mean confidence: {mean_conf:.2f}",
     ]
-    lines.append(
-        "Outcome evidence (the only signal that moves belief):"
-    )
+    lines.append("Outcome evidence (the only signal that moves belief):")
     lines.append(
         f"- confirmed {int(evidence.get('confirmations', 0) or 0)} | "
         f"contradicted {int(evidence.get('contradictions', 0) or 0)} | "
@@ -680,8 +696,7 @@ async def _memory_profile_execute(**kwargs: Any) -> str:
     value = kwargs.get("value")
     confidence = float(kwargs.get("confidence", 0.7))
 
-    from encre.pluginapi.memory import build_profile_system
-    from encre.pluginapi.memory import get_data_dir
+    from encre.pluginapi.memory import build_profile_system, get_data_dir
 
     mem_dir = str(get_data_dir() / "memory")
     ps = build_profile_system(mem_dir)
@@ -736,7 +751,13 @@ async def _memory_profile_execute(**kwargs: Any) -> str:
     sections = {
         "Basic": ["name", "language_preference", "timezone", "expertise_level", "domain"],
         "Communication": ["formality", "detail_preference", "tone", "response_style"],
-        "Technical": ["preferred_languages", "preferred_frameworks", "skill_levels", "os", "editor"],
+        "Technical": [
+            "preferred_languages",
+            "preferred_frameworks",
+            "skill_levels",
+            "os",
+            "editor",
+        ],
         "Behavioral": ["testing_preference", "learning_style", "error_tolerance", "common_goals"],
     }
     has_any = False
@@ -775,7 +796,7 @@ async def _memory_prune_execute(**kwargs: Any) -> str:
     Pruning is the graph's reversible retirement primitive: the record and its
     lineage stay on disk while the node drops out of recall and graph views,
     and ``action="restore"`` brings it back.  It is the same archive/restore
-    pair the veto rollback uses, so anything Eok trims stays auditable and
+    pair the veto rollback uses, so anything Ember trims stays auditable and
     undoable.
 
     Args:
@@ -871,9 +892,7 @@ async def _memory_merge_execute(**kwargs: Any) -> str:
             else:
                 failed.append(f"{source.id}: protected or already retired")
         reset = (
-            " -- merged statement replaced, so the evidence ledger was reset"
-            if rewritten
-            else ""
+            " -- merged statement replaced, so the evidence ledger was reset" if rewritten else ""
         )
         parts = [
             f"Merged {len(merged)} node(s) into '{target.id}'{reset}.",
@@ -926,7 +945,15 @@ memory_create_tool = build_tool(
             },
             "type": {
                 "type": "string",
-                "enum": ["fact", "preference", "decision", "lesson", "entity", "episode", "commitment"],
+                "enum": [
+                    "fact",
+                    "preference",
+                    "decision",
+                    "lesson",
+                    "entity",
+                    "episode",
+                    "commitment",
+                ],
                 "description": (
                     "Graph node classification; defaults to episode. Use "
                     "commitment for promises/deadlines the user should be "
@@ -943,7 +970,10 @@ memory_create_tool = build_tool(
             },
             "significance": {
                 "type": "number",
-                "description": "How much this matters, 0.0-1.0; drives decay resistance (it does not promote the node -- outcomes do); defaults to 0.5.",
+                "description": (
+                    "How much this matters, 0.0-1.0; drives decay resistance "
+                    "(it does not promote the node -- outcomes do); defaults to 0.5."
+                ),
             },
             "reason": {
                 "type": "string",
@@ -1019,7 +1049,7 @@ memory_update_tool = build_tool(
         "close one out (done/expired) without touching its content. "
         "Do NOT use this to add a new memory (use memory_create) or to "
         "record a relation between two existing nodes (use memory_link); "
-        "contradiction arbitration is `memory_link(relation=\"supersedes\")`. "
+        'contradiction arbitration is `memory_link(relation="supersedes")`. '
         "Tips: omit fields you do not want to change; `type` must match the "
         "existing node. "
         "Pitfalls: protected nodes (user-authored notes, human directives) "
@@ -1040,13 +1070,25 @@ memory_update_tool = build_tool(
                 "type": "string",
                 "enum": ["done", "expired"],
                 "description": (
-                    "Close a commitment node (mark finished or expired) by id without superseding it. When set, `content` is not required."
+                    "Close a commitment node (mark finished or expired) by id "
+                    "without superseding it. When set, `content` is not required."
                 ),
             },
             "type": {
                 "type": "string",
-                "enum": ["fact", "preference", "decision", "lesson", "entity", "episode", "commitment"],
-                "description": "Optional; must match the existing node's type (type changes require memory_create).",
+                "enum": [
+                    "fact",
+                    "preference",
+                    "decision",
+                    "lesson",
+                    "entity",
+                    "episode",
+                    "commitment",
+                ],
+                "description": (
+                    "Optional; must match the existing node's type "
+                    "(type changes require memory_create)."
+                ),
             },
             "significance": {
                 "type": "number",
@@ -1108,12 +1150,23 @@ memory_search_tool = build_tool(
             },
             "type": {
                 "type": "string",
-                "enum": ["fact", "preference", "decision", "lesson", "entity", "episode", "commitment"],
+                "enum": [
+                    "fact",
+                    "preference",
+                    "decision",
+                    "lesson",
+                    "entity",
+                    "episode",
+                    "commitment",
+                ],
                 "description": "Restrict results to one graph node type; omitted means all types.",
             },
             "include_archived": {
                 "type": "boolean",
-                "description": "Include decayed/archived nodes (hidden from recall by default); defaults to false.",
+                "description": (
+                    "Include decayed/archived nodes (hidden from recall by "
+                    "default); defaults to false."
+                ),
             },
             "refresh": {
                 "type": "boolean",
@@ -1169,8 +1222,18 @@ memory_link_tool = build_tool(
             },
             "relation": {
                 "type": "string",
-                "enum": ["causes", "contradicts", "refines", "supersedes", "supports", "mentions", "co_occurs"],
-                "description": "Edge relation; 'supersedes' tombstones the target (contradiction arbitration).",
+                "enum": [
+                    "causes",
+                    "contradicts",
+                    "refines",
+                    "supersedes",
+                    "supports",
+                    "mentions",
+                    "co_occurs",
+                ],
+                "description": (
+                    "Edge relation; 'supersedes' tombstones the target (contradiction arbitration)."
+                ),
             },
             "target": {
                 "type": "string",
@@ -1253,12 +1316,16 @@ memory_profile_tool = build_tool(
             "value": {
                 "type": "string",
                 "description": (
-                    "If set, updates the field with this value. If omitted, queries the field (or all fields if field is also omitted)."
+                    "If set, updates the field with this value. If omitted, "
+                    "queries the field (or all fields if field is also omitted)."
                 ),
             },
             "confidence": {
                 "type": "number",
-                "description": "Confidence in the observation, from 0.0 to 1.0; only used when updating. Defaults to 0.7.",
+                "description": (
+                    "Confidence in the observation, from 0.0 to 1.0; only "
+                    "used when updating. Defaults to 0.7."
+                ),
             },
         },
     },

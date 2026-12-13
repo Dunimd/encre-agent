@@ -113,26 +113,23 @@ export function renderLibraryImpl(this: any): void {
     const newItems = this._libNewItems(tFn);
 
     const html = `
-      <div class="settings-section-title">${lucideIcon("book-marked", "lucide section-title-icon")} ${tFn("settings.library")}</div>
+      <div class="settings-section-title">
+        ${lucideIcon("book-marked", "lucide section-title-icon")} ${tFn("settings.library")}
+        <div class="settings-dropdown-wrap doc-add-dropdown flex-spacer" id="lib-add-dropdown-wrap">
+          <button class="btn-icon" id="lib-add-trigger" type="button" data-tooltip="${tFn("settings.libNew")}">
+            ${lucideIcon("plus")}
+          </button>
+          <div class="settings-dropdown" id="lib-add-dropdown">
+            ${newItems.map((it: { action: string; icon: string; label: string }) => `
+            <div class="settings-dropdown-item" data-action="${it.action}">
+              <i data-lucide="${it.icon}" class="lucide" style="width:14px;height:14px"></i>
+              <span>${it.label}</span>
+            </div>`).join("")}
+          </div>
+        </div>
+      </div>
       ${settingsCard(" library-shell")}
         <aside class="library-sidebar">
-          <div class="library-side-head">
-            <div class="model-manage-desc">${tFn("settings.libraryTreeDesc")}</div>
-            <div class="settings-dropdown-wrap doc-add-dropdown" id="lib-add-dropdown-wrap">
-              <button class="btn-add-model-top" id="lib-add-trigger" type="button">
-                ${lucideIcon("plus", "lucide", "width:14px;height:14px")}
-                <span>${tFn("settings.libNew")}</span>
-                ${lucideIcon("chevron-down", "lucide settings-dropdown-chevron")}
-              </button>
-              <div class="settings-dropdown" id="lib-add-dropdown">
-                ${newItems.map((it: { action: string; icon: string; label: string }) => `
-                <div class="settings-dropdown-item" data-action="${it.action}">
-                  <i data-lucide="${it.icon}" class="lucide" style="width:14px;height:14px"></i>
-                  <span>${it.label}</span>
-                </div>`).join("")}
-              </div>
-            </div>
-          </div>
           <div class="library-tree" id="library-tree">${this._renderLibTreeHtml(children, "", 0)}</div>
         </aside>
         <section class="library-content">

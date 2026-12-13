@@ -50,7 +50,6 @@ _SOURCES: tuple[str, ...] = (
     "encre.setup",
     "encre.providers",
     "encre.commands",
-    "encre.tools_config",
     "encre._subprocess_compat",
     "encre.slack_cli",
     "encre.safety",

@@ -764,7 +764,12 @@ class OpenAISSEBackend(MultimodalMixin, BaseBackend):
         Uses a lazy initialisation pattern so that the client is only created
         when the first request is made.  The client is configured with:
         - A default timeout of ``self.http_timeout`` seconds.
-        - No environment proxy override (``trust_env=False``) for security.
+        - ``trust_env=True`` so the standard proxy variables that
+          :func:`encre.proxy_env.apply_network_proxy` mirrors from the user's
+          General -> Network setting (``HTTP_PROXY`` / ``HTTPS_PROXY`` /
+          ``ALL_PROXY`` / ``NO_PROXY``) actually reach the provider.  Without
+          it the network-proxy setting was silently ignored by every
+          OpenAI-compatible backend.
         """
         if self._client is None:
             self._client = httpx.AsyncClient(
@@ -774,7 +779,7 @@ class OpenAISSEBackend(MultimodalMixin, BaseBackend):
                     write=30.0,
                     pool=30.0,
                 ),
-                trust_env=False,
+                trust_env=True,
             )
         return self._client
 

@@ -31,6 +31,7 @@ from threading import Lock
 from typing import Any
 
 from encre.capabilities.process import create_popen
+from encre.native import build_content_length_header
 
 """Low-level JSON-RPC 2.0 client for a single Language Server Protocol server.
 
@@ -181,9 +182,9 @@ class EncreLSPClient:
             return
         content = json.dumps(message, ensure_ascii=False)
         content_bytes = content.encode("utf-8")
-        # LSP framing: a single "Content-Length: N" header terminated by a
-        # blank line, immediately followed by the raw JSON body.
-        header = f"Content-Length: {len(content_bytes)}\r\n\r\n".encode()
+        # Framing is owned by the Rust protocol kernel, so the header definition
+        # lives in exactly one place (Encre Agent Core ``lsp_proto``).
+        header = build_content_length_header(content).encode()
         with self._lock:
             self._process.stdin.write(header + content_bytes)
             self._process.stdin.flush()

@@ -71,27 +71,28 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica N
 .header{display:flex;align-items:center;justify-content:space-between;padding:8px 12px 4px;gap:8px}
 .sub{font-size:11px;font-weight:600;color:var(--tp-sub-color);text-transform:uppercase;letter-spacing:.4px;display:flex;align-items:center;gap:6px;flex-shrink:0}
 .sub svg.icon{width:12px;height:12px;opacity:.5;flex-shrink:0}
-.ws-tree-session-item{position:relative;flex-shrink:0;display:flex;flex-direction:column;padding:9px 12px;border-radius:6px;cursor:pointer;margin-bottom:1px;color:var(--tp-name);font-size:13px;transition:background .1s}
+.ws-tree-session-item{position:relative;flex-shrink:0;display:flex;flex-direction:column;padding:9px 12px;border-radius:6px;cursor:pointer;margin-bottom:1px;color:var(--tp-name);font-size:13px;transition:background var(--transition-fast)}
 .ws-tree-session-item:hover{background:var(--tp-hover)}
 .ws-tree-session-item.active{background:var(--tp-active);color:var(--tp-color)}
 .session-item-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .session-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
-/* Owning-workspace icon on iWork rows (same visuals as the main sidebar). */
+/* Owning-workspace icon on Workspace rows (same visuals as the main sidebar). */
 .session-ws-icon{width:16px;height:16px;border-radius:4px;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;user-select:none;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
 .session-ws-icon-img{width:100%;height:100%;object-fit:cover;display:block}
 .session-ws-icon-letter{font-size:9px;font-weight:700;color:#fff;line-height:1}
-.session-running,.session-waiting,.session-orange{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--success);flex-shrink:0}
-.session-waiting{background:var(--warning)}
-.session-orange{background:#f97316}
+.status-dot{display:inline-block;width:8px;height:8px;fill:var(--text-muted,#8d8d8d);flex-shrink:0;overflow:visible}
+.status-dot--active{fill:var(--success)}
+.status-dot--done,.status-dot--selected{fill:var(--info,#3a5bc7)}
+.status-dot--attention{fill:var(--warning)}
 .e{padding:18px;text-align:center;font-size:12px;color:var(--tp-empty);display:flex;align-items:center;justify-content:center;gap:6px;min-height:100%;box-sizing:border-box}
 .e svg.icon{width:14px;height:14px;opacity:.4}
 .actions{display:flex;border-top:1px solid var(--tp-border)}
-.actions>div{flex:1;display:flex;align-items:center;justify-content:center;padding:10px 4px;cursor:pointer;color:var(--tp-accent);transition:background .1s}
+.actions>div{flex:1;display:flex;align-items:center;justify-content:center;padding:10px 4px;cursor:pointer;color:var(--tp-accent);transition:background var(--transition-fast)}
 .actions>div:hover{background:var(--tp-hover);color:var(--tp-color)}
 .actions>div:not(:last-child){border-right:1px solid var(--tp-border)}
 .actions svg.icon{width:16px;height:16px;flex-shrink:0;color:var(--tp-color)}
 /* ── Tray tooltip (same pattern as main app's encre-tooltip) ── */
-#tp-tip{position:fixed;z-index:999999;max-width:240px;padding:5px 9px;font-size:11.5px;line-height:1.4;border-radius:4px;pointer-events:none;white-space:pre-wrap;word-break:break-word;opacity:0;transition:opacity .12s ease;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+#tp-tip{position:fixed;z-index:999999;max-width:240px;padding:5px 9px;font-size:11.5px;line-height:1.4;border-radius:4px;pointer-events:none;white-space:pre-wrap;word-break:break-word;opacity:0;transition:opacity var(--transition-fast);box-shadow:0 4px 14px rgba(0,0,0,.3)}
 #tp-tip{background:var(--tp-hover);color:var(--tp-color);border:1px solid var(--tp-border)}
 #tp-tip.show{opacity:1}
 </style>
@@ -105,7 +106,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica N
       <svg class="seg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
       <span id="seg-chats">General</span>
     </button>
-    <button type="button" class="seg-item" data-mode="iwork" role="tab" aria-selected="false">
+    <button type="button" class="seg-item" data-mode="workspace" role="tab" aria-selected="false">
       <svg class="seg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
       <span id="seg-workspaces">Work</span>
     </button>
@@ -183,11 +184,11 @@ var LABELS = {
   }
 };
 var currentLabels = LABELS.en;
-// Selected mode: "normal" or "iwork". Initialized from activeMode on first tray-data.
+// Selected mode: "normal" or "workspace". Initialized from activeMode on first tray-data.
 var currentMode = null;
 var sessionsNormal = [];
-var sessionsIwork = [];
-// Workspace records (path/name/icon_data) for iWork row icons.
+var sessionsWorkspace = [];
+// Workspace records (path/name/icon_data) for Workspace row icons.
 var trayWorkspaces = [];
 
 function esc(s) {
@@ -206,7 +207,7 @@ function nameHue(name) {
   for (var i = 0; i < name.length; i++) { h = ((h * 31) + name.charCodeAt(i)) >>> 0; }
   return h % 360;
 }
-/* Icon for the workspace a session belongs to — ALWAYS shown on iWork rows
+/* Icon for the workspace a session belongs to — ALWAYS shown on Workspace rows
    (real icon from the workspace record, a path-derived letter avatar, or a
    neutral default when the path is missing). */
 function wsIconHtml(wsPath, force) {
@@ -251,12 +252,11 @@ function renderSessions(sessions, emptyKey) {
     for (var i = 0; i < sessions.length; i++) {
       var s = sessions[i];
       var name = esc(truncate(s.name || s.preview || (s.session_id || "").slice(0, 8) || "Untitled", 28));
-      // Session rows carry the unified `state` field ("idle" | "running" |
-      // "awaiting_approval"); the older awaiting_approval/is_running flags no
-      // longer exist on the payload, so the breathing light never rendered.
-      var runningBadge = (s.state && s.state !== "idle") ? '<span class="session-' + (s.state === "awaiting_approval" ? "waiting" : "running") + '"></span>' : "";
-      // iWork rows carry their owning-workspace icon, like the main sidebar.
-      var icon = currentMode === "iwork" ? wsIconHtml(sessionWsPath(s), true) : "";
+      // Session rows carry the unified `state` field: idle has no light,
+      // running is green, awaiting/permission is orange, and done is blue.
+      var runningBadge = (s.state && s.state !== "idle") ? '<svg class="status-dot ' + (s.state === "running" ? "status-dot--active" : (s.state === "awaiting_approval" || s.state === "permission") ? "status-dot--attention" : "status-dot--done") + '" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3.6"/></svg>' : "";
+      // Workspace rows carry their owning-workspace icon, like the main sidebar.
+      var icon = currentMode === "workspace" ? wsIconHtml(sessionWsPath(s), true) : "";
       var row = document.createElement("div");
       row.className = "ws-tree-session-item";
       row.setAttribute("data-sid", s.session_id || "");
@@ -280,15 +280,15 @@ function render() {
   document.getElementById("seg-workspaces").textContent = labels.workspaces;
   document.getElementById("title-sub").innerHTML = '<span>' + labels.sessions + '</span>';
 
-  if (currentMode === "iwork") {
-    renderSessions(sessionsIwork, "noWorkspaces");
+  if (currentMode === "workspace") {
+    renderSessions(sessionsWorkspace, "noWorkspaces");
   } else {
     renderSessions(sessionsNormal, "noSessions");
   }
 }
 
 function setMode(mode) {
-  if (mode !== "normal" && mode !== "iwork") return;
+  if (mode !== "normal" && mode !== "workspace") return;
   var prevMode = currentMode;
   currentMode = mode;
   var segs = document.querySelectorAll("#mode-seg .seg-item");
@@ -306,7 +306,7 @@ function setMode(mode) {
   render();
   if (prevMode !== null && prevMode !== mode) {
     void container.offsetWidth; // restart even when the direction repeats
-    container.classList.add(mode === "iwork" ? "mode-in-forward" : "mode-in-back");
+    container.classList.add(mode === "workspace" ? "mode-in-forward" : "mode-in-back");
   }
 }
 
@@ -410,11 +410,11 @@ if (window.electronAPI && window.electronAPI.onTrayData) {
       applyTheme(data.theme, data.skin);
     }
     if (data.sessionsNormal) sessionsNormal = data.sessionsNormal;
-    if (data.sessionsIwork) sessionsIwork = data.sessionsIwork;
+    if (data.sessionsWorkspace) sessionsWorkspace = data.sessionsWorkspace;
     if (data.workspaces) trayWorkspaces = data.workspaces;
     // Initialize the selected tab from the main window's active mode (first load).
     if (currentMode === null && data.activeMode) {
-      setMode(data.activeMode === "iwork" ? "iwork" : "normal");
+      setMode(data.activeMode === "workspace" ? "workspace" : "normal");
     } else {
       render();
     }

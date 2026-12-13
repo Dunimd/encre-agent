@@ -544,24 +544,15 @@ class TestAgentTypes:
         assert loop._description == "test"
 
     def test_verify_goal_runner_instantiation(self):
-        """EncreGoalRunner must wire config, tools, hooks, and safety before any cycle begins.
+        """EncreGoalRunner must construct as a policy/controller without execution subsystems.
 
         Raises:
             AssertionError: If the runner cannot be constructed.
         """
         from encre.config import EncreConfig
         from encre.goal import EncreGoalRunner
-        from encre.hooks.system import EncreHookSystem
-        from encre.safety import EncreSafetyEngine
-        from encre.tools.registry import ToolRegistry
         config = EncreConfig(backend_type="openai", api_key="sk-fake")
-        registry = ToolRegistry()
-        hooks = EncreHookSystem()
-        safety = EncreSafetyEngine(config=config)
-        runner = EncreGoalRunner(
-            config=config,
-            tool_registry=registry,
-            hook_system=hooks,
-            safety=safety,
-        )
+        runner = EncreGoalRunner(config=config)
         assert runner is not None
+        assert runner.config is config
+        assert runner.executor is None

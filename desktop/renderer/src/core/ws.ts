@@ -70,7 +70,7 @@ let pendingQueue: ClientMessage[] = [];
  * answers `open_workspace` asynchronously (session setup + index start can
  * take seconds) and `workspace_opened` carries no request id, so a response
  * that lands *after* the user already left would otherwise drag the UI back
- * into iWork. stream.ts checks this before applying a `workspace_opened`.
+ * into Workspace. stream.ts checks this before applying a `workspace_opened`.
  */
 let _workspaceIntent: "open" | "close" | "" = "";
 

@@ -52,11 +52,11 @@ import { renderMarkdown, Chat } from "../chat/chat.js";
 import { platformIconHtml } from "../ui/icons.js";
 import { iconButton } from "../ui/icon-button.js";
 import { attachInputExpand } from "../ui/input-expand.js";
-import { setCollapsed } from "../ui/motion.js";
+import { setCollapsed } from "../ui/animate.js";
 import type { Message } from "../core/types.js";
 import { escapeHtml, escapeText } from "../core/text.js";
 import { formatDateShort as formatDate } from "../core/format.js";
-import { emptyState, emptyStateWithSub, settingsCard, lucideIcon, settingsItemInfo, settingsItemRow, settingsItemControl, modelTableCell, modelFormRow, modelFormLabel } from "../ui/primitives.js";
+import { emptyState, emptyStateWithSub, settingsCard, lucideIcon, settingsItemInfo, settingsItemRow, settingsItemControl, modelTableCell, modelFormRow, modelFormLabel, statusDot } from "../ui/primitives.js";
 import { isDemoMode, demoTaskName, demoModelName, demoWorkspaceName } from "../features/demo_mode.js";
 
 interface TaskTemplate {
@@ -383,13 +383,15 @@ private createDropdown: HTMLElement;
       if (Array.isArray(msgs)) this.activeExecution = { ...this.activeExecution, state: "RUNNING", messages: msgs };
     } else if (eventType === "finish") {
       const failed = eventData.state === "FAILED" || !!eventData.error_code;
+      const cancelled = eventData.state === "CANCELLED";
+      const state = cancelled ? "CANCELLED" : failed ? "FAILED" : "COMPLETED";
       // Keep the transcript and the raw result even on failure so the detail
       // view can render the real execution trace (and the actual error text)
       // instead of a bare "execution failed" placeholder.
       const keepMsgs = (Array.isArray(eventData.messages) && eventData.messages.length > 0)
         ? eventData.messages
         : this.activeExecution.messages;
-      this.activeExecution = { ...this.activeExecution, state: failed ? "FAILED" : "COMPLETED", messages: keepMsgs, result: String(eventData.result || this.activeExecution.result || ""), error_code: failed ? String(eventData.error_code || "AUTOMATION_EXECUTION_FAILED") : undefined };
+      this.activeExecution = { ...this.activeExecution, state, messages: keepMsgs, result: String(eventData.result || this.activeExecution.result || ""), error_code: failed ? String(eventData.error_code || "AUTOMATION_EXECUTION_FAILED") : undefined };
     } else { return; }
     if (this.isDetailVisible()) this.showDetail(this.activeExecution);
   }
@@ -400,7 +402,9 @@ private createDropdown: HTMLElement;
     const jobId = data.job_id || data.id;
     if (!jobId || jobId !== this.activeExecution.job_id) return;
     const failed = data.state === "FAILED" || data.action === "failed";
-    this.activeExecution = { ...this.activeExecution, ...data, job_id: this.activeExecution.job_id, state: failed ? "FAILED" : (data.state || this.activeExecution.state), messages: (Array.isArray(data.messages) && data.messages.length > 0) ? data.messages : this.activeExecution.messages, result: String(data.result || this.activeExecution.result || ""), error_code: failed ? (data.error_code || "AUTOMATION_EXECUTION_FAILED") : undefined };
+    const cancelled = data.state === "CANCELLED" || data.state === "CANCELED";
+    const state = cancelled ? "CANCELLED" : failed ? "FAILED" : (data.state || this.activeExecution.state);
+    this.activeExecution = { ...this.activeExecution, ...data, job_id: this.activeExecution.job_id, state, messages: (Array.isArray(data.messages) && data.messages.length > 0) ? data.messages : this.activeExecution.messages, result: String(data.result || this.activeExecution.result || ""), error_code: failed ? (data.error_code || "AUTOMATION_EXECUTION_FAILED") : undefined };
     if (this.isDetailVisible()) this.showDetail(this.activeExecution);
   }
 
@@ -506,10 +510,12 @@ private createDropdown: HTMLElement;
    */
   private renderTaskCard(prompt: string, state: string): void {
     const pending = state === "RUNNING" || state === "PENDING";
-    const icon = state === "COMPLETED" ? "circle-check" : state === "FAILED" ? "circle-x" : "loader-circle";
-    const iconCls = state === "COMPLETED" ? "color:var(--success)" : state === "FAILED" ? "color:var(--error)" : "color:var(--warning)";
+    const cancelled = state === "CANCELLED" || state === "CANCELED";
+    const icon = state === "COMPLETED" ? "circle-check" : state === "FAILED" ? "circle-x" : cancelled ? "circle-slash" : "loader-circle";
+    const iconCls = state === "COMPLETED" ? "color:var(--success)" : state === "FAILED" ? "color:var(--error)" : cancelled ? "color:var(--text-muted)" : "color:var(--warning)";
     const label = state === "COMPLETED" ? t("automation.stateSuccess")
       : state === "FAILED" ? t("automation.stateFailed")
+      : cancelled ? t("automation.stateCancelled")
       : state === "RUNNING" ? t("automation.stateRunning")
       : t("automation.statePending");
     const spin = pending ? "animation: spin var(--loop-spin) linear infinite;" : "";
@@ -909,7 +915,7 @@ private createDropdown: HTMLElement;
         return `<div class="auto-push-gw-item${isSel ? " selected" : ""}" data-gateway-id="${a.name}">
           ${iconHtml}
           <span class="auto-push-gw-name">${escapeHtml(gatewayDisplayName(a.name))}</span>
-          <span class="auto-push-gw-dot" title="${escapeHtml(a.name)}"></span>
+          ${statusDot(isSel ? "status-dot--selected" : "status-dot--active", `title="${escapeHtml(a.name)}"`)}
           <span class="auto-push-gw-check"></span>
         </div>`;
       }).join("");
@@ -919,12 +925,17 @@ private createDropdown: HTMLElement;
           const gwId = (item as HTMLElement).getAttribute("data-gateway-id");
           if (!gwId) return;
           const wasSel = selected.has(gwId);
+          const dot = item.querySelector(".status-dot");
           if (wasSel) {
             selected.delete(gwId);
             item.classList.remove("selected");
+            dot?.classList.remove("status-dot--selected");
+            dot?.classList.add("status-dot--active");
           } else {
             selected.add(gwId);
             item.classList.add("selected");
+            dot?.classList.remove("status-dot--active");
+            dot?.classList.add("status-dot--selected");
           }
         });
       });
@@ -1133,9 +1144,6 @@ private createDropdown: HTMLElement;
 
     this.configuredListEl.innerHTML = `
       ${settingsCard()}
-        <div class="model-manage-header">
-          <div class="model-manage-desc">${t("automation.configuredDesc")}</div>
-        </div>
         <div class="model-table">
           <div class="model-table-header">
             ${modelTableCell("name")}${t("automation.taskName")}</div>
@@ -1621,8 +1629,9 @@ private createDropdown: HTMLElement;
           const state = record.state;
           const isRunning = state === "RUNNING";
           const isError = state === "FAILED";
-          const iconName = isRunning ? "loader" : isError ? "x" : (state === "PENDING" ? "clock" : "check");
-          const iconCls = isRunning ? "running" : isError ? "error" : (state === "PENDING" ? "pending" : "success");
+          const isCancelled = state === "CANCELLED" || state === "CANCELED";
+          const iconName = isRunning ? "loader" : isError ? "x" : isCancelled ? "minus-circle" : (state === "PENDING" ? "clock" : "check");
+          const iconCls = isRunning ? "running" : isError ? "error" : isCancelled ? "pending" : (state === "PENDING" ? "pending" : "success");
           const metaText = `${formatDateTime(record.time)}`;
           return `
           <div class="history-timeline-item" data-entry-id="${escapeHtml(record.id)}"${record.session_id ? ` data-sid="${escapeHtml(record.session_id)}"` : ""}>

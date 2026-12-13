@@ -149,7 +149,12 @@ export function renderDiffBody(result: string): string {
   const fileName = diffFileName(result);
   const diffMatch = result.match(/```diff\n([\s\S]*?)```/);
   if (!diffMatch) return "";
-  return renderDiffHtml(diffMatch[1].trim(), fileName);
+  // Chat cards are rendered inside the transcript and rebuilt on structural
+  // updates, so they get a much tighter row budget than the review panel: a
+  // whole-file diff here would put tens of thousands of rows in the timeline.
+  // The truncation notice points at the hidden line count, and the review
+  // panel remains the place to inspect the complete file.
+  return renderDiffHtml(diffMatch[1].trim(), { fileName, maxLines: 400 });
 }
 
 let _builtinsRegistered = false;
@@ -249,9 +254,24 @@ export function isExecutionEnvelope(result: string): boolean {
   return parseExecutionEnvelope(result) !== null;
 }
 
+/**
+ * Largest result body the card renderers will scan. A tool aimed at a huge log
+ * or a minified bundle can return megabytes; splitting/escaping all of it on
+ * the render thread (once per stream frame, for every visible card) is what
+ * made a long `shell` or `file_read` result freeze the transcript. Cards show
+ * the head of the output only, so the tail is dropped at the source.
+ */
+const MAX_BODY_INPUT_CHARS = 200_000;
+
+/** Clip a raw tool result to the card renderer's scan budget. */
+function clipBodyInput(result: string): string {
+  if (result.length <= MAX_BODY_INPUT_CHARS) return result;
+  return result.slice(0, MAX_BODY_INPUT_CHARS) + "\n\u2026 (output truncated)";
+}
+
 /** Output block shared by every body: escaped, wrapped-safe, line-capped. */
 function renderOutputBlock(text: string, maxLines: number): string {
-  const lines = text.replace(/\s+$/, "").split("\n");
+  const lines = clipBodyInput(text).replace(/\s+$/, "").split("\n");
   const shown = lines.slice(0, maxLines);
   const hasMore = lines.length > maxLines;
   let html = `<pre style="font-size:12px;color:var(--text-secondary);white-space:pre-wrap;margin:0;line-height:1.5">${escapeHtml(shown.join("\n"))}`;
@@ -315,7 +335,7 @@ export function renderPreBody(result: string): string {
   // route it through the terminal renderer even when the declaration that
   // selects that renderer is missing (third-party tools, stale history).
   if (isExecutionEnvelope(result)) return renderTerminalBody(result);
-  const lines = result.trim().split("\n").filter((l) => l.trim());
+  const lines = clipBodyInput(result).trim().split("\n").filter((l) => l.trim());
   const maxLines = 8;
   const shown = lines.slice(0, maxLines);
   const hasMore = lines.length > maxLines;
@@ -330,6 +350,7 @@ export function renderPreBody(result: string): string {
 // === WebResultsBody =========================================================
 
 export function renderWebResults(result: string): string {
+  result = clipBodyInput(result);
   const lines = result.trim().split("\n");
   // Detect format: markdown links "1. [title](url)" or raw text
   const hasMarkdownLinks = /\[.+?\]\(https?:\/\/.+?\)/.test(result);
@@ -421,7 +442,9 @@ export function renderWebEntry(num: number, title: string, url: string, snippet:
 
 /** Render web_fetch results: clean scraped text into readable format. */
 export function renderWebFetchedContent(result: string): string {
-  const lines = result.split("\n").map(l => l.trim()).filter(l => l);
+  // The dedupe pass compares each line with its predecessor (word-set based);
+  // on a multi-MB scraped page that is the whole render thread.
+  const lines = clipBodyInput(result).split("\n").map(l => l.trim()).filter(l => l);
   // Deduplicate consecutive near-identical lines (common in scraped content)
   const deduped: string[] = [];
   for (const line of lines) {

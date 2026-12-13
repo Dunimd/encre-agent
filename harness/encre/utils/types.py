@@ -29,7 +29,7 @@ This module is the single source of truth for the value types passed between
 the agent loop, the backend adapters and the frontend:
 
 * :data:`FinishReason`, :data:`PermissionMode`, :data:`PermissionBehavior`,
-  :data:`TaskType`, :data:`TaskStatus` -- string-literal enums.
+  -- string-literal enums.
 * The ``AgentEvent`` union -- every event the agent may stream to the UI
   (text deltas, tool calls, permissions, reviews, workflow progress,
   ...).
@@ -58,10 +58,6 @@ FinishReason = Literal["stop", "tool_calls", "error", "max_tokens", "cancelled"]
 PermissionMode = Literal["default", "accept_edits", "bypass", "dont_ask", "goal", "spec", "auto", "blacklist", "custom"]
 # Outcome of a single permission decision.
 PermissionBehavior = Literal["allow", "deny", "ask"]
-# Kind of sub-task dispatched to a worker.
-TaskType = Literal["bash", "agent", "workflow"]
-# Lifecycle state of a (sub-)task.
-TaskStatus = Literal["pending", "running", "completed", "failed", "killed"]
 
 
 @dataclass

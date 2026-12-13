@@ -35,7 +35,6 @@ _SOURCES: tuple[str, ...] = (
     "encre.dag.executor",
     "encre.swarm",
     "encre.swarm.planner",
-    "encre.task.manager",
     "encre.utils.types",
     "encre.notebook.session",
     "encre.sub_agent.cache",

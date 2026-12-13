@@ -25,7 +25,7 @@ console.log("[perf] app.js eval start epoch=" + Date.now());
 import { connect, send, sendRetry, sendSwitchBranch, sendRollback, abortConnect } from "./core/ws.js";
 import { appendChipWithCaret, moveChipToFront, removeChipWithSeparator, wireChipClose, isChipSeparator, buildChip, ensureChipSeparator, chipLeadingSentinel, ensureChipSentinels } from "./ui/chip.js";
 import { mcpMarkHtml } from "./ui/icons.js";
-import { lucideIcon, modelFormRow } from "./ui/primitives.js";
+import { lucideIcon, modelFormRow, subagentGlyph } from "./ui/primitives.js";
 import { handleEvent, init as streamInit, onAutomationShowResult, setRequestedSessionId, onAutomationStreamEvent, refreshAllData, pullBootData, holdNonCriticalPlanes, releaseNonCriticalPlanes, sessionsArrived } from "./core/stream.js";
 import { installUiErrorBoundaries, reportUiFault } from "./core/ui_boundary.js";
 import { initMotionPolicy, noteMotionLoad, playEnterAnim } from "./core/motion.js";
@@ -70,7 +70,7 @@ import {
 } from "./core/state.js";
 import { Chat, formatAgentLabel, getAgentName } from "./chat/chat.js";
 import { registerQueueSource } from "./chat/queue-panel.js";
-import { isEokSession, isEokMode, setEokMode, EOK_SESSION_ID, EOK_DISPLAY_NAME } from "./chat/eok_profile.js";
+import { isEmberSession, isEmberMode, setEmberMode, EMBER_SESSION_ID, EMBER_DISPLAY_NAME } from "./chat/ember_profile.js";
 import { initTooltip } from "./ui/tooltip.js";
 import { initDynamicGlass } from "./ui/glass.js";
 import { initScrollbarReveal } from "./ui/scrollbar-reveal.js";
@@ -90,7 +90,7 @@ import { Market } from "./features/market.js";
 import { Notifications } from "./ui/notifications.js";
 import { Workspace, WorkspaceManager } from "./session/workspace.js";
 import { Permissions } from "./ui/permissions.js";
-import { AutomationPanel } from "./session/iclaw.js";
+import { AutomationPanel } from "./session/automation_panel.js";
 import { Automation } from "./session/automation.js";
 import { ModeTransitionManager, type AppMode } from "./chat/mode-transition.js";
 import { SessionInner, TabDef } from "./session/session_inner.js";
@@ -122,7 +122,7 @@ import { modelProviderDisplayNameImpl, modelProviderTooltipTextImpl, bindInputMo
 (window as any).sendSwitchBranch = sendSwitchBranch;
 (window as any).sendRollback = sendRollback;
 
-/** Payload of the 「继续」button on an interrupted turn. It has to read like a
+/** Payload of the "Continue" button on an interrupted turn. It has to read like a
  *  user message: a bare word, capital C, no trailing punctuation. */
 const CONTINUE_PROMPT = "Continue";
 
@@ -175,7 +175,7 @@ class App {
    *  that stays across turns until cleared.  ``null`` = no command active. */
   private _activeCommand: { name: string; prompt?: string; icon?: string; title?: string } | null = null;
   private _welcomeTitleAnimating = false;
-  /** True once the <-> iwork content-entrance listener is attached. */
+  /** True once the <-> workspace content-entrance listener is attached. */
   private _modeEnterBound = false;
   /** True once the sidebar mode-entrance listener is attached. */
   private _sidebarEnterBound = false;
@@ -278,6 +278,9 @@ class App {
     // welcome layout must not play a shrink on launch.  See `composer-ready`
     // in styles.css.
     requestAnimationFrame(() => document.body.classList.add("composer-ready"));
+    // The window boots into a conversation view; automation drops this class
+    // while it owns the content area (see AutomationPanel.show/hide).
+    document.body.classList.add("session-view");
     // Restore drafts and sent-input history persisted by a previous run so
     // an app restart does not wipe what the user was composing.
     this.loadPersistedInputState();
@@ -301,7 +304,7 @@ class App {
     // and on viewport width so a genuinely narrow window stays collapsed
     // (the sidebar would only overlay content there anyway).
     (window as any).__appRestoreSidebar = () => this.restoreAppSidebar();
-    // The market's 已安装button hands over to settings' 插件 panel: installed
+    // The market's "Installed" button hands over to settings' "Plugins" panel: installed
     // management lives there (one list, one set of rules), so the market does
     // not grow a second copy of it.  Exposed as a window hook because the
     // market view has no reference to the Settings instance.
@@ -341,7 +344,7 @@ this.settings = new Settings();
         if (window.electronAPI) {
           window.electronAPI.trayModeUpdate(mode);
         }
-        // Tray sessions (normal+iwork) come from the unified sessions_all
+        // Tray sessions (normal+workspace) come from the unified sessions_all
         // push —nothing new to fetch on a tray view switch.
       }
     }, ["workspaceMode"]);
@@ -365,7 +368,7 @@ this.settings = new Settings();
     });
 
     subscribe(() => {
-      // One authority for the send↔stop swap (it also keeps Eok free of the
+      // One authority for the send↔stop swap (it also keeps Ember free of the
       // run-state control); this subscription only resets its transient state.
       this.updateSendButton();
       this.btnStop.classList.remove("cancelling");
@@ -380,19 +383,13 @@ this.settings = new Settings();
     // always reflects the mode that will actually be sent.
     let prevInputMode = "";
 
-    let prevTheme = "";
     subscribe(() => {
       const s = getState();
       if (s.inputMode !== prevInputMode) {
         prevInputMode = s.inputMode;
         this.updateChipState();
       }
-      const curTheme = s.themePreference;
-      if (curTheme !== prevTheme) {
-        prevTheme = curTheme;
-        this.applyThemeIcons(document.documentElement.getAttribute("data-theme") === "dark");
-      }
-    }, ["inputMode", "themePreference"]);
+    }, ["inputMode"]);
 
     // Update session bar name when session changes. `messages` itself mutates
     // on every token but the bar only uses its count (empty vs non-empty), so
@@ -406,6 +403,12 @@ this.settings = new Settings();
       this.updateSessionBarName();
     }, ["messages", "subAgentView", "subAgentBreadcrumb", "tempChat", "sessionsList", "sessionId"]);
     subscribe(() => this.updatePlaceholder(), ["workspaceMode", "inputMode"]);
+    // Ember presentation follows the selected session immediately. Waiting
+    // for session_ready left `ember-mode` on while a history/workspace row
+    // loaded, so the ordinary transcript inherited Ember's bubble skin.
+    subscribe(() => {
+      if (!isEmberSession(getState().sessionId)) setEmberMode(false);
+    }, ["sessionId"]);
     // The dock row (squares above the composer) registers the execution dock
     // (submit queue today; terminal tabs and scheduled jobs are wired by
     // their own modules) and the mode dock (persistent display + run-state
@@ -559,16 +562,19 @@ this.settings = new Settings();
     });
 
     const onAnyModeChange = (): void => {
+      // A normal ⇄ workspace switch is a departure from Ember. Clear the
+      // presentation before the content is rebuilt, never after session_ready.
+      setEmberMode(false);
       // Was this switch already carried by the automation panel's own
       // slide? If so the area-level move is the transition, and stacking a
       // second entrance on the content underneath it would just fight the
-      // slide. Only the chat-side switch (normal ⇒iwork) needs one.
+      // slide. Only the chat-side switch (normal ⇒workspace) needs one.
       const viaAutomation = this.automationPanel.isActive;
       this.automationPanel.hide();
       this.exitTempChat();
       this.closeSessionInnerSidebar();
       this.cleanupContentArea({ keepAutomationFlag: false });
-      // Mode switches (normal →iwork →automation) never trigger session_ready,
+      // Mode switches (normal →workspace →automation) never trigger session_ready,
       // so restore the active session's draft here after cleanup saved it.
       this.restoreDraft();
       this.chat.render();
@@ -597,7 +603,7 @@ this.settings = new Settings();
       if (mode === _lastWsMode) return;
       _lastWsMode = mode;
       const appEl = document.getElementById("app");
-      if (mode === "iwork") {
+      if (mode === "workspace") {
         appEl?.classList.add("workspace-mode");
       } else {
         appEl?.classList.remove("workspace-mode");
@@ -614,7 +620,7 @@ this.settings = new Settings();
     this.chat.onOpenFile = (path: string, line?: number) => {
       void this.sessionInner.openFileInEditor(path, line);
     };
-    // 「继续」on an interrupted turn: send the resume prompt as the user would.
+    // "Continue" on an interrupted turn: send the resume prompt as the user would.
     this.chat.onResume = () => this.resumeInterrupted();
     (window as any).__sessionInner = this.sessionInner;
     (window as any).__workspaceMgr = this.workspaceManager;
@@ -681,8 +687,8 @@ this.settings = new Settings();
           // Fresh start, demo was never on: this is NOT an on->off
           // transition, so the restore branch below must not run. At this
           // point settings.language is typically unpopulated (config_data
-          // has not arrived yet and the _generalKeys snapshot never carries
-          // it), so restoring would setLocale("en") — pinning the locale to
+          // has not arrived yet, so the backend ui_settings bag has not been
+          // merged), so restoring would setLocale("en") — pinning the locale to
           // explicit and permanently blocking backend language adoption
           // (adoptBackendLocale) — and would overwrite the user's real pick.
           // Record the baseline and refresh the tray only.
@@ -859,16 +865,16 @@ this.settings = new Settings();
         if (!sessionId || sessionId === st.sessionId) return;
         const tray = getTraySessions();
         const entry =
-          tray.iwork.find((s: any) => s.session_id === sessionId) ||
+          tray.workspace.find((s: any) => s.session_id === sessionId) ||
           tray.normal.find((s: any) => s.session_id === sessionId);
-        const isIworkSession = tray.iwork.some((s: any) => s.session_id === sessionId);
+        const isWorkspaceSession = tray.workspace.some((s: any) => s.session_id === sessionId);
         const wsPath: string =
           (entry && (entry.metadata?.workspace || (entry.metadata as any)?.workspace_path)) || "";
         const requestId = crypto.randomUUID();
-        if (isIworkSession && wsPath) {
+        if (isWorkspaceSession && wsPath) {
           (window as any).__pendingTrayResume = { sessionId, requestId };
         }
-        if (isIworkSession && st.workspaceMode !== "iwork") {
+        if (isWorkspaceSession && st.workspaceMode !== "workspace") {
           const orig = this.workspace.onModeChange;
           this.workspace.onModeChange = () => {
             this.closeSessionInnerSidebar();
@@ -877,7 +883,7 @@ this.settings = new Settings();
             this.workspace.onModeChange = orig;
           };
           this.workspace.enter();
-        } else if (!isIworkSession && st.workspaceMode === "iwork") {
+        } else if (!isWorkspaceSession && st.workspaceMode === "workspace") {
           this.workspace.forceExit();
         } else {
           this.cleanupContentArea({ keepAutomationFlag: false });
@@ -1079,15 +1085,15 @@ this.settings = new Settings();
 
     const hasMessages = s.messages.length > 0;
     const isSubAgentActive = !!(s.subAgentView || s.subAgentBreadcrumb.length > 0);
-    // The Eok conversation keeps its bar visible from the first turn so the
+    // The Ember conversation keeps its bar visible from the first turn so the
     // fixed label is always where the session name lives.
-    const isEok = isEokSession(s.sessionId);
-    bar.style.display = (hasMessages || isSubAgentActive || isEok) ? "" : "none";
+    const isEmber = isEmberSession(s.sessionId);
+    bar.style.display = (hasMessages || isSubAgentActive || isEmber) ? "" : "none";
 
     if (!nameEl) return;
     const isAutomationView = !!(window as any).__isAutomationView;
-    const rootLabel = isEok
-      ? EOK_DISPLAY_NAME
+    const rootLabel = isEmber
+      ? EMBER_DISPLAY_NAME
       : isAutomationView
       ? t("automation.title")
       : s.tempChat
@@ -1311,7 +1317,7 @@ this.settings = new Settings();
       // Reveal the (now data-filled) main UI, then let the held-back
       // side-panel planes land in one batch —they no longer compete with the
       // boot-critical planes for the main thread while the splash is covering.
-      this.splash.hide();
+      await this.splash.hide();
       releaseNonCriticalPlanes();
       // The shell is interactive now; upgrade restored answers to markdown
       // in small idle slices instead of one blocking pass.
@@ -1337,13 +1343,13 @@ this.settings = new Settings();
     if (mode === "automation") {
       return this.automationPanel.isActive;
     }
-    if (mode === "iwork") {
+    if (mode === "workspace") {
       // "Arrived", not "non-empty": a zero-session user's (empty) session
       // snapshot is a complete answer, and requiring length > 0 made every
       // fresh install sit on the splash for the full deadline.
       return sessionsArrived();
     }
-    // normal (通用): general-mode chat needs the session lists.
+    // normal (general): general-mode chat needs the session lists.
     return sessionsArrived();
   }
 
@@ -1927,8 +1933,8 @@ this.settings = new Settings();
       });
       const syncSegFromState = () => {
         // Automation is a page, not a mode: the seg keeps highlighting the
-        // underlying mode (normal / iwork) even while the page is open.
-        const active = getState().workspaceMode === "iwork" ? "iwork" : "normal";
+        // underlying mode (normal / workspace) even while the page is open.
+        const active = getState().workspaceMode === "workspace" ? "workspace" : "normal";
         items.forEach((el) => {
           const isActive = el.getAttribute("data-mode") === active;
           el.classList.toggle("active", isActive);
@@ -1984,39 +1990,31 @@ this.settings = new Settings();
     syncEsdLauncher();
     subscribe(syncEsdLauncher, ["settings"]);
 
-    // ── Sidebar Eok overlay entry ───────────────────────────────────────
-    // Eok is a local direct-send surface. Opening it resets the content area
+    // ── Sidebar Ember overlay entry ───────────────────────────────────────
+    // Ember is a local direct-send surface. Opening it resets the content area
     // without creating or resuming a backend task session.
-    // Visible only when Settings —General —"eok_sidebar_launcher" is ON
+    // Visible only when Settings —General —"ember_sidebar_launcher" is ON
     // (default ON when untouched), fully removed from the flow when OFF.
-    const eokSection = document.getElementById("sidebar-eok-section");
-    document.getElementById("btn-sidebar-eok")?.addEventListener("click", () => {
-      // Eok stays open: clicking its entry while already inside only refocuses
-      // the composer. Leaving is "new task" / Escape, so a stray second click
-      // can never drop the conversation.
-      if (isEokSession(getState().sessionId)) {
-        this.input.focus();
-        return;
-      }
+    const emberSection = document.getElementById("sidebar-ember-section");
+    window.addEventListener("open-ember-overlay", () => {
+      this.settings.close();
+      this.toggleEmberOverlay();
+    });
+    document.getElementById("btn-sidebar-ember")?.addEventListener("click", () => {
       if (this.market?.active) this.market.close();
       if (this.automationPanel.isActive) {
         void this.automationPanel.hide();
       }
-      this.openEokOverlay();
+      this.toggleEmberOverlay();
     });
-    const syncEokLauncher = () => {
+    const syncEmberLauncher = () => {
       // Mirror syncEsdLauncher: raw `undefined` (never touched) → show.
-      const raw = getState().settings.eok_sidebar_launcher;
+      const raw = getState().settings.ember_sidebar_launcher;
       const enabled = raw === undefined || raw === null || raw === "" || isEnabled(raw);
-      eokSection?.classList.toggle("hidden", !enabled);
-      // The active row keeps its highlight (and its shadow) for as long as the
-      // Eok conversation is the open session.
-      document
-        .getElementById("btn-sidebar-eok")
-        ?.classList.toggle("active", isEokSession(getState().sessionId));
+      emberSection?.classList.toggle("hidden", !enabled);
     };
-    syncEokLauncher();
-    subscribe(syncEokLauncher, ["settings", "sessionId"]);
+    syncEmberLauncher();
+    subscribe(syncEmberLauncher, ["settings", "sessionId"]);
 
     // ── Prevent computer sleep ──────────────────────────────────────────
     // Forwards Settings · Flow · "prevent_sleep" to the main process, which
@@ -2039,13 +2037,16 @@ this.settings = new Settings();
 
     const newTaskBtn = document.querySelector('.nav-item[data-view="chat"]');
     newTaskBtn?.addEventListener("click", async () => {
+      // Leaving Ember must be immediate; closeEmberOverlay() below only runs
+      // when the Ember session id is already the active one.
+      setEmberMode(false);
       // Hide automation view if active (no mode switch - just clean up)
       if (this.automationPanel.isActive) {
         await this.automationPanel.hide();
       }
-      // Closing Eok already resets to a fresh backend-backed task view.
-      if (isEokSession(getState().sessionId)) {
-        this.closeEokOverlay();
+      // Closing Ember already resets to a fresh backend-backed task view.
+      if (isEmberSession(getState().sessionId)) {
+        this.closeEmberOverlay();
         return;
       }
       this.exitTempChat();
@@ -2063,7 +2064,9 @@ this.settings = new Settings();
     tempChatBtn?.addEventListener("click", () => {
       if (getState().tempChat) return;
       // Temp chat is a normal-mode feature; ignore in workspace mode.
-      if (getState().workspaceMode === "iwork") return;
+      if (getState().workspaceMode === "workspace") return;
+      // Temp chat starts a new ordinary conversation: leave Ember now.
+      setEmberMode(false);
       this.automationPanel.hide();
       this.exitTempChat();
       this.cleanupContentArea({ keepAutomationFlag: false });
@@ -2468,12 +2471,12 @@ this.settings = new Settings();
       emptyText: () => t("dock.empty"),
     });
 
-    // Left square —the MODE dock: 目标 / 规格, the two modes that actually
+    // Left square —the MODE dock: goal / spec, the two modes that actually
     // exist today.  No upward panel and no selection strip: entering a mode
     // belongs to the input-box flow (unchanged); the dock renders the
     // persistent bar and runs the state machine (running ⇒paused, exit).
     // Source ids match the slash-command mode ids, since `mode_changed`
-    // carries those.  Future modes (模型池循环etc.) plug in with ONE
+    // carries those.  Future modes (model-pool cycle etc.) plug in with ONE
     // registerDockSource("mode", — call once they ship —nothing here moves.
     // The MODE branch of the same dock SYSTEM: a persistent bar (no square,
     // no panel), NOT the queue's list container.  Its leading glyph carries
@@ -3057,9 +3060,9 @@ this.settings = new Settings();
     const mode = this.getCurrentMode();
     const wsMode = getState().workspaceMode;
 
-    if (isEokSession(getState().sessionId)) {
-      // Eok speaks in its own voice instead of the generic agent prompt.
-      ph.textContent = t("input.eokPlaceholder");
+    if (isEmberSession(getState().sessionId)) {
+      // Ember speaks in its own voice instead of the generic agent prompt.
+      ph.textContent = t("input.emberPlaceholder");
     } else if (mode) {
       ph.textContent = this.modePlaceholderText(mode);
     } else {
@@ -3068,8 +3071,8 @@ this.settings = new Settings();
       const dockMode = getActiveDockMode();
       if (dockMode) {
         ph.textContent = this.modePlaceholderText(dockMode.modeId);
-      } else if (wsMode === "iwork") {
-        ph.textContent = t("input.placeholderIwork");
+      } else if (wsMode === "workspace") {
+        ph.textContent = t("input.placeholderWorkspace");
       } else {
         ph.textContent = t("input.placeholder");
       }
@@ -3085,23 +3088,23 @@ this.settings = new Settings();
     this.updateWelcomeTitle(wsMode);
   }
 
-  /** Paint the welcome title, or hide it entirely on the Eok thread.
+  /** Paint the welcome title, or hide it entirely on the Ember thread.
    *
    *  "What can I help you with?" is a fresh-conversation affordance; the
-   *  resident Eok conversation opens without it.
+   *  resident Ember conversation opens without it.
    */
   private paintWelcomeTitle(text: string): void {
     const title = document.querySelector(".welcome-title") as HTMLElement | null;
     if (!title) return;
-    const eok = isEokSession(getState().sessionId);
-    title.textContent = eok ? "" : text;
-    title.classList.toggle("hidden", eok);
+    const ember = isEmberSession(getState().sessionId);
+    title.textContent = ember ? "" : text;
+    title.classList.toggle("hidden", ember);
   }
 
   private updateWelcomeTitle(mode: string): void {
     const st = getState();
     const newText = st.tempChat ? t("session.tempChatActive") :
-                    mode === "iwork" ? t("welcome.iwork") :
+                    mode === "workspace" ? t("welcome.workspace") :
                     t("welcome.title");
 
     // If an animation is in progress, skip setting text here
@@ -3110,13 +3113,13 @@ this.settings = new Settings();
   }
 
   /**
-   * Replay the content entrance after an iwork ⇒normal switch.
+   * Replay the content entrance after an workspace ⇒normal switch.
    *
    * The move lives entirely in CSS (`#chat-container.mode-in-forward/back`
    * and `#session-list.mode-in-forward/back`); this only picks the class.
    * Only the changing content moves —the nav row, "All tasks" heading,
    * batch button, input area and disclaimer stay static. The direction is a
-   * small vertical settle rather than a horizontal push: entering iWork
+   * small vertical settle rather than a horizontal push: entering Workspace
    * drops in from above, returning to normal rises from below —the same
    * language every other surface uses when it appears, so a mode switch
    * reads as content arriving instead of a page sliding past. The two
@@ -3136,7 +3139,7 @@ this.settings = new Settings();
         });
         this._modeEnterBound = true;
       }
-      const next = getState().workspaceMode === "iwork" ? "mode-in-forward" : "mode-in-back";
+      const next = getState().workspaceMode === "workspace" ? "mode-in-forward" : "mode-in-back";
       content.classList.remove("mode-in-forward", "mode-in-back");
       content.classList.add(next);
     }
@@ -3154,7 +3157,7 @@ this.settings = new Settings();
         });
         this._sidebarEnterBound = true;
       }
-      const next = getState().workspaceMode === "iwork" ? "mode-in-forward" : "mode-in-back";
+      const next = getState().workspaceMode === "workspace" ? "mode-in-forward" : "mode-in-back";
       list.classList.remove("mode-in-forward", "mode-in-back");
       list.classList.add(next);
     }
@@ -3168,7 +3171,7 @@ this.settings = new Settings();
    *  moved twice. */
   private animateWelcomeTitle(mode: string): void {
     this._welcomeTitleAnimating = false;
-    this.paintWelcomeTitle(mode === "iwork" ? t("welcome.iwork") : t("welcome.title"));
+    this.paintWelcomeTitle(mode === "workspace" ? t("welcome.workspace") : t("welcome.title"));
   }
 
   /** Programmatically close the session inner sidebar if it's open */
@@ -3236,14 +3239,15 @@ this.settings = new Settings();
     // Show welcome screen, hide message list (chat.render() will
     // override this once state.messages lands).
     if (this.welcomeScreen) {
-      this.welcomeScreen.classList.remove("hidden");
+      showAnimated(this.welcomeScreen);
     }
     if (this.messageList) {
+      this.messageList.classList.remove("closing");
       this.messageList.classList.add("hidden");
       this.messageList.innerHTML = "";
     }
     // Reset welcome title to default.  animateWelcomeTitle() will replace
-    // this with the right "iWork" / "default" text in a moment.
+    // this with the right "Workspace" / "default" text in a moment.
     this.paintWelcomeTitle(t("welcome.title"));
     // Show placeholder, hide mode chip.
     const placeholder = document.getElementById("prompt-placeholder");
@@ -3414,7 +3418,7 @@ this.settings = new Settings();
     // ── 12. Session inner sidebar — hide the container AND drop tabs ─
     // The user might have opened the right-side #session-inner-sidebar
     // in the previous view (e.g. opened a terminal tab in normal mode and
-    // then switched to iWork).  If we only tear down the dynamic tabs and
+    // then switched to Workspace).  If we only tear down the dynamic tabs and
     // leave the container visible, the user sees an empty blank panel
     // sitting on top of the workspace tree —which is wrong.  Force-hide
     // the container here so the content area is fully reset, regardless
@@ -3486,10 +3490,10 @@ this.settings = new Settings();
     // ── 18. Reset session-bar text + btn-session-menu state ───────
     // When sub-agent view is active the session-bar shows a breadcrumb
     // trail; after cleanup we want the plain "New Session" label back.
-    // In the Eok conversation the bar keeps its fixed label, so leave it
-    // alone — updateSessionBarName() re-asserts "Eok" on the next render.
+    // In the Ember conversation the bar keeps its fixed label, so leave it
+    // alone — updateSessionBarName() re-asserts "Ember" on the next render.
     const sessionBarName = document.getElementById("session-bar-name");
-    if (sessionBarName && !isEokSession(getState().sessionId)) {
+    if (sessionBarName && !isEmberSession(getState().sessionId)) {
       this.setSessionBarName(sessionBarName, t("session.newSession"));
       sessionBarName.removeAttribute("title");
     }
@@ -3852,10 +3856,10 @@ this.settings = new Settings();
   private updateSendButton(): void {
     const hasText = this.getPlainText().length > 0;
     const running = getState().running;
-    // Eok is a chat, not a run monitor: its composer always keeps the send
+    // Ember is a chat, not a run monitor: its composer always keeps the send
     // button and never morphs into the run-state stop control (the machine
     // state that a messenger window does not show).
-    const showStop = running && !isEokMode();
+    const showStop = running && !isEmberMode();
     if (hasText) {
       this.btnSend.style.display = "flex";
       this.btnStop.style.display = "none";
@@ -3926,7 +3930,7 @@ this.settings = new Settings();
   }
 
   /** Fills one resource sub-page of the "+" dropdown.  Pages mirror the
-   *  plugin-market naming (智能体/ 技能/ 连接器/ 工具) plus rules and
+   *  plugin-market naming (agents / skills / connectors / tools) plus rules and
    *  library documents, and are always rendered —an empty group shows a
    *  muted empty row instead of hiding the page.  Connector rows list the
    *  real gateway adapters (the same data the settings gateway panel owns)
@@ -3947,9 +3951,9 @@ this.settings = new Settings();
       </button>`;
     const empty = `<button class="mention-dropdown-item muted" disabled>${this.esc(t("mention.emptyGroup"))}</button>`;
 
-    // The app-wide sub-agent glyph is the settled sa-loader chevron (settings
-    // sidebar, agent panel, chat strip) —mirrored here, not a second icon.
-    const saAgentGlyph = '<span class="sa-loader" data-running="false"><i></i><i></i><i class="sa-chevron"></i><i></i><i class="sa-chevron"></i><i></i><i></i><i></i><i class="sa-chevron"></i></span>';
+    // The app-wide sub-agent glyph is the broken square (settings sidebar,
+    // agent panel, chat strip) —mirrored here, not a second icon.
+    const saAgentGlyph = subagentGlyph();
     // Library node glyphs mirror the settings library tree's per-type icons.
     const libIcon = (type: string): string =>
       type === "md" ? "file-code"
@@ -3977,9 +3981,9 @@ this.settings = new Settings();
       // The real gateway connectors —exactly what the settings gateway
       // panel shows, including its filter: only adapters carrying a
       // plugin-provided declarative ui spec are IM connectors; built-in
-      // infrastructure adapters (api_server & co) carry no ui spec and
-      // never appear.  A connector is managed, not picked: the row
-      // deep-links into that panel instead of injecting a command.
+      // infrastructure adapters carry no ui spec and never appear.  A
+      // connector is managed, not picked: the row deep-links into that
+      // panel instead of injecting a command.
       const list = (st.gatewayStatus?.adapters || []).filter(a => {
         const ui = a.ui || {};
         return !!ui.name || !!(ui.fields && ui.fields.length);
@@ -4056,8 +4060,8 @@ this.settings = new Settings();
     const st = getState();
     // Chip icons follow the mention entries' unified mapping (settings
     // sidebar / library tree). Chips render through resolveIcon, which only
-    // accepts lucide names, so the sub-agent keeps the app's lucide agent
-    // glyph instead of the sa-loader span.
+    // accepts lucide names, so the sub-agent chip falls back to the lucide
+    // `bot` glyph instead of the custom broken-square mark.
     const libIcon = (type: string): string =>
       type === "md" ? "file-code"
       : type === "sheet" ? "table"
@@ -4194,7 +4198,7 @@ this.settings = new Settings();
     // (_apply_mode) and re-applies it, which is how a goal session flipped
     // back to spec.  The border still reflects the persistent mode via
     // updateChipState(); the payload simply never re-states it.
-    // Eok is an ordinary conversation: the payload re-states mode exactly like
+    // Ember is an ordinary conversation: the payload re-states mode exactly like
     // any other session, so the run follows the same flow.
     const sendMode = this.getCurrentMode() || undefined;
     console.log("[submit] sendMode:", JSON.stringify(sendMode), "hasChip:", this.hasModeChip(), "chipMode:", this._currentChipMode, "persistent:", this._persistentMode);
@@ -4258,8 +4262,8 @@ this.settings = new Settings();
       startAssistantMessage();
       setSessionState("running");
       this.updateUIState(true);
-    } else if (isEokSession(st.sessionId)) {
-      // Eok is a conversation: a sent message is delivered and painted at once,
+    } else if (isEmberSession(st.sessionId)) {
+      // Ember is a conversation: a sent message is delivered and painted at once,
       // even while the previous reply is still being written.  The flag lets
       // `queued_run_started` adopt this bubble when its turn comes.
       const echo = addUserMessage(outgoingText, sendMode, fileRefs);
@@ -4369,7 +4373,7 @@ this.settings = new Settings();
     this.chat.render();
   }
 
-  /** 「继续」on an interrupted turn: sends the resume prompt exactly as if the
+  /** "Continue" on an interrupted turn: sends the resume prompt exactly as if the
    *  user had typed it and pressed send —same mode/chip resolution and the
    *  same run payload as submit(), but without touching whatever the composer
    *  holds. The timeline stops rendering the button as soon as this lands. */
@@ -4409,10 +4413,10 @@ this.settings = new Settings();
 
     const s = getState();
     if (s.running) {
-      // Eok is a person, not a machine: a reply that is already being written
+      // Ember is a person, not a machine: a reply that is already being written
       // is never interrupted — no stop button, no Escape cancel. The message
       // the user just sent waits its turn behind it.
-      if (isEokMode()) return;
+      if (isEmberMode()) return;
       this.btnStop.classList.add("cancelling");
       this.btnStop.style.pointerEvents = "none";
       send({ type: "cancel", session_id: s.sessionId });
@@ -4424,14 +4428,18 @@ this.settings = new Settings();
 
   private updateUIState(running: boolean): void {
     if (running) {
-      this.welcomeScreen.classList.add("hidden");
-      this.messageList.classList.remove("hidden");
+      hideAnimated(this.welcomeScreen);
+      showAnimated(this.messageList);
     }
   }
 
   /** Resume an existing session into the regular chat view. */
   private resumeSession(sid: string): void {
+    if (sid !== EMBER_SESSION_ID) setEmberMode(false);
     const requestId = crypto.randomUUID();
+    // Opening any session — including a sub-agent chat opened from the
+    // automation page — restores the conversation layout.
+    document.body.classList.add("session-view");
     setRequestedSessionId(sid, requestId);
     // The backend pushes the queue snapshot right after this resume, so no
     // separate queue_list round-trip is needed here.
@@ -4446,6 +4454,9 @@ this.settings = new Settings();
    * session) —that also avoids firing redundant `new_session` round-trips.
    */
   private exitSessionForOverlay(): void {
+    // Automation / plugin market replace the conversation. Leave Ember at the
+    // click, not when the replacement session's session_ready lands.
+    setEmberMode(false);
     const welcome = document.getElementById("welcome-screen");
     if (!welcome || !welcome.classList.contains("hidden")) return;
     this.exitTempChat();
@@ -4457,34 +4468,34 @@ this.settings = new Settings();
   }
 
   /**
-   * Opens the persistent Eok conversation through the ordinary session path.
+   * Opens the persistent Ember conversation through the ordinary session path.
    *
-   * Eok is not a separate view: it is a normal conversation whose id is
-   * `eok-main`, so opening it resumes the transcript exactly like clicking any
-   * session in the sidebar. The backend tags it `channel="eok"`, which keeps it
+   * Ember is not a separate view: it is a normal conversation whose id is
+   * `ember-main`, so opening it resumes the transcript exactly like clicking any
+   * session in the sidebar. The backend tags it `channel="ember"`, which keeps it
    * out of the task list while still letting it be loaded and streamed.
    */
-  private openEokOverlay(): void {
+  private openEmberOverlay(): void {
     this.exitTempChat();
     this.cleanupContentArea({ keepAutomationFlag: false });
     resetChat();
-    setSessionId(EOK_SESSION_ID);
-    setSessionState("idle", EOK_SESSION_ID);
-    setEokMode(true);
+    setSessionId(EMBER_SESSION_ID);
+    setSessionState("idle", EMBER_SESSION_ID);
+    setEmberMode(true);
     this.updateSessionBarName();
     this.updatePlaceholder();
     this.updateSendButton();
     this.chat.render();
     // Ordinary session open: the backend replays the persisted transcript and
     // answers with session_ready, so the conversation survives a restart and
-    // proactive messages that arrived while Eok was closed are visible.
-    this.resumeSession(EOK_SESSION_ID);
+    // proactive messages that arrived while Ember was closed are visible.
+    this.resumeSession(EMBER_SESSION_ID);
   }
 
-  /** Closes Eok and leaves a fresh backend-backed normal task view. */
-  private closeEokOverlay(): void {
-    if (getState().sessionId !== EOK_SESSION_ID) return;
-    setEokMode(false);
+  /** Closes Ember and leaves a fresh backend-backed normal task view. */
+  private closeEmberOverlay(): void {
+    if (getState().sessionId !== EMBER_SESSION_ID) return;
+    setEmberMode(false);
     this.cleanupContentArea({ keepAutomationFlag: false });
     resetChat();
     this.enterChatMode();
@@ -4494,15 +4505,19 @@ this.settings = new Settings();
   }
 
   /**
-   * Opens Eok from a launcher (sidebar entry / shortcut / tray). Opening is
-   * idempotent: Eok no longer closes on a second activation.
+   * Opens Ember from a launcher (sidebar entry / shortcut / tray). Opening is
+   * idempotent: Ember no longer closes on a second activation.
    */
-  private toggleEokOverlay(): void {
-    if (isEokSession(getState().sessionId)) {
+  private toggleEmberOverlay(): void {
+    if (isEmberSession(getState().sessionId)) {
+      if (!isEmberMode()) {
+        setEmberMode(true);
+        this.chat.renderForce();
+      }
       this.input.focus();
       return;
     }
-    this.openEokOverlay();
+    this.openEmberOverlay();
   }
 
   /**
@@ -4683,15 +4698,12 @@ this.settings = new Settings();
     const applySystemTheme = () => {
       const isDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
       setTheme(isDark ? "dark" : "light");
-      this.applyThemeIcons(isDark);
     };
 
     if (pref === "dark") {
       setTheme("dark");
-      this.applyThemeIcons(true);
     } else if (pref === "light") {
       setTheme("light");
-      this.applyThemeIcons(false);
     } else {
       applySystemTheme();
     }
@@ -4701,7 +4713,6 @@ this.settings = new Settings();
       .addEventListener("change", (e) => {
         if (getState().themePreference === "system") {
           setTheme(e.matches ? "dark" : "light");
-          this.applyThemeIcons(e.matches);
         }
       });
 
@@ -4710,21 +4721,6 @@ this.settings = new Settings();
     initDynamicGlass();
   }
 
-  private applyThemeIcons(dark: boolean): void {
-    const encreMenuIcon = document.getElementById(
-      "btn-encre-menu-icon"
-    ) as HTMLImageElement | null;
-    if (encreMenuIcon) {
-      encreMenuIcon.src = dark ? "assets/Encre-dm.svg" : "assets/Encre-lm.svg";
-    }
-    const welcomeLogo = document.getElementById(
-      "welcome-logo"
-    ) as HTMLImageElement | null;
-    if (welcomeLogo) {
-      const iconOnly = dark ? "assets/Encre-dm.svg" : "assets/Encre-lm.svg";
-      welcomeLogo.src = iconOnly;
-    }
-  }
 }
 
 /** Last-resort screen: boot failed before the UI existed. */
@@ -4851,11 +4847,11 @@ export function updateRunningUI(running: boolean): void {
   const welcomeScreen = document.getElementById("welcome-screen");
   const messageList = document.getElementById("message-list");
 
-  // Eok keeps its plain send button: the run-state stop control is machine
+  // Ember keeps its plain send button: the run-state stop control is machine
   // UI and never replaces it in that conversation.
-  const showStop = running && !isEokMode();
+  const showStop = running && !isEmberMode();
   if (btnSend) btnSend.style.display = showStop ? "none" : "flex";
   if (btnStop) btnStop.style.display = showStop ? "flex" : "none";
-  if (running && welcomeScreen) welcomeScreen.classList.add("hidden");
-  if (running && messageList) messageList.classList.remove("hidden");
+  if (running && welcomeScreen) hideAnimated(welcomeScreen);
+  if (running && messageList) showAnimated(messageList);
 }

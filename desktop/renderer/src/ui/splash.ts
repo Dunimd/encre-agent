@@ -32,6 +32,14 @@ const SPLASH_LOCALE: Locale = "en";
 const SPLASH_THEME = "light" as const;
 /** One full loop of the animated loader SVG (see assets/Encre-load.svg). */
 const LOADER_CYCLE_MS = 1600;
+/** Hold AFTER a loader cycle completes, so a state switch never lands on the
+ *  frame the animation finishes — the eye needs a beat to read the settled
+ *  mark before it is replaced. */
+const SETTLE_MS = 260;
+/** Splash error fold-out duration — mirrors `--motion-collapse`
+ *  (`--duration-slow`), so "Try Again" folds the error block away before the
+ *  animated loader takes over. */
+const ERROR_EXIT_MS = 280;
 
   /** True once the animated loader SVG has been warmed into the browser
    *  cache, so toggling the loader to its animated mode on restart is
@@ -47,6 +55,7 @@ export class SplashScreen {
   private detailWrapEl: HTMLElement | null = null;
   private onRestart: (() => void) | null = null;
   private restarting = false;
+  private hiding = false;
   private cycleStart = 0;
   private prevLocale: Locale | null = null;
   private prevTheme: "dark" | "light" | null = null;
@@ -67,22 +76,52 @@ export class SplashScreen {
     }
 
     if (!this.loader) {
-      // index.html pre-paints the same still logo so the very first frame the
-      // window process reveals already reads as the splash. Hand the slot to
-      // the loader, which owns theme swapping from here on.
+      // index.html pre-paints the same still logo inside the stack (the one
+      // flow container that also holds the error block). Hand the loader slot
+      // to the loader, which owns theme swapping from here on.
       el.querySelector(".splash-preload")?.remove();
-      this.loader = new EALoader(el, {
+      const slot = el.querySelector(".splash-loader-slot") as HTMLElement | null;
+      this.loader = new EALoader(slot ?? el, {
         maxWidth: "140px",
         staticSrc: "assets/Encre-lm.svg",
         staticDarkSrc: "assets/Encre-dm.svg",
       });
+      // Startup shows the STILL product mark. The animated loop is reserved
+      // for the error→retry cycle (see `beginRestart`), so a normal boot never
+      // swaps the brand mark out for the loading animation.
     }
+
+    // The error block ships as static markup inside the stack. Query it and
+    // wire the two buttons; only the text is filled per-error in showError.
+    this.errorEl = el.querySelector(".splash-error");
+    this.titleEl = el.querySelector(".splash-error-title");
+    this.detailEl = el.querySelector(".splash-error-detail");
+    this.detailWrapEl = el.querySelector(".splash-error-detail-wrap");
+    this.copyBtn = el.querySelector(".splash-error-copy-btn");
+    const btn = el.querySelector(".splash-restart-btn") as HTMLButtonElement | null;
+    if (btn) btn.onclick = () => this.triggerRestart();
+    if (this.copyBtn) this.copyBtn.onclick = () => this.copyError();
+    // Start from the folded state — a fresh show() must never inherit an
+    // unfolded error block from a previous round.
+    this.errorEl?.classList.add("is-collapsed");
   }
 
-  hide(): void {
+  /** Tear the splash down. Holds the still mark for one settle beat so the
+   *  reveal never snaps the brand placeholder away on the same frame the
+   *  data lands. A retry keeps its own full-loop wait (`awaitLoaderCycle`). */
+  async hide(): Promise<void> {
+    // Idempotent: a second hide() while the first is still settling must not
+    // queue a second wait or tear down twice.
+    if (this.hiding) return;
+    this.hiding = true;
+    if (this.loader) await new Promise((r) => setTimeout(r, SETTLE_MS));
+
     document.body.classList.remove("splash-mode");
     const el = document.getElementById("splash-screen");
-    if (el) el.classList.add("hidden");
+    if (el) {
+      el.classList.add("hidden");
+      el.querySelector(".splash-error")?.classList.add("is-collapsed");
+    }
     if (this.loader) {
       this.loader.destroy();
       this.loader = null;
@@ -94,6 +133,7 @@ export class SplashScreen {
     this.detailWrapEl = null;
     this.onRestart = null;
     this.restarting = false;
+    this.hiding = false;
     this.unlockAppearance();
   }
 
@@ -110,31 +150,20 @@ export class SplashScreen {
     this.restarting = false;
 
     if (!this.errorEl) {
-      this.errorEl = document.createElement("div");
-      this.errorEl.className = "splash-error";
-      this.errorEl.innerHTML = `
-        <div class="splash-error-title"></div>
-        <div class="splash-error-detail-wrap">
-          <div class="splash-error-detail"></div>
-          <button class="btn-icon btn-icon--msg splash-error-copy-btn" data-tooltip="${t("chat.copy")}" aria-label="${t("chat.copy")}">
-            <i data-lucide="copy" class="lucide lucide-sm"></i>
-          </button>
-        </div>
-        <button class="splash-restart-btn btn btn-sm"></button>
-      `;
-      this.titleEl = this.errorEl.querySelector(".splash-error-title") as HTMLElement;
-      this.detailWrapEl = this.errorEl.querySelector(".splash-error-detail-wrap") as HTMLElement;
-      this.detailEl = this.errorEl.querySelector(".splash-error-detail") as HTMLElement;
-      const btn = this.errorEl.querySelector(".splash-restart-btn") as HTMLButtonElement;
-      btn.textContent = t("app.splashRestart");
-      btn.onclick = () => this.triggerRestart();
-      this.copyBtn = this.errorEl.querySelector(".splash-error-copy-btn") as HTMLElement;
-      this.copyBtn.onclick = () => this.copyError();
-      if (typeof (window as any).lucide !== "undefined") {
-        (window as any).lucide.createIcons({ root: this.errorEl });
-      }
-      screen.appendChild(this.errorEl);
+      // Defensive: show() wires the static block; if this ever runs without a
+      // prior show(), re-query instead of failing silently.
+      this.errorEl = screen.querySelector(".splash-error");
+      this.titleEl = screen.querySelector(".splash-error-title");
+      this.detailEl = screen.querySelector(".splash-error-detail");
+      this.detailWrapEl = screen.querySelector(".splash-error-detail-wrap");
+      this.copyBtn = screen.querySelector(".splash-error-copy-btn");
+      const btn = screen.querySelector(".splash-restart-btn") as HTMLButtonElement | null;
+      if (btn) btn.onclick = () => this.triggerRestart();
+      if (this.copyBtn) this.copyBtn.onclick = () => this.copyError();
     }
+
+    const btn = screen.querySelector(".splash-restart-btn") as HTMLButtonElement | null;
+    if (btn) btn.textContent = t("app.splashRestart");
 
     if (this.titleEl) this.titleEl.textContent = t(titleKey);
     if (this.detailEl && this.detailWrapEl) {
@@ -143,34 +172,37 @@ export class SplashScreen {
     }
 
     if (onRestart) this.onRestart = onRestart;
-    if (!screen.classList.contains("splash-error-active")) {
-      // Flush styles before toggling the class so the enter transition also
-      // runs on the very first showError, where the error element was just
-      // created in this same frame — without this the browser collapses the
-      // initial and final states and the block pops in with no animation.
-      void this.errorEl!.offsetHeight;
+    if (this.errorEl?.classList.contains("is-collapsed")) {
+      // Flush styles before unfolding so the shared grid fold also runs on the
+      // very first showError, where the text was just filled in this frame —
+      // without this the browser collapses the initial and final states and
+      // the block pops open with no animation.
+      void this.errorEl.offsetHeight;
+      this.errorEl.classList.remove("is-collapsed");
     }
-    screen.classList.add("splash-error-active");
   }
 
-  /** Begin a restart: fade the whole error block out, slide the logo back to
-   *  the viewport center and switch to the looping animated loader. The
-   *  caller then awaits `awaitLoaderCycle()` before judging the result so a
-   *  decision never lands mid-animation. */
+  /** Begin a restart: fold the error block away (the shared collapse, so the
+   *  logo glides back to centre with the re-centred layout), then switch to
+   *  the looping animated loader. The caller then awaits `awaitLoaderCycle()`
+   *  before judging the result so a decision never lands mid-animation. */
   beginRestart(): void {
     const screen = document.getElementById("splash-screen");
     if (!screen) return;
     this.restarting = true;
-    screen.classList.remove("splash-error-active");
-    this.loader?.setAnimated(true);
-    this.cycleStart = performance.now();
+    this.errorEl?.classList.add("is-collapsed");
+    setTimeout(() => {
+      this.loader?.setAnimated(true);
+      this.cycleStart = performance.now();
+    }, ERROR_EXIT_MS);
   }
 
-  /** Resolves at the end of the current loader loop, so success/failure
-   *  transitions never cut the animation short. */
+  /** Resolves at the end of the current loader loop plus the settle beat, so
+   *  success/failure transitions never cut the animation short and always
+   *  leave a readable pause on the finished frame. */
   awaitLoaderCycle(): Promise<void> {
     const elapsed = performance.now() - this.cycleStart;
-    const wait = LOADER_CYCLE_MS - (elapsed % LOADER_CYCLE_MS);
+    const wait = LOADER_CYCLE_MS - (elapsed % LOADER_CYCLE_MS) + SETTLE_MS;
     return new Promise(resolve => setTimeout(resolve, wait));
   }
 

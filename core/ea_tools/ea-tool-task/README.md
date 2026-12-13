@@ -1,21 +1,32 @@
 # Task
 
-Manages background sub-tasks through a unified task tool: create, list, get, output, stop, update.
+Projects durable agent delegations through one `task` tool: create, list, get, output, stop.
 
 ## What it does
 
-A single `task` tool using an `action` parameter to consolidate the entire task lifecycle:
+The `task` tool uses an `action` parameter to create and observe agent
+delegations. It owns no task registry and no execution path — every task is a
+durable delegation record owned by the Encre execution kernel, while the tool
+is a thin product-layer projection over it.
 
-- **create** — spawn a new background sub-task (bash, agent, or workflow), returning a task ID.
-- **list** — enumerate all tasks with an optional status filter.
-- **get** — one-shot snapshot of a single task's state (result truncated to 500 chars).
-- **output** — stream task output with an optional blocking wait (result up to 5000 chars; `block=true` by default).
-- **stop** — cancel a running task (idempotent; already-terminal tasks return friendly messages).
-- **update** — low-level mutation of status/result/error.
+- **create** — spawn a new background agent delegation (`name` and `prompt` required), returning the durable task ID.
+- **list** — enumerate task-surface delegations with an optional status filter.
+- **get** — one-shot snapshot of a single task's durable state (result truncated to 500 chars).
+- **output** — read a task's output with an optional blocking wait (`block=true` by default, `timeout` in milliseconds; result up to 5000 chars).
+- **stop** — cancel a running task through `DelegationEngine.cancel_by_id()` (already-terminal tasks return a friendly message).
+
+Records created here carry `surface == "task"`, which separates them from other
+delegations in the same kernel.
 
 ## How to use
 
-Use it for long-running work that would block the main conversation (builds, test suites, research delegations) and for parallelizable sub-problems to fan out to sub-agents. `create` returns the task ID needed for all other actions; `output` is the way to wait for and retrieve results (since `get` truncates the result field); prefer `stop` over `update` for cancellations. For short synchronous actions, just use the relevant tool directly; for the model's own task tracking, use the `todo` tool.
+Use it for long-running work that would block the main conversation (builds,
+test suites, research delegations) and for parallelizable sub-problems to fan
+out to sub-agents. `create` returns the task ID needed by the other actions;
+`output` is the way to wait for and retrieve results (since `get` truncates the
+result field); use `stop` for cancellations. For short synchronous actions, use
+the relevant tool directly; for the model's own task tracking, use the `todo`
+tool.
 
 ## Configuration
 

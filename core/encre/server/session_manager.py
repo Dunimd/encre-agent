@@ -41,9 +41,8 @@ Three stores are kept in step:
     * disk -- ``data/sessions/<uuid>/meta.json`` plus encrypted
       ``turn_NNNN.json`` message arrays, written by
       :class:`~encre.session.EncreSession`. The directory is
-      chosen per mode: the global one, one per iWork workspace
-      (``data/iwork/<ws>/sessions``), or ``data/iclaw/sessions`` for the
-      embedded in-CLI agent client.
+      chosen per mode: the global one or one per workspace
+      (``data/workspaces/<ws>/sessions``).
     * index -- ``<sessions_dir>/index.json``, an encrypted summary table that
       lets the sidebar render in a single read instead of opening every
       session. It is a derived cache only;
@@ -78,8 +77,7 @@ Public API
 * Capacity and teardown: :meth:`SessionManager.acquire_slot`,
   :meth:`SessionManager.release_slot`, :meth:`SessionManager.cleanup_idle`,
   :meth:`SessionManager.shutdown`.
-* Storage switching: :meth:`SessionManager.set_workspace`,
-  :meth:`SessionManager.set_iclaw`.
+* Storage switching: :meth:`SessionManager.set_workspace`.
 * Change notification: :meth:`SessionManager.on_sessions_changed`,
   :meth:`SessionManager.notify_session_completed`.
 """
@@ -87,6 +85,7 @@ Public API
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -103,6 +102,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from encre import EncreConfig
 from encre import get_data_dir
 from encre.crypto import decrypt
+from encre.execution import ExecutionRecord, get_execution_kernel, session_execution_id
 from encre.file_store import install_storage
 from encre import get_store
 from encre.model_selection import resolve_model_index
@@ -114,10 +114,10 @@ if TYPE_CHECKING:
     from encre import EncreAgent
 
 
-# The persistent Eok conversation id.  The harness is the single source of
-# truth (``encre.improve.eok.bus``); the gateway re-exports it so the literal
+# The persistent Ember conversation id.  The harness is the single source of
+# truth (``encre.improve.autonomy.bus``); the gateway re-exports it so the literal
 # never exists in two places.
-from encre.improve.eok.bus import EOK_SESSION_ID  # noqa: E402
+from encre.improve.autonomy.bus import EMBER_SESSION_ID  # noqa: E402
 
 logger = logging.getLogger("encre.server.session")
 
@@ -194,7 +194,8 @@ def _is_autonomy_session_meta(meta: dict[str, Any] | None) -> bool:
     enter the user-facing conversation surface: no listing, no notification,
     and no resume -- the evolution graph is their only entry point.
     """
-    if not isinstance(meta, dict):        return False
+    if not isinstance(meta, dict):
+        return False
     if str(meta.get("origin") or "") == "autonomy":
         return True
     return bool(str(meta.get("origin_run") or "").strip())
@@ -213,21 +214,23 @@ class SessionInfo:
           ``SessionManager._sessions`` is what ends the agent's lifetime.
         * ``sessions_dir`` records which physical directory owns the session
           at creation or load time.  It is stored explicitly instead of being
-          inferred at save time, because a session loaded from the flat iWork
+          inferred at save time, because a session loaded from the flat Workspace
           listing may belong to a different workspace than the one currently
           selected.
 
     :class:`SessionManager` is the only writer.  Readers should treat
-    ``state``, ``last_active``, ``pending_runs`` and ``metadata`` as mutable
-    bookkeeping that may be updated concurrently; snapshot operations take
+    ``state``, ``last_active`` and ``metadata`` as mutable bookkeeping that
+    may be updated concurrently; snapshot operations take
     ``SessionManager._lock`` before iterating the records.
 
     Attributes:
         session_id: Client-visible id; doubles as the on-disk directory name.
         agent: Live :class:`~encre.agent.EncreAgent` for this session.
-        agent_task: Asyncio task driving the agent loop, or ``None`` while
-            the session is idle.  Cancelled explicitly on delete and shutdown
-            so a terminated session cannot keep appending to its transcript.
+        agent_task: Asyncio task that transports the current run, or ``None``
+            while the session is idle.  It is a local handle only -- run
+            ownership is decided by the durable execution record -- and is
+            cancelled explicitly on delete and shutdown so a terminated
+            session cannot keep appending to its transcript.
         created_at: Epoch seconds of creation; persisted to ``meta.json`` and
             mirrored into the index as the sort tie-breaker.
         last_active: Epoch seconds of the most recent activity; drives idle
@@ -237,8 +240,6 @@ class SessionInfo:
             read by :meth:`SessionManager.sweep_zombie_sessions` to flag a
             RUNNING session whose stream has gone quiet as stale.
         state: Current :class:`SessionState`.
-        pending_runs: Runs queued behind the executing one, so the loop can
-            drain follow-up prompts instead of discarding them.
         metadata: Session-level bag holding ``name``, ``channel``,
             ``workspace``, ``archived``, ``temp_chat``,
             ``name_manually_renamed`` and ``source``.  Mirrored into
@@ -246,11 +247,6 @@ class SessionInfo:
             when the last save predates a rename.
         sessions_dir: Sessions directory that owns this session, or empty
             when it must be resolved lazily.
-        run_generation: Monotonic counter bumped for every run started on
-            this session.  A run being replaced by a newer one must not
-            publish mode-state-machine transitions from its teardown -- that
-            teardown would otherwise force-pause a drive the replacement
-            run is about to carry.
     """
 
     session_id: str
@@ -260,10 +256,8 @@ class SessionInfo:
     last_active: float = field(default_factory=time.time)
     last_event_ts: float = field(default_factory=time.time)
     state: SessionState = SessionState.IDLE
-    pending_runs: list[dict[str, Any]] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
     sessions_dir: str = ""
-    run_generation: int = 0
 
 
 def _create_default_tool_registry() -> ToolRegistry:
@@ -391,8 +385,7 @@ class SessionManager:
 
     Directory switching
     -------------------
-    :meth:`set_workspace` and :meth:`set_iclaw` rebind storage without
-    cancelling anything.  The leaving pool is parked in ``_dir_sessions``
+    :meth:`set_workspace` rebinds storage without cancelling anything.  The leaving pool is parked in ``_dir_sessions``
     rather than closed, so agents bound to those sessions keep streaming into
     their original session objects, and switching back restores that exact
     pool (running tasks and all) instead of forking a second copy of a session
@@ -449,8 +442,8 @@ class SessionManager:
                 invisible to the user.
             sessions_dir: Pin a specific storage directory.  When omitted,
                 storage defaults to ``<data_dir>/sessions`` and is resolved
-                lazily; a per-workspace or per-iClaw directory is installed
-                later through :meth:`set_workspace` / :meth:`set_iclaw`.
+                lazily; a per-workspace directory is installed later through
+                :meth:`set_workspace`.
         """
         self._sessions: dict[str, SessionInfo] = {}
         self._lock = threading.RLock()
@@ -464,10 +457,37 @@ class SessionManager:
         # tombstone exists, disk-merge protection must not resurrect the row
         # from index.json.
         self._index_tombstones: set[str] = set()
+        # Persistent delete markers (``.deleted-ids.json`` per sessions dir).
+        # A delete whose directory purge failed (locked files, partial I/O)
+        # leaves the folder on disk, and the disk bootstrap would rebuild its
+        # row and resurrect the "deleted" session on the next listing or
+        # restart.  These markers survive restarts and seal that hole.
+        self._deleted_ids_cache: dict[str, dict[str, float]] = {}
+        # Digest of the payload last written per ``index.json``, together with
+        # the file's ``(mtime_ns, size)`` right after that write.  Most flushes
+        # follow a session update that does not change its index row, so the
+        # table is byte-identical to the file; rewriting it would re-encrypt
+        # the whole index for nothing.
+        self._index_written_digest: dict[str, tuple[bytes, tuple[int, int] | None]] = {}
+        # Rows last known to be on disk per ``index.json`` path, keyed with the
+        # file's ``(mtime_ns, size)`` so a post-write merge does not have to
+        # decrypt the table it just encrypted.
+        self._index_disk_rows: dict[str, tuple[tuple[int, int] | None, dict[str, Any]]] = {}
         self._bootstrapped = False
         self._sessions_changed_callbacks: list[Callable[[], None]] = []
         self._dir_sessions: dict[str, dict[str, SessionInfo]] = {}
         self._dir_bootstrapped: dict[str, bool] = {}
+        # The harness execution kernel is authoritative across processes.
+        # Requeue records whose local owner process died before this server
+        # began accepting work; a live owner in another process is untouched.
+        self._execution_kernel = get_execution_kernel()
+        try:
+            recovered = self._execution_kernel.recover_orphaned()
+        except Exception:
+            recovered = []
+            logger.warning("[execution] orphan recovery failed", exc_info=True)
+        if recovered:
+            logger.info("[execution] recovered %d orphaned execution(s)", len(recovered))
         if sessions_dir:
             self._sessions_dir = sessions_dir
             pathlib.Path(sessions_dir).mkdir(parents=True, exist_ok=True)
@@ -517,8 +537,7 @@ class SessionManager:
         stale sidebar.
         """
         _fire_logger = logging.getLogger("encre.server.session")
-        _fire_logger.info("[sessions_changed] notify_session_completed, %d callback(s)",
-                          len(self._sessions_changed_callbacks))
+        _fire_logger.info("[sessions_changed] notify_session_completed, %d callback(s)", len(self._sessions_changed_callbacks))
         self._fire_sessions_changed()
 
     def _fire_sessions_changed(self) -> None:
@@ -532,8 +551,7 @@ class SessionManager:
             Nothing; every subscriber exception is contained.
         """
         _fire_logger = logging.getLogger("encre.server.session")
-        _fire_logger.info("[sessions_changed] firing %d callbacks",
-                          len(self._sessions_changed_callbacks))
+        _fire_logger.info("[sessions_changed] firing %d callbacks", len(self._sessions_changed_callbacks))
         for cb in self._sessions_changed_callbacks:
             try:
                 cb()
@@ -605,9 +623,9 @@ class SessionManager:
         self._bootstrap_index_from_disk()
 
     async def set_workspace(self, ws_id: str | None) -> None:
-        """Aim session storage at an iWork workspace, or back at the global directory.
+        """Aim session storage at an Workspace workspace, or back at the global directory.
 
-        Workspace sessions are stored under ``<data_dir>/iwork/<ws_id>/sessions``
+        Workspace sessions are stored under ``<data_dir>/workspaces/<ws_id>/sessions``
         so each workspace keeps its own history and its own sidebar.  Passing
         ``None`` returns to the global (non-workspace) store.
 
@@ -618,21 +636,7 @@ class SessionManager:
             Running sessions in the directory being left are not cancelled; see
             :meth:`_switch_sessions_dir` for how they keep executing.
         """
-        _dir = get_data_dir() / "iwork" / ws_id / "sessions" if ws_id else get_data_dir() / "sessions"
-        await self._switch_sessions_dir(_dir)
-
-    async def set_iclaw(self, active: bool) -> None:
-        """Aim session storage at the embedded in-CLI client directory, or back at global.
-
-        iClaw is the :mod:`encre.iclaw` agent client embedded in the harness
-        loop; giving it a separate store keeps its conversations out of the
-        desktop sidebar while still using the same agent and index machinery.
-
-        Args:
-            active: ``True`` to store under ``<data_dir>/iclaw/sessions``,
-                ``False`` to return to ``<data_dir>/sessions``.
-        """
-        _dir = get_data_dir() / "iclaw" / "sessions" if active else get_data_dir() / "sessions"
+        _dir = get_data_dir() / "workspaces" / ws_id / "sessions" if ws_id else get_data_dir() / "sessions"
         await self._switch_sessions_dir(_dir)
 
     def _index_path(self) -> pathlib.Path:
@@ -648,7 +652,7 @@ class SessionManager:
 
         Lookup order: the session's own recorded ``sessions_dir`` (fast path,
         right for the common case), then any parked per-directory pool, then a
-        filesystem-wide search.  The last step exists because the flat iWork
+        filesystem-wide search.  The last step exists because the flat Workspace
         listing shows history from every workspace at once; falling back to the
         active workspace's directory there would shadow the real session with a
         freshly created empty one and make the original vanish from the sidebar.
@@ -679,13 +683,11 @@ class SessionManager:
                 sessions_dir = resolved
         return pathlib.Path(sessions_dir) / session_id
 
-    def _find_session_dir_anywhere(
-        self, session_id: str, current_sessions_dir: str
-    ) -> str | None:
+    def _find_session_dir_anywhere(self, session_id: str, current_sessions_dir: str) -> str | None:
         """Find a session directory across every workspace and the global store.
 
-        Builds a candidate list in a deliberate order -- every iWork workspace
-        first, then the iClaw store, then the global store -- and returns the
+        Builds a candidate list in a deliberate order -- every workspace
+        first, then the legacy adapter store, then the global store -- and returns the
         first candidate that actually contains ``session_id`` as a directory.
         Candidates are only probed with ``is_dir()``, so this is a handful of
         metadata calls rather than a full walk.
@@ -706,20 +708,9 @@ class SessionManager:
         """
         candidates: list[str] = []
         try:
-            iwork_root = get_data_dir() / "iwork"
-            if iwork_root.is_dir():
-                candidates.extend(
-                    str(ws_dir / "sessions")
-                    for ws_dir in iwork_root.iterdir()
-                    if ws_dir.is_dir()
-                )
-        except Exception:
-            pass
-        # iClaw desktop sessions live in their own directory tree.
-        try:
-            iclaw_dir = get_data_dir() / "iclaw" / "sessions"
-            if iclaw_dir.is_dir():
-                candidates.append(str(iclaw_dir))
+            workspace_root = get_data_dir() / "workspaces"
+            if workspace_root.is_dir():
+                candidates.extend(str(ws_dir / "sessions") for ws_dir in workspace_root.iterdir() if ws_dir.is_dir())
         except Exception:
             pass
         global_dir = str(get_data_dir() / "sessions")
@@ -731,6 +722,71 @@ class SessionManager:
         return None
 
     # ----- directory index: read and write the encrypted index.json -----
+
+    @staticmethod
+    def _deleted_ids_path(sessions_dir: str) -> pathlib.Path:
+        """Return the persistent delete-marker file for one sessions directory.
+
+        Only ids and timestamps live here -- session ids are already plaintext
+        on disk as directory names, so the marker leaks nothing new.
+        """
+        return pathlib.Path(sessions_dir) / ".deleted-ids.json"
+
+    def _load_deleted_ids(self, sessions_dir: str) -> dict[str, float]:
+        """Read one directory's persistent delete markers (cached per directory).
+
+        Args:
+            sessions_dir: Sessions directory whose marker file to read.
+
+        Returns:
+            Mapping of deleted session id to deletion timestamp; ``{}`` when
+            the file is absent, unreadable, or malformed.
+        """
+        cached = self._deleted_ids_cache.get(sessions_dir)
+        if cached is not None:
+            return cached
+        table: dict[str, float] = {}
+        marker = self._deleted_ids_path(sessions_dir)
+        try:
+            if marker.exists():
+                raw = marker.read_text(encoding="utf-8").strip()
+                if raw:
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, dict):
+                        table = {
+                            str(k): float(v)
+                            for k, v in parsed.items()
+                            if isinstance(v, (int, float))
+                        }
+        except Exception:
+            table = {}
+        self._deleted_ids_cache[sessions_dir] = table
+        return table
+
+    def _record_deleted_ids(self, sessions_dir: str, session_ids: list[str]) -> None:
+        """Durably mark session ids as deleted in one sessions directory.
+
+        Best-effort: a failed write only leaves the pre-fix behaviour in place
+        (the next bootstrap may rebuild the row), never corrupts anything.
+
+        Args:
+            sessions_dir: Sessions directory to record the markers in.
+            session_ids: Ids whose deletion must survive restarts.
+        """
+        if not session_ids:
+            return
+        table = self._load_deleted_ids(sessions_dir)
+        now = time.time()
+        for sid in session_ids:
+            table[sid] = now
+        try:
+            self._deleted_ids_path(sessions_dir).write_text(
+                json.dumps(table, ensure_ascii=False, separators=(",", ":")),
+                encoding="utf-8",
+            )
+            self._deleted_ids_cache[sessions_dir] = table
+        except Exception:
+            pass
 
     def _load_index_for_dir(self, sessions_dir: str) -> dict[str, Any]:
         """Read one directory's encrypted index without altering the active mirror.
@@ -797,30 +853,91 @@ class SessionManager:
             when encryption or I/O fails and the file was left untouched.
         """
         ip = pathlib.Path(sessions_dir) / "index.json"
+        key = str(ip)
         try:
             if preserve_disk_rows:
                 try:
                     if ip.exists():
-                        raw = ip.read_text(encoding="utf-8").strip()
-                        if raw and not raw.startswith("{"):
-                            with contextlib.suppress(Exception):
-                                raw = decrypt(raw)
-                        disk = json.loads(raw)
-                        if isinstance(disk, dict):
+                        disk = self._read_index_disk_rows(ip, key)
+                        if disk:
+                            deleted_ids = self._load_deleted_ids(sessions_dir)
                             for sid, row in disk.items():
-                                if sid not in index and sid not in self._index_tombstones:
+                                if (
+                                    sid not in index
+                                    and sid not in self._index_tombstones
+                                    and sid not in deleted_ids
+                                ):
                                     index[sid] = row
                 except Exception:
                     pass
             payload = json.dumps(index, ensure_ascii=False, separators=(",", ":"))
+            digest = hashlib.sha256(payload.encode("utf-8")).digest()
+            sig = self._index_file_stat(ip) if ip.exists() else None
+            written = self._index_written_digest.get(key)
+            if written is not None and written[0] == digest and sig is not None and written[1] == sig:
+                # Same bytes as the file already holds: skip the re-encrypt and
+                # the atomic replace.  This is the common case for per-session
+                # flushes that only touched a message list, not the row.  The
+                # stat guard means an external rewrite still gets overwritten.
+                return True
             # Atomic and encrypted: the store replaces the file only after the
             # write succeeds, so a force-cancel or process kill mid-write can
             # never leave a torn index, and a key or filesystem failure cannot
             # leave session titles and previews on disk in plaintext.
             get_store().write(str(ip), payload.encode("utf-8"))
+            new_sig = self._index_file_stat(ip)
+            self._index_written_digest[key] = (digest, new_sig)
+            # What is on disk now is exactly this table, so the next merge can
+            # reuse it instead of decrypting the file again.
+            self._index_disk_rows[key] = (new_sig, dict(index))
             return True
         except Exception:
             return False
+
+    @staticmethod
+    def _index_file_stat(ip: pathlib.Path) -> tuple[int, int] | None:
+        """Return ``(mtime_ns, size)`` for *ip*, or ``None`` when it is unreadable."""
+        try:
+            st = ip.stat()
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
+    def _read_index_disk_rows(self, ip: pathlib.Path, key: str) -> dict[str, Any]:
+        """Return this directory's on-disk index rows, decrypting at most once per write.
+
+        The encrypted index is rewritten by every session flush, so the merge
+        that precedes the write used to decrypt the whole table right after
+        having encrypted it.  The rows we last wrote are cached together with
+        the file's ``(mtime_ns, size)`` signature, which makes the post-write
+        read unnecessary while still honouring any external edit (the signature
+        no longer matches and the file is parsed again).
+
+        Args:
+            ip: Path to the directory's ``index.json``.
+            key: Cache key for *ip* (its string form).
+
+        Returns:
+            The parsed table, or ``{}`` when the file is unreadable or does not
+            hold a JSON object.
+        """
+        sig = self._index_file_stat(ip)
+        cached = self._index_disk_rows.get(key)
+        if cached is not None and sig is not None and cached[0] == sig:
+            return dict(cached[1])
+        raw_bytes = ip.read_bytes()
+        try:
+            raw = raw_bytes.decode("utf-8").strip()
+            if raw and not raw.startswith("{"):
+                with contextlib.suppress(Exception):
+                    raw = decrypt(raw)
+            disk = json.loads(raw)
+        except Exception:
+            return {}
+        if not isinstance(disk, dict):
+            return {}
+        self._index_disk_rows[key] = (self._index_file_stat(ip), dict(disk))
+        return disk
 
     def _load_index(self) -> None:
         """Load the active directory's index into memory.
@@ -848,6 +965,7 @@ class SessionManager:
         common case write-free.
         """
         import shutil
+
         sessions_dir = self._get_sessions_dir()
         repaired = False
         # Delete stray temp-chat directories on disk. Indexed rows already
@@ -876,8 +994,7 @@ class SessionManager:
         except Exception:
             pass
         # Remove index rows for temp chats whose directory is already gone.
-        stale = [sid for sid, idx in list(self._index.items())
-                 if idx.get("metadata", {}).get("temp_chat") or idx.get("temp_chat")]
+        stale = [sid for sid, idx in list(self._index.items()) if idx.get("metadata", {}).get("temp_chat") or idx.get("temp_chat")]
         for sid in stale:
             self._index.pop(sid, None)
             self._index_tombstones.add(sid)
@@ -903,9 +1020,7 @@ class SessionManager:
             # deliberately (temp purge, _index_remove) stay removed, while
             # every other disk-only row survives the rewrite even when the
             # memory mirror was seeded from a failed or aborted index load.
-            saved = self._save_index_for_dir(
-                self._get_sessions_dir(), self._index, preserve_disk_rows=True
-            )
+            saved = self._save_index_for_dir(self._get_sessions_dir(), self._index, preserve_disk_rows=True)
             self._index_dirty = False
             if saved:
                 self._index_tombstones.clear()
@@ -950,16 +1065,8 @@ class SessionManager:
         workspace = info.metadata.get("workspace") or sess.metadata.get("workspace", "")
         # Archived marker: hidden from the normal lists, reachable from the
         # archive view.
-        archived = bool(
-            info.metadata.get("archived")
-            or sess.metadata.get("archived")
-            or existing.get("archived", False)
-        )
-        last_active = (
-            getattr(sess, "last_message_at", 0)
-            or sess.updated_at
-            or info.last_active
-        )
+        archived = bool(info.metadata.get("archived") or sess.metadata.get("archived") or existing.get("archived", False))
+        last_active = getattr(sess, "last_message_at", 0) or sess.updated_at or info.last_active
         return {
             "session_id": info.session_id,
             "created_at": info.created_at,
@@ -982,9 +1089,7 @@ class SessionManager:
             # Ephemeral marker repeated on every row so all index readers
             # (query_index, _list_all_sessions, startup purge) can exclude
             # temp chats even if some code path ever writes one.
-            "temp_chat": bool(
-                info.metadata.get("temp_chat") or sess.metadata.get("temp_chat")
-            ),
+            "temp_chat": bool(info.metadata.get("temp_chat") or sess.metadata.get("temp_chat")),
         }
 
     def _index_add(self, info: SessionInfo, preview: str = "") -> None:
@@ -1001,11 +1106,9 @@ class SessionManager:
             carry the flag on the wrapper.
         """
         sess = getattr(info.agent, "session", None)
-        if info.metadata.get("temp_chat") or (
-            sess is not None and sess.metadata.get("temp_chat")
-        ):
+        if info.metadata.get("temp_chat") or (sess is not None and sess.metadata.get("temp_chat")):
             return
-        if info.session_id == EOK_SESSION_ID:
+        if info.session_id == EMBER_SESSION_ID:
             return
         self._index[info.session_id] = self._make_index_entry(info, preview)
         self._index_dirty = True
@@ -1087,6 +1190,7 @@ class SessionManager:
         if self._bootstrapped:
             return
         import shutil
+
         _boot_started = time.perf_counter()
         try:
             sessions_dir = self._get_sessions_dir()
@@ -1100,10 +1204,16 @@ class SessionManager:
                     if not entry.is_dir() or entry.name.startswith("."):
                         continue
                     sid = entry.name
-                    if sid == EOK_SESSION_ID:
+                    if sid == EMBER_SESSION_ID:
                         self._index.pop(sid, None)
                         self._index_tombstones.add(sid)
                         repaired = True
+                        continue
+                    if sid in self._load_deleted_ids(sessions_dir):
+                        # Tombstoned (deleted) session whose directory purge
+                        # failed: never rebuild its row, or the delete would
+                        # resurrect on every listing and restart.  The folder
+                        # stays on disk untouched for manual recovery.
                         continue
                     existing = self._index.get(sid)
                     if isinstance(existing, dict):
@@ -1137,10 +1247,7 @@ class SessionManager:
                     needs_repair = (
                         existing is None
                         or not existing.get("preview", "")
-                        or (
-                            meta_message_count is not None
-                            and existing.get("message_count") != meta_message_count
-                        )
+                        or (meta_message_count is not None and existing.get("message_count") != meta_message_count)
                     )
                     if not needs_repair:
                         continue
@@ -1158,19 +1265,14 @@ class SessionManager:
                         self._gc_orphan_shell(entry.path)
                         continue
                     preview = EncreSession.load_preview(entry.path) or ""
-                    prev_name = (
-                        (existing.get("name", "") if existing else "")
-                        or (meta_metadata.get("name", "") if isinstance(meta_metadata, dict) else "")
+                    prev_name = (existing.get("name", "") if existing else "") or (
+                        meta_metadata.get("name", "") if isinstance(meta_metadata, dict) else ""
                     )
                     prev_manual = bool(
                         (existing.get("name_manually_renamed", False) if existing else False)
                         or (meta_metadata.get("name_manually_renamed", False) if isinstance(meta_metadata, dict) else False)
                     )
-                    ws_path = (
-                        meta_metadata.get("workspace", "")
-                        if isinstance(meta_metadata, dict)
-                        else ""
-                    )
+                    ws_path = meta_metadata.get("workspace", "") if isinstance(meta_metadata, dict) else ""
                     # Prefer the persisted count; scan the transcript only when
                     # meta.json predates that field, keeping a large tree fast.
                     if meta.get("message_count") is not None:
@@ -1196,7 +1298,8 @@ class SessionManager:
                 except Exception:
                     continue
             stale_temp_sids = [
-                sid for sid in list(self._index.keys())
+                sid
+                for sid in list(self._index.keys())
                 if self._index[sid].get("metadata", {}).get("temp_chat") or self._index[sid].get("temp_chat")
             ]
             for sid in stale_temp_sids:
@@ -1226,6 +1329,7 @@ class SessionManager:
             dir_path: Candidate session directory to inspect and collect.
         """
         import shutil
+
         try:
             entries = list(os.scandir(dir_path))
         except Exception:
@@ -1270,6 +1374,7 @@ class SessionManager:
             caller's coroutine.
         """
         import logging
+
         _log = logging.getLogger("encre.server.session")
         lock = self._save_io_locks.setdefault(info.session_id, threading.Lock())
         with lock:
@@ -1332,9 +1437,11 @@ class SessionManager:
             session_id = str(uuid.uuid4())
         if mode is None:
             from encre import AgentMode
+
             mode = AgentMode.WORKSPACE if (config.workspace or "").strip() else AgentMode.GENERAL
         tool_registry = _clone_tool_registry()
         from encre import EncreAgent
+
         agent = EncreAgent(config=config, tool_registry=tool_registry, mode=mode, defer_plugins=True)
         # The session object begins with a random UUID, but tool file writes
         # resolve sessions/<loop.session.id>/files while the desktop explorer
@@ -1345,6 +1452,7 @@ class SessionManager:
         info = SessionInfo(session_id=session_id, agent=agent)
         info.sessions_dir = self._get_sessions_dir()
         from datetime import datetime
+
         placeholder_name = f"New Session {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
         info.metadata["name"] = placeholder_name
         self._sessions[session_id] = info
@@ -1429,7 +1537,8 @@ class SessionManager:
         # over the save.
         try:
             info.agent.hook_system.register_handler(
-                "on_user_message_persisted", _persist,
+                "on_user_message_persisted",
+                _persist,
             )
         except Exception:
             pass
@@ -1476,16 +1585,83 @@ class SessionManager:
             The live :class:`SessionInfo` records, one per resident session.
         """
         with self._lock:
-            return list(self._sessions.values())
+            merged: dict[str, SessionInfo] = {}
+            for pool in (self._sessions, *self._dir_sessions.values()):
+                for session_id, info in pool.items():
+                    merged.setdefault(session_id, info)
+            return list(merged.values())
+
+    def get_execution_record(self, session_id: str) -> ExecutionRecord | None:
+        """Return the durable execution record guarding one session.
+
+        The record is created, claimed and settled by the harness
+        :class:`~encre.execution.ExecutionKernel`; the product layer only reads
+        it.  A missing record means no run has ever been durably registered for
+        the session.
+
+        Args:
+            session_id: Session whose execution record to read.
+
+        Returns:
+            The current :class:`~encre.execution.ExecutionRecord`, or ``None``
+            when the record is absent or unreadable.
+        """
+        try:
+            return self._execution_kernel.get(session_execution_id(session_id))
+        except Exception:
+            logger.debug(
+                "[execution] record read failed for %s", session_id, exc_info=True
+            )
+            return None
+
+    def is_execution_live(self, session_id: str) -> bool:
+        """Report whether the session's durable execution is currently owned.
+
+        This is the run-ownership authority used by the protocol layer.  A live
+        lease, a live owner process (including an owner in another process), or
+        an approval wait all mean a duplicate run must not start; the local
+        asyncio task is only a transport handle and is never the sole proof of
+        ownership.
+
+        Args:
+            session_id: Session to inspect.
+
+        Returns:
+            ``True`` when the durable record has a live lease or owner, or when
+            it is parked in a waiting state.
+        """
+        record = self.get_execution_record(session_id)
+        try:
+            return self._execution_kernel.is_record_live(record)
+        except Exception:
+            return False
+
+    def get_execution_run_id(self, session_id: str) -> str:
+        """Return the run id of the session's durable execution record.
+
+        Every claim mints a fresh run id, so comparing the id observed while a
+        run streams with the id read at teardown tells whether that run still
+        owns the session or has been replaced by a newer generation.
+
+        Args:
+            session_id: Session whose run id to read.
+
+        Returns:
+            The record's run id, or ``""`` when the session has no record.
+        """
+        record = self.get_execution_record(session_id)
+        return str(getattr(record, "run_id", "") or "")
 
     def get_session_state(self, session_id: str) -> str:
         """Report the current state of a session as a ``SessionState`` member.
 
-        The stored state is reconciled against the live task before being
-        reported: a session recorded as ``RUNNING`` whose task has completed
-        or been cancelled is reported as ``IDLE`` instead.  Without this check
-        a cancelled run would keep the session marked running forever, which
-        misleads the renderer and blocks idle eviction alike.
+        The stored state is reconciled against the durable execution record and
+        the live task before being reported: a session recorded as ``RUNNING``
+        whose record has settled and whose task has completed or been cancelled
+        is reported as ``IDLE`` instead.  A live record in another process still
+        reports ``RUNNING``.  Without this check a cancelled run would keep the
+        session marked running forever, which misleads the renderer and blocks
+        idle eviction alike.
 
         Args:
             session_id: Session to inspect.
@@ -1504,8 +1680,11 @@ class SessionManager:
         if info is None:
             return SessionState.IDLE.value
         task_alive = info.agent_task is not None and not info.agent_task.done()
-        if info.state == SessionState.RUNNING and not task_alive:
+        durable_alive = self.is_execution_live(session_id)
+        if info.state == SessionState.RUNNING and not task_alive and not durable_alive:
             return SessionState.IDLE.value
+        if info.state != SessionState.AWAITING_APPROVAL and durable_alive:
+            return SessionState.RUNNING.value
         return info.state.value
 
     def set_session_state(self, session_id: str, new_state: SessionState) -> None:
@@ -1560,9 +1739,7 @@ class SessionManager:
         if info is not None:
             info.last_event_ts = time.time()
             if info.metadata.pop("stale", None) is not None:
-                logger.info(
-                    "Session %s emitted events again; stale flag cleared", session_id
-                )
+                logger.info("Session %s emitted events again; stale flag cleared", session_id)
 
     def sweep_zombie_sessions(self, max_silence: float = ZOMBIE_SILENCE_SECONDS) -> list[str]:
         """Mark RUNNING sessions whose event stream has gone quiet as stale.
@@ -1722,7 +1899,8 @@ class SessionManager:
             except Exception:
                 logging.getLogger("encre.server.session").warning(
                     "[session] deferred cancel finalization failed for %s",
-                    info.session_id, exc_info=True,
+                    info.session_id,
+                    exc_info=True,
                 )
 
         finalizer = asyncio.ensure_future(_finalize())
@@ -1737,11 +1915,11 @@ class SessionManager:
     def is_session_running(self, session_id: str) -> bool:
         """Report whether a session has work in flight.
 
-        True when the state is ``RUNNING`` or ``AWAITING_APPROVAL``, or when a
-        task exists and has not yet finished.  The state terms are OR-ed with
-        the task liveness check so a blocked-approval session reads as busy
-        (its task is suspended but still owns resources) and a task that
-        outlives a stale state still counts.
+        The durable execution record is checked first: a live lease, a live
+        owner process, or an approval wait means the session is busy even when
+        the local asyncio task is absent or a stale state says otherwise.  The
+        in-process state and task are then OR-ed in as transport-level signals
+        for the window between a task starting and its durable claim landing.
 
         Args:
             session_id: Session to probe.
@@ -1749,6 +1927,8 @@ class SessionManager:
         Returns:
             ``True`` when the session is executing or awaiting approval.
         """
+        if self.is_execution_live(session_id):
+            return True
         info = self._sessions.get(session_id)
         if info is None:
             for sess_dict in self._dir_sessions.values():
@@ -1757,7 +1937,9 @@ class SessionManager:
                     break
         if info is None:
             return False
-        return info.state in (SessionState.RUNNING, SessionState.AWAITING_APPROVAL) or (info.agent_task is not None and not info.agent_task.done())
+        return info.state in (SessionState.RUNNING, SessionState.AWAITING_APPROVAL) or (
+            info.agent_task is not None and not info.agent_task.done()
+        )
 
     def load_or_create_session(self, session_id: str, config: EncreConfig | None = None, mode: Any = None) -> SessionInfo:
         """Return the live session for *session_id*, loading it from disk when needed.
@@ -1789,15 +1971,13 @@ class SessionManager:
         """
         existing = self._sessions.get(session_id)
         if existing is not None:
-            return existing
+            return self._apply_ember_identity(existing)
 
         # Autonomy (self-produced) sessions are not conversations: they cannot
         # be resumed, continued or reopened through the user path.  Their sole
         # entry point is the evolution graph's provenance drawer.
         if str(session_id or "").startswith("autonomy-"):
-            raise ValueError(
-                "autonomy sessions are self-produced and cannot be resumed as conversations"
-            )
+            raise ValueError("autonomy sessions are self-produced and cannot be resumed as conversations")
 
         # A live instance may sit in a parked pool when the user is in one
         # mode yet resumes a session from another; returning it keeps the
@@ -1808,7 +1988,7 @@ class SessionManager:
             if stashed is not None:
                 # Promote into the active pool so later lookups stay O(1).
                 self._sessions[session_id] = stashed
-                return stashed
+                return self._apply_ember_identity(stashed)
 
         dir_path = self._session_dir_path(session_id)
         if dir_path.is_dir() and not (dir_path / "meta.json").exists():
@@ -1834,16 +2014,15 @@ class SessionManager:
                 if meta and not (cfg.workspace or "").strip():
                     saved_model = (meta.get("metadata", {}) or {}).get("active_model")
                     saved_index = resolve_model_index(cfg, saved_model)
-                    if (
-                        saved_index is not None
-                        and getattr(cfg.models[saved_index], "enabled", True)
-                    ):
+                    if saved_index is not None and getattr(cfg.models[saved_index], "enabled", True):
                         cfg.active_model_index = saved_index
                         cfg.apply_active_model()
                 if mode is None:
                     from encre import AgentMode
+
                     mode = AgentMode.WORKSPACE if (cfg.workspace or "").strip() else AgentMode.GENERAL
                 from encre import EncreAgent
+
                 agent = EncreAgent(config=cfg, tool_registry=tool_registry, mode=mode, defer_plugins=True)
                 agent.telemetry.session_id = session_id
                 agent.session = EncreSession.load_from_dir(str(dir_path), cfg)
@@ -1862,8 +2041,12 @@ class SessionManager:
                 with contextlib.suppress(Exception):
                     agent.telemetry.restore_session_cost_from_jsonl()
                 info = SessionInfo(session_id=session_id, agent=agent)
+                # Seal the Ember identity at load time: whatever a stale meta
+                # or index row says, the dedicated Ember session must never
+                # surface as an ordinary conversation.
+                self._apply_ember_identity(info)
                 # Record the directory the session came from -- it may belong
-                # to a different workspace when resumed from the flat iWork list.
+                # to a different workspace when resumed from the flat Workspace list.
                 info.sessions_dir = str(dir_path.parent)
                 if meta:
                     info.created_at = meta.get("created_at", time.time())
@@ -1876,10 +2059,7 @@ class SessionManager:
                     _meta_metadata = meta.get("metadata", {}) or {}
                     # The index row serves as the fallback when the last
                     # meta.json save predates the rename.
-                    _idx_entry = (
-                        self._load_index_for_dir(info.sessions_dir or self._get_sessions_dir()).get(session_id)
-                        or {}
-                    )
+                    _idx_entry = self._load_index_for_dir(info.sessions_dir or self._get_sessions_dir()).get(session_id) or {}
                     _restored_name = _meta_metadata.get("name") or _idx_entry.get("name") or ""
                     if _restored_name:
                         info.metadata["name"] = _restored_name
@@ -1910,9 +2090,41 @@ class SessionManager:
                 # A corrupt transcript must not wedge the session: fall back to
                 # a fresh session reusing the same id so the caller's handle
                 # remains valid.
-                return self.create_session(config=config, session_id=session_id, mode=mode)
+                return self._apply_ember_identity(
+                    self.create_session(config=config, session_id=session_id, mode=mode)
+                )
 
-        return self.create_session(config=config, session_id=session_id, mode=mode)
+        return self._apply_ember_identity(
+            self.create_session(config=config, session_id=session_id, mode=mode)
+        )
+
+    @staticmethod
+    def _apply_ember_identity(info: SessionInfo) -> SessionInfo:
+        """Stamp the Ember identity onto its dedicated session.
+
+        The Ember surface owns exactly one session id (``ember-main``).  Every
+        load path — live pool, parked pool, disk restore or fresh creation —
+        funnels through this seal, so a stale ``normal`` label written by an
+        older build can never surface the session as an ordinary conversation.
+        When the dedicated file is missing entirely the caller still creates a
+        brand-new empty session under the same id: Ember never falls back to
+        another session's transcript.
+
+        Args:
+            info: Session resolved for the requested id.
+
+        Returns:
+            The same info, carrying ``origin/channel = "ember"`` when the id is
+            the Ember session id; unchanged otherwise.
+        """
+        if info.session_id == EMBER_SESSION_ID:
+            info.metadata["origin"] = "ember"
+            info.metadata["channel"] = "ember"
+            sess = getattr(info.agent, "session", None)
+            if sess is not None:
+                sess.metadata["origin"] = "ember"
+                sess.metadata["channel"] = "ember"
+        return info
 
     async def remove_session(self, session_id: str) -> None:
         """Evict a session from memory after cancelling its run and flushing it to disk.
@@ -2000,11 +2212,41 @@ class SessionManager:
 
         from encre import purge_session
 
-        purge_report = purge_session(session_id, sessions_dir=sessions_dir)
-        if purge_report.removed:
-            removed = True
+        # A session folder can live in the active directory, the global one, or
+        # a workspace directory.  Purging only ``sessions_dir`` left the folder
+        # behind in every other case (workspace sessions, sessions created
+        # before a workspace switch), which is why deleted sessions piled up on
+        # disk while their index rows disappeared.  Collect every directory that
+        # actually holds this id and purge each of them; the derived stores
+        # (telemetry / rollback / sub-agents) are shared and removal is
+        # idempotent, so repeating the call is safe.
+        target_dirs: list[str] = []
+        if sessions_dir:
+            target_dirs.append(sessions_dir)
+        for dir_path in self._all_sessions_dirs():
+            if dir_path in target_dirs:
+                continue
+            if (pathlib.Path(dir_path) / session_id).is_dir():
+                target_dirs.append(dir_path)
+        if not target_dirs:
+            target_dirs.append(sessions_dir or self._get_sessions_dir())
 
+        for dir_path in target_dirs:
+            if purge_session(session_id, sessions_dir=dir_path).removed:
+                removed = True
+
+        # Record the deletion durably: a purge that failed part-way (locked
+        # file, partial I/O) leaves the folder on disk, and without this
+        # marker the disk bootstrap would rebuild the row and resurrect the
+        # session on the next listing or restart.  Every sessions directory is
+        # stamped so a folder surviving in any of them stays invisible.
         active_dir = self._get_sessions_dir()
+        try:
+            for dir_path in self._all_sessions_dirs():
+                self._record_deleted_ids(dir_path, [session_id])
+        except Exception:
+            pass
+
         had_index = False
         for dir_path in self._all_sessions_dirs():
             index = self._load_index_for_dir(dir_path)
@@ -2023,9 +2265,8 @@ class SessionManager:
             removed = True
         if not removed:
             import logging
-            logging.getLogger("encre.server.session").warning(
-                "delete_session_from_disk: session %s not found anywhere", session_id
-            )
+
+            logging.getLogger("encre.server.session").warning("delete_session_from_disk: session %s not found anywhere", session_id)
         return removed
 
     # ----- archive and restore: hide and unhide a session -----
@@ -2205,7 +2446,7 @@ class SessionManager:
                 the renderer, which reads either spelling.
             """
             sid = idx.get("session_id", "")
-            if not sid or sid == EOK_SESSION_ID or sid in seen:
+            if not sid or sid == EMBER_SESSION_ID or sid in seen:
                 return
             seen.add(sid)
             meta = dict(idx.get("metadata", {}) or {})
@@ -2213,17 +2454,19 @@ class SessionManager:
             if ws:
                 meta["workspace"] = ws
                 meta["workspace_path"] = ws
-            result.append({
-                "session_id": sid,
-                "created_at": idx.get("created_at", 0),
-                "last_active": idx.get("last_active", 0),
-                "state": self.get_session_state(sid) if info is not None else SessionState.IDLE.value,
-                "metadata": meta,
-                "preview": idx.get("preview", ""),
-                "name": idx.get("name", ""),
-                "channel": idx.get("channel", "normal"),
-                "message_count": idx.get("message_count", 0),
-            })
+            result.append(
+                {
+                    "session_id": sid,
+                    "created_at": idx.get("created_at", 0),
+                    "last_active": idx.get("last_active", 0),
+                    "state": self.get_session_state(sid) if info is not None else SessionState.IDLE.value,
+                    "metadata": meta,
+                    "preview": idx.get("preview", ""),
+                    "name": idx.get("name", ""),
+                    "channel": idx.get("channel", "normal"),
+                    "message_count": idx.get("message_count", 0),
+                }
+            )
 
         # Resident archived sessions, spanning the active and every parked pool.
         # Pooled rather than locked: _entry() only reads, and the seen set makes
@@ -2232,11 +2475,10 @@ class SessionManager:
         # to a caller that may mutate them.
         for pool in [self._sessions, *self._dir_sessions.values()]:
             for sid, info in pool.items():
-                if not (info.metadata.get("archived") or (
-                    hasattr(info.agent, "session")
-                    and info.agent.session
-                    and info.agent.session.metadata.get("archived")
-                )):
+                if not (
+                    info.metadata.get("archived")
+                    or (hasattr(info.agent, "session") and info.agent.session and info.agent.session.metadata.get("archived"))
+                ):
                     continue
                 idx = self._make_index_entry(info)
                 _entry(info, idx)
@@ -2255,9 +2497,7 @@ class SessionManager:
                 # Prefer the transcript's real last-message time over the
                 # possibly stale index value.
                 fallback_active = entry.get("last_active", 0)
-                last_active = EncreSession.read_meta_last_active(
-                    os.path.join(dir_path, sid), fallback_active
-                )
+                last_active = EncreSession.read_meta_last_active(os.path.join(dir_path, sid), fallback_active)
                 entry = dict(entry)
                 entry["last_active"] = last_active
                 entry["metadata"] = {"workspace": entry.get("workspace", "")} if entry.get("workspace") else {}
@@ -2269,8 +2509,8 @@ class SessionManager:
     def _all_sessions_dirs(self) -> list[str]:
         """Return every sessions directory able to hold desktop sessions.
 
-        The union is: the active directory, the global directory, the iClaw
-        directory, and one directory per registered iWork workspace.  Both
+        The union is: the active directory, the global directory, the legacy
+        adapter directory, and one directory per registered workspace.  Both
         :meth:`delete_session_from_disk` and :meth:`_set_archived` iterate this
         so a session cannot be resurrected through a directory that still
         carries a stale entry for it.
@@ -2280,13 +2520,13 @@ class SessionManager:
         """
         dirs: list[str] = []
         active = self._get_sessions_dir()
-        for d in (active, str(get_data_dir() / "sessions"), str(get_data_dir() / "iclaw" / "sessions")):
+        for d in (active, str(get_data_dir() / "sessions")):
             if d not in dirs:
                 dirs.append(d)
         try:
-            iwork_root = get_data_dir() / "iwork"
-            if iwork_root.is_dir():
-                for ws_dir in iwork_root.iterdir():
+            workspace_root = get_data_dir() / "workspaces"
+            if workspace_root.is_dir():
+                for ws_dir in workspace_root.iterdir():
                     if not ws_dir.is_dir():
                         continue
                     d = str(ws_dir / "sessions")
@@ -2343,11 +2583,7 @@ class SessionManager:
                     break
         if info is not None and (
             info.metadata.get("temp_chat")
-            or (
-                hasattr(info.agent, "session")
-                and info.agent.session
-                and info.agent.session.metadata.get("temp_chat")
-            )
+            or (hasattr(info.agent, "session") and info.agent.session and info.agent.session.metadata.get("temp_chat"))
         ):
             if not manual and info.metadata.get("name_manually_renamed"):
                 # A programmatic rename (the auto-namer and similar) must never
@@ -2381,8 +2617,7 @@ class SessionManager:
         # keeps the caller's success path quiet: nothing was written, so no
         # rename broadcast should announce a change.
         if not manual and (
-            index[session_id].get("name_manually_renamed")
-            or (info is not None and info.metadata.get("name_manually_renamed"))
+            index[session_id].get("name_manually_renamed") or (info is not None and info.metadata.get("name_manually_renamed"))
         ):
             return True
         index[session_id]["name"] = new_name
@@ -2409,7 +2644,7 @@ class SessionManager:
         return True
 
     def try_resume_most_recent(self, config: EncreConfig | None = None) -> SessionInfo | None:
-        """Resume the most recently active non-Eok session, or say none exists.
+        """Resume the most recently active non-Ember session, or say none exists.
 
         Meant for startup: it warms the index, reconciles it with the directory
         listing, picks the session with the greatest ``last_active`` (falling
@@ -2429,7 +2664,7 @@ class SessionManager:
         """
         self._get_sessions_dir()  # ensures index loaded
         self._bootstrap_index_from_disk()
-        candidates = [sid for sid in self._index if sid != EOK_SESSION_ID]
+        candidates = [sid for sid in self._index if sid != EMBER_SESSION_ID]
         if not candidates:
             return None
         best_sid = max(
@@ -2457,8 +2692,8 @@ class SessionManager:
     def active_count(self) -> int:
         """Number of sessions resident in the active pool.
 
-        Reported by :mod:`encre.server.admin`, the transport status endpoints,
-        and the iClaw profile as ``active_sessions``.  Counts only the active
+        Reported by :mod:`encre.server.admin` and the transport status
+        endpoints as ``active_sessions``.  Counts only the active
         pool, so sessions parked by a workspace switch are excluded; use
         :meth:`iter_sessions` combined with the parked pools when a full count
         is required.
@@ -2491,22 +2726,18 @@ class SessionManager:
         with self._lock:
             infos = list(self._sessions.values())
         for info in infos:
-            if info.session_id == EOK_SESSION_ID:
+            if info.session_id == EMBER_SESSION_ID:
                 continue
             if hasattr(info.agent, "session") and info.agent.session and info.agent.session.metadata.get("temp_chat"):
                 continue
             if info.metadata.get("archived") or (
-                hasattr(info.agent, "session")
-                and info.agent.session
-                and info.agent.session.metadata.get("archived")
+                hasattr(info.agent, "session") and info.agent.session and info.agent.session.metadata.get("archived")
             ):
                 continue
             # Autonomy (self-produced) sessions never surface in any listing;
             # their sole entry point is the evolution graph.
             if _is_autonomy_session_meta(info.metadata) or (
-                hasattr(info.agent, "session")
-                and info.agent.session
-                and _is_autonomy_session_meta(info.agent.session.metadata)
+                hasattr(info.agent, "session") and info.agent.session and _is_autonomy_session_meta(info.agent.session.metadata)
             ):
                 continue
             msg_count = 0
@@ -2515,9 +2746,7 @@ class SessionManager:
                 msg_count, preview = info.agent.session.get_summary()
             meta = dict(info.metadata)
             ws = meta.get("workspace") or (
-                info.agent.session.metadata.get("workspace")
-                if hasattr(info.agent, "session") and info.agent.session
-                else None
+                info.agent.session.metadata.get("workspace") if hasattr(info.agent, "session") and info.agent.session else None
             )
             if not ws:
                 try:
@@ -2525,29 +2754,32 @@ class SessionManager:
                     if sid_dir.is_dir():
                         _meta = EncreSession.read_meta(str(sid_dir))
                         if isinstance(_meta, dict):
-                            ws = (
-                                ((_meta.get("metadata", {}) or {}).get("workspace"))
-                                or _meta.get("workspace")
-                                or ""
-                            )
+                            ws = ((_meta.get("metadata", {}) or {}).get("workspace")) or _meta.get("workspace") or ""
                 except Exception:
                     ws = ""
             if ws and "workspace_path" not in meta:
                 meta["workspace"] = ws
                 meta["workspace_path"] = ws
-            result.append({
-                "session_id": info.session_id,
-                "created_at": info.created_at,
-                "last_active": getattr(info.agent.session, "last_message_at", info.agent.session.updated_at) if hasattr(info.agent, "session") and info.agent.session else info.last_active,
-                "state": info.state.value,
-                "metadata": meta,
-                "preview": preview,
-                "name": info.metadata.get("name", self._index.get(info.session_id, {}).get("name", "")),
-                "channel": (info.agent.session.metadata.get("channel") if hasattr(info.agent, "session") and info.agent.session and info.agent.session.metadata
-                            else info.metadata.get("channel", "normal")),
-                "source": info.metadata.get("source"),
-                "message_count": msg_count,
-            })
+            result.append(
+                {
+                    "session_id": info.session_id,
+                    "created_at": info.created_at,
+                    "last_active": getattr(info.agent.session, "last_message_at", info.agent.session.updated_at)
+                    if hasattr(info.agent, "session") and info.agent.session
+                    else info.last_active,
+                    "state": info.state.value,
+                    "metadata": meta,
+                    "preview": preview,
+                    "name": info.metadata.get("name", self._index.get(info.session_id, {}).get("name", "")),
+                    "channel": (
+                        info.agent.session.metadata.get("channel")
+                        if hasattr(info.agent, "session") and info.agent.session and info.agent.session.metadata
+                        else info.metadata.get("channel", "normal")
+                    ),
+                    "source": info.metadata.get("source"),
+                    "message_count": msg_count,
+                }
+            )
         return result
 
     def query_index(self, include_archived: bool = False) -> list[dict[str, Any]]:
@@ -2581,36 +2813,30 @@ class SessionManager:
         with self._lock:
             index_items = list(self._index.items())
         for sid, entry in index_items:
-            if sid == EOK_SESSION_ID:
+            if sid == EMBER_SESSION_ID:
                 continue
             if entry.get("temp_chat"):
                 continue
             with self._lock:
-                in_memory = sid in self._sessions or any(
-                    sid in d for d in self._dir_sessions.values()
-                )
+                in_memory = sid in self._sessions or any(sid in d for d in self._dir_sessions.values())
             if not in_memory and not os.path.isdir(os.path.join(sessions_dir, sid)):
                 continue
             fallback_active = entry.get("last_active", 0)
-            last_active = EncreSession.read_meta_last_active(
-                os.path.join(sessions_dir, sid), fallback_active
+            last_active = EncreSession.read_meta_last_active(os.path.join(sessions_dir, sid), fallback_active)
+            entries.append(
+                {
+                    "session_id": sid,
+                    "created_at": entry.get("created_at", 0),
+                    "last_active": last_active,
+                    "state": SessionState.IDLE.value,
+                    "metadata": ({"workspace": entry.get("workspace", "")} if entry.get("workspace") else {}),
+                    "preview": entry.get("preview", ""),
+                    "name": entry.get("name", ""),
+                    "channel": entry.get("channel", "normal"),
+                    "message_count": entry.get("message_count", 0),
+                    "archived": entry.get("archived", False),
+                }
             )
-            entries.append({
-                "session_id": sid,
-                "created_at": entry.get("created_at", 0),
-                "last_active": last_active,
-                "state": SessionState.IDLE.value,
-                "metadata": (
-                    {"workspace": entry.get("workspace", "")}
-                    if entry.get("workspace")
-                    else {}
-                ),
-                "preview": entry.get("preview", ""),
-                "name": entry.get("name", ""),
-                "channel": entry.get("channel", "normal"),
-                "message_count": entry.get("message_count", 0),
-                "archived": entry.get("archived", False),
-            })
         entries.sort(key=lambda e: e.get("last_active", e.get("created_at", 0)), reverse=True)
         # Archived rows are filtered *after* sorting, so the archived slice
         # still appears most-recent-first in the archive manager view.

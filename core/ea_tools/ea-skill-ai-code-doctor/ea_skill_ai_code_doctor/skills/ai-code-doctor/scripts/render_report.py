@@ -1,7 +1,39 @@
 #!/usr/bin/env python3
-from __future__ import annotations
+# -*- coding: utf-8 -*-
 
-"""Render the HTML audit report from structured JSON with safe escaping."""
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+"""Render the HTML audit report from structured JSON with safe escaping.
+
+This module turns the structured report produced by the ai-code-doctor
+analyzer into a self-contained HTML document by substituting
+``{{PLACEHOLDER}}`` tokens in a template. Every user-controlled field is
+HTML-escaped before insertion (:func:`_text` / :func:`_text_list`) so a
+finding title or an optimized code snippet cannot inject markup; the
+renderer also validates that every placeholder is consumed and rejects
+unknown ones, so a template/report mismatch fails loudly instead of
+silently emitting a half-rendered page.
+"""
+
+from __future__ import annotations
 
 import html
 import json

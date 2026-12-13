@@ -183,11 +183,17 @@ if (typeof window !== "undefined") {
   });
 }
 
+/** Reserved sidebar container for `mount_point: "sidebar"` providers. */
+const SIDEBAR_SLOT_ID = "plugin-sidebar-slot";
+
 function anchorFor(mountPoint: string): HTMLElement | null {
   const normalized = (mountPoint || "panel").trim();
   switch (normalized) {
     case "sidebar":
-      return document.getElementById("sidebar");
+      // Mount into the reserved slot, not into <nav> itself: the sidebar is an
+      // overflow-hidden flex column that is already filled by its content
+      // column, so an appended panel would be shrunk to zero height.
+      return document.getElementById(SIDEBAR_SLOT_ID) ?? document.getElementById("sidebar");
     case "chat-overlay":
     case "panel":
       return document.getElementById("chat-view");
@@ -298,6 +304,9 @@ async function mount(provider: PluginUiProvider): Promise<void> {
   body.appendChild(frame);
   host.appendChild(body);
   anchor.appendChild(host);
+  // The sidebar slot stays hidden while no sidebar panel is mounted so it
+  // never eats layout space; reveal it as soon as one takes the slot.
+  if (anchor.id === SIDEBAR_SLOT_ID) anchor.hidden = false;
   const record: MountedProvider = { key, plugin, providerName, provider, surface, frame };
   _mounted.set(key, record);
   // Register the frame window before loading so early `encre.post` calls are
@@ -322,6 +331,14 @@ function unmount(record: MountedProvider): void {
   if (record.frame.contentWindow) _frames.delete(record.frame.contentWindow);
   record.surface.dispose();
   _mounted.delete(record.key);
+  hideSidebarSlotIfEmpty();
+}
+
+/** Collapse the reserved sidebar slot once its last panel has been removed. */
+function hideSidebarSlotIfEmpty(): void {
+  const slot = document.getElementById(SIDEBAR_SLOT_ID);
+  if (!slot) return;
+  if (!slot.querySelector(".encre-plugin-container")) slot.hidden = true;
 }
 
 let _eventBridgeInstalled = false;

@@ -212,7 +212,11 @@ class PhasePromptMixin:
         # order.  Without this guard a terse automation prompt ("summarise the
         # logs") could classify as conversation and switch the delivery blocks
         # off for a job that has nobody to answer a clarifying question.
-        if self.sub_agent_depth > 0 or t.system_prompt is not None or self._profile.mode == "automation":
+        if (
+            self.sub_agent_depth > 0
+            or t.system_prompt is not None
+            or self._profile.mode == "automation"
+        ):
             register = "work"
         t.register = register
 
@@ -223,7 +227,9 @@ class PhasePromptMixin:
         # requirements after the user says "actually, let's do X instead".
         _detected_change = _detect_requirement_change(t.prompt)
         if _detected_change and self._state_mgr.user_requirements_summary:
-            logger.info("[run] detected requirement change: %s -- clearing cached summary", _detected_change)
+            logger.info(
+                "[run] detected requirement change: %s -- clearing cached summary", _detected_change
+            )
             self._state_mgr.user_requirements_summary = ""
 
         # Plan-Do-Review (WORKSPACE profile, top-level turn): build a step
@@ -245,10 +251,14 @@ class PhasePromptMixin:
             _model_steps: list[dict[str, str]] | None = None
             try:
                 _model_steps = await _features.decompose_task_with_model(
-                    t.prompt, self.backend, max_steps=self._pdr.MAX_STEPS,
+                    t.prompt,
+                    self.backend,
+                    max_steps=self._pdr.MAX_STEPS,
                 )
             except Exception:
-                logger.warning("[run] PDR model decomposition crashed; structural fallback", exc_info=True)
+                logger.warning(
+                    "[run] PDR model decomposition crashed; structural fallback", exc_info=True
+                )
                 _model_steps = None
             if _model_steps:
                 self._pdr.initialize(t.prompt, steps=_model_steps)
@@ -289,19 +299,9 @@ class PhasePromptMixin:
         _model_profile = self._model_profile()
         tools = None
         if self.backend.supports_tool_calling():
-            # Domain tool-set bookkeeping (drives the weak-model profile).
-            self._tool_set_name = self._resolve_tool_set_for_mode(intents)
-            # Pre-activate the best-matching plugin groups for this turn so a
-            # clear request ("query the database", "use docker") does not need
-            # a discovery round-trip.  Best-effort: the default surface still
-            # works when nothing matches, and manage can unlock more.
-            try:
-                _pre = self.discovery.auto_activate_plugins(self.session.id, t.prompt)
-                if _pre:
-                    logger.debug("[tools] pre-activated: %s", ", ".join(_pre))
-            except Exception:
-                logger.warning("[tools] plugin pre-activation failed", exc_info=True)
-            tools = self.discovery.get_active_tools_payload(self.session.id, fmt="openai", profile=_model_profile)
+            tools = self.discovery.get_active_tools_payload(
+                self.session.id, fmt="openai", profile=_model_profile
+            )
 
         # Capture whether a custom system prompt was provided BEFORE it is
         # built below.  Once built/prepended, ``system_prompt`` is never
@@ -313,7 +313,10 @@ class PhasePromptMixin:
             # contract entirely (agents with no system prompt, temp chats).
             system_prompt = None
         _original_system_prompt_was_none = system_prompt is None
-        _skip_enrichment = not _original_system_prompt_was_none and slash_command_mode not in ("goal", "spec")
+        _skip_enrichment = not _original_system_prompt_was_none and slash_command_mode not in (
+            "goal",
+            "spec",
+        )
 
         # The fingerprint of everything the built system prompt depends on.  ONE
         # tuple serves both decisions -- whether the builder has to run again,
@@ -335,9 +338,7 @@ class PhasePromptMixin:
         # refreshing them never rewrites (or re-bills) the cached prefix.  The
         # response register is absent for the same reason: every register
         # section stays in the prefix and the live one is declared per turn.
-        _custom_sys_hash = hashlib.sha256(
-            (system_prompt or "").encode("utf-8")
-        ).hexdigest()[:16]
+        _custom_sys_hash = hashlib.sha256((system_prompt or "").encode("utf-8")).hexdigest()[:16]
         _prefix_key = (
             self.session.id,
             self.config.permission_mode,
@@ -468,7 +469,10 @@ class PhasePromptMixin:
         # Keeping these as two separate tuples is what previously let a changed
         # response language, workspace root, slash-command list or tool
         # description get rebuilt and then silently discarded.
-        _is_frozen_turn = getattr(self, "_frozen_system_prompt", None) is not None and getattr(self, "_frozen_sys_sig", None) == _prefix_key
+        _is_frozen_turn = (
+            getattr(self, "_frozen_system_prompt", None) is not None
+            and getattr(self, "_frozen_sys_sig", None) == _prefix_key
+        )
         # ── Compiler-driven block supply (priority table lives in
         # encre.context_compiler) ──  Producers below only *supply* candidate
         # blocks into sections; the context compiler alone decides section
@@ -487,7 +491,6 @@ class PhasePromptMixin:
         # annotation tracks it across turns.
         _mode_gain = getattr(self._profile, "prompt_gain", "") or ""
         if not _skip_enrichment and _mode_gain:
-
             _supply(ContextSection.BACKGROUND, "Mode", _mode_gain)
 
         # Active register body.  Only the register governing this turn is
@@ -507,9 +510,10 @@ class PhasePromptMixin:
         # user asks for code.  Supplied for delegated runs too: a sub-agent used
         # to get this section baked into its prefix, and dropping the bake must
         # not silently drop the guidance.
-        _specialty_text = specialty_block_text(getattr(self.prompt_builder, "specialty", "general"), intents)
+        _specialty_text = specialty_block_text(
+            getattr(self.prompt_builder, "specialty", "general"), intents
+        )
         if _specialty_text:
-
             _supply(ContextSection.BACKGROUND, "Specialty", _specialty_text)
 
         # Skill discovery is not baked into the prompt: the model searches
@@ -525,7 +529,6 @@ class PhasePromptMixin:
         if tools:
             _tool_index_text = self._render_tool_skill_index(_tool_names(tools))
             if _tool_index_text:
-
                 _supply(ContextSection.BACKGROUND, "Tool Skill Index", _tool_index_text)
 
         # Project snapshot.  Deliberately NOT baked into the frozen prefix: the
@@ -535,7 +538,6 @@ class PhasePromptMixin:
         # GENERAL mode never receives it: its file surface is the session
         # files directory, so workspace identity must not leak in.
         if not _skip_enrichment and ws_summary and _agent_mode != "general":
-
             _supply(ContextSection.BACKGROUND, "Project Snapshot", ws_summary)
 
         # Workspace directory tree.  Supplied only once real tool activity
@@ -545,7 +547,6 @@ class PhasePromptMixin:
         if not _skip_enrichment and _tool_activity and ws_root and _agent_mode != "general":
             tree_ctx = self._ctx_bldr.build_directory_tree(ws_root)
             if tree_ctx:
-
                 _supply(ContextSection.BACKGROUND, "Workspace Structure", tree_ctx)
 
         # Architecture contract artifact (workspace mode): design decisions
@@ -555,7 +556,6 @@ class PhasePromptMixin:
         if not _skip_enrichment and self._profile.contract_inject:
             contract_ctx = self._ctx_bldr.build_architecture_contract()
             if contract_ctx:
-
                 _supply(ContextSection.BACKGROUND, "Architecture Contract", contract_ctx)
 
         # Plan-Do-Review progress (WORKSPACE profile): the current step,
@@ -565,7 +565,6 @@ class PhasePromptMixin:
         if not _skip_enrichment and self._pdr_active:
             pdr_ctx = self._pdr.get_context()
             if pdr_ctx:
-
                 _supply(ContextSection.BACKGROUND, "Plan-Do-Review", pdr_ctx)
 
         # Self-evolution snapshot (competence ladder, style statistics,
@@ -599,7 +598,6 @@ class PhasePromptMixin:
                     _evo_parts.append(_directives)
             _evo_text = "\n\n".join(_evo_parts)
             if _evo_text:
-
                 _supply(ContextSection.BACKGROUND, "Self-Evolution", _evo_text)
 
         # Skill / tool-skill / doc-skill prompts (doc -> tool -> skill order
@@ -700,19 +698,17 @@ class PhasePromptMixin:
                 # math (not query-driven) so month-old knowledge reaches every
                 # turn without depending on recall similarity.
                 stable_prompt = self._ctx_bldr.build_stable_profile_prompt()
-                from encre.improve.eok.bus import EOK_SESSION_ID as _EOK_SESSION
-                from encre.improve.eok.persona import persona_brief as _persona_brief
-                from encre.improve.eok.persona import steward_brief as _steward_brief
+                from encre.improve.autonomy.bus import EMBER_SESSION_ID as _EMBER_SESSION
+                from encre.improve.autonomy.persona import persona_brief as _persona_brief
+                from encre.improve.autonomy.persona import steward_brief as _steward_brief
 
-                _is_eok_thread = str(getattr(self.session, "id", "")) == _EOK_SESSION
-                _eok_persona = (
-                    _persona_brief(bool(stable_prompt)) if _is_eok_thread else ""
-                )
+                _is_ember_thread = str(getattr(self.session, "id", "")) == _EMBER_SESSION
+                _ember_persona = _persona_brief(bool(stable_prompt)) if _is_ember_thread else ""
                 if stable_prompt:
                     _supply(ContextSection.BACKGROUND, "Self-Evolution", stable_prompt)
-                if _eok_persona:
-                    _supply(ContextSection.BACKGROUND, "Eok persona", _eok_persona)
-                    _supply(ContextSection.BACKGROUND, "Eok duties", _steward_brief())
+                if _ember_persona:
+                    _supply(ContextSection.BACKGROUND, "Ember persona", _ember_persona)
+                    _supply(ContextSection.BACKGROUND, "Ember duties", _steward_brief())
             except Exception:
                 logger.debug("exception suppressed", exc_info=True)
             # Rejected-then-accepted answer lesson: when this exact request has
@@ -742,7 +738,6 @@ class PhasePromptMixin:
                 try:
                     profile_prompt = self._ctx_bldr.build_profile_prompt(prompt)
                     if profile_prompt:
-
                         _supply(ContextSection.BACKGROUND, "Profile", profile_prompt)
                 except Exception:
                     logger.debug("exception suppressed", exc_info=True)
@@ -751,7 +746,6 @@ class PhasePromptMixin:
                 try:
                     soul_prompt = self._ctx_bldr.build_soul_prompt()
                     if soul_prompt:
-
                         _supply(ContextSection.IDENTITY, "Soul", soul_prompt)
                 except Exception:
                     logger.debug("exception suppressed", exc_info=True)
@@ -765,7 +759,6 @@ class PhasePromptMixin:
                 try:
                     meta_ctx = self.meta.get_self_awareness_context()
                     if meta_ctx:
-
                         _supply(ContextSection.BACKGROUND, "Self-Awareness", meta_ctx)
                 except Exception:
                     logger.debug("exception suppressed", exc_info=True)
@@ -773,25 +766,20 @@ class PhasePromptMixin:
             try:
                 device_prompt = self._ctx_bldr.build_device_context_prompt()
                 if device_prompt:
-
                     _supply(ContextSection.BACKGROUND, "Device Context", device_prompt)
             except Exception:
                 logger.debug("exception suppressed", exc_info=True)
         stage_prompt = self._build_stage_prompt()
         if stage_prompt:
-
             _supply(ContextSection.BACKGROUND, "Task Stage", stage_prompt)
         working_set_prompt = self._build_working_set_prompt()
         if working_set_prompt:
-
             _supply(ContextSection.BACKGROUND, "Current Task", working_set_prompt)
         turn_summary_prompt = self._build_turn_summary_prompt()
         if turn_summary_prompt:
-
             _supply(ContextSection.BACKGROUND, "Prior Turns", turn_summary_prompt)
         stuck_prompt = self._build_stuck_recovery_prompt()
         if stuck_prompt:
-
             _supply(ContextSection.BACKGROUND, "Recovery", stuck_prompt)
         # Inject user rules (project-level + global)
         try:
@@ -830,12 +818,18 @@ class PhasePromptMixin:
                         "Headless Override",
                         (
                             "\n\n## Headless Execution Override (authoritative)\n"
-                            "This is a background automation / sub-agent run; no live user is waiting."
-                            ' Conversational user rules such as "answer only" or "no file operations"'
-                            " govern how you REPORT the result, not whether you may act. They must never"
-                            " stop you from using the tools this task requires (web search, file read/write,"
-                            " terminal, ...). Complete the task with whichever tools are needed -- do not"
-                            " refuse, ask permission, or postpone it because of conversational constraints."
+                            "This is a background automation / sub-agent run; "
+                            "no live user is waiting."
+                            ' Conversational user rules such as "answer only" '
+                            'or "no file operations"'
+                            " govern how you REPORT the result, not whether you "
+                            "may act. They must never"
+                            " stop you from using the tools this task requires "
+                            "(web search, file read/write,"
+                            " terminal, ...). Complete the task with whichever "
+                            "tools are needed -- do not"
+                            " refuse, ask permission, or postpone it because of "
+                            "conversational constraints."
                         ),
                     )
         except Exception:
@@ -846,7 +840,6 @@ class PhasePromptMixin:
         try:
             ctx_files_hint = self._ctx_bldr.build_context_files_hint()
             if ctx_files_hint:
-
                 _supply(ContextSection.SAFETY_RULES, "Context Files", ctx_files_hint)
         except Exception:
             logger.debug("exception suppressed", exc_info=True)
@@ -865,7 +858,9 @@ class PhasePromptMixin:
             _ctx_window = 0
         _used_tokens = 0
         try:
-            _used_tokens = count_message_tokens(self.session.get_context_messages()) + estimate_tokens(system_prompt)
+            _used_tokens = count_message_tokens(
+                self.session.get_context_messages()
+            ) + estimate_tokens(system_prompt)
         except Exception:
             _used_tokens = 0
         _compiler = getattr(self, "_ctx_compiler", None)
@@ -879,9 +874,13 @@ class PhasePromptMixin:
         _compiled = _compiler.compile(
             ContextInputs(
                 soul_files={
-                    "soul": "\n\n".join(c for _n, c in _sections.get(ContextSection.IDENTITY, []) if c),
+                    "soul": "\n\n".join(
+                        c for _n, c in _sections.get(ContextSection.IDENTITY, []) if c
+                    ),
                 },
-                safety_rules="\n\n".join(c for _n, c in _sections.get(ContextSection.SAFETY_RULES, []) if c),
+                safety_rules="\n\n".join(
+                    c for _n, c in _sections.get(ContextSection.SAFETY_RULES, []) if c
+                ),
                 retrieved_fragments=[] if _skip_enrichment else _recall_fragments,
                 retrieved_blocks=_sections.get(ContextSection.RETRIEVED_MEMORY, []),
                 background_blocks=_sections.get(ContextSection.BACKGROUND, []),
@@ -896,7 +895,12 @@ class PhasePromptMixin:
         )
         _dyn = _compiled.blocks
         with contextlib.suppress(Exception):
-            self._emit_context_breakdown({section.name.lower(): tokens for section, tokens in _compiled.sections_tokens.items()})
+            self._emit_context_breakdown(
+                {
+                    section.name.lower(): tokens
+                    for section, tokens in _compiled.sections_tokens.items()
+                }
+            )
 
         # Block change detection lives in the context compiler: it compares
         # each emitted block against its previous-turn snapshot.  On the
@@ -906,7 +910,9 @@ class PhasePromptMixin:
         if not _is_frozen_turn:
             # ── Freeze turn: bake base + all current blocks into the system
             # prompt.  The compiler already advanced its snapshot.
-            system_prompt = system_prompt + "".join("\n\n" + content for _block_name, content in _dyn)
+            system_prompt = system_prompt + "".join(
+                "\n\n" + content for _block_name, content in _dyn
+            )
             self._frozen_system_prompt = system_prompt
             self._frozen_sys_sig = _prefix_key
         else:
@@ -1000,17 +1006,34 @@ class PhasePromptMixin:
         # it stays byte-identical so the provider prompt cache survives.
         if not _is_frozen_turn:
             has_system = any(
-                m.get("role") == "system" and m.get("branch_id", self.session.active_branch_id) == self.session.active_branch_id
+                m.get("role") == "system"
+                and m.get("branch_id", self.session.active_branch_id)
+                == self.session.active_branch_id
                 for m in self.session.messages
             )
             if has_system:
                 for i, m in enumerate(self.session.messages):
-                    if m.get("role") == "system" and m.get("branch_id", self.session.active_branch_id) == self.session.active_branch_id:
-                        self.session.messages[i] = {"role": "system", "content": system_prompt, "branch_id": self.session.active_branch_id}
+                    if (
+                        m.get("role") == "system"
+                        and m.get("branch_id", self.session.active_branch_id)
+                        == self.session.active_branch_id
+                    ):
+                        self.session.messages[i] = {
+                            "role": "system",
+                            "content": system_prompt,
+                            "branch_id": self.session.active_branch_id,
+                        }
                         self.session.mark_messages_dirty()
                         break
             else:
-                self.session.messages.insert(0, {"role": "system", "content": system_prompt, "branch_id": self.session.active_branch_id})
+                self.session.messages.insert(
+                    0,
+                    {
+                        "role": "system",
+                        "content": system_prompt,
+                        "branch_id": self.session.active_branch_id,
+                    },
+                )
                 self.session.mark_messages_dirty()
             _traj_sink = getattr(self.session, "trajectory_sink", None)
             if callable(_traj_sink):
@@ -1039,9 +1062,11 @@ class PhasePromptMixin:
         # persisted view, NOT the compaction overlay, so the overlay-vs-raw
         # concern below does not apply here.
         last_raw_user = None
-        for m in reversed(self.session.get_branch_messages(
-            self.session.active_branch_id, sanitize_for_model=False
-        )):
+        for m in reversed(
+            self.session.get_branch_messages(
+                self.session.active_branch_id, sanitize_for_model=False
+            )
+        ):
             if m.get("role") == "user" and not m.get("is_synthetic"):
                 last_raw_user = m
                 break
@@ -1061,7 +1086,8 @@ class PhasePromptMixin:
                 pass
             else:
                 logger.info(
-                    "[sub_agent] adding user message to session | prompt_len=%s | last_ctx_user_exists=%s",
+                    "[sub_agent] adding user message to session | "
+                    "prompt_len=%s | last_ctx_user_exists=%s",
                     len(prompt),
                     last_raw_user is not None,
                 )
@@ -1183,9 +1209,7 @@ class PhasePromptMixin:
             )
 
         if commit_instr:
-            parts.append(
-                "Git commit messages: " + commit_instr
-            )
+            parts.append("Git commit messages: " + commit_instr)
 
         if force_push:
             parts.append(
@@ -1245,7 +1269,9 @@ class PhasePromptMixin:
                         norm = RetrievedFragment(
                             doc_id=str(fr.get("doc_id") or fr.get("id") or "plugin"),
                             score=float(fr.get("score", 0.0) or 0.0),
-                            snippet=str(fr.get("snippet") or fr.get("content") or fr.get("text") or ""),
+                            snippet=str(
+                                fr.get("snippet") or fr.get("content") or fr.get("text") or ""
+                            ),
                         )
                     else:
                         continue
@@ -1303,16 +1329,18 @@ class PhasePromptMixin:
                 except Exception:
                     logger.debug("[run] graph session recall failed", exc_info=True)
                     hits = []
-                _absorb([
-                    RetrievedFragment(
-                        doc_id=str(
-                            (hit.entry.metadata or {}).get("session_id") or hit.entry.id
-                        ),
-                        score=float(hit.score),
-                        snippet=hit.snippet,
-                    )
-                    for hit in hits
-                ])
+                _absorb(
+                    [
+                        RetrievedFragment(
+                            doc_id=str(
+                                (hit.entry.metadata or {}).get("session_id") or hit.entry.id
+                            ),
+                            score=float(hit.score),
+                            snippet=hit.snippet,
+                        )
+                        for hit in hits
+                    ]
+                )
 
             merged.sort(key=lambda f: f.score, reverse=True)
             return [fr for fr in merged[:3] if fr.doc_id != (self.session.id or "")]
@@ -1372,7 +1400,11 @@ class SessionStartPhase(LoopPhase):
         # task gates to a greeting -- which is precisely how conversation got
         # answered as a deliverable.  In ``answer`` the recall/clarify discipline
         # is already carried by the system-prompt blocks that register keeps.
-        t.standing_orders_text = build_standing_orders_reminder() if (not t.skip_enrichment and t.register == "work") else ""
+        t.standing_orders_text = (
+            build_standing_orders_reminder()
+            if (not t.skip_enrichment and t.register == "work")
+            else ""
+        )
         t.standing_orders_injected = False
 
         # Checkpoint hard-gate state: injected once per run() when the number

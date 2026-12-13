@@ -78,7 +78,7 @@ def test_export_all_roundtrip(data_dir: Path, tmp_path: Path) -> None:
     # Log artifacts must be excluded from the export regardless of location.
     (data_dir / "logs").mkdir()
     (data_dir / "logs" / "debug.log").write_text("noise", encoding="utf-8")
-    (data_dir / "yimd.log").write_text("noise", encoding="utf-8")
+    (data_dir / "encre.log").write_text("noise", encoding="utf-8")
     (data_dir / "model").mkdir()
     (data_dir / "model" / "config.toml").write_text(encrypt('{"model": "gpt"}'), encoding="utf-8")
 
@@ -90,7 +90,7 @@ def test_export_all_roundtrip(data_dir: Path, tmp_path: Path) -> None:
 
     names = zipfile.ZipFile(zip_path).namelist()
     assert "logs/debug.log" not in names
-    assert "yimd.log" not in names
+    assert "encre.log" not in names
     assert "settings.json" in names
     assert "model/config.toml" in names
 

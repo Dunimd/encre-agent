@@ -56,7 +56,7 @@ class RulePointer:
     priority: int = 0
 
 
-_GLOBAL_RULES_DIR = "rules"
+_GLOBAL_RULES_DIR = "config/rules"
 # Name of the subdirectory (under the Encre data dir) that holds global rules.
 
 _PROJECT_RULE_PATTERNS: list[tuple[str, int, str]] = [
@@ -83,7 +83,7 @@ _CONTEXT_FILE_NAMES = ("AGENTS.md", "AGENTS.override.md", "CLAUDE.md")
 def read_global_rule_text(path: str) -> str:
     """Read a global rule file, decrypting it at rest.
 
-    Global rules live beside ``soul/`` and ``memory/`` and are encrypted with
+    Global rules live under ``config/rules/`` and are encrypted with
     the same AES-256-GCM master key.  Rule files written before that migration
     are still plain Markdown, so a failed decrypt falls back to the raw text.
 

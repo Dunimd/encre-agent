@@ -35,21 +35,19 @@ experience. It is composed of three collaborating components:
 * :class:`~encre.learning.skill_generator.SkillGenerator` -- given a
   detected tool pattern, synthesises a structured skill definition (its
   trigger, the steps, and metadata) and registers it with the skill store.
-* :class:`~encre.learning.consolidator.LearningConsolidator` -- periodically
-  drives the agent's memory system to merge, deduplicate, and summarise
-  stored memories so that long-running sessions do not grow without bound.
 
-The public surface of the package is intentionally small: only the three
-classes above are re-exported through ``__all__``. Downstream code should
-import them from this package rather than from their concrete modules.
+Memory consolidation belongs to :class:`encre.memdir.consolidation.NightlyConsolidator`
+and is driven only by the Ember governor's single heartbeat.
+
+The public surface of the package is intentionally small: the two classes
+above are re-exported through ``__all__``. Downstream code should import them
+from this package rather than from their concrete modules.
 """
 
-from encre.improve.learning.consolidator import LearningConsolidator
 from encre.improve.learning.engine import LearningEngine
 from encre.improve.learning.skill_generator import SkillGenerator
 
 __all__ = [
-    "LearningConsolidator",
     "LearningEngine",
     "SkillGenerator",
 ]

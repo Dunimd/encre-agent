@@ -42,7 +42,7 @@ import { t, getLocale } from "../features/i18n.js";
 import { EALoader } from "../features/ealoader.js";
 import { emptyState, emptyStateWithSub, lucideIcon } from "../ui/primitives.js";
 import { renderMarkdown, escapeHtml } from "./chat_markdown.js";
-import { getToolSummary, getToolInlineSummary, getToolBodyText, _toolStatusHtml, createLucideIcons, saveVideoPlayback, restoreVideoPlayback } from "./chat_tool_display.js";
+import { getToolSummary, getToolInlineSummary, getToolBodyText, createLucideIcons, saveVideoPlayback, restoreVideoPlayback } from "./chat_tool_display.js";
 import { metaFor } from "./tool_meta.js";
 import { buildTimeline, buildRenderKey, buildSubAgentTimeline, selectSubAgentTaskMessages, normalizeToolTimelineMode } from "./timeline.js";
 import { playEnterAnim, setRunningMotion } from "../core/motion.js";
@@ -103,7 +103,7 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
   }
 
   /**
-   * Live countdown for the transient retry line ("3s 后重试" -> 2 -> 1).
+   * Live countdown for the transient retry line ("retry in 3s" -> 2 -> 1).
    *
    * The remaining seconds deliberately are NOT part of the render key: a value
    * that changes every second would force a full transcript re-render every
@@ -543,18 +543,15 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
   }
 
   /**
-   * Default expanded state of one execution segment, from the density setting.
+   * Default expanded state of one execution segment.
    *
-   *  - concise:  one summary line, folded even while the turn runs.
-   *  - standard: one summary line while it runs, folded once it finishes.
-   *  - detailed: the step rows are listed (their bodies stay folded).
-   *  - full:     never reaches here -- `full` emits no segment at all.
+   *  - folded: one summary line while the turn runs, folded once it finishes.
+   *  - full:   never reaches here -- `full` emits no segment at all, every
+   *            step card stays in place.
    */
   const TIMELINE_SEGMENT_EXPANDED: Record<ToolTimelineMode, boolean> = {
-    concise: false,
-    standard: false,
-    detailed: true,
-    full: true,
+    folded: false,
+    full: false,
   };
 
   /**
@@ -581,9 +578,8 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
     for (const item of timeline) {
       if (item.kind === "tool_timeline") {
         // A live segment is open so the user watches the steps the turn is
-        // running right now; it folds once it has finished. "Concise" is the
-        // exception: that density keeps the line folded at all times.
-        const def = mode === "concise" ? false : (item.finished ? TIMELINE_SEGMENT_EXPANDED[mode] : true);
+        // running right now; it folds once it has finished.
+        const def = item.finished ? TIMELINE_SEGMENT_EXPANDED[mode] : true;
         if (this.computeExpanded("tool_timeline", item.id, def, false)) {
           this.expandedItems.add(item.id);
         } else {
@@ -1220,6 +1216,15 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
     const _vs = saveVideoPlayback(this.ml);
     runRenderPhase("chat", "swap-media-stop", () => window.__stopAllMedia?.());
     this.ml.innerHTML = html;
+    // Index the freshly built nodes once so the per-frame incremental pass
+    // never has to querySelector the whole transcript for every item.
+    runRenderPhase("chat", "item-index", () => {
+      this.itemEls.clear();
+      this.ml.querySelectorAll<HTMLElement>("[data-id]").forEach((el) => {
+        const id = el.dataset.id;
+        if (id) this.itemEls.set(id, el);
+      });
+    });
     // The rebuild already reflects current state, so seed the incremental
     // signature cache from what we just painted instead of clearing it. A
     // clear() made the next incremental pass treat every item as stale: it
@@ -1383,7 +1388,7 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
         const sig = `${item.id}|${item.text.length}|${item.id === activeThinkingId ? 1 : 0}|${this.expandedItems.has(item.id) ? 1 : 0}`;
         if (this.incrementalSigs.get(item.id) === sig) continue;
         this.incrementalSigs.set(item.id, sig);
-        const el = this.ml.querySelector(`[data-id="${item.id}"]`) as HTMLElement | null;
+        const el = this.itemEls.get(item.id) ?? null;
         if (el) {
           const bodyEl = el.querySelector(".thought-body") as HTMLElement | null;
           if (bodyEl && bodyEl.textContent !== item.text) {
@@ -1431,44 +1436,19 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
       this.incrementalSigs.set(toolItem.id, sig);
       // timeline item id is already `tc-${tc.id}`; do NOT prefix again
       // (a double prefix would emit `data-id="tc-tc-..."`, which never matches).
-      const el = this.ml.querySelector(`[data-id="${toolItem.id}"]`) as HTMLElement | null;
+      const el = this.itemEls.get(toolItem.id) ?? null;
       if (!el) continue;
 
-      // 1) Status slot — toggle spinner on pending<->running<->done.
-      const statusSlot = el.querySelector(".strip-status, .tool-item-status") as HTMLElement | null;
-      if (statusSlot) {
-        const curStatus = statusSlot.getAttribute("data-status") || "";
-        if (curStatus !== toolItem.tc.status) {
-          statusSlot.setAttribute("data-status", toolItem.tc.status);
-          statusSlot.innerHTML = _toolStatusHtml(toolItem.tc.status);
-        }
-      }
+      // Keep the card's execution state current for icon/stop-button styling.
+      el.setAttribute("data-tool-state", tcState.status);
 
-      // 1.5) Stop button (terminal tools) — toggle visibility on status change.
+      // 1) Stop button (terminal tools) — toggle visibility on status change.
       const strip = el.querySelector(".strip") as HTMLElement | null;
       if (strip) {
         const btn = strip.querySelector(".strip-stop-btn");
         if (btn) {
           const wantRunning = toolItem.tc.status === "running" && metaFor(toolItem.tc.name).body === "terminal";
           btn.setAttribute("data-running", wantRunning ? "true" : "false");
-        }
-        // 1.6) Sub-agent pixel loader — animate while running, freeze into the
-        // static chevron the moment the agent settles. The agent card has no
-        // `.strip-status` slot, so without this the grid would keep shimmering
-        // forever after the run finished.
-        const loader = strip.querySelector(".sa-loader");
-        if (loader) {
-          const wantRunning = toolItem.tc.status === "running";
-          if (loader.getAttribute("data-running") !== String(wantRunning)) {
-            loader.setAttribute("data-running", wantRunning ? "true" : "false");
-            const delays = [90, 180, 270, 0, 90, 180, 90, 180, 270];
-            const chevron = [2, 4, 8];
-            loader.querySelectorAll(":scope > i").forEach((cell, i) => {
-              cell.classList.toggle("sa-chevron", !wantRunning && chevron.includes(i));
-              if (wantRunning) cell.setAttribute("style", `--sa-d:${delays[i]}ms`);
-              else cell.removeAttribute("style");
-            });
-          }
         }
       }
 
@@ -1497,16 +1477,28 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
         const resultLen = String((toolItem.tc.result || "").length);
         const curLen = bodySlot.getAttribute("data-result-len") || "";
         if (hasBody !== cur || (hasBody && resultLen !== curLen)) {
-          bodySlot.setAttribute("data-has-body", hasBody ? "1" : "0");
-          bodySlot.setAttribute("data-result-len", resultLen);
-          if (hasBody) {
-            bodySlot.innerHTML = `<div class="${el.classList.contains("terminal-card") ? "terminal-body" : "strip-body"} tail-follow">${getToolBodyText(toolItem.tc)}</div>`;
-            // A result arriving fills the body for the first time; land on its
-            // tail so a long output reads from its last line, like the run that
-            // produced it.
-            pinBodyTails(bodySlot);
-          } else {
-            bodySlot.innerHTML = "";
+          // While the call is still running the result grows with every
+          // progress chunk, and each rebuild re-serialises the WHOLE result
+          // (escape/markdown/diff parse). On a long output that is O(n^2) over
+          // the run and is what made streaming tool cards hitch. Throttle the
+          // live body and always paint the final result once the call ends.
+          const runningTool = tcState.status === "running";
+          const nowMs = performance.now();
+          const lastAt = this.toolBodyAt.get(toolItem.id) ?? 0;
+          const throttled = hasBody && runningTool && cur && nowMs - lastAt < 150;
+          if (!throttled) {
+            if (hasBody) this.toolBodyAt.set(toolItem.id, nowMs);
+            bodySlot.setAttribute("data-has-body", hasBody ? "1" : "0");
+            bodySlot.setAttribute("data-result-len", resultLen);
+            if (hasBody) {
+              bodySlot.innerHTML = `<div class="${el.classList.contains("terminal-card") ? "terminal-body" : "strip-body"} tail-follow">${getToolBodyText(toolItem.tc)}</div>`;
+              // A result arriving fills the body for the first time; land on its
+              // tail so a long output reads from its last line, like the run that
+              // produced it.
+              pinBodyTails(bodySlot);
+            } else {
+              bodySlot.innerHTML = "";
+            }
           }
         }
       }
@@ -1572,16 +1564,14 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
       taskEls.forEach((taskEl, idx) => {
         if (idx >= wf.tasks.length) return;
         const task = wf.tasks[idx];
-        const dot = taskEl.querySelector(".wf-dot") as HTMLElement | null;
+        const dot = taskEl.querySelector(".status-dot") as SVGElement | null;
         const statusEl = taskEl.querySelector(".wf-task-status") as HTMLElement | null;
         if (dot && dot.getAttribute("data-status") !== task.status) {
           dot.setAttribute("data-status", task.status);
           const dotKey = task.status === "completed" ? "done"
-            : task.status === "running" ? "running"
-            : task.status === "failed" ? "failed"
-            : task.status === "skipped" ? "skipped"
-            : "pending";
-          dot.className = `wf-dot wf-dot--${dotKey}`;
+            : task.status === "running" ? "active"
+            : "attention";
+          dot.setAttribute("class", `status-dot status-dot--${dotKey}`);
         }
         if (statusEl) {
           const label = taskStatusLabel[task.status] || task.status;

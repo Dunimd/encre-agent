@@ -57,8 +57,8 @@ from pathlib import Path
 # (containers, per-user sandboxes) can then move all daemon state out of the
 # user profile by setting ENCRE_DATA_DIR before this module is imported.
 ENCRE_DATA_DIR = Path(os.environ.get("ENCRE_DATA_DIR", Path.home() / ".dunimd" / "encre"))
-PID_FILE = ENCRE_DATA_DIR / "yimd.pid"
-LOG_FILE = ENCRE_DATA_DIR / "yimd.log"
+PID_FILE = ENCRE_DATA_DIR / "encre.pid"
+LOG_FILE = ENCRE_DATA_DIR / "encre.log"
 
 logger = logging.getLogger("encre.service")
 

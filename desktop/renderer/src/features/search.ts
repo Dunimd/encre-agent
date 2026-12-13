@@ -41,6 +41,7 @@ import MiniSearch from "minisearch";
 import { getState, subscribe, setSearchResults, addAttachments, getAppliedSearchSeq } from "../core/state.js";
 import { send } from "../core/ws.js";
 import { setRequestedSessionId } from "../core/stream.js";
+import { smoothScrollBehavior } from "../core/motion.js";
 import { scheduleRender, runRenderPhase } from "../core/render_scheduler.js";
 import type { SearchResultEntry, SearchFilter, SearchFilterKey, PluginUiResult } from "../core/types.js";
 import { mcpMarkHtml } from "../ui/icons.js";
@@ -201,7 +202,7 @@ export const SETTINGS_NAV_ITEMS: { panel: string; nameEn: string; nameZh: string
   { panel: "hooks", nameEn: "Hooks", nameZh: "钩子" },
   { panel: "plugins", nameEn: "Plugins", nameZh: "插件" },
   { panel: "library", nameEn: "Library", nameZh: "资料库" },
-  { panel: "memory", nameEn: "Eok", nameZh: "Eok" },
+  { panel: "ember", nameEn: "Ember", nameZh: "Ember" },
   { panel: "workspace", nameEn: "Workspaces", nameZh: "工作区" },
   { panel: "gateway", nameEn: "Connector", nameZh: "连接器" },
   { panel: "mcp", nameEn: "MCP", nameZh: "MCP 服务器" },
@@ -416,7 +417,7 @@ const KIND_TO_FILTER_KEY: Record<string, SearchFilterKey> = {
  * App-action ids that are pure navigation shortcuts opening the same settings
  * panel as a `settings_nav` entry (value = the panel id). Both appear in the
  * local index independently, so without cross-kind dedup the palette shows the
- * same settings destination twice (e.g. "模型管理" under both 设置项 and 操作).
+ * same settings destination twice (e.g. "Model Management" under both Settings and Actions).
  */
 const ACTION_TO_NAV_PANEL: Record<string, string> = {
   settings: "general",
@@ -995,8 +996,8 @@ export class Search {
         newTaskBtn?.click();
         break;
       }
-      case "iwork_mode": {
-        const segItem = document.querySelector<HTMLElement>('#mode-seg .seg-item[data-mode="iwork"]');
+      case "workspace_mode": {
+        const segItem = document.querySelector<HTMLElement>('#mode-seg .seg-item[data-mode="workspace"]');
         segItem?.click();
         break;
       }
@@ -1286,7 +1287,7 @@ export class Search {
 
   private scrollToSelected(): void {
     const sel = this.resultsEl.querySelector(".search-result-item.selected");
-    sel?.scrollIntoView({ block: "nearest" });
+    sel?.scrollIntoView({ block: "nearest", behavior: smoothScrollBehavior() });
   }
 
   private esc(s: string): string {

@@ -59,7 +59,7 @@ A useful report contains:
 - **Description** — what the vulnerability is, in one paragraph
 - **Impact** — what an attacker can achieve (RCE, data exfiltration, sandbox escape, prompt-injection-mediated action, …)
 - **Affected versions** — which Encre Agent release lines are vulnerable
-- **Affected layer** — Python gateway / Encre Agent Core / Encre Agent Desktop / Documentation
+- **Affected layer** — Encre Agent / Encre Agent Core / Encre Agent Desktop / Documentation
 - **Steps to reproduce** — numbered, copy-paste runnable
 - **Proof of concept** — script, payload, screenshot, or recording. Especially valuable for: tool injection, prompt injection, sandbox escape, SSRF bypass, credential leakage
 - **Suggested fix** — if you have one (a patch is a bonus, not a requirement)

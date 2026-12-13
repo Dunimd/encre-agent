@@ -693,7 +693,7 @@ def _get_encre_dir(*paths):
     return Path(get_data_dir(), *paths)
 
 
-_STORE_DIR = _get_encre_dir("platforms/matrix/store", "matrix/store")
+_STORE_DIR = _get_encre_dir("gateway", "connectors", "matrix", "store")
 
 _CRYPTO_DB_PATH = _STORE_DIR / "crypto.db"
 

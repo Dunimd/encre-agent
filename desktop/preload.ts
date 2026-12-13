@@ -228,7 +228,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   traySessionsUpdate: (sessions: any[]): void => {
     ipcRenderer.send("tray-sessions-update", sessions);
   },
-  traySessionsBothUpdate: (payload: { normal: any[]; iwork: any[] }): void => {
+  traySessionsBothUpdate: (payload: { normal: any[]; workspace: any[] }): void => {
     ipcRenderer.send("tray-sessions-both", payload);
   },
   trayModeUpdate: (mode: string): void => {
@@ -237,7 +237,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   onTrayData: (callback: (data: {
     sessions: any[];
     sessionsNormal?: any[];
-    sessionsIwork?: any[];
+    sessionsWorkspace?: any[];
     activeMode?: string;
     locale: string;
     theme: string;
@@ -454,8 +454,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.send("agent-control", active),
   setAgentTakeover: (taken: boolean): void =>
     ipcRenderer.send("agent-takeover", taken),
-  // Task-completion OS notification (对话流 → 任务完成通知). Fire-and-forget:
-  // main renders the native toast and plays the platform's default sound.
+  // Task-completion OS notification (conversation flow -> task-complete
+  // notification). Fire-and-forget: main renders the native toast and plays
+  // the platform's default sound.
   taskCompleteNotify: (title: string, body: string): void =>
     ipcRenderer.send("task-complete-notify", { title, body }),
   respondAgentControlRequest: (granted: boolean): void =>

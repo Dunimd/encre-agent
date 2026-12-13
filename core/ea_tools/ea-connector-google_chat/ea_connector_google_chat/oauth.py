@@ -28,7 +28,7 @@ Per-user OAuth helper backing native file attachments in the Google Chat adapter
 
 Placement
 ---------
-Part of the Python gateway layer. The consumer is
+Part of the Encre Agent product layer. The consumer is
 `GoogleChatAdapter` in `adapter.py`, which imports the four library
 functions listed under "Library API" at runtime and drives the
 `main` CLI from the in-chat `/setup-files` flow.
@@ -86,19 +86,20 @@ that consent flow can read this without surprises.
 
 Token storage layout
 --------------------
-All paths live under the profile data dir (`get_data_dir`), so tests can
+All paths live under the connector data dir
+(`<data dir>/gateway/connectors/google_chat`), so tests can
 redirect them by pointing the data dir at a scratch location.
 
 - Per-user tokens (keyed by the sanitized sender email):
-    `<data dir>/google_chat_user_tokens/<sanitized_email>.json`
+    `<connector dir>/google_chat_user_tokens/<sanitized_email>.json`
 - Single-user token (fallback, owner is unknown):
-    `<data dir>/google_chat_user_token.json`
+    `<connector dir>/google_chat_user_token.json`
 - Per-user pending OAuth state between `--auth-url` and `--auth-code`:
-    `<data dir>/google_chat_user_oauth_pending/<sanitized_email>.json`
+    `<connector dir>/google_chat_user_oauth_pending/<sanitized_email>.json`
 - Single-user pending state:
-    `<data dir>/google_chat_user_oauth_pending.json`
+    `<connector dir>/google_chat_user_oauth_pending.json`
 - OAuth client secret (profile-scoped -- each profile registers its own):
-    `<data dir>/google_chat_user_client_secret.json`
+    `<connector dir>/google_chat_user_client_secret.json`
 
 Every one of those files is written encrypted, with owner-only file modes, by
 `_write_private_json`.
@@ -176,16 +177,16 @@ atomic_replace = lambda *a, **kw: 0
 
 
 def _data_dir() -> Path:
-    """Resolve the data dir at call time, not at module import time.
+    """Resolve the connector data dir at call time, not at module import time.
 
     Late binding is required: tests and profile switching mutate
     ``ENCRE_HOME`` between calls, and a value cached at import would keep
     pointing at the stale profile for the life of the process.
 
     Returns:
-        The current data dir, fresh on every call.
+        ``<data dir>/gateway/connectors/google_chat``, fresh on every call.
     """
-    return get_data_dir()
+    return get_data_dir() / "gateway" / "connectors" / "google_chat"
 
 
 # Filesystem-safe key: lowercase, allow ``[a-z0-9._@-]``, replace anything
@@ -757,12 +758,7 @@ def exchange_auth_code(code: str, email: Optional[str] = None) -> None:
     _pending_auth_path(email).unlink(missing_ok=True)
 
     print(f"OK: Authenticated. Token saved to {token_path}")
-    rel_label = (
-        f"{_get_data_dir()}/google_chat_user_tokens/{_sanitize_email(email)}.json"
-        if email
-        else f"{_get_data_dir()}/google_chat_user_token.json"
-    )
-    print(f"Profile path: {rel_label}")
+    print(f"Profile path: {token_path}")
 
 
 def revoke(email: Optional[str] = None) -> None:

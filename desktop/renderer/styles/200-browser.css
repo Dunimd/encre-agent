@@ -1,0 +1,1470 @@
+/* ── Playwright monitor panel (ESD child window) ─────────────── */
+.child-pw-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.child-pw-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.child-pw-indicator {
+  font-size: 10px;
+  color: var(--success);
+}
+
+.child-pw-label {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.child-pw-screenshot-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--bg-secondary);
+  position: relative;
+}
+
+.child-pw-screenshot {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  image-rendering: auto;
+}
+
+.child-pw-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+}
+
+/* ── Takeover card (browser takeover request / overlay) ──────────── */
+.takeover-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+}
+
+.takeover-card-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.takeover-card-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--text-primary);
+}
+
+.takeover-card-title {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.takeover-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* ── GitHub-style unified diff viewer ─────────────────────────────── */
+/* ===== Diff Container (GitHub-style) ===== */
+.diff-container {
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 2px 0;
+  background: var(--bg-secondary);
+}
+
+.diff-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-tertiary);
+  border-bottom: 1px solid var(--border-light);
+  font-size: 12px;
+  color: var(--text-secondary);
+  min-width: 0;
+  flex-wrap: nowrap;
+  font-family: var(--font-sans);
+}
+
+.diff-file-icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+}
+.diff-file-icon img.icon {
+  width: 16px;
+  height: 16px;
+}
+
+.diff-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-weight: 500;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.diff-stats {
+  flex-shrink: 0;
+  display: inline-flex;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 11.5px;
+  font-family: var(--font-sans);
+}
+.diff-add-stat { color: var(--success); }
+.diff-del-stat { color: var(--error); }
+
+.diff-body {
+  overflow-x: auto;
+  padding: 0;
+}
+
+/* ===== Diff Row (inline view) ===== */
+.diff-row {
+  display: flex;
+  align-items: stretch;
+  white-space: pre;
+  min-height: 20px;
+  /* Rows stretch to the widest content line (via --diff-minw on .diff-content)
+     so the add/del highlight covers the full row up to the scrollbar's right
+     edge. max-content lets a long line widen the body; min-width keeps short
+     diffs filling the container. */
+  width: max-content;
+  min-width: 100%;
+}
+
+.diff-row-add {
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+.diff-row-del {
+  background: color-mix(in srgb, var(--error) 12%, transparent);
+}
+
+/* Fallback for older browsers that don't support color-mix */
+@supports not (background: color-mix(in srgb, red, transparent)) {
+  .diff-row-add {
+    background: color-mix(in srgb, var(--success) 12%, transparent);
+  }
+  .diff-row-del {
+    background: color-mix(in srgb, var(--error) 12%, transparent);
+  }
+}
+
+.diff-ln {
+  width: 36px;
+  min-width: 36px;
+  text-align: end;
+  padding: 0 8px;
+  color: var(--text-tertiary);
+  user-select: none;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  line-height: 20px;
+  border-right: 1px solid var(--border-light);
+}
+
+.diff-content {
+  /* Flex-basis auto: the content keeps its natural width instead of being
+     compressed. min-width stretches every row to the widest line's right
+     edge (--diff-minw set by the renderer), so short rows share the same
+     highlight length as the longest row. +20px reserves the 0 10px padding
+     (box-sizing: border-box). */
+  flex: 0 0 auto;
+  min-width: calc(var(--diff-minw, 0ch) + 20px);
+  padding: 0 10px;
+  overflow: visible;
+  line-height: 20px;
+  color: var(--text-primary);
+}
+
+/* Empty row in split view */
+.diff-row-empty .diff-content {
+  background: transparent;
+}
+
+/* ===== Word diff ===== */
+.diff-content ins {
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  border-radius: 2px;
+  text-decoration: none;
+  outline: 1px solid color-mix(in srgb, var(--success) 40%, transparent);
+}
+.diff-content del {
+  background: color-mix(in srgb, var(--error) 12%, transparent);
+  border-radius: 2px;
+  text-decoration: none;
+  outline: 1px solid color-mix(in srgb, var(--error) 40%, transparent);
+}
+
+/* ===== Whitespace-only dim ===== */
+.diff-row-ws-only {
+  opacity: 0.35;
+}
+
+/* ===== Truncated notice ===== */
+/* ===== Hunk-gap / truncation separators (visually distinct) ===== */
+.diff-row-gap .diff-content,
+.diff-row-truncated .diff-content {
+  flex: 1;
+  color: var(--text-tertiary);
+  font-style: italic;
+  text-align: center;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  background: var(--bg-tertiary);
+  border-top: 1px dashed var(--border);
+  border-bottom: 1px dashed var(--border);
+  user-select: none;
+}
+.diff-row-gap:first-child .diff-content,
+.diff-row-truncated:first-child .diff-content {
+  border-top: none;
+}
+
+/* ===== Split view (synchronized scroll) ===== */
+.diff-split {
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.diff-split-scroll-wrap {
+  display: flex;
+  width: 100%;
+  overflow: hidden;
+}
+
+.diff-split-scroll-side {
+  flex: 1;
+  min-width: 0;
+  width: 50%;
+  overflow-y: auto;
+  overflow-x: auto;
+  max-height: 340px;
+}
+
+.diff-split-scroll-side:first-child {
+  border-right: 1px solid var(--border-light);
+}
+
+.diff-split-scroll-side .diff-row {
+  /* Same full-row stretch as the inline view: each side's rows reach the
+     widest line within that side so highlights fill the whole row. */
+  width: max-content;
+  min-width: 100%;
+}
+
+.diff-split-scroll-side .diff-row .diff-ln {
+  width: 36px;
+  min-width: 36px;
+  padding: 0 6px;
+  font-size: 11.5px;
+}
+
+/* ===== Review panel overrides ===== */
+.si-review-diff .diff-container {
+  overflow: visible;
+}
+.si-review-diff .diff-body {
+  overflow: auto;
+}
+.si-review-diff.review-wrap .diff-content {
+  white-space: pre-wrap;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+  /* Wrapped view reflows text instead of scrolling, so no row stretch. */
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.si-review-diff.review-wrap .diff-row {
+  width: 100%;
+}
+.si-review-diff.review-wrap .diff-body {
+  overflow-x: auto;
+}
+
+/* Collapsed diff */
+.si-review-diff.review-collapsed .diff-container .diff-body,
+.si-review-diff.review-collapsed .diff-container .diff-split-scroll-wrap {
+  display: none;
+}
+.si-review-diff.review-collapsed .diff-container {
+  border-bottom: 1px solid var(--border-light);
+}
+
+/* Split view in review panel */
+.si-review-diff.review-split .diff-split-scroll-side {
+  max-height: none;
+}
+
+/* ===== Light theme overrides for word diff ===== */
+[data-theme="light"] .diff-content ins {
+  background: rgba(46, 160, 67, 0.12);
+  outline: 1px solid #7ee787;
+}
+[data-theme="light"] .diff-content del {
+  background: rgba(248, 81, 73, 0.12);
+  outline: 1px solid #ff8182;
+}
+[data-theme="light"] .diff-row-add {
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+[data-theme="light"] .diff-row-del {
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+}
+
+/* ── Review action menu (square trigger + icon+label items) ──────── */
+.si-review-actions .si-review-action-trigger {
+  min-width: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+}
+.si-review-action-dropdown .review-action-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+}
+.si-review-action-dropdown .review-action-item > i.lucide:first-child {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+.si-review-action-dropdown .review-action-item > span {
+  flex: 1;
+  min-width: 0;
+}
+.si-review-action-dropdown .review-action-item .review-check {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--success);
+  opacity: 0;
+}
+.si-review-action-dropdown .review-action-item.checked .review-check {
+  opacity: 1;
+}
+.settings-dropdown-divider {
+  height: 1px;
+  background: var(--border-light);
+  margin: 4px 2px;
+}
+
+/* ── Review toolbar side buttons (collapse, split) ───────────────── */
+.si-review-toolbar .si-review-collapse-btn,
+.si-review-toolbar .si-review-split-btn {
+  min-width: 0;
+  width: 32px;
+  height: 30px;
+  padding: 0 4px;
+  justify-content: center;
+}
+/* Git module uses the same framed container as the filter dropdown
+   (base .settings-dropdown-trigger styles), just slightly more compact. */
+.si-review-toolbar .si-review-git-wrap .settings-dropdown-trigger {
+  min-width: 0;
+  height: 30px;
+  padding: 5px 10px;
+  gap: 6px;
+}
+.si-review-toolbar .si-review-git-wrap .settings-dropdown-trigger i.lucide:first-child {
+  width: 14px;
+  height: 14px;
+}
+.si-review-git-wrap.dd-open .settings-dropdown-chevron {
+  transform: rotate(180deg);
+}
+.si-review-git-dropdown .settings-dropdown-item.si-review-git-disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+/* ── Commit overlay (matching search-overlay style) ──────────────── */
+.si-review-commit-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(var(--glass-blur-overlay));
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 18vh;
+  z-index: var(--z-overlay);
+}
+.si-review-commit-overlay.hidden { display: none; }
+.si-review-commit-overlay .si-review-commit-input {
+  flex: 1;
+  resize: none;
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  font-size: 15px;
+  outline: none;
+  font-family: inherit;
+  min-height: 40px;
+  line-height: 1.5;
+}
+.si-review-commit-overlay .si-review-commit-input::placeholder {
+  color: var(--text-muted);
+}
+.si-review-commit {
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--editor-sidebar-border);
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--bg-tertiary);
+}
+.si-review-commit-input {
+  width: 100%;
+  resize: vertical;
+  min-height: 40px;
+  font-family: inherit;
+  font-size: 12px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  outline: none;
+  box-sizing: border-box;
+}
+.si-review-commit-input:focus {
+  border-color: var(--focus-ring);
+}
+.si-review-commit-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.si-review-commit-btn {
+  padding: 4px 12px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: var(--accent);
+  color: var(--control-on-accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+.si-review-commit-cancel {
+  padding: 4px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* ----------------------------------------------------------------------------
+   Custom global tooltip (replaces the native OS `title` tooltip everywhere)
+   - background: the colour painted behind #session-list
+   - dark  : 1px pure-white border, pure-white text
+   - light : 1px pure-black border, pure-black text
+   - rounded corners, no extra fill
+---------------------------------------------------------------------------- */
+.encre-tooltip {
+  position: fixed;
+  z-index: var(--z-tooltip);
+  max-width: 280px;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  font-family: var(--font-sans);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  background: var(--glass-tint);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(var(--motion-travel));
+  /* Same entrance as every other floating surface (.ea-pop / context menu):
+     the shared --motion-enter (base duration + emphasized deceleration) over
+     --motion-travel, so the tip glides in instead of snapping. */
+  transition: opacity var(--motion-enter), transform var(--motion-enter);
+  will-change: opacity, transform;
+}
+.encre-tooltip.encre-tooltip--visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Plain-text variant: an optional leading icon beside the (possibly
+   multi-line) text. Unchanged for every existing `data-tooltip` in the app. */
+.encre-tooltip-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.encre-tooltip-icon {
+  width: 14px;
+  height: 14px;
+  margin-block-start: 2px;
+  border-radius: 2px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.encre-tooltip-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Rich variant (tab hover): an icon plus multi-line text, so it needs more
+   room than a plain one-liner. */
+.encre-tooltip--rich {
+  max-width: 360px;
+}
+
+/* ── Structured tab tooltip ─────────────────────────────────────────────
+   One fixed panel width for every tab (height follows the content). Values
+   never wrap (an ellipsis takes over instead) and the permission chips
+   always close the panel. */
+.encre-tooltip--model {
+  /* Fixed width: every structured tab tooltip · browser page, file, whatever
+     · shares one panel width, so hovering across tabs never makes the panel
+     jump around.  Height still follows the content. */
+  width: 340px;
+  max-width: min(340px, calc(100vw - 16px));
+  min-width: 0;
+  /* Centre the block on both axes, so a short panel never looks lopsided. */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* A touch more air than the one-line tooltip · the panel carries a header
+     plus a grid, and the default 6px/10px is cramped around it. */
+  padding: 9px 11px;
+}
+
+.encre-tooltip--model > .encre-tooltip-body {
+  width: 100%;
+}
+
+.encre-tooltip-body--stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tt-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  /* Belt-and-braces: clip at the header row itself, so even if the title
+     span's own ellipsis chain ever fails the text can never smear past the
+     fixed-width panel. */
+  overflow: hidden;
+}
+
+.tt-head-icon {
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.tt-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tt-rows {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 1px;
+}
+
+/* `display: contents` lets the two spans join the parent grid, so the label
+   column is sized once for every row and the values line up. */
+.tt-row {
+  display: contents;
+}
+
+.tt-label {
+  opacity: 0.55;
+  white-space: nowrap;
+}
+
+.tt-value {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A row with no label (URL, absolute path) spans both grid columns · and is
+   indented to start exactly where the header title's text starts (icon 14px
+   + gap 6px), so title and URL share one text column and cut at the same
+   edge with the same ellipsis. */
+.tt-value--full {
+  grid-column: 1 / -1;
+  padding-inline-start: 20px;
+}
+
+.tt-perms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+  margin-block-start: 2px;
+  /* No border here: the divider above this block is a real full-bleed
+     element inserted by renderModel() (see tooltip.ts) · a border + negative
+     margin couldn't be forced edge-to-edge reliably. */
+}
+
+.tt-perm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.tt-perm svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+/* A permission the user denied stays visible but recedes. */
+.tt-perm--denied {
+  opacity: 0.45;
+}
+
+[data-theme="light"] .encre-tooltip {
+  /* Light-mode shadow only; the text/border colours are token-driven. */
+  box-shadow: 0 6px 22px hsl(220 20% 30% / .14);
+}
+
+/* ── BrowserView ──────────────────────────────────────────────────── */
+.browser-nav-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  /* Same surface as `.browser-url-input`: the toolbar and the field read as a
+     single plane instead of the bar sitting a shade darker than the box. */
+  background: var(--bg-input);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  /* Positioning context for the bookmarks flyout anchored under the gear. */
+  position: relative;
+}
+
+.browser-nav-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.browser-nav-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.browser-nav-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.browser-nav-btn:active:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+/* No navigation history in that direction: the arrow renders GHOST (empty) —
+   faded outline, muted tint, inert cursor, no hover glow. */
+.browser-nav-btn:disabled {
+  opacity: 0.35;
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.browser-url-input {
+  flex: 1;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  /* Control fill, not the content paper (see .model-form-input). */
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  outline: none;
+  min-width: 0;
+}
+
+/* The address field is the positioning context for the bookmark toggle that
+   lives INSIDE it. Folding the star into the field keeps the toolbar's trailing
+   edge free for the bookmark-bar flyout, which the user opens from here  - 
+   a separate star button beside the field read as a second, competing control. */
+.browser-url-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.browser-url-field .browser-url-input {
+  /* Trailing room for the in-field toggle so typed text never runs under it. */
+  padding-inline-end: 30px;
+}
+
+.browser-url-input:focus {
+  border-color: var(--focus-ring);
+}
+
+.browser-settings-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.browser-settings-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.browser-settings-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* ── Bookmarks flyout trigger (next to the gear) ───────────────────
+   Same control family as the settings button: 28·28, secondary colour,
+   transparent until hover. */
+.browser-bookmarks-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.browser-bookmarks-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.browser-bookmarks-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.browser-bookmarks-btn:active {
+  background: var(--bg-hover);
+}
+
+.browser-nav-bar.browser-compact .browser-bookmarks-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.browser-nav-bar.browser-compact .browser-bookmarks-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* ── Bookmarks flyout panel ────────────────────────────────────────
+   Anchored under the trigger, flush right with the toolbar edge. */
+.browser-bookmarks-menu {
+  position: absolute;
+  top: calc(100% - 4px);
+  inset-inline-end: 8px;
+  width: 260px;
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--glass-tint);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  padding: 4px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.browser-bookmarks-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: start;
+  min-width: 0;
+}
+
+.browser-bookmarks-item:hover {
+  background: var(--bg-hover);
+}
+
+.browser-bookmarks-item-icon {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-2xs);
+  background: var(--bg-hover);
+  position: relative;
+}
+
+/* A real favicon <img>; failed loads collapse into the lettered fallback
+   glyph above (via the `fallback` class set by the img's error handler). */
+.browser-bookmarks-item-icon img {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-2xs);
+  display: block;
+}
+
+.browser-bookmarks-item-icon.fallback::after {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border: 1px solid var(--text-secondary);
+  border-radius: 1px;
+  opacity: 0.7;
+}
+
+.browser-bookmarks-item-link {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+
+/* Row-level "⋯" trigger: invisible until hover, matching the toolbar's
+   quiet-by-default control idiom. Rows navigate on plain click; the ⋯ (or a
+   right-click) opens edit/rename/copy/delete. */
+.browser-bookmarks-item-more {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  visibility: hidden;
+}
+
+.browser-bookmarks-item:hover .browser-bookmarks-item-more,
+.browser-bookmarks-item-more:focus-visible {
+  visibility: visible;
+}
+
+/* Copy feedback keeps the row's ⋯ trigger on screen through the
+   copy → checkmark → back-to-⋯ sequence (its base style is hidden). */
+.browser-bookmarks-item-more.is-copying {
+  visibility: visible;
+}
+
+.browser-bookmarks-item-more:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.browser-bookmarks-item-more svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Action sheet anchored to the ⋯ button, floating above the flyout. */
+.browser-bookmarks-ctx {
+  position: absolute;
+  width: 140px;
+  background: var(--glass-tint);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  padding: 4px;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+}
+
+.browser-bookmarks-ctx button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  text-align: start;
+}
+
+.browser-bookmarks-ctx button svg {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--text-secondary);
+}
+
+.browser-bookmarks-ctx button.danger svg {
+  color: var(--error, #e5484d);
+}
+
+.browser-bookmarks-ctx button:hover {
+  background: var(--bg-hover);
+}
+
+.browser-bookmarks-ctx button.danger {
+  color: var(--error, #e5484d);
+}
+
+/* Copy feedback: the Copy link row shows a checkmark in place for a beat
+   before the sheet closes. */
+.browser-bookmarks-ctx button.is-copied {
+  background: var(--bg-hover);
+  color: var(--accent);
+}
+
+.browser-bookmarks-ctx button.is-copied svg {
+  color: var(--text-primary);
+}
+
+/* Inline edit form was replaced by the shared Dialog.prompt control; the old
+   custom styles (.browser-bookmarks-edit*, .browser-bookmark-modal*) are gone. */
+
+/* ── Downloads flyout (Edge-parity, next to the bookmarks button) ─────── */
+/* Trigger rides after the bookmarks button: shares its 28x28 quiet control
+   shape (24x24 in the compact chrome) with its own hover tint. */
+.browser-downloads-btn {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.browser-downloads-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.browser-downloads-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.browser-nav-bar.browser-compact .browser-downloads-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.browser-nav-bar.browser-compact .browser-downloads-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.browser-downloads-menu {
+  position: absolute;
+  top: calc(100% - 4px);
+  inset-inline-end: 8px;
+  width: 300px;
+  max-height: 340px;
+  overflow-y: auto;
+  background: var(--glass-tint);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  padding: 4px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* Two-line row: name on top, size / progress underneath. */
+.browser-dl-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.browser-dl-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.browser-dl-error .browser-dl-sub {
+  color: var(--error, #e5484d);
+}
+
+/* File was moved/deleted from its recorded path: the row stays (it is history)
+   but the name is struck through and the whole entry dims to signal it can no
+   longer be opened from here. */
+.browser-dl-missing .browser-bookmarks-item-link {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.browser-dl-missing .browser-dl-tile {
+  color: var(--text-muted) !important;
+}
+
+.browser-dl-missing .browser-dl-sub {
+  color: var(--text-muted);
+}
+
+/* Indeterminate-safe progress strip under the name while bytes flow. */
+.browser-dl-bar {
+  display: block;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+
+.browser-dl-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transition: width var(--transition-slow);
+}
+
+/* Unknown size / just started: the strip sweeps instead of filling
+   (the bar-version of Chrome's animated download ring). */
+.browser-dl-bar-fill.indeterminate {
+  width: 40% !important;
+  animation: browserDlSweep var(--loop-progress) var(--easing-standard) infinite;
+}
+
+@keyframes browserDlSweep {
+  0% { margin-inline-start: -40%; }
+  100% { margin-inline-start: 100%; }
+}
+
+/* Active-transfer badge on the toolbar download button (always visible even
+   when the flyout is closed, like Chrome's download-bubble counter). */
+.browser-dl-badge {
+  position: absolute;
+  top: -3px;
+  inset-inline-end: -3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--control-on-accent);
+  font-size: 9px;
+  line-height: 14px;
+  font-weight: 600;
+  text-align: center;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.browser-downloads-btn {
+  position: relative;
+}
+
+/* File-type tile: keeps the fallback square but shows the real glyph. The tile
+   must be its own positioning context so the inline SVG centers inside it
+   (the previous absolute-positioned lucide glyph escaped the box — the "empty
+   square" the user saw). */
+.browser-dl-tile {
+  position: relative;
+  color: var(--text-secondary);
+}
+
+.browser-dl-tile svg {
+  width: 14px;
+  height: 14px;
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+
+.browser-dl-tile.fallback::after {
+  display: none;
+}
+
+/* File-type colour accents (the glyph is stroke=currentColor). */
+.browser-dl-tile-img   { color: #22a06b; }
+.browser-dl-tile-zip   { color: #d97706; }
+.browser-dl-tile-audio { color: var(--info); }
+.browser-dl-tile-video { color: #e11d48; }
+.browser-dl-tile-pdf   { color: #e5484d; }
+.browser-dl-tile-doc   { color: var(--info); }
+.browser-dl-tile-sheet { color: #16a34a; }
+.browser-dl-tile-slide { color: #ea580c; }
+.browser-dl-tile-code  { color: #64748b; }
+
+.browser-bookmarks-empty {
+  padding: 14px 10px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.browser-webview-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.browser-webview {
+  flex: 1;
+  border: none;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+/* ── Agent control overlay (browser host; reusable for computer-use) ────
+ * Mounted over the operated surface by the host (never injected into the
+ * guest page), so it covers every page the Agent operates regardless of
+ * site scripts. Operating phase: soft green tint + bottom pill with the
+ * take-over button. Taken-over phase: neutral tint, input handed back. */
+.agent-control-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-raised);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 24px;
+  cursor: default;
+  outline: none;
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+  transition: var(--transition-control-base);
+}
+
+/* Taken over: no tint at all · the user drives the page, so the overlay
+ * must not swallow input; only the status pill stays, and it alone remains
+ * interactive ("hand back" button). */
+.agent-control-overlay.taken-over {
+  background: transparent;
+  pointer-events: none;
+}
+
+.agent-control-overlay.taken-over .agent-control-pill {
+  pointer-events: auto;
+}
+
+/* Variant F "minimal ghost": a whisper-light pill that barely covers the
+ * page. Fully OPAQUE in both themes · it floats over a <webview> whose
+ * content must never bleed through the text. */
+.agent-control-pill {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 7px 6px 12px;
+  border-radius: var(--radius-full);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-light);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* Button chrome (padding / border / radius / hover) comes from the unified
+ * .btn system, downsized to the ghost scale. */
+.agent-control-btn {
+  flex: none;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: var(--radius-full);
+  font-size: 12px;
+}
+
+/* Minimal-ghost primary: green TEXT instead of a filled block · hover lays
+ * a soft green wash behind it. The request "agree" button shares the same
+ * treatment so granting stays the visually-led action of the pair. */
+.agent-control-overlay.operating .agent-control-btn,
+.agent-control-agree {
+  background: transparent;
+  border-color: transparent;
+  color: var(--success);
+}
+
+.agent-control-overlay.operating .agent-control-btn:hover,
+.agent-control-agree:hover {
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  filter: none;
+}
+
+/* Taken-over and "decline" fall back to borderless text buttons · the
+ * quiet end of the ghost scale. */
+.agent-control-overlay.taken-over .agent-control-btn,
+.agent-control-decline {
+  background: transparent;
+  border-color: transparent;
+}
+
+.agent-control-overlay.taken-over .agent-control-btn:hover {
+  background: var(--bg-hover);
+}
+
+/* Pending hand-off request view: swapped in place of the status row while an
+ * agent request (take over / hand back) awaits the user's decision; the
+ * agree/decline buttons reuse the unified .btn system so radius and chrome
+ * match the rest of the project. */
+.agent-control-request {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.agent-control-req-text {
+  flex: none;
+}
+
+/* ── Desktop scope ─────────────────────────────────────────────────────────
+ * The `computer` tool drives the real operating system, so the overlay is
+ * mounted on <body> and must cover the WHOLE application window — not just a
+ * webview. A 10 % wash tuned for a page is invisible over the app chrome, so
+ * the desktop variant is stronger and adds an edge ring plus a top banner:
+ * the user has to notice that their machine, not a page, is being controlled.
+ * Scope limitation: this covers the Encre window only. Covering every display
+ * needs a transparent always-on-top window in the main process. */
+.agent-control-overlay.desktop-scope {
+  position: fixed;
+  /* Above normal app chrome; the shared .agent-control-pill child paints on
+   * top of the tint, so it stays readable. */
+  z-index: 10060;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 18px;
+  padding-bottom: 24px;
+  background: color-mix(in srgb, var(--success) 22%, transparent);
+  /* Edge ring: makes the covered region legible even where the tint is weak. */
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--success) 70%, transparent);
+}
+
+.agent-control-overlay.desktop-scope .agent-control-banner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  background: color-mix(in srgb, var(--success) 30%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--success) 60%, transparent);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+/* Taken over: drop the tint and the banner, keep only the pill so the user can
+ * hand control back — same contract as the browser variant. */
+.agent-control-overlay.desktop-scope.taken-over {
+  background: transparent;
+  box-shadow: none;
+  pointer-events: none;
+}
+
+.agent-control-overlay.desktop-scope.taken-over .agent-control-banner {
+  display: none;
+}
+
+.agent-control-overlay.desktop-scope.taken-over .agent-control-pill {
+  pointer-events: auto;
+}
+
+/* Host-side input isolation: while the Agent operates, pointer events can
+ * never reach the guest; keyboard is kept out by focus-stealing plus a
+ * tabindex=-1 on the webview (see browser.ts _applyAgentIsolation). */
+.browser-webview.agent-input-blocked {
+  pointer-events: none;
+}
+
+/* While the Agent operates, ALL navigation chrome is locked: the per-view
+   nav bar (back / forward / reload / URL bar / bookmark / settings) via a
+   class on its container, and the ESD tab strip via a class of its own  - 
+   the user must not switch or close the page being driven. Both unlock
+   the moment the user takes over. */
+.agent-nav-locked .browser-nav-bar,
+.agent-tabs-locked {
+  pointer-events: none;
+  user-select: none;
+  opacity: 0.55;
+  filter: grayscale(0.35);
+}
+
+/* Browser loading / error backdrop. The container is transparent and
+   click-through so the loading spinner never covers or blocks the page
+   behind it · the error state re-enables pointer events and paints its
+   own opaque background on top of the internal chrome-error page. */
+.browser-webview-status {
+  position: absolute;
+  top: 0;
+  inset-inline-end: 0;
+  bottom: 0;
+  inset-inline-start: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.browser-status-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.browser-status-error {
+  position: absolute;
+  top: 0;
+  inset-inline-end: 0;
+  bottom: 0;
+  inset-inline-start: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-primary);
+  padding: 24px;
+  pointer-events: auto;
+  z-index: 6;
+}
+
+.browser-error-state {
+  max-width: 360px;
+}
+
+/* ── BrowserView compact (sidebar) ── */
+.browser-nav-bar.browser-compact {
+  padding: 4px;
+  gap: 2px;
+}
+
+.browser-nav-bar.browser-compact .browser-nav-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.browser-nav-bar.browser-compact .browser-nav-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.browser-nav-bar.browser-compact .browser-url-input {
+  height: 24px;
+  font-size: 11.5px;
+  padding: 0 6px;
+}
+
+.browser-nav-bar.browser-compact .browser-settings-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.browser-nav-bar.browser-compact .browser-settings-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.hidden {
+  display: none !important;
+}
+
+

@@ -333,7 +333,13 @@ class ArbitrationQueue:
             The enqueued task, or ``None`` when the kind is unknown, the
             budget is exhausted, or an identical question is already pending.
         """
-        if kind not in (KIND_GRAY_REVIEW, KIND_REPLAY, KIND_CONTRADICTION, KIND_DISTILL, KIND_CURATE):
+        if kind not in (
+            KIND_GRAY_REVIEW,
+            KIND_REPLAY,
+            KIND_CONTRADICTION,
+            KIND_DISTILL,
+            KIND_CURATE,
+        ):
             return None
         task = ArbitrationTask(
             kind=kind,
@@ -1139,6 +1145,21 @@ class ArbitrationExecutor:
         """Announce one accepted verdict on the backbone (audit only)."""
         if self._bus is None:
             return
+        subject = task.subject if isinstance(task.subject, dict) else {}
+        # Ship the memory at stake (truncated) with the verdict: an Ember
+        # report that cannot name *which* memory a call is about gives the
+        # user nothing to act on.
+        excerpt = ""
+        for candidate in (
+            subject.get("content"),
+            subject.get("new_content"),
+            subject.get("old_content"),
+            verdict.get("content"),
+        ):
+            text = " ".join(str(candidate or "").split())
+            if text:
+                excerpt = text[:140]
+                break
         try:
             self._bus.publish(
                 "arbitration_verdict",
@@ -1149,6 +1170,7 @@ class ArbitrationExecutor:
                     "action": verdict.get("action", ""),
                     "confidence": verdict.get("confidence", 0.0),
                     "reason": verdict.get("reason", ""),
+                    "excerpt": excerpt,
                 },
             )
         except Exception:
@@ -1279,7 +1301,11 @@ class ArbitrationExecutor:
                 system_prompt = (
                     self._CURATE_SYSTEM_PROMPT
                     if is_curate
-                    else (self._DISTILL_SYSTEM_PROMPT if is_distill else self._ARBITER_SYSTEM_PROMPT)
+                    else (
+                        self._DISTILL_SYSTEM_PROMPT
+                        if is_distill
+                        else self._ARBITER_SYSTEM_PROMPT
+                    )
                 )
                 messages = [{"role": "system", "content": system_prompt}]
                 if directive_msg is not None:
@@ -1423,7 +1449,8 @@ def make_arbitration_scorer(backend_getter: Callable[[], Any]) -> Callable[..., 
         try:
             from encre.memdir.consolidation import load_evolution_config
 
-            evolution_model = str((load_evolution_config() or {}).get("evolution_model") or "").strip()
+            evolution_cfg = load_evolution_config() or {}
+            evolution_model = str(evolution_cfg.get("evolution_model") or "").strip()
         except Exception:
             evolution_model = ""
         scorer = thinking_off_clone(backend_getter(), model=evolution_model or None)

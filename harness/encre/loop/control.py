@@ -114,15 +114,15 @@ class LoopControlMixin:
         tag = source or "steering"
         if priority is None:
             priority = (
-                INTERACTIVE_PRIORITY
-                if tag in self._INTERACTIVE_SOURCES
-                else BACKGROUND_PRIORITY
+                INTERACTIVE_PRIORITY if tag in self._INTERACTIVE_SOURCES else BACKGROUND_PRIORITY
             )
         self._steer_queue.push(text, priority=priority)
         self._state_mgr.record("inbox_enqueue", {"source": tag, "preview": text[:200]})
         logger.info(
             "[inbox] queued message from %s (priority=%d): %s",
-            tag, priority, text[:80],
+            tag,
+            priority,
+            text[:80],
         )
         return True
 
@@ -280,6 +280,7 @@ class LoopControlMixin:
             from encre.kernel.services import (
                 shared_plugin_registry_raw as _get_shared_plugin_registry_raw,
             )
+
             reg = _get_shared_plugin_registry_raw()
         except Exception:
             return "abstain"
@@ -341,47 +342,6 @@ class LoopControlMixin:
         """Report whether a tool-permission request is awaiting a decision."""
         return self._mode_mgr.permission_pending
 
-    # --- Tool set name -------------------------------------------------------
-
-    @property
-    def tool_set_name(self) -> str:
-        """Active tool set name (e.g. ``"default"``, ``"coding"``, ``"goal"``).
-
-        Changing this value resets the tool payload cache so the next
-        API call uses the new tool set.
-        """
-        return self._tool_set_name
-
-    @tool_set_name.setter
-    def tool_set_name(self, value: str) -> None:
-        self._tool_set_name = value
-
-    def _resolve_tool_set_for_mode(self, intents: list[str] | None = None) -> str:
-        """Map the current mode + detected intents to a tool set name.
-
-        Base tool set comes from ``config.slash_command_mode`` (restricted in
-        goal/spec), then expands to the intent-matched sets so the model can
-        reach advanced tools (lsp, git, test_run, notebook, chart, ...)
-        without first calling ``manage(discover)``.  This fixes the structural
-        gap where browser/computer/docker etc. were only reachable through the
-        model self-selecting discovery -- most models never did, so advanced
-        tools were effectively dead.
-        """
-        base = "default"
-        intent_sets = {"coding": "coding", "research": "research", "data": "data"}
-        picks: list[str] = [base]
-        # Per-profile base tool sets (WORKSPACE always has the coding
-        # toolchain, AUTOMATION stays bare) merge in before intent sets.
-        for ts in getattr(self._profile, "tool_sets", ()) or ():
-            if ts and ts not in picks:
-                picks.append(ts)
-        for intent in (intents or []):
-            ts = intent_sets.get(intent)
-            if ts and ts not in picks:
-                picks.append(ts)
-        # "all" would blow up context; a curated union is safer.
-        return "+".join(picks) if len(picks) > 1 else base
-
     def set_mode(self, mode: str) -> None:
         """Transition the loop to a new command mode atomically.
 
@@ -395,8 +355,6 @@ class LoopControlMixin:
         # A new mode starts with a clean drive fingerprint.
         self._auto_drive_sig = None
         self._auto_drive_sigs = None
-        # Sync tool set when mode changes
-        self._tool_set_name = self._resolve_tool_set_for_mode()
         # Lazy plugins may listen for mode switches (``mode_changed:goal``).
         self._emit_plugin_event(f"mode_changed:{mode or 'normal'}")
 
@@ -425,8 +383,7 @@ class LoopControlMixin:
     # --- Active command API --------------------------------------------------
     # Delegates to :class:`CommandManager`.
 
-    def set_command(self, name: str, prompt: str, icon: str = "",
-                    title: str = "") -> None:
+    def set_command(self, name: str, prompt: str, icon: str = "", title: str = "") -> None:
         """Register or replace the active slash command for this loop.
 
         Args:
@@ -457,18 +414,17 @@ class LoopControlMixin:
         """Resolve the directory for a spec review's 3 output files.
 
         Workspace mode: ``{workspace}/.encre/{mode}/{review_id}/``
-        Normal mode: ``<data_root>/session/{session_id}/{mode}/{review_id}/``
+        Normal mode: ``<data_root>/sessions/{session_id}/reviews/{mode}/{review_id}/``
 
         Inside the directory: plan.md, steps.md, checklist.md
         """
         _workspace = self.session.metadata.get("workspace", "")
         _channel = self.session.metadata.get("channel", "")
-        if _workspace and _channel == "iwork":
+        if _workspace and _channel == "workspace":
             return os.path.join(_workspace, ".encre", mode, review_id)
         from encre.paths import get_data_dir
-        return str(
-            get_data_dir("session", self.session.id or "default", mode, review_id)
-        )
+
+        return str(get_data_dir("sessions", self.session.id or "default", "reviews", mode, review_id))
 
     # ── Review submission (submit_review tool) ──────────────────────────
 
@@ -488,10 +444,10 @@ class LoopControlMixin:
         import os
         import uuid as _uuid
 
-
         files_raw = args.get("files") or []
         if isinstance(files_raw, str):
             import json as _json
+
             try:
                 files_raw = _json.loads(files_raw)
             except Exception:
@@ -501,7 +457,8 @@ class LoopControlMixin:
         for entry in files_raw if isinstance(files_raw, list) else []:
             path = (
                 str(entry.get("path", "")).strip()
-                if isinstance(entry, dict) else str(entry).strip()
+                if isinstance(entry, dict)
+                else str(entry).strip()
             )
             if not path:
                 continue
@@ -541,13 +498,13 @@ class LoopControlMixin:
             # gates on the real artifacts, and mark the package in review.
             try:
                 from encre.modes.spec.engine import SPEC_FILES as _SPEC_FILES
+
                 root = self._spec_root()
                 pkg = self.spec_engine.begin(summary[:80] or "Specification", root=root)
                 for rel in _SPEC_FILES:
                     abs_path = str(Path(root) / pkg.dir_name / rel) if root else ""
                     if abs_path and Path(abs_path).is_file():
-                        self.spec_engine.set_file(
-                            rel, Path(abs_path).read_text(encoding="utf-8"))
+                        self.spec_engine.set_file(rel, Path(abs_path).read_text(encoding="utf-8"))
                 self.spec_engine.submit_for_review()
             except Exception as e:
                 logger.warning("[review] spec engine registration failed: %s", e)

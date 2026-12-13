@@ -170,7 +170,7 @@ class SlashCommandDef:
     prompt_body: str = ""
     source: CommandSource = CommandSource.BUNDLED
     file_path: str = ""
-    availability: tuple[str, ...] = ()  # empty = all modes; e.g. ("iwork",)
+    availability: tuple[str, ...] = ()  # empty = all modes; e.g. ("workspace",)
 
     def to_dict(self) -> dict:
         """Serialise this command definition into a plain dict for the frontend.
@@ -245,7 +245,7 @@ BUILTIN_SLASH_COMMANDS: tuple[SlashCommandDef, ...] = (
         "init", "Init Project",
         "Analyze project and generate workspace configuration",
         "action", "wand-sparkles",
-        availability=("iwork",),
+        availability=("workspace",),
         prompt_body=_prompt_loader.load("init", category=""),
     ),
 )

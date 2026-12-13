@@ -77,6 +77,8 @@ bash_analyze_command = _reexport("bash_analyze_command")
 build_content_length_header = _reexport("build_content_length_header")
 build_lsp_request = _reexport("build_lsp_request")
 compute_diff = _reexport("compute_diff")
+diff_ops = _reexport("diff_ops")
+unified_diff = _reexport("unified_diff")
 count_message_tokens = _reexport("count_message_tokens")
 cosine_similarity = _reexport("cosine_similarity")
 count_tokens = _reexport("count_tokens")
@@ -206,6 +208,8 @@ __all__ = [
     "build_content_length_header",
     "build_lsp_request",
     "compute_diff",
+    "diff_ops",
+    "unified_diff",
     "cosine_similarity",
     "count_message_tokens",
     "count_tokens",

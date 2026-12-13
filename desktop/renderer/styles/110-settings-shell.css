@@ -1,0 +1,1572 @@
+/* ── Settings: Sidebar Nav ───────────────────────────────────────── */
+.sidebar-settings-nav {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  overflow: hidden;
+  gap: 1px;
+}
+
+/* Search box at top of settings sidebar */
+.sidebar-settings-search {
+  padding: 10px 10px 6px;
+}
+
+.sidebar-settings-search-input {
+  width: 100%;
+  padding: 6px 10px;
+  /* Input edge: the faint light hairline (--border-control), not --border. */
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  /* Control fill, not the content paper: on the chassis sidebar a paper-black
+     box read as a foreign hole (see .model-form-input above). */
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+  transition: var(--transition-control-base);
+}
+
+.sidebar-settings-search-input:focus {
+  border-color: var(--focus-ring);
+}
+
+.sidebar-settings-search-input::placeholder {
+  color: var(--text-muted);
+}
+
+@keyframes settings-flash {
+  0%, 30% { background: rgba(107, 114, 128, 0.18); }
+  60% { background: rgba(107, 114, 128, 0.06); }
+  100% { background: transparent; }
+}
+
+.settings-search-flash {
+  animation: settings-flash var(--loop-breathe) var(--easing-standard);
+  border-radius: var(--radius-sm);
+}
+
+.sidebar-settings-back-wrap {
+  padding: 2px 10px 0;
+}
+
+.sidebar-settings-back-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  font-weight: 500;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: var(--transition-control);
+  text-align: start;
+  font-family: inherit;
+}
+
+.sidebar-settings-back-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.sidebar-settings-back-btn .lucide {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.8;
+}
+
+.sidebar-settings-items {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 10px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Settings nav items within sidebar */
+.sidebar-settings-items .settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  background: none;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: var(--transition-control);
+  text-align: start;
+  font-family: inherit;
+}
+
+.sidebar-settings-items .settings-nav-item .lucide,
+.sidebar-settings-items .settings-nav-item img {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.sidebar-settings-items .settings-nav-item .lucide {
+  stroke-width: 1.6;
+}
+
+.sidebar-settings-items .settings-nav-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.sidebar-settings-items .settings-nav-item.active {
+  background: var(--item-selected-bg);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.sidebar-settings-items .settings-nav-divider {
+  width: 100%;
+  height: 1px;
+  background: var(--border);
+  flex-shrink: 0;
+  /* Same 1px solid var(--border) rule as every other divider; symmetric margins
+     keep it identical regardless of whether its neighbours are nav buttons
+     (own 8px padding) or another divider.  (Was text-muted at 0.35 opacity,
+     which read as a lighter/thinner line than the solid dividers.) */
+  margin: 5px 0;
+}
+
+/* ── Settings: Main Area Content ─────────────────────────────────── */
+#settings-view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: 24px 32px 40px;
+  position: relative;
+}
+
+#settings-content-wrap {
+  flex: 1;
+  max-width: 720px;
+  width: 100%;
+  margin: 0 auto;
+  /* Flex column so the active panel fills the scroll viewport; this gives
+     empty/placeholder states (`.model-empty`, `.si-empty-center`,
+     `.usage-empty`) a definite parent height to centre against vertically,
+     not just horizontally. */
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-panel {
+  display: none;
+}
+
+.settings-panel.active {
+  display: block;
+  opacity: 1;
+  transition: opacity var(--motion-enter);
+}
+
+@starting-style {
+  .settings-panel.active {
+    opacity: 0;
+  }
+}
+
+.settings-panel.leaving {
+  display: block !important;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  animation: settings-panel-leave var(--motion-exit) both;
+}
+
+@keyframes settings-panel-leave {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* Make an active panel that only shows an empty/placeholder state a flex
+   column that fills the content column, so the empty state can stretch and
+   centre vertically (not just horizontally). :has() keeps this scoped to
+   panels actually rendering an empty state — normal form/list panels keep
+   their block layout untouched. */
+.settings-panel.active:has(> .model-empty),
+.settings-panel.active:has(> .si-empty-center),
+.settings-panel.active:has(> .usage-empty) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
+.settings-panel.active > .model-empty,
+.settings-panel.active > .si-empty-center,
+.settings-panel.active > .usage-empty,
+.settings-panel.active > .workspace-mgr-body > .si-empty-center {
+  flex: 1 0 auto;
+  min-height: 0;
+}
+
+/* Worktrees loads its list asynchronously inside a dedicated host.  While
+   that host contains only a spinner/empty/error state it fills the remaining
+   panel height, just like a direct empty state in every other list panel. */
+.settings-list-host {
+  display: flex;
+  flex-direction: column;
+}
+.settings-panel.active:has(> .settings-list-host > .si-empty-center) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
+.settings-panel.active > .settings-list-host {
+  flex: 1 0 auto;
+  min-height: 0;
+}
+.settings-list-host > .si-empty-center {
+  flex: 1 0 auto;
+  min-height: 0;
+}
+
+/* Skills / commands / rules share one scrolling panel.  Each empty section
+   keeps a compact, consistently centred stage instead of distributing the
+   whole page height between three independent empty states. */
+#panel-skills.active:has(> .si-empty-center) {
+  display: block;
+  flex: 0 0 auto;
+}
+.settings-panel.active .si-empty-center[data-settings-section-empty] {
+  flex: 0 0 auto;
+  min-height: 180px;
+}
+
+/* The workspace panel hosts the manager as a real page: it must fill the
+   content column so the manager's own list/settings views can scroll inside
+   it instead of collapsing to zero height.  Scoped to this panel so no other
+   panel's block layout changes. */
+#panel-workspace.active {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Settings · Plugins hosts the market view itself, so that panel takes the full
+   content width (the 720px settings measure would squeeze the store's two
+   columns into one) and the view's own inset: the embedded market carries
+   the bar/body padding, exactly as in the app view.  `:has` keeps this
+   scoped to the one panel without a second state class to keep in sync. */
+#settings-view:has(#panel-plugins.active) {
+  padding: 0;
+  overflow: hidden;
+}
+#settings-content-wrap:has(#panel-plugins.active) {
+  max-width: none;
+}
+#panel-plugins.active {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+#panel-plugins > .market {
+  min-height: 0;
+}
+
+/* ── Settings Mode Toggle ────────────────────────────────────────── */
+#app.settings-mode .sidebar-content-normal {
+  display: none !important;
+}
+
+#app.settings-mode .sidebar-settings-nav {
+  display: flex !important;
+}
+
+#app.settings-mode .sidebar-settings-trigger {
+  display: none !important;
+}
+
+#app.settings-mode .chat-view,
+#app.settings-mode #search-view,
+#app.settings-mode #agents-view,
+#app.settings-mode #session-bar,
+#app.settings-mode #session-inner-sidebar,
+#app.settings-mode #btn-sidebar-search {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+/* Automation and the plugin market are faded out rather than removed
+   while settings is open. A `display: none` here would cut their
+   dissolve short when the user jumps straight from one of them into
+   settings · the one path where the two transitions genuinely overlap.
+   Fading keeps them visible for the length of the move; the normal path
+   additionally gets `display: none` from the panel's own `.hidden` rule
+   once the exit animation ends. */
+#app.settings-mode #automation-view,
+#app.settings-mode #market-view {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#app.settings-mode #settings-view {
+  display: flex !important;
+}
+
+#app.settings-mode #input-area {
+  display: none !important;
+}
+
+/* Prevent sidebar-hidden margin from affecting settings mode, and keep
+   the surface still while settings opens/closes · the margin transition
+   is a layout operation (not composited) that both slides the chat area
+   sideways and janks on slow CPUs. */
+#app.settings-mode #main-content {
+   margin-inline-end: 0 !important;
+   transition: none !important;
+ }
+
+/* The session inner sidebar hides via transform (it stays in the flow and
+   the sidebar-hidden negative margin on #main-content compensates for it).
+   Settings mode zeroes that margin, so the offstage panel would still
+   reserve its full width and squeeze the settings surface. Pull it out of
+   the flow entirely while settings is open; its own .hidden transform
+   state is untouched and restored on exit. */
+#app.settings-mode #session-inner-sidebar {
+  display: none !important;
+}
+
+/* The chat slot is only faded in settings mode (visibility/opacity), but
+   staying in the flow it splits the #main-content-clip column with
+   #settings-view and shoves the settings surface into the bottom half.
+   Lift the still-visible siblings out of flow · same box, same fade, zero
+   layout impact (the same slot trick the view roots use). */
+#app.settings-mode #session-bar,
+#app.settings-mode #chat-view,
+#app.settings-mode #search-view:not(.hidden),
+#app.settings-mode #agents-view:not(.hidden) {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* ── Log Viewer (ESD: Logs) ──────────────────────────────────────── */
+.log-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 12px 16px;
+  gap: 8px;
+}
+
+.log-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.log-filter-sep {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.log-filter-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.log-filter-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.log-date-input {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 12px;
+  outline: none;
+  width: 140px;
+}
+
+.log-date-input:focus {
+  border-color: var(--focus-ring);
+}
+
+.log-filter-spacer {
+  flex: 1;
+}
+
+.log-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: var(--transition-control-base);
+  white-space: nowrap;
+}
+
+.log-btn:hover {
+  border-color: var(--accent);
+  background: var(--bg-input);
+}
+
+.log-btn-clear {
+  color: var(--text-muted);
+}
+
+.log-table {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-primary);
+}
+
+.log-table-header {
+  display: flex;
+  flex-shrink: 0;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  scrollbar-gutter: stable;
+}
+
+.log-table-body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+  scrollbar-gutter: stable;
+  display: flex;
+  flex-direction: column;
+}
+.log-table-body > .si-empty-center {
+  flex: 1 0 auto;
+  min-height: 0;
+}
+
+.log-row {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+  transition: var(--transition-control);
+}
+
+.log-row:last-child {
+  border-bottom: none;
+}
+
+.log-row:hover {
+  background: var(--bg-hover);
+}
+
+.log-cell {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+}
+
+.log-cell-ts {
+  width: 160px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.log-cell-lvl {
+  width: 80px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+.log-cell-src {
+  width: 200px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+
+.log-cell-msg {
+  flex: 1;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.log-msg-text {
+  line-height: 1.45;
+}
+
+.log-level-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: var(--radius-xs);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+}
+
+.log-lvl- {
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.log-lvl-error {
+  background: color-mix(in srgb, var(--error) 12%, transparent);
+  color: var(--error);
+}
+
+.log-lvl-critical {
+  background: color-mix(in srgb, var(--error) 18%, transparent);
+  color: var(--error);
+}
+
+.log-lvl-warning {
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
+}
+
+.log-lvl-info {
+  background: rgba(59, 130, 246, 0.12);
+  color: rgb(59, 130, 246);
+}
+
+.log-lvl-debug {
+  background: var(--bg-hover);
+  color: var(--text-muted);
+}
+
+.log-lvl-trace {
+  background: var(--bg-hover);
+  color: var(--text-tertiary);
+}
+
+.log-lvl-success {
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--success);
+}
+
+.log-loading {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.log-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 8px 0;
+  flex-shrink: 0;
+}
+
+.log-btn-more {
+  padding: 6px 20px;
+  font-size: 13px;
+}
+
+.log-total {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.logger-header-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+}
+
+/* ── Child Window Mode (Encre Agent Desktop Subwindow / ESD) ───────
+   The sub-app hosts its views in the unified tab layer, so the main
+   window's chat column and composer are dropped and the tab layer takes
+   the whole window.
+
+   These rules live on #app, not body: settings-mode is an #app class, and
+   `:not(.settings-mode)` is what hands the nav sidebar back when the user
+   opens Settings inside the subwindow (the settings nav lives there). */
+#app.child-mode:not(.settings-mode) #sidebar {
+  display: none !important;
+}
+
+#app.child-mode:not(.settings-mode) #main-body {
+  margin-inline-start: 0 !important;
+  gap: 0;
+}
+
+/* ── Child window page ──────────────────────────────────────────────
+   The ESD sub-app hands the WHOLE window to the hosted page: no 5px inset
+   card, no rounded corners. The inset used to wrap the tab layer, which left
+   a visible gutter between the window's right edge and the browser toolbar's
+   trailing buttons (the sidebar build never had it · nothing insets there),
+   so the two builds disagreed on where the page ends. Edge-to-edge keeps the
+   page geometry identical in both builds. Settings mode keeps the card
+   look: there the nav sidebar is back and needs the chassis gutter. */
+#app.child-mode:not(.settings-mode) #main-area {
+  margin: 0 !important;
+  border-radius: 0 !important;
+}
+
+/* The chat column (session bar, transcript, composer) belongs to the main
+   window. Hidden rather than faded: nothing in the subwindow renders it. */
+#app.child-mode:not(.settings-mode) #main-content {
+  display: none !important;
+}
+
+/* The tab layer is the window: full width, square, and never collapsed.
+   The visibility/transform rules are !important because the session
+   sidebar's own hide (`.hidden` + `sidebar-hidden`) is driven by main-window
+   state this window has no business following. */
+#app.child-mode:not(.settings-mode) #session-inner-sidebar {
+  width: 100%;
+  max-width: none;
+  /* Edge-to-edge: the tab layer IS the window (see the #main-area rule
+     above), so it keeps no rounded card corners either. */
+  border-radius: 0;
+  transform: none !important;
+}
+
+#app.child-mode:not(.settings-mode) #main-body.sidebar-hidden #session-inner-sidebar > * {
+  opacity: 1 !important;
+}
+
+/* No session tools in the sub-app: the tab strip carries only the views the
+   user routed here, and the drag handle has nothing to resize. The new-tab
+   button stays · the subwindow is a browser surface, and `+` there opens
+   another page using the same homepage/default-search rules as the sidebar. */
+#app.child-mode .si-resize-handle,
+#app.child-mode .si-home {
+  display: none !important;
+}
+
+body.child-mode #btn-toggle-sidebar,
+body.child-mode #btn-automation-back,
+body.child-mode #btn-sidebar-search,
+#app.child-mode #btn-toggle-sidebar,
+#app.child-mode #btn-automation-back,
+#app.child-mode #btn-sidebar-search {
+  display: none !important;
+}
+
+/* ── Child Window Header ───────────────────────────────────────── */
+/* The subwindow's title. The main window leads its header with the Encre
+   menu and the mode switch (.header-left); the subwindow has no use for
+   either, and with that slot emptied `justify-content: space-between`
+   slides the lone .header-right to the LEADING edge · window buttons in
+   the top-left corner and a blank band where the title should be. */
+#child-brand {
+  display: none;
+}
+
+body.child-mode #child-brand {
+  display: flex;
+  /* Lines the title up with the tab strip's left edge directly below it. A
+     bare 6px left the wordmark pressed against the window frame; 12px gives
+     it the same breathing room the tabs' own 4+8px padding produces. */
+  padding-inline-start: 12px;
+}
+
+/* ── Child window tab strip (its own header slot) ────────────────
+   The subwindow's strip is #child-header-tabs on the title row · NOT the
+   content area's `.tab-bar`, which keeps its panel background, 42px box and
+   add button for the sidebar. The tab layer renders its list into this slot
+   (see SessionInner.mountTabList), so there is still exactly one strip and
+   one tab engine. */
+#child-header-tabs {
+  display: none;
+}
+
+body.child-mode #header-bar {
+  justify-content: flex-start;
+}
+
+body.child-mode #child-header-tabs {
+  display: flex;
+  /* Natural width: the empty stretch of the header between the tabs and the
+     window buttons stays a drag region. */
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  /* The add-tab button is a direct child of this slot (siblings of
+     `.header-tabs`, which carries its own no-drag), so without this the
+     button sat in the inherited `-webkit-app-region: drag` and every click
+     moved the window instead of opening a tab. */
+  -webkit-app-region: no-drag;
+}
+
+body.child-mode #child-header-tabs .header-tabs {
+  padding: 4px 0;
+  /* A title row never shows a scrollbar; the strip scrolls anyway. */
+  scrollbar-width: none;
+}
+
+body.child-mode #child-header-tabs .header-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+body.child-mode #header-bar .header-right {
+  margin-inline-start: auto;
+}
+
+/* With the tabs on the title row, the content area's own bar has nothing left
+   to show in the subwindow. */
+#app.child-mode #session-inner-sidebar .tab-bar {
+  display: none;
+}
+
+/* The side panel's top TAB strip is FULLY TRANSPARENT · no background of
+   its own, no repainted chassis gradient, no hairline. It inherits the
+   panel paper behind it (the ESD's title-row strip likewise carries no
+   fill). Rounded top corners match the panel's own radius so the strip
+   never shows square corners over the panel's rounded ones. */
+#session-inner-sidebar .tab-bar {
+  background: transparent;
+  border-bottom: none;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+
+/* Settings inside the subwindow shows no tabs: settings-mode takes the
+   surface over, and the strip drives only the hosted page. */
+#app.child-mode.settings-mode #child-header-tabs {
+  display: none;
+}
+
+/* The page fills the window below the header, so the panel keeps no corners. */
+#app.child-mode:not(.settings-mode) #session-inner-sidebar .tab-body {
+  border-radius: 0;
+}
+
+body.child-mode .header-left {
+  display: none !important;
+}
+
+body.child-mode #header-bar {
+  border-bottom: none !important;
+}
+
+/* ── Child Window Legal Doc Region Selector ──────────────────────── */
+.child-doc-container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  position: relative;
+}
+
+.child-doc-toolbar {
+  position: absolute;
+  top: 10px;
+  inset-inline-end: 14px;
+  z-index: var(--z-header);
+}
+
+.child-doc-toolbar .settings-dropdown-trigger {
+  box-shadow: var(--control-shadow);
+}
+
+.settings-dropdown-group {
+  padding: 8px 12px 3px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.child-doc-toolbar .settings-dropdown-wrap {
+  position: relative;
+}
+
+.settings-dropdown-wrap.is-disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.child-doc-toolbar .settings-dropdown-trigger {
+  min-width: 140px;
+}
+
+.child-doc-toolbar .settings-dropdown {
+  inset-inline-end: 0;
+  inset-inline-start: auto;
+}
+
+.header-brand {
+  display: flex;
+  align-items: center;
+  height: 25px;
+  padding: 0 12px 0 20px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  flex-shrink: 0;
+  letter-spacing: 0.3px;
+}
+
+.header-tabs {
+  display: flex;
+  align-items: stretch;
+  flex: 1;
+  height: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  gap: 0;
+  padding: 4px;
+  /* No-drag: dragging the strip (or its scrollable overflow) must NOT move
+     the window. The ESD window is still movable via the title bar's own
+     empty drag area (#header-bar). */
+  -webkit-app-region: no-drag;
+  border-bottom: none;
+  /* No scrollbar, in EVERY window (the ESD title row already hid its own).
+     The strip scrolls through the wheel handler instead.  Critical for the
+     drag: a tab translated past the strip's edge grows the scrollable
+     overflow, and a popping-in horizontal scrollbar steals real height from
+     the 42px box · the whole bar visibly squashed and every tab shrank. */
+  scrollbar-width: none;
+}
+.header-tabs::-webkit-scrollbar {
+  display: none;
+}
+.header-tabs .tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  margin: 2px;
+  /* Unselected tabs carry no box at all · not even design-system.css's
+     `border-bottom: 2px solid transparent`, which would otherwise steal 2px of
+     height from them and misalign their icon against a selected one. */
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  flex: 0 0 auto;
+  user-select: none;
+  border-radius: var(--radius-sm);
+  position: relative;
+  transition: none !important;
+  -webkit-app-region: no-drag;
+  max-width: 160px;
+  min-width: 160px;
+}
+
+/* A tick in the gutter between two neighbouring unselected tabs.
+   ONE painter per junction, by construction: the `+` combinator means only
+   the RIGHT tab of the pair ever draws it (its ::after), so two ticks can
+   never stack in the same gutter.  The gutter is the two tabs' 2px margins
+   (4px wide); a 1px line at -2.5px sits exactly on its centre.  Both ends
+   must be unselected · a selected tab is already set apart by its plate  - 
+   and the tick vanishes next to the hovered tab (Edge behaviour: the hover
+   plate replaces the separation cue) and while a tab is in flight, where it
+   would compete with the drag insert line below. */
+.header-tabs:not(:has(.tab.dragging)) .tab:not(.active):not(:hover) + .tab:not(.active)::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: -2.5px;
+  top: 8px;
+  bottom: 8px;
+  width: 1px;
+  background: var(--tab-accent);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.header-tabs .tab-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  text-align: start;
+}
+
+.header-tabs .tab:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.header-tabs .tab.active {
+  /* Selected = an OUTLINED tab: no border (the base tab carries none, so a
+     real border would shift its box), but an inset 1px ring plus a faint
+     plate. The ring colour is the control-border token this rule owns  - 
+     see design-system.css's .tab-bar note. Unselected tabs carry no box. */
+  color: var(--text-primary);
+  background: var(--item-target-bg);
+  box-shadow: inset 0 0 0 1px var(--border-control);
+  border-radius: var(--radius-sm);
+  z-index: 1;
+}
+.header-tabs .tab.active::after {
+  display: none;
+}
+
+.header-tabs .tab-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Close affordance = the exact .mode-chip pattern: NO close element in the
+   DOM.  A closable tab carries a · pseudo-element parked over the icon slot;
+   hovering the tab fades the icon out and reveals the · in the same spot.
+   The icon element itself is the click target (transparent but present),
+   exactly how .mode-chip's .chip-icon carries the chip's close click. */
+.header-tabs .tab.closable .tab-icon-wrap::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  /* SVG-mask · instead of a text glyph: the "·" character rides the font
+     baseline and sat visibly below the icon's optical centre.  A masked box
+     centres the glyph in the very same slot the favicon occupies · dead
+     centre on both axes · and currentColor keeps it theme-adaptive. */
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M18 6L6 18M6 6l12 12' stroke='black' stroke-width='2.5' stroke-linecap='round' fill='none'/%3E%3C/svg%3E") center / 10px 10px no-repeat;
+  opacity: 0;
+  pointer-events: none;
+  color: var(--text-muted);
+  transition: var(--transition-control);
+  z-index: 2;
+}
+.header-tabs .tab.closable:hover .tab-icon-wrap::before {
+  opacity: 1;
+  color: var(--text-primary);
+}
+.header-tabs .tab-icon-wrap > * {
+  transition: var(--transition-control);
+}
+.header-tabs .tab.closable:hover .tab-icon-wrap > :not(.tab-indicator-pos) {
+  opacity: 0;
+}
+/* Unsaved (dirty) tabs: the marker is a pre-rendered Lucide icon element
+   (`circle`, filled) that sits dead-centre in the icon slot · the same slot
+   the file icon occupies at rest and the · takes over on hover.  The dot
+   and the · are mutually exclusive by the :hover gate, so they can never
+   overlap; a real icon element, not a CSS-drawn pseudo-circle. */
+.header-tabs .tab .tab-dirty-dot {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+  stroke: none;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+.header-tabs .tab.dirty:not(:hover) .tab-dirty-dot {
+  opacity: 1;
+}
+.header-tabs .tab.dirty:not(:hover) .tab-icon-wrap > :not(.tab-indicator-pos):not(.tab-dirty-dot) {
+  opacity: 0;
+}
+.header-tabs .tab.dragging {
+  opacity: 0.5;
+}
+
+.header-tabs .tab.drop-target {
+  background: transparent;
+}
+.header-tabs .tab.drop-target::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  background: var(--tab-accent);
+}
+.header-tabs .tab.drop-target.drop-after::before {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+}
+
+.child-view-content {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0;
+  overflow-y: auto;
+}
+
+.child-raw-text {
+  flex: 1;
+  margin: 0;
+  padding: 20px 24px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  background: transparent;
+  border: none;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+}
+
+.child-view-body.msg-text {
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--text-primary);
+  padding: 20px 24px;
+}
+
+.child-view-body.msg-text h1,
+.child-view-body.msg-text h2,
+.child-view-body.msg-text h3,
+.child-view-body.msg-text h4 {
+  margin: 24px 0 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.child-view-body.msg-text h1 { font-size: 20px; }
+.child-view-body.msg-text h2 { font-size: 17px; }
+.child-view-body.msg-text h3 { font-size: 15px; }
+.child-view-body.msg-text h4 { font-size: 14px; }
+
+.child-view-body.msg-text p {
+  margin: 0 0 10px;
+  color: var(--text-primary);
+}
+
+.child-view-body.msg-text ul,
+.child-view-body.msg-text ol {
+  margin: 0 0 10px;
+  padding-inline-start: 20px;
+}
+
+.child-view-body.msg-text li {
+  margin-bottom: 4px;
+}
+
+.child-view-body.msg-text strong {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.child-view-body.msg-text table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0;
+  font-size: 13px;
+}
+
+.child-view-body.msg-text th,
+.child-view-body.msg-text td {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  text-align: start;
+}
+
+.child-view-body.msg-text th {
+  background: var(--bg-tertiary);
+  font-weight: 600;
+}
+
+.child-view-body.msg-text code {
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-tertiary);
+  color: var(--accent);
+}
+
+.child-view-body.msg-text pre {
+  padding: 12px 16px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  overflow-x: auto;
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 12px 0;
+}
+
+/* Fenced code blocks in a child view bring their own header/frame; the
+   generic `pre` above would double the padding and round the inner box. */
+.child-view-body .code-block-wrapper pre {
+  padding: 0;
+  border-radius: 0;
+  margin: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.child-view-body .code-block-wrapper pre > code {
+  padding: 14px 16px;
+  background: transparent;
+  color: var(--text-primary);
+  border: none;
+  border-radius: 0;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.child-view-body.msg-text hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 24px 0;
+}
+
+.child-view-body.msg-text blockquote {
+  margin: 12px 0;
+  padding: 4px 16px;
+  border-left: 3px solid var(--accent);
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+/* ── Developer Panel ───────────────────────────────────────────── */
+
+.dev-state-json {
+  margin: 0;
+  padding: 16px 20px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 400px;
+  overflow-y: auto;
+  user-select: text;
+}
+
+/* ── Panel Section ─────────────────────────────────────────────── */
+
+.child-view-header h2 {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0 0 16px;
+}
+
+.child-view-body {
+  flex: 1;
+  color: var(--text-secondary);
+  line-height: 1.6;
+  font-size: 14px;
+}
+
+.child-webview {
+  flex: 1;
+  border: none;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.child-webview-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.child-webview-status {
+  position: absolute;
+  top: 0;
+  inset-inline-end: 0;
+  bottom: 0;
+  inset-inline-start: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-primary);
+  z-index: 5;
+}
+
+.child-status-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.child-status-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-primary);
+  padding: 24px;
+  z-index: 6;
+}
+
+.child-overlay-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  max-width: 420px;
+  gap: 10px;
+}
+
+.child-overlay-icon {
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.child-overlay-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.child-overlay-desc {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.child-overlay-retry {
+  margin-top: 10px;
+  padding: 8px 22px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 13px;
+  cursor: pointer;
+  transition: var(--transition-control-base);
+}
+
+.child-overlay-retry:hover {
+  border-color: var(--accent);
+  background: var(--bg-input);
+}
+
+.child-nav-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 8px 4px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  -webkit-app-region: drag;
+}
+
+.child-url-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 12px;
+  outline: none;
+  margin-inline-start: 4px;
+  -webkit-app-region: no-drag;
+}
+
+.child-url-input:focus {
+  border-color: var(--focus-ring);
+}
+
+.child-nav-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+  transition: var(--transition-control);
+  -webkit-app-region: no-drag;
+}
+
+.child-nav-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.child-nav-btn svg {
+  width: 14px;
+  height: 14px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* ── Panel Section ─────────────────────────────────────────────── */
+.settings-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 24px 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-section-title:first-child {
+  margin-top: 0;
+}
+
+/* ── Personalization: skin preview cards ─────────────────────────────
+   Each card is a miniature window (title rail, sidebar, paper) painted
+   with that skin's own accent/page/paper swatches, so the user can compare
+   themes at a glance instead of reading a dropdown of names. */
+.personal-skin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 12px;
+}
+
+/* The skin grid sits inside the shared `.settings-card` frame, which has no
+   padding of its own (rows normally provide it). Give the cards air. */
+.personal-skin-frame {
+  padding: 14px;
+}
+
+.personal-skin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: border-color var(--motion-fast), background-color var(--motion-fast);
+}
+
+.personal-skin-card:hover:not(:disabled) {
+  border-color: var(--border-control);
+  background: var(--bg-hover);
+}
+
+.personal-skin-card.active {
+  border-color: var(--accent);
+}
+
+.personal-skin-card:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ps-preview {
+  display: flex;
+  flex-direction: column;
+  height: 96px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--ps-accent) 18%, transparent);
+  background: var(--ps-page);
+}
+
+.ps-topbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 16px;
+  padding: 0 7px;
+  background: color-mix(in srgb, var(--ps-accent) 7%, transparent);
+}
+
+.ps-topbar i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ps-accent) 45%, transparent);
+}
+
+.ps-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.ps-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 30%;
+  padding: 9px 8px;
+  background: color-mix(in srgb, var(--ps-accent) 6%, transparent);
+}
+
+.ps-sidebar i {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ps-accent) 26%, transparent);
+}
+
+.ps-sidebar i:first-child { width: 80%; }
+.ps-sidebar i:nth-child(2) { width: 62%; }
+.ps-sidebar i:nth-child(3) { width: 70%; }
+
+.ps-paper {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 10px;
+  background: var(--ps-paper);
+}
+
+.ps-line {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ps-accent) 55%, transparent);
+}
+
+.ps-line.l1 { width: 88%; }
+.ps-line.l2 { width: 64%; opacity: 0.55; }
+.ps-line.l3 { width: 42%; opacity: 0.32; }
+
+.ps-button {
+  width: 34px;
+  height: 10px;
+  margin-top: auto;
+  border-radius: 3px;
+  background: var(--ps-accent);
+  opacity: 0.85;
+}
+
+.ps-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.ps-check {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.ps-check .lucide {
+  width: 10px;
+  height: 10px;
+  stroke-width: 3;
+}
+
+.personal-skin-card.active .ps-check {
+  display: inline-flex;
+}
+
+/* Worktrees: the workspace picker and "Add worktree" ride in the section
+   heading itself, pushed to the trailing edge. */
+.worktrees-header-actions {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.worktrees-header-actions .settings-dropdown-trigger {
+  max-width: 220px;
+}
+
+.worktrees-header-actions .settings-dropdown-trigger > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* One spacing rhythm for every settings panel: a section heading sits 8px
+   above its own card, and every block (a heading plus its card, or a bare
+   card) is separated from the previous one by the same 24px · so nothing ever
+   touches, and no section is tighter than another. */
+.settings-panel > * + * {
+  margin-top: 24px;
+}
+
+.settings-panel > .settings-section-title + * {
+  margin-top: 8px;
+}
+
+.settings-panel > .settings-section-title:first-child {
+  margin-top: 0;
+}
+
+.doc-add-dropdown {
+  position: relative;
+  margin-inline-start: auto;
+}
+
+.doc-add-dropdown .settings-dropdown {
+  inset-inline-end: 0;
+  inset-inline-start: auto;
+  min-width: 160px;
+}
+
+.doc-add-dropdown .settings-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.section-title-icon {
+  width: 15px;
+  height: 15px;
+  opacity: 0.7;
+}
+

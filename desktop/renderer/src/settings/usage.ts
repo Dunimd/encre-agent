@@ -89,11 +89,16 @@ export async function _renderUsageSectionImpl(this: any): Promise<void> {
         // refresh that returns no data doesn't flicker the whole panel).
         if (!el.querySelector("#usage-empty")) {
           el.innerHTML = `
-            <div class="settings-section-title">${lucideIcon("chart-column", "lucide section-title-icon")} <span class="section-title-text">${t("settings.usageStats")}</span></div>
+            <div class="settings-section-title">
+              ${lucideIcon("chart-column", "lucide section-title-icon")}
+              <span class="section-title-text">${t("settings.usageStats")}</span>
+              <button class="btn-icon flex-spacer" id="btn-refresh-usage-empty" data-tooltip="${t("settings.refresh")}">
+                ${lucideIcon("refresh-cw")}
+              </button>
+            </div>
             <div class="usage-empty" id="usage-empty">
               <div class="usage-empty-icon">${lucideIcon("chart-column")}</div>
               <div class="usage-empty-text">${t("settings.noUsageData")}</div>
-              <button class="btn-secondary" id="btn-refresh-usage-empty">${t("settings.refresh")}</button>
             </div>`;
           document.getElementById("btn-refresh-usage-empty")?.addEventListener("click", () => {
             send({ type: "get_usage_stats" });
@@ -492,8 +497,7 @@ export function _applyUsageGroupingImpl(this: any, mode: "model" | "channel"): v
 export function _channelDisplayNameImpl(this: any, channel: string): string {
     const modes: Record<string, string> = {
       normal: t("settings.modeNormal"),
-      iwork: "iWork",
-      iclaw: "iClaw",
+      workspace: t("mode.workspace"),
       sub_agent: t("settings.modeAutomation"),
     };
     // Normalise to lowercase so "QQBot" and "qqbot" resolve to the same label.

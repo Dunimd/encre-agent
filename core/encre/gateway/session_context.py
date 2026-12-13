@@ -108,7 +108,7 @@ def set_session_vars(
     whatever was bound before this call.
 
     Args:
-        platform: Platform name, e.g. ``"api_server"`` or ``"telegram"``.
+        platform: Platform name, e.g. ``"telegram"`` or ``"discord"``.
         chat_id: Platform-native chat identifier.
         session_key: Gateway routing key for the conversation.
         session_id: Persistent session (transcript) identifier.

@@ -29,7 +29,7 @@ import { getState } from "../core/state.js";
 import { t } from "../features/i18n.js";
 import { escapeHtml } from "./chat_markdown.js";
 import { getFileIcon } from "../features/files.js";
-import { modelTableCell } from "../ui/primitives.js";
+import { modelTableCell, statusDot } from "../ui/primitives.js";
 
 export function renderSpecCardImpl(self: Chat, item: Extract<TimelineItem, { kind: "spec_card" }>): string {
   const spec = item.spec;
@@ -132,7 +132,7 @@ export function renderReviewCardImpl(self: Chat, item: Extract<TimelineItem, { k
   }
 
   // Artifact cards: the file's own name is the title (the model's free-form
-  // label is not shown -- it decorated the row with things like "（一页）"),
+  // label is not shown -- it decorated the row with things like "(one page)"),
   // and the full path rides on the tooltip.
   const filesHtml = `<div class="model-table">${files.map(f => {
     const path = f.path || "";
@@ -193,12 +193,10 @@ export function renderWorkflowCardImpl(_self: Chat, _item: Extract<TimelineItem,
     skipped: t("chat.taskSkipped") || "Skipped",
   };
   const taskList = wf.tasks.map(task => {
-    const dotCls = task.status === "completed" ? "wf-dot--done"
-      : task.status === "running" ? "wf-dot--running"
-      : task.status === "failed" ? "wf-dot--failed"
-      : task.status === "skipped" ? "wf-dot--skipped"
-      : "wf-dot--pending";
-    const dot = `<span class="wf-dot ${dotCls}" data-tooltip="${escapeHtml(task.taskName)}: ${taskStatusLabel[task.status] || task.status}"></span>`;
+    const dotCls = task.status === "completed" ? "status-dot--done"
+      : task.status === "running" ? "status-dot--active"
+      : "status-dot--attention";
+    const dot = statusDot(dotCls, `data-tooltip="${escapeHtml(task.taskName)}: ${taskStatusLabel[task.status] || task.status}"`);
     return `<div class="wf-task">
       ${dot}
       <span class="wf-task-name">${escapeHtml(task.taskName || task.taskId)}</span>

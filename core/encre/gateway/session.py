@@ -379,7 +379,7 @@ class SessionStore:
                 ``<data_dir>/gateway_routing.db``.
         """
         if db_path is None:
-            db_path = Path(get_data_dir()) / "gateway_routing.db"
+            db_path = Path(get_data_dir("gateway")) / "gateway_routing.db"
         self._path = Path(db_path)
         self._lock = threading.Lock()
         self._conn: sqlite3.Connection | None = None
@@ -469,7 +469,7 @@ class SessionStore:
             # Session history owned by this conversation: when /new drops a
             # routing row (or /resume rebinds one) the displaced session id
             # lands here, so /sessions + /resume can switch back within the
-            # same platform+chat scope.  Desktop (normal/iwork) sessions never
+            # same platform+chat scope.  Desktop (normal/workspace) sessions never
             # enter the routing store, keeping them unreachable from here.
             conn.execute(
                 """
@@ -930,7 +930,7 @@ class SessionStore:
 
         Current routing row first, then archived ids newest-first.  The list is
         derived from the source's session key, so it is strictly scoped to this
-        platform+chat (+user/thread): desktop normal/iwork sessions and other
+        platform+chat (+user/thread): desktop normal/workspace sessions and other
         conversations' sessions can never appear, and a conversation that never
         ran ``/new`` legitimately has exactly one entry.
         """

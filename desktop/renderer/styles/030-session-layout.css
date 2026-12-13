@@ -1,0 +1,957 @@
+/* ── Main Area ───────────────────────────────────────────────────── */
+#main-area {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+  /* Unified chassis: #app-shell is the ONE container backing the header
+     bar, the sidebar and the content-area base. #main-area no longer
+     self-paints; the chassis shows through (radius/margin kept for the
+     clip geometry). */
+  background: transparent;
+  border-radius: var(--radius-md);
+  margin: 5px;
+}
+
+/* ── Main Body ───────────────────────────────────────────────────── */
+#main-body {
+  flex: 1;
+  display: flex;
+  flex-direction: row;
+  overflow: clip;
+  min-width: 0;
+  min-height: 0;
+  gap: 4px;
+}
+
+#main-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  /* Content paper · always white in light mode and black in dark mode,
+     independent of the skin chassis. Views without their own fill
+     (settings, agents, search) sit on this. */
+  background: var(--paper-primary);
+  border-radius: var(--radius-md);
+  position: relative;
+  transition: margin-inline-end var(--transition-slow);
+}
+
+#main-content-clip {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  overflow: hidden;
+  border-radius: inherit;
+  min-height: 0;
+  position: relative;
+}
+
+#main-content-clip > .chat-view,
+#main-content-clip > #search-view,
+#main-content-clip > #agents-view,
+#main-content-clip > #settings-view {
+  min-height: 0;
+}
+
+/* ── Session Bar ──────────────────────────────────────────────────── */
+#session-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
+  padding: 0 16px;
+  flex-shrink: 0;
+  position: relative;
+  z-index: var(--z-raised);
+  /* Content-area top strip: content paper. */
+  background: var(--paper-primary);
+  margin-bottom: 8px;
+}
+
+#session-bar-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+  padding-inline-start: 0;
+  letter-spacing: 0.01em;
+}
+
+/* Session open / switch: the label arrives with the transcript instead of
+   snapping to the new name. Replayed by setSessionBarName() only when the
+   text actually changes, so streaming re-renders cost nothing. */
+
+.session-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+#btn-summary-panel {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+#btn-summary-panel.active {
+  color: var(--accent);
+  background: var(--bg-hover);
+}
+
+.session-crumb {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: var(--text-muted);
+  cursor: pointer;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-crumb:hover {
+  color: var(--text-primary);
+}
+
+.session-crumb-sep {
+  color: var(--text-muted);
+  margin: 0 4px;
+  flex-shrink: 0;
+}
+
+.session-crumb-current {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* Optional leading type glyph on a crumb level (settings library). Opt-in:
+   the text-only trails keep their current inline layout. */
+.session-crumb > .lucide,
+.session-crumb-current > .lucide {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.session-crumb:has(> .lucide),
+.session-crumb-current:has(> .lucide) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  vertical-align: middle;
+}
+
+#btn-session-menu {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  transition: var(--transition-control);
+  border: 1px solid transparent;
+}
+
+#btn-session-menu:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+/* ── Session Inner Sidebar ────────────────────────────────────────── */
+#session-inner-sidebar {
+  width: var(--sidebar-w, 280px);
+  /* No min-width on purpose: a fixed px min-width would override the live
+     max-width below (min beats max in CSS) and let a dragged width exceed
+     half the content area on small windows. flex-shrink:0 already guards
+     the floor; max-width re-clamps to 1/2 on every window resize. */
+  max-width: 50%;
+  flex-shrink: 0;
+  background: var(--paper-primary);
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+  position: relative;
+  border-radius: var(--radius-md);
+  /* Motion is NOT the shared fold rule: this panel slides by TRANSFORM
+     (translateX) while #main-content yields via margin-inline-end — both
+     properties must glide on the SAME token for the two containers to move
+     in lockstep. The shared fold rule has no transform arm; leaving the
+     panel in it made the transform snap instantly while the margin glided —
+     collapse read as "the sidebar vanished, then the main panel slid over"
+     and expand as the panel stacking ON TOP of the content. */
+  transition: transform var(--transition-slow),
+              width var(--transition-slow),
+              min-width var(--transition-slow);
+  transform: translateX(0);
+}
+
+/* Inner sidebar content fades synced to the same slow duration as the
+   sidebar's own transform/width move, mirroring the app sidebar so collapse
+   and expand read as a perfect mirror (a fast fade made the two directions
+   feel different). Uses the slow token itself — the old control-base timing
+   (0.18s) let the content fade out ~100ms before the 0.28s slide finished,
+   reading as "content vanished, box kept sliding". */
+#session-inner-sidebar > * {
+  transition: var(--transition-slow);
+}
+#main-body.sidebar-hidden #session-inner-sidebar > * {
+  opacity: 0;
+}
+
+/* Session inner sidebar uses transform to hide instead of display:none */
+#session-inner-sidebar.hidden {
+  display: flex !important;
+}
+
+/* Main content expands when session sidebar is hidden.
+   inline-end (not physical right) so the negative margin mirrors with
+   dir=rtl: the sidebar is always at the inline-end side of #main-content.
+
+   The reservation MUST be the panel's *rendered* width, not the raw
+   --sidebar-w: the panel is capped by `max-width: 50%` (above), so a
+   user-dragged width wider than half the content area is clamped there.
+   Reserving the unclamped value over-expanded #main-content past the
+   window, pushing every centred widget in the content area to the right
+   and clipping its right edge · worst at narrow windows (a 771px saved
+   width shifted the column 130px at the 1280px boot size). Same 50% base
+   as the panel's max-width, both resolving against #main-body. */
+#main-body.sidebar-hidden #main-content {
+  margin-inline-end: calc(-1 * min(var(--sidebar-w, 280px), 50%));
+}
+
+#main-body.sidebar-hidden #session-inner-sidebar {
+  transform: translateX(100%);
+}
+
+/* ── Session Inner Tab Bar ────────────────────────────────────────── */
+/* ══ - Unified Tab System ════════════════════════════════════════ */
+/* Visual style: background-switching (previously .si-term-tab)   */
+
+/* Tab bar · container */
+.tab-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  flex-shrink: 0;
+  /* Fully transparent strip: no own fill anywhere (base rule included),
+     the panel paper runs through it. */
+  background: transparent;
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* Fixed height (not min-height): an empty bar and a bar full of tabs must
+     occupy exactly the same box, otherwise the first opened tab grows the
+     bar and nudges the whole sidebar body.  align-items:stretch + the
+     .header-tabs height:100% make every child conform to this one height. */
+  height: 42px;
+}
+
+.tab-bar .tab {
+  transition: none !important;
+  border-radius: var(--radius-sm);
+}
+
+/* Pull the new-tab "+" a touch closer to the last tab: the gap side carries
+   the list's own 4px padding plus the tab's 2px margin, so a small negative
+   inline-start keeps the button visually attached to the strip. */
+.tab-bar > .tab-add-btn {
+  margin-inline-start: -16px;
+}
+
+/* Session inner sidebar tab bar - independent */
+
+/* Full-width variant (sidebar panel tabs · was .si-tab) */
+
+/* Tab label */
+/* Tab label shared by sidebar and ESD sub-tabs */
+.tab-label {
+  pointer-events: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Close button */
+
+/* Dragging states */
+
+/* Tab action buttons (terminal: shell, new, kill-all) · square */
+.tab-action-btn,
+.tab-add-btn,
+.tab-action-btn--term {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  max-width: 28px !important;
+  padding: 0 !important;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  flex-shrink: 0;
+  align-self: center;
+  transition: var(--transition-control);
+}
+.tab-action-btn svg,
+.tab-add-btn svg,
+.tab-action-btn--term svg,
+.tab-action-btn i,
+.tab-add-btn i,
+.tab-action-btn--term i {
+  width: 14px !important;
+  height: 14px !important;
+  flex-shrink: 0;
+}
+.tab-action-btn:hover,
+.tab-add-btn:hover,
+.tab-action-btn--term:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.tab-action-btn.danger:hover,
+.tab-add-btn.danger:hover,
+.tab-action-btn--term.danger:hover {
+  color: var(--error);
+}
+
+/* Add dropdown */
+.tab-add-dropdown {
+  position: absolute;
+  top: 100%;
+  inset-inline-end: 4px;
+  width: max-content;
+  min-width: 140px;
+  max-width: var(--dd-max-w, calc(100vw - 24px));
+  max-height: var(--dd-max-h, 320px);
+  overflow-y: auto;
+  background: var(--glass-tint);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  z-index: var(--z-header);
+  padding: 4px;
+}
+.tab-add-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--text-primary);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  transition: var(--transition-control);
+}
+.tab-add-item:hover {
+  background: var(--bg-hover);
+}
+.tab-add-empty {
+  padding: 8px 12px;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* Tab body / panels */
+.tab-body {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+}
+.tab-panel {
+  display: none;
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  opacity: 0;
+  transition: opacity var(--motion-exit),
+              display var(--duration-base) allow-discrete;
+}
+.tab-panel.active {
+  display: flex;
+  flex-direction: column;
+  opacity: 1;
+  transition: opacity var(--motion-enter),
+              display var(--duration-base) allow-discrete;
+}
+
+@starting-style {
+  .tab-panel.active {
+    opacity: 0;
+  }
+}
+.tab-panel[data-type="browser"] {
+  display: flex !important;
+  flex-direction: column;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+  /* No scrollbar gutter here: `setupBrowserPanel()` sets this inline for the
+     same reason (the page scrolls inside its own webview), and a 4px bar
+     would otherwise narrow the toolbar relative to the tab strip. Kept in CSS
+     too so the rule survives before the panel is mounted. */
+  overflow: hidden;
+}
+.tab-panel[data-type="browser"].active {
+  visibility: visible;
+  pointer-events: auto;
+  z-index: var(--z-base);
+}
+
+/* ── Sidebar Home Page ──────────────────────────────────────────── */
+.si-home {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  box-sizing: border-box;
+}
+
+/* ── Sidebar Home Grid · square tile board ─────────────────────────
+   The board is a compact square, centered both ways in the tab body:
+   side = 70% of the smaller content dimension, hard-capped at 400px
+   so it never stretches edge-to-edge.  Always a free 3·3 grid (the
+   same packing as the settings preview board): tiles claim their
+   saved cell or fill top-left first, at 1·1 / 2·1 / 1·2 / 2·2, and
+   overflow opens the next page (dots below the board). */
+.si-grid-wrap {
+  flex: 1;
+  min-height: 0;
+  container-type: size;
+  display: grid;
+  place-items: center;
+  padding: 10px;
+  box-sizing: border-box;
+}
+.si-grid {
+  --grid-gap: 8px;
+  width: min(70cqw, 70cqh, 400px);
+  aspect-ratio: 1;
+  display: grid;
+  gap: var(--grid-gap);
+  min-width: 0;
+  min-height: 0;
+}
+/* Empty slots stay invisible on the real home board; the settings preview
+   board adds its dashed "nothing here yet" outline via .assist-drop. */
+.si-grid-empty {
+  border-radius: var(--radius-md);
+}
+.assist-drop {
+  border: 1.5px dashed var(--border);
+}
+/* Free 3·3 board: every tile renders here with an inline grid-area
+ * (1·1, 2·1, 1·2 or 2·2); empty slots pad the rest of the page. */
+.si-grid--free {
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+}
+.si-grid-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px 6px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: var(--transition-control);
+  overflow: hidden;
+  font: inherit;
+  color: inherit;
+}
+.si-grid-tile:hover {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+}
+.si-grid-icon {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+.si-grid-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-primary);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Pagination dots · pinned to the very bottom of the sidebar, one per
+   page; click to jump, wheel flips pages only while hovering this strip. */
+.si-grid-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 4px 0 10px;
+  flex-shrink: 0;
+}
+.si-grid-dot {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--border);
+  cursor: pointer;
+  transition: var(--transition-control);
+}
+.si-grid-dot:hover {
+  background: var(--text-muted);
+}
+.si-grid-dot.active {
+  background: var(--accent);
+  transform: scale(var(--control-hover-scale-lg));
+}
+
+/* Home-board tile editor card (Settings · Assist Panels · tile manager):
+ * the selected tile's fields as plain settings-item-rows · name, icon grid,
+ * visibility · under a head that mirrors the tile's live look and carries the
+ * delete action at its far right (custom tiles only).
+ * The head pads like the rows; dividers come from settings-item-divider. */
+.assist-tile-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px 10px;
+}
+/* Delete lives at the far right of the editor-card header (custom tiles only). */
+.assist-tile-editor-delete {
+  margin-inline-start: auto;
+}
+/* Bound-command target row: the shared rich prompt field (`.setting-rich-text`
+ * inside `.input-wrapper--dialog`) takes the row's slack instead of the fixed
+ * control column, so multi-line prompts get room to breathe. */
+.assist-tile-cmd-row {
+  align-items: stretch;
+}
+.settings-item-control--wide {
+  flex: 1 1 auto;
+  flex-shrink: 1;
+  align-items: stretch;
+}
+.settings-item-control--wide .input-wrapper--dialog {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.assist-tile-editor-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.assist-tile-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+}
+.assist-tile-preview .lucide {
+  width: 16px;
+  height: 16px;
+}
+.assist-tile-label {
+  width: 200px;
+  max-width: 100%;
+}
+/* Icon picker: a compact grid of lucide glyphs, the active one accented. */
+.assist-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 24px);
+  gap: 4px;
+}
+.assist-icon-cell {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.assist-icon-cell:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.assist-icon-cell--on,
+.assist-icon-cell--on:hover {
+  background: var(--accent);
+  color: var(--control-on-accent);
+}
+.assist-icon-cell .lucide {
+  width: 13px;
+  height: 13px;
+}
+
+/* Drag-and-drop preview board (Settings · Assist Panels · tile manager).
+ * The board mirrors the real home page packing; tiles are HTML5-draggable,
+ * show the window resize cursor near their corners and preview the dragged
+ * shape live · the tile itself is the preview, no dashed outlines. */
+.assist-board-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 0 10px;
+}
+.assist-board {
+  width: min(100%, 340px);
+}
+.assist-tile {
+  cursor: grab;
+  position: relative;
+  touch-action: none;
+}
+.assist-tile:active {
+  cursor: grabbing;
+}
+.assist-tile--dragging {
+  opacity: 0.4;
+}
+.assist-tile--active {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* Hidden tiles stay on the manager board, greyed out; they only vanish
+ * from the real home board. */
+.assist-tile--hidden {
+  opacity: 0.45;
+}
+.assist-drop-hover {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-md);
+  background: var(--bg-hover);
+}
+.assist-tile-hint {
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-secondary);
+  padding: 6px 0 2px;
+}
+/* Page dots under the preview board · click to switch, wheel to flip, and
+ * the trailing plus accepts a dropped tile to open a brand-new page. */
+.assist-page-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.assist-page-dot {
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--border);
+  cursor: pointer;
+  transition: var(--transition-control-base);
+}
+.assist-page-dot:hover {
+  background: var(--text-muted);
+}
+.assist-page-dot--hover {
+  transform: scale(var(--control-hover-scale-xl));
+  background: var(--accent);
+}
+.assist-page-dot--on {
+  background: var(--accent);
+}
+.assist-page-dot--new {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px dashed var(--border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.assist-page-dot--new:hover,
+.assist-page-dot--new.assist-page-dot--hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: transparent;
+}
+.assist-page-dot--new .lucide {
+  width: 11px;
+  height: 11px;
+}
+
+.si-home-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 160px;
+  padding: 24px 16px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: var(--transition-control);
+}
+
+.si-home-card:hover {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+}
+
+.si-home-icon {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.si-home-info {
+  text-align: center;
+}
+
+.si-home-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.si-home-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.si-home-arrow {
+  display: none;
+}
+
+/* ── Sub-tab variants (editor, terminal) · same style as main tabs ── */
+.tab-bar--editor,
+.tab-bar--term {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary);
+  overflow-x: auto;
+  overflow-y: hidden;
+  min-height: 28px;
+  padding: 0 4px;
+}
+.tab--editor,
+.tab--term {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 8px 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 160px;
+  min-width: 60px;
+  transition: var(--transition-control-base);
+  position: relative;
+  font-family: inherit;
+}
+.tab--editor:hover,
+.tab--term:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+.tab--editor.active,
+.tab--term.active {
+  color: var(--text-primary);
+  border-bottom-color: var(--accent);
+  background: none;
+}
+.tab--editor .tab-label,
+.tab--term .tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  flex: 1;
+  text-align: center;
+}
+.tab--editor .tab-close,
+.tab--term .tab-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  border-radius: var(--radius-2xs);
+  flex-shrink: 0;
+  opacity: 0;
+  transition: var(--transition-control);
+}
+.tab--editor:hover .tab-close,
+.tab--term:hover .tab-close,
+.tab--editor.active .tab-close,
+.tab--term.active .tab-close {
+  opacity: 1;
+}
+.tab--editor .tab-close:hover,
+.tab--term .tab-close:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+} 
+
+.tab-action-btn--term {
+  color: var(--text-secondary);
+}
+
+.session-inner-sidebar-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 16px;
+}
+
+/* ── Session Inner Sidebar Content ────────────────────────────────── */
+.si-section {
+  margin-bottom: 16px;
+}
+.si-section:last-child {
+  margin-bottom: 0;
+}
+.si-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.si-badge {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-muted);
+  background: var(--bg-hover);
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.si-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+}
+.si-row + .si-row {
+  border-top: 1px solid var(--border-light);
+}
+.si-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.si-label.si-tool-name {
+  font-family: "JetBrains Mono", "Fira Code", "Cascadia Code", monospace;
+  font-size: 11px;
+  color: var(--text-primary);
+}
+.si-value {
+  font-size: 12px;
+  color: var(--text-primary);
+  text-align: end;
+  word-break: break-all;
+  min-width: 0;
+}
+.si-value.si-highlight {
+  font-weight: 600;
+  color: var(--accent);
+}
+.si-value.si-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.si-value.si-mono {
+  font-family: "JetBrains Mono", "Fira Code", "Cascadia Code", monospace;
+  font-size: 11px;
+}
+.si-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 0;
+}
+.si-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: center;
+  padding: 8px 0;
+}
+.si-status {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+  color: var(--text-muted);
+}
+.si-status.si-status-active {
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--success);
+}
+

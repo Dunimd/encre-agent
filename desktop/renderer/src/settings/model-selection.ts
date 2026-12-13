@@ -48,8 +48,8 @@ import { escapeHtml } from "../core/text.js";
 import { isDemoMode, demoModelName } from "../features/demo_mode.js";
 import { tryParseJson } from "../core/json.js";
 import { modelProviderDisplayNameImpl } from "../app-model-selector.js";
-import { settingsCard, settingsItemInfo, settingsItemRow, settingsItemControl } from "../ui/primitives.js";
-import { setCollapsed } from "../ui/motion.js";
+import { settingsCard, settingsItemInfo, settingsItemRow, settingsItemControl, statusDot } from "../ui/primitives.js";
+import { setCollapsed } from "../ui/animate.js";
 
 /** Options for {@link renderTargetModelSelection}: the selectable model list,
  * its current selection and the i18n / state flags that shape the widget. */
@@ -122,7 +122,7 @@ export function renderTargetModelSelection(opts: TargetModelSelectionOptions): s
         return `<div class="auto-push-gw-item${isSel ? " selected" : ""} ${disabled ? "disabled" : ""}" data-model-id="${escapeHtml(m.model_id)}">
               <span class="auto-push-gw-name">${escapeHtml(displayName)}</span>
               ${providerHtml}
-              <span class="auto-push-gw-dot" data-tooltip="${isDemoMode() ? "" : escapeHtml(m.model_id)}"></span>
+              ${statusDot(isSel ? "status-dot--selected" : "status-dot--active", `data-tooltip="${isDemoMode() ? "" : escapeHtml(m.model_id)}"`)}
               <span class="auto-push-gw-check"></span>
             </div>`;
       }).join("");
@@ -177,7 +177,10 @@ export function bindTargetModelSelection(
   container.querySelectorAll(".auto-push-gw-item").forEach(item => {
     item.addEventListener("click", (e) => {
       e.stopPropagation();
-      item.classList.toggle("selected", !item.classList.contains("selected"));
+      const selected = item.classList.toggle("selected");
+      const dot = item.querySelector(".status-dot");
+      dot?.classList.toggle("status-dot--selected", selected);
+      dot?.classList.toggle("status-dot--active", !selected);
       emit();
     });
   });

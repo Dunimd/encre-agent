@@ -85,39 +85,21 @@ from encre.gateway.platforms.base import (
 logger = logging.getLogger("encre.gateway.platforms")
 
 # All built-in platform module names (relative to encre.gateway.platforms).
-# Order is not significant; each name maps to a module that registers its
-# adapter on import.  A module that fails to import is skipped silently so
-# that one broken adapter never blocks gateway startup.
-_BUILTIN_PLATFORMS = [
-    # api_server resolves through _PLATFORM_MODULE_OVERRIDES below (its
-    # implementation lives in the consolidated transport layer).  Every IM
-    # connector is shipped as an ea-connector-* plugin and registers
-    # itself through the plugin host at warmup.
-    "api_server",
-]
-
-# Explicit registry mapping platform name -> implementing module for
-# adapters implemented outside this package.  The OpenAI-compatible API
-# server exposes the same inbound shape as an IM platform but is
-# implemented by the consolidated transport layer
-# (:mod:`encre.transport.http.openai_api`), so its platform entry is
-# resolved there rather than by the default package-relative lookup.
-_PLATFORM_MODULE_OVERRIDES = {
-    "api_server": "encre.transport.http.openai_api",
-}
+# The list is empty by design: every IM connector ships as an ea-connector-*
+# plugin and registers itself through the plugin host at warmup, so this
+# package carries no vendor adapter module of its own.
+_BUILTIN_PLATFORMS: list[str] = []
 
 # Display labels for deferred platforms.  Mirrors the ``label`` each adapter
 # module passes to its own ``platform_registry.register`` call; used only
 # while the module is not imported yet, so status listings can render the
 # full adapter panel without importing any vendor SDK.  Once a platform's
 # module is imported, the concrete entry's label wins instead.
-_PLATFORM_LABELS = {
-    "api_server": "API Server",
-    # All IM connectors (telegram, discord, slack, matrix, qqbot, dingtalk,
-    # wecom, weixin, email, feishu, ... ) ship as ea-connector-* plugins;
-    # each card and label comes from the plugin's declarative ``ui`` spec
-    # via the gateway runner's status payload.
-}
+# All IM connectors (telegram, discord, slack, matrix, qqbot, dingtalk,
+# wecom, weixin, email, feishu, ... ) ship as ea-connector-* plugins; each
+# card and label comes from the plugin's declarative ``ui`` spec via the
+# gateway runner's status payload.
+_PLATFORM_LABELS: dict[str, str] = {}
 
 # Process-lifetime flag: discovery imports each adapter module exactly once,
 # which keeps the import-time registration side effects idempotent when
@@ -128,10 +110,6 @@ _discovered = False
 def _platform_module(name: str) -> str:
     """Resolve the importable module path for a platform name.
 
-    Vendor adapters resolve as ``encre.gateway.platforms.<name>``; names
-    present in :data:`_PLATFORM_MODULE_OVERRIDES` resolve to their
-    out-of-package implementation instead.
-
     Args:
         name: Logical platform name, as it appears in
             :data:`_BUILTIN_PLATFORMS` and as the key of a platform entry in
@@ -141,7 +119,7 @@ def _platform_module(name: str) -> str:
         A fully-qualified module name suitable for
         :func:`importlib.import_module`.
     """
-    return _PLATFORM_MODULE_OVERRIDES.get(name, f"encre.gateway.platforms.{name}")
+    return f"encre.gateway.platforms.{name}"
 
 
 def discover_platforms() -> List[str]:

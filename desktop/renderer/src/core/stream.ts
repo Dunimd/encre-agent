@@ -44,7 +44,7 @@ import { Dialog } from "../ui/dialog.js";
 import { pruneStaleKeybinds } from "../ui/keybind-scope.js";
 import { handleEngineInstallRequest, handleEngineInstallProgress } from "../features/engine_install.js";
 import { setConfirmedMode, getActiveDockMode } from "../features/pending-dock.js";
-import { setEokMode, EOK_SESSION_ID, isEokSession } from "../chat/eok_profile.js";
+import { setEmberMode, EMBER_SESSION_ID, isEmberSession } from "../chat/ember_profile.js";
 import type { WechatScanResultEvent } from "./types.js";
 import { tryParseJson } from "./json.js";
 
@@ -261,13 +261,13 @@ function handleDataEnd(topic: string): void {
     }
     return;
   }
-  const sessionsTopic = /^sessions:(list:(normal|iwork)|all)$/.exec(topic);
+  const sessionsTopic = /^sessions:(list:(normal|workspace)|all)$/.exec(topic);
   if (sessionsTopic) {
     if (sessionsTopic[1] === "all") {
       const items = buf.items as Array<Record<string, unknown>>;
-      const normal = items.filter((s) => (s.channel as string) !== "iwork");
-      const iwork = items.filter((s) => (s.channel as string) === "iwork");
-      handleEvent({ type: "sessions_all", normal, iwork } as unknown as ServerEvent);
+      const normal = items.filter((s) => (s.channel as string) !== "workspace");
+      const workspace = items.filter((s) => (s.channel as string) === "workspace");
+      handleEvent({ type: "sessions_all", normal, workspace } as unknown as ServerEvent);
     } else {
       handleEvent({
         type: "sessions_list",
@@ -325,7 +325,7 @@ let _validationPending = new Map<string, { resolve: (v: any) => void; reject: (r
 let _modelsFetchedPending: { resolve: (v: string[]) => void; reject: (r: string) => void } | null = null;
 
 /**
- * Eok answers arrive whole, never token by token.
+ * Ember answers arrive whole, never token by token.
  *
  * A messenger thread must not show the model "typing out" a reply: each
  * assistant block is released only once it is complete. Deltas are therefore
@@ -333,16 +333,16 @@ let _modelsFetchedPending: { resolve: (v: string[]) => void; reject: (r: string)
  * boundary — the next thinking block, the next tool call, or the turn's
  * `finish`. Every other session streams through the ordinary path untouched.
  */
-let _eokPendingText = "";
-let _eokPendingSid = "";
+let _emberPendingText = "";
+let _emberPendingSid = "";
 
-function _flushEokPendingText(): void {
-  const text = _eokPendingText;
+function _flushEmberPendingText(): void {
+  const text = _emberPendingText;
   if (!text) return;
-  const sid = _eokPendingSid;
-  _eokPendingText = "";
-  _eokPendingSid = "";
-  state.appendEokTextBlock(text, sid);
+  const sid = _emberPendingSid;
+  _emberPendingText = "";
+  _emberPendingSid = "";
+  state.appendEmberTextBlock(text, sid);
   if (sid) _syncSessionEntry(sid, state.getState(), true);
   chat?.requestRender();
 }
@@ -370,11 +370,11 @@ function _shouldRejectSessionScopedEvent(event: ServerEvent): boolean {
   // machine, so a frame that lands mid-switch (active sid still outgoing or
   // momentarily empty) must reach setConfirmedMode instead of being dropped.
   if (event.type === "mode_changed") return false;
-  // Eok is a direct-send surface. Proactive Eok messages must reach the app
+  // Ember is a direct-send surface. Proactive Ember messages must reach the app
   // even when that surface is NOT active (or no session is open), so the
   // frame's session_id is metadata only and never a filter key. Ordinary
-  // eok-main run frames are dropped earlier in handleEvent().
-  if (event.type === "eok_message") return false;
+  // ember-main run frames are dropped earlier in handleEvent().
+  if (event.type === "ember_message") return false;
   const activeSid = state.getState().sessionId;
   // Normalise: JSON null →undefined so falsy checks work correctly
   const eventSid = ((event as any).session_id as string | undefined) || undefined;
@@ -391,8 +391,8 @@ function _shouldRejectSessionScopedEvent(event: ServerEvent): boolean {
   }
 
   // For stream-bound events, REQUIRE a session_id.  The backend tags every
-  // non-iClaw stream event with session_id, so an empty value means the
-  // event originates from the iClaw/adapter pipeline which the desktop UI
+  // desktop stream event with session_id, so an empty value means the
+  // event originates from the gateway adapter pipeline which the desktop UI
   // must NOT render.  Also catch stale _activeStreamSessionId mismatches.
   if (_isSessionBoundStreamEvent(event.type)) {
     if (!eventSid) return true;
@@ -476,6 +476,11 @@ function _eventSessionId(event: { session_id?: string }): string {
 
 /** Records the requested session id and its matching request id. */
 export function setRequestedSessionId(sid: string, requestId = ""): void {
+  // Every resume/new-session/workspace request funnels through here. Ember
+  // presentation is a property of the session being *requested*, so leave it
+  // synchronously — waiting for session_ready leaves the next transcript
+  // rendered with Ember's bubble skin for the whole round-trip.
+  if (sid !== EMBER_SESSION_ID) setEmberMode(false);
   _requestedSessionId = sid;
   _requestedSessionRequestId = requestId;
   if (sid) {
@@ -588,7 +593,7 @@ export function init(c: Chat, t: Tools, p: Permissions, s?: Settings): void {
   state.subscribe(() => {
     const pending = _pendingChannelSessions;
     if (!pending) return;
-    const cur = state.getState().workspaceMode === "iwork" ? "iwork" : "normal";
+    const cur = state.getState().workspaceMode === "workspace" ? "workspace" : "normal";
     if (pending.channel === cur) {
       _pendingChannelSessions = null;
       // Re-dispatch through the normal path: the channel filter now passes,
@@ -1006,12 +1011,12 @@ function applyConfigSnapshot(cfg: Record<string, unknown>): void {
     state.setPermissionPolicies(normalizePermissionPolicies(cfg.permission_settings));
   }
   // Sync workspace mode from server config (don't override active workspace).
-  // Skip the iWork branch when the renderer just closed a workspace: the
+  // Skip the Workspace branch when the renderer just closed a workspace: the
   // config snapshot may have been generated before the backend processed
-  // close_workspace, and flipping back to iWork would re-enter a mode the
+  // close_workspace, and flipping back to Workspace would re-enter a mode the
   // user already left.
   //
-  // Only ever *enter* iWork from here, never leave it. A config snapshot
+  // Only ever *enter* Workspace from here, never leave it. A config snapshot
   // can lag behind a just-sent open_workspace (its `workspace_mode` is
   // derived from the backend's current `_workspace_path`, which is still
   // empty until the open is processed). Forcing "normal" on that stale
@@ -1019,90 +1024,28 @@ function applyConfigSnapshot(cfg: Record<string, unknown>): void {
   // they clicked the workspace tab. Genuine exits set "normal" explicitly
   // via exitWorkspaceMode / workspace_closed.
   if (("workspace_mode" in cfg) && !state.getState().activeWorkspace) {
-    if (cfg.workspace_mode === "iwork" && getWorkspaceIntent() !== "close") {
-      state.setWorkspaceMode("iwork");
+    if (cfg.workspace_mode === "workspace" && getWorkspaceIntent() !== "close") {
+      state.setWorkspaceMode("workspace");
     }
   }
-  // Surface general settings from backend config into state.settings
-  // so the settings panel shows the correct values on page refresh.
-  const _settingsUpdate: Record<string, unknown> = {};
-  const _generalKeys = [
-    "shortcut_send_mode", "default_link_behavior",
-    "auto_expand", "sub_agent_auto_open_view", "automation_auto_open_view",
-    // Assistant execution density (personalization -> timeline).
-    "tool_timeline_mode",
-    "startup_session_mode", "startup_session_behavior",
-    "default_search_engine", "default_search_engine_url",
-    "language", "language_preference", "sub_agent_language_preference",
-    // The mode drive default and its two turn budgets. A full config_data
-    // snapshot must retain these keys, otherwise the panel would fall back
-    // to its defaults on every restart even though the backend still holds
-    // the persisted values.
-    "goal_mode_max_turns", "spec_mode_max_turns",
-    // Model pool + cycling strategy (pool settings dialog reads these).
-    "model_pool_enabled", "model_pool_fallback_enabled",
-    "model_pool_cycle_order", "model_pool_cooldown_ms",
-    "model_pool_recycle_wait_ms", "model_pool_max_fallbacks",
-    // Auxiliary-panel display preferences (assist panel).
-    "terminal_font_size", "terminal_cursor_blink", "terminal_scrollback",
-    "terminal_font_family", "terminal_line_height", "terminal_cursor_style",
-    "terminal_cursor_inactive", "terminal_bold_bright",
-    "terminal_bell", "terminal_copy_on_select", "terminal_right_click",
-    "terminal_cols_mode", "terminal_shell", "terminal_start_dir",
-    "terminal_cursor_width", "terminal_font_weight", "terminal_letter_spacing",
-    "terminal_min_contrast", "terminal_convert_eol", "terminal_word_separator",
-    "editor_font_size", "editor_word_wrap", "editor_minimap",
-    "editor_line_numbers", "editor_tab_size", "editor_detect_indentation",
-    "editor_render_whitespace", "editor_cursor_blink", "editor_font_ligatures",
-    "editor_sticky_scroll", "editor_auto_save",
-    "editor_tab_indent", "editor_use_spaces", "editor_word_wrap_column",
-    "editor_folding", "editor_glyph_margin", "editor_format_on_paste",
-    "editor_rulers", "editor_cursor_style",
-    "editor_cursor_blinking",
-    "review_split_view", "review_collapse_unified",
-    "review_wrap", "review_word_diff", "review_hide_whitespace", "review_full_file",
-    "review_default_filter", "review_max_lines",
-    "browser_homepage", "browser_record_history", "browser_do_not_track",
-    "browser_deny_site_permissions",
-    "browser_block_popups", "browser_zoom_percent",
-    "browser_download_dir", "browser_block_third_party_cookies", "browser_fresh_session",
-    "browser_force_light_page", "browser_identity", "browser_history_limit",
-    "browser_autosave_credentials",
-    // Desktop appearance + shell prefs (durable source of truth is the
-    // backend config; localStorage stays as the fast-path).
-    "theme", "theme_skin", "esd_sidebar_launcher",
-    // Keeps the OS awake during long runs (Flow · System panel). Must be in
-    // this list so the app-level subscription re-applies the wake lock on
-    // cold start from the persisted backend value.
-    "prevent_sleep",
-    // Git workflow guidance (工作区 panel · Git). Persisted like the other UI
-    // settings so a cold start restores them into state.settings and the agent
-    // system prompt reflects the saved branch/commit/force-push guidance.
-    "branch_prefix", "force_push", "commit_message_instruction",
-    // Device permissions (general panel).  `device_context_providers` is
-    // an array, so the `!== ""` guard below keeps even an empty list.
-    "device_context_enabled", "device_context_providers",
-    // Auxiliary-panel home board layout (opaque JSON string; empty string is
-    // skipped by the guard so defaults stay untouched on first run).
-    "assist_tiles",
-  ] as const;
-  for (const key of _generalKeys) {
-    const val = cfg[key];
-    if (val !== undefined && val !== null && val !== "") {
-      _settingsUpdate[key] = val;
+  // General settings arrive as one backend-built bag ("ui_settings") derived
+  // from the single server-side key list (config_store.PANEL_SETTING_KEYS).
+  // Merging it wholesale is what keeps a setting alive across restarts: the
+  // hand-maintained key array that used to live here silently dropped every
+  // key it did not list (that is why the network proxy did not survive a
+  // restart), and it had to be edited in lockstep with the backend forever.
+  // Patches that touch no setting omit the bag entirely -- absence is a no-op.
+  const _uiSettings = (cfg as unknown as { ui_settings?: unknown }).ui_settings;
+  if (_uiSettings && typeof _uiSettings === "object" && !Array.isArray(_uiSettings)) {
+    const _settingsUpdate: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(_uiSettings as Record<string, unknown>)) {
+      if (val !== undefined && val !== null) {
+        _settingsUpdate[key] = val;
+      }
     }
-  }
-  // Ensure startup_session_mode is always set so the startup mode
-  // subscribe fires -- but only for FULL snapshots: a patch that did not
-  // touch the startup mode must not inject the "normal" default over the
-  // user's persisted choice.
-  if (!("startup_session_mode" in cfg)) {
-    delete _settingsUpdate["startup_session_mode"];
-  } else {
-    _settingsUpdate["startup_session_mode"] = _settingsUpdate["startup_session_mode"] || cfg["startup_session_mode"] || "normal";
-  }
-  if (Object.keys(_settingsUpdate).length > 0) {
-    state.setSettings({ ...state.getState().settings, ..._settingsUpdate });
+    if (Object.keys(_settingsUpdate).length > 0) {
+      state.setSettings({ ...state.getState().settings, ..._settingsUpdate });
+    }
   }
   // Locale: a boot-time guess (OS language) must yield to the backend's
   // persisted `language` once config lands. adoptBackendLocale() is a no-op
@@ -1296,9 +1239,9 @@ export function handleEvent(event: ServerEvent): void {
       _sessionGeneration++;
       const previousSid = state.getState().sessionId;
       const nextSid = event.session_id || "";
-      // Eok presentation follows the session every path lands on (sidebar,
+      // Ember presentation follows the session every path lands on (sidebar,
       // launcher, search, reconnect), so the profile can never be stuck on.
-      setEokMode(nextSid === EOK_SESSION_ID);
+      setEmberMode(nextSid === EMBER_SESSION_ID);
       // The backend answered the resume: the loading placeholder (if any)
       // can be considered served from here on.
       _pendingResumes.delete(nextSid);
@@ -1338,16 +1281,16 @@ export function handleEvent(event: ServerEvent): void {
       if (state.getState().tempChat && event.session_id) {
         state.markTempChatSession(event.session_id);
       }
-      // External-channel sessions (iclaw, telegram, qq, ...) are openable
+      // External-channel sessions (telegram, qq, ...) are openable
       // read-only from global search but must never appear in the
-      // normal/iwork sidebar. The backend reports the session's channel
+      // normal/workspace sidebar. The backend reports the session's channel
       // on session_ready; poison the id accordingly.
       const readyChannel = (event as { channel?: string }).channel || "";
       if (
         event.session_id &&
         readyChannel &&
         readyChannel !== "normal" &&
-        readyChannel !== "iwork"
+        readyChannel !== "workspace"
       ) {
         state.markExternalChannelSession(event.session_id);
       }
@@ -1363,7 +1306,7 @@ export function handleEvent(event: ServerEvent): void {
       }
       // The persisted context composition travels with the open frame, so the
       // sidebar gauge and the detail panel hydrate on EVERY open path
-      // (sidebar switch, workspace open, iclaw resume, reconnect) instead of
+      // (sidebar switch, workspace open, external resume, reconnect) instead of
       // waiting for the next turn and showing "nothing to analyse".
       const readyCtx = (event as { context_usage?: any }).context_usage;
       if (readyCtx && state.getState().sessionId === event.session_id) {
@@ -1444,8 +1387,12 @@ export function handleEvent(event: ServerEvent): void {
       } else {
         _activeStreamSessionId = (event.session_id || "");
       }
+      // Opening a just-finished session must not erase its local blue done
+      // light with the backend's idle snapshot. Live states still win.
+      const keepDoneOnReady = evState === "idle"
+        && state.getState().sessionStore[_eventSessionId(event)]?.sessionState === "done";
       state.setConnected(true);
-      state.setSessionState(evState, event.session_id);
+      state.setSessionState(keepDoneOnReady ? "done" : evState, event.session_id);
       if (event.messages && event.messages.length > 0) {
         // Tail-first open: the backend ships only the most recent turns in
         // this frame; the absolute user-message ordinal continues where the
@@ -1581,11 +1528,11 @@ export function handleEvent(event: ServerEvent): void {
       const _activeTdSid = state.getState().sessionId;
       if (_tdSid && _activeTdSid && _tdSid !== _activeTdSid) break;
       state.clearRetryNotice(_tdSid || _activeTdSid);
-      // Eok: hold the text until the whole block is ready — a messenger reply
+      // Ember: hold the text until the whole block is ready — a messenger reply
       // must appear complete, not grow token by token.
-      if (isEokSession(_tdSid || _activeTdSid)) {
-        _eokPendingSid = _tdSid || _activeTdSid || "";
-        _eokPendingText += event.text;
+      if (isEmberSession(_tdSid || _activeTdSid)) {
+        _emberPendingSid = _tdSid || _activeTdSid || "";
+        _emberPendingText += event.text;
         break;
       }
       _ensureAssistantMessage(_tdSid);
@@ -1603,10 +1550,10 @@ export function handleEvent(event: ServerEvent): void {
       const _activeThSid = state.getState().sessionId;
       if (_thSid && _activeThSid && _thSid !== _activeThSid) break;
       state.clearRetryNotice(_thSid || _activeThSid);
-      // Eok paints no reasoning blocks: a thinking delta after text means the
+      // Ember paints no reasoning blocks: a thinking delta after text means the
       // answer block just ended, so release it and drop the delta itself.
-      if (isEokSession(_thSid || _activeThSid)) {
-        _flushEokPendingText();
+      if (isEmberSession(_thSid || _activeThSid)) {
+        _flushEmberPendingText();
         break;
       }
       _ensureAssistantMessage(_thSid);
@@ -1618,8 +1565,8 @@ export function handleEvent(event: ServerEvent): void {
 
     case "tool_call_start": {
       // A tool call closes the answer block that preceded it, so the buffered
-      // Eok text becomes visible now, complete.
-      _flushEokPendingText();
+      // Ember text becomes visible now, complete.
+      _flushEmberPendingText();
       // Track which session generation this tool call belongs to
       _toolCallGeneration[event.id] = _sessionGeneration;
       state.clearRetryNotice(_eventSessionId(event));
@@ -1740,6 +1687,10 @@ export function handleEvent(event: ServerEvent): void {
         tc.status = "running";
         chat?.renderForce?.();
       }
+      // The question tool suspends the run until the user answers — mark the
+      // session awaiting input so the sidebar/tray light shows the orange
+      // attention state instead of silently staying idle while it blocks.
+      state.setSessionState("awaiting_approval", _eventSessionId(event));
       break;
     }
 
@@ -1850,7 +1801,7 @@ export function handleEvent(event: ServerEvent): void {
         state.setSessionState("idle", _eventSessionId(event));
       }
       // Pause-like state: the agent loop is blocked awaiting user consent,
-      // so flip the session's breathing light to yellow (sidebar + tray).
+      // so flip the session's status light to orange (sidebar + tray).
       state.setSessionState("awaiting_approval", _eventSessionId(event));
       permissions?.show(
         event.tool_name,
@@ -1909,7 +1860,7 @@ export function handleEvent(event: ServerEvent): void {
 
     case "finish": {
       // The turn is over: whatever text is still buffered is the final block.
-      _flushEokPendingText();
+      _flushEmberPendingText();
       // Turn boundary —release the browser lock unconditionally, BEFORE any
       // session-scoped early return (a background session finishing must
       // release too, or the overlay would stick). This is the safety net
@@ -1953,11 +1904,12 @@ export function handleEvent(event: ServerEvent): void {
       // so the state is correct when the user switches back, but don't
       // touch the active session's UI state.
       if (event.session_id && event.session_id !== state.getState().sessionId) {
-        state.setSessionState("idle", event.session_id);
+        // Finished (not idle): the sidebar/tray light turns blue, not off.
+        state.setSessionState("done", event.session_id);
         break;
       }
       _activeStreamSessionId = "";
-      state.setSessionState("idle", _eventSessionId(event));
+      state.setSessionState("done", _eventSessionId(event));
       // Safety net: an auto-opened sub-agent view must never outlive the
       // run — the main transcript does not paint while it is open, so a
       // lingering view would keep the finished transcript invisible until
@@ -2069,10 +2021,10 @@ export function handleEvent(event: ServerEvent): void {
     case "queued_run_started": {
       // A drained queue entry began running server-side: render the user
       // bubble and switch to the running state exactly like a local send.
-      _flushEokPendingText();
+      _flushEmberPendingText();
       const re = event as QueuedRunStartedEvent;
       if (re.session_id && re.session_id !== state.getState().sessionId) break;
-      // Eok painted this prompt's bubble the moment it was sent; adopt it
+      // Ember painted this prompt's bubble the moment it was sent; adopt it
       // (and start the reply right below it) instead of adding a duplicate.
       state.beginQueuedTurn(re.prompt, re.mode || undefined);
       state.setSessionState("running");
@@ -2086,7 +2038,7 @@ export function handleEvent(event: ServerEvent): void {
 
     case "run_started": {
       // A new turn boundary: release any text the previous turn left buffered.
-      _flushEokPendingText();
+      _flushEmberPendingText();
       // The backend just staged this run's user message; it reports the
       // message's server id here so the newest optimistic user bubble can be
       // stamped with it. Without this the just-sent message can only be
@@ -2113,9 +2065,9 @@ export function handleEvent(event: ServerEvent): void {
 
     case "error":
       {
-        // An error ends the run: release whatever the Eok reply had buffered
+        // An error ends the run: release whatever the Ember reply had buffered
         // so the partial answer stays next to its error card.
-        _flushEokPendingText();
+        _flushEmberPendingText();
         // A failed resume (e.g. empty model pool) must clear the pending
         // marker, otherwise a later switch to the same session would be
         // treated as "still loading" forever.
@@ -2180,10 +2132,11 @@ export function handleEvent(event: ServerEvent): void {
       state.clearRetryNotice(_eventSessionId(event));
       // Background session error —update snapshot without touching active UI.
       if (event.session_id && event.session_id !== state.getState().sessionId) {
-        state.setSessionState("idle", event.session_id);
+        // A failed run is still finished: show blue, not a vanished light.
+        state.setSessionState("done", event.session_id);
         break;
       }
-      state.setSessionState("idle", _eventSessionId(event));
+      state.setSessionState("done", _eventSessionId(event));
       // Session/operation-level errors (rollback, branch, retry, capacity,
       // job/execution lookup, parse, etc.) are NOT tied to any single turn —
       // stamping them onto the last assistant message would show an error box
@@ -2451,7 +2404,7 @@ export function handleEvent(event: ServerEvent): void {
 
     case "sessions_list": {
       _sessionsArrived = true;
-      const currentChannel = state.getState().workspaceMode === "iwork" ? "iwork" : "normal";
+      const currentChannel = state.getState().workspaceMode === "workspace" ? "workspace" : "normal";
       if (event.channel && event.channel !== currentChannel) {
         // Stash instead of dropping: the frame's channel is authoritative
         // backend state (e.g. the user's workspace is open server-side) and
@@ -2465,12 +2418,12 @@ export function handleEvent(event: ServerEvent): void {
       _pendingChannelSessions = null;
 
       state.setSessionsList(event.sessions);
-      const isIworkMode = state.getState().workspaceMode === "iwork";
+      const isWorkspaceMode = state.getState().workspaceMode === "workspace";
       const freshSessions = event.sessions as any[];
       const trayCache = state.getTraySessions();
       state.setTraySessions(
-        isIworkMode ? trayCache.normal : freshSessions,
-        isIworkMode ? freshSessions : trayCache.iwork,
+        isWorkspaceMode ? trayCache.normal : freshSessions,
+        isWorkspaceMode ? freshSessions : trayCache.workspace,
       );
       if (state.getState().sessionId) {
         const sid = state.getState().sessionId;
@@ -2483,7 +2436,10 @@ export function handleEvent(event: ServerEvent): void {
         // local state (e.g. "awaiting_approval" -> "running"/"idle") on every
         // listing broadcast.
         const localState = state.getState().sessionStore[sid]?.sessionState;
-        if (cur && cur.state && cur.state !== localState) {
+        // Keep a locally-finished run blue: a server "idle" must not erase the
+        // "done" indicator. Any live state (running/awaiting) still wins.
+        const keepDone = localState === "done" && cur?.state === "idle";
+        if (cur && cur.state && cur.state !== localState && !keepDone) {
           state.setSessionState(cur.state, sid);
         }
       }
@@ -2493,16 +2449,16 @@ export function handleEvent(event: ServerEvent): void {
     case "sessions_all": {
       _sessionsArrived = true;
       const normal = (event as any).normal || [];
-      const iwork = (event as any).iwork || [];
-      state.setTraySessions(normal, iwork);
+      const workspace = (event as any).workspace || [];
+      state.setTraySessions(normal, workspace);
       // Authoritative full listing: seed the global search session cache so
-      // session search works in every mode (including iwork, where the
+      // session search works in every mode (including workspace, where the
       // sidebar sessionsList is intentionally emptied).
-      state.setAllSessions([...normal, ...iwork], "replace");
+      state.setAllSessions([...normal, ...workspace], "replace");
       // Also refresh the sidebar for the current mode so status lights
       // stay in sync when only sessions_all (not sessions_list) is received.
-      const currentMode = state.getState().workspaceMode === "iwork" ? "iwork" : "normal";
-      const modeSessions = currentMode === "iwork" ? iwork : normal;
+      const currentMode = state.getState().workspaceMode === "workspace" ? "workspace" : "normal";
+      const modeSessions = currentMode === "workspace" ? workspace : normal;
       if (modeSessions.length > 0 || state.getState().sessionsList.length === 0) {
         state.setSessionsList(modeSessions);
       }
@@ -2667,8 +2623,8 @@ export function handleEvent(event: ServerEvent): void {
       });
       break;
 
-    case "eok_message": {
-      // A proactive Eok message is an ordinary assistant message for the
+    case "ember_message": {
+      // A proactive Ember message is an ordinary assistant message for the
       // conversation that produced it: same bubble, same timestamp, same
       // actions.  addMessage applies the normal session scope, so the frame
       // lands live only while its own conversation is open; otherwise the
@@ -2676,7 +2632,7 @@ export function handleEvent(event: ServerEvent): void {
       const text = event.text;
       const ts = event.ts ?? Date.now();
       state.addMessage({
-        id: `eok-msg-${ts}-${crypto.randomUUID()}`,
+        id: `ember-msg-${ts}-${crypto.randomUUID()}`,
         role: "assistant",
         content: text,
         segments: [{ kind: "text", text }],
@@ -2978,7 +2934,13 @@ export function handleEvent(event: ServerEvent): void {
       if (event.session_id) {
         state.setSessionId(event.session_id);
       }
-      state.setSessionState("idle", _eventSessionId(event));
+      // A messages_updated arriving right after a run finished must not erase
+      // the "done" (blue) indicator; only a live state (running/awaiting) or a
+      // user action may replace it.
+      const _msgSid = _eventSessionId(event);
+      if (state.getState().sessionStore[_msgSid]?.sessionState !== "done") {
+        state.setSessionState("idle", _msgSid);
+      }
       // If this confirms a pending rollback edit, the conversation was
       // truncated: pin the next render to the bottom instead of keeping
       // the pre-rollback scroll offset.
@@ -3205,12 +3167,12 @@ export function handleEvent(event: ServerEvent): void {
       dispatchServerSignal("encre-datacenter-" + event.type.slice("datacenter_".length), event);
       break;
 
-    case "eok_status":
-    case "eok_veto":
-      // One-shot replies to the Eok card's requests, same DOM-signal pattern
-      // as the data-center replies: the Eok provider resolves the pending
+    case "ember_status":
+    case "ember_veto":
+      // One-shot replies to the Ember card's requests, same DOM-signal pattern
+      // as the data-center replies: the Ember provider resolves the pending
       // request that asked; every response must reach its waiter.
-      dispatchServerSignal("encre-eok-" + event.type.slice("eok_".length), event);
+      dispatchServerSignal("encre-ember-" + event.type.slice("ember_".length), event);
       break;
 
     case "session_renamed":
@@ -3257,16 +3219,16 @@ export function handleEvent(event: ServerEvent): void {
       // Stale-open guard: `open_workspace` is answered asynchronously and
       // `workspace_opened` carries no request id. If the user already left
       // (a close_workspace was sent after the open), applying this would drag
-      // them back into iWork a few seconds later. Keep the refreshed
+      // them back into Workspace a few seconds later. Keep the refreshed
       // workspace list but ignore the mode switch.
       if (getWorkspaceIntent() === "close") {
         (window as any).__sessionInner?.requestRender?.();
         break;
       }
       state.setActiveWorkspace(event.path);
-      state.setWorkspaceMode("iwork");
+      state.setWorkspaceMode("workspace");
       // NOTE: no setSessionsList([]) here.  The sidebar was already seeded
-      // with cached iWork rows by enterWorkspaceMode(); clearing between
+      // with cached Workspace rows by enterWorkspaceMode(); clearing between
       // that seed and the authoritative sessions_list (pushed by the
       // backend's unified snapshot below) produced the
       // "sessions →empty →sessions" flash on every mode switch.
@@ -3551,8 +3513,8 @@ function _syncSessionEntry(sessionId: string, st: ReturnType<typeof state.getSta
   // sidebar, even after tempChat was switched off while its delete was
   // still in flight or its stream events were still arriving.
   if (state.isTempChatSession(sessionId)) return;
-  // External-channel sessions (iclaw, telegram, qq, ...) must never be
-  // synced into the normal/iwork sidebar -- not even the "update found
+  // External-channel sessions (telegram, qq, ...) must never be
+  // synced into the normal/workspace sidebar -- not even the "update found
   // entry" path, since a leaked entry should be dropped, not refreshed.
   if (state.isExternalChannelSession(sessionId)) return;
   const snapshot = st.sessionStore[sessionId] || { messages: [], running: false, sessionState: "idle" as const };
@@ -3605,13 +3567,13 @@ preview,
     return;
   }
   const tray = state.getTraySessions();
-  const inIworkTray = tray.iwork.some(e => e.session_id === sessionId);
+  const inWorkspaceTray = tray.workspace.some(e => e.session_id === sessionId);
   const inNormalTray = tray.normal.some(e => e.session_id === sessionId);
-  const trueChannel = inIworkTray ? "iwork" : inNormalTray ? "normal" : "";
-  const currentChannel = st.workspaceMode === "iwork" ? "iwork" : "normal";
+  const trueChannel = inWorkspaceTray ? "workspace" : inNormalTray ? "normal" : "";
+  const currentChannel = st.workspaceMode === "workspace" ? "workspace" : "normal";
   if (trueChannel && trueChannel !== currentChannel) return;
   const channel = trueChannel || currentChannel;
-  const known = [...tray.iwork, ...tray.normal].find(e => e.session_id === sessionId);
+  const known = [...tray.workspace, ...tray.normal].find(e => e.session_id === sessionId);
   const knownMeta = (known?.metadata || {}) as Record<string, unknown>;
   const knownWs = (knownMeta.workspace || knownMeta.workspace_path) as string | undefined;
   state.setSessionsList([...st.sessionsList, {
@@ -3623,8 +3585,8 @@ preview,
     state: entryState,
     channel,
     metadata: {
-      workspace: knownWs || (channel === "iwork" ? st.activeWorkspace : undefined),
-      workspace_path: knownWs || (channel === "iwork" ? st.activeWorkspace : undefined),
+      workspace: knownWs || (channel === "workspace" ? st.activeWorkspace : undefined),
+      workspace_path: knownWs || (channel === "workspace" ? st.activeWorkspace : undefined),
     },
   }]);
   // Keep the tray popup's status lights in sync with the sidebar.

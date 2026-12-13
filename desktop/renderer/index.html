@@ -15,7 +15,7 @@
       var t = localStorage.getItem("encre-theme");
       document.documentElement.setAttribute("data-theme", t === "dark" ? "dark" : "light");
     } catch (e) {}
-    // Colour skin (水墨/松烟/靛青/朱砂): the palettes live in
+    // Colour skin (ink / pine smoke / indigo / vermilion): the palettes live in
     // themes/<skin>.css and ride on [data-skin]. Markup defaults to ink; only
     // a stored, known skin overrides it before first paint. This list must
     // stay in sync with src/core/state.ts THEME_SKINS (main.ts and
@@ -64,6 +64,7 @@
   <link rel="stylesheet" href="design-system.css" />
   <link rel="stylesheet" href="xterm.css" />
   <link rel="stylesheet" href="codicon.css" />
+  <link rel="stylesheet" href="katex.css" />
   <!-- Module preloads: the block below is injected by build.js on every build
        (idempotent markers). Without it the 2.3MB bundle and its chunk graph
        are only fetched once the stylesheets above finish parsing AND the whole
@@ -86,7 +87,10 @@
   <header id="header-bar">
     <div class="header-left">
       <button id="btn-encre-menu" class="btn-icon btn-sm">
-        <img id="btn-encre-menu-icon" src="assets/Encre-dm.svg" alt="Encre" />
+        <span id="btn-encre-menu-icon">
+          <img class="theme-mark--dark" src="assets/Encre-dm.svg" alt="Encre" />
+          <img class="theme-mark--light" src="assets/Encre-lm.svg" alt="" />
+        </span>
       </button>
       <button id="btn-toggle-sidebar" class="btn-icon btn-sm" data-i18n-title="header.toggleSidebar" title="Toggle sidebar">
         <i data-lucide="panel-left" class="lucide btn-toggle-sidebar-icon btn-toggle-sidebar-icon-sidebar"></i>
@@ -103,9 +107,9 @@
           <svg class="seg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
           <span data-i18n="mode.normal">General</span>
         </button>
-        <button type="button" class="seg-item" data-mode="iwork" role="tab" aria-selected="false">
+        <button type="button" class="seg-item" data-mode="workspace" role="tab" aria-selected="false">
           <svg class="seg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
-          <span data-i18n="mode.iwork">Work</span>
+          <span data-i18n="mode.workspace">Work</span>
         </button>
         <!-- Automation tab removed: its single entry point is now the sidebar
              entry below "New task" (btn-sidebar-automation). -->
@@ -168,6 +172,28 @@
         api.windowIsMaximized().then(setMaxState).catch(function () {});
         if (api.onWindowMaximizeChange) api.onWindowMaximizeChange(setMaxState);
       }
+      // Window-control cutout for full-window glass scrims (styles.css:
+      // `.encre-dialog-overlay` / `.toast-overlay`). The scrim is clipped
+      // around the controls with a hard rectangle whose edges come from the
+      // LIVE rect of `.header-window-controls`, so the cut always lines up
+      // with the real buttons — no hardcoded widths to drift out of sync.
+      var updateScrimCut = function () {
+        var controls = document.querySelector(".header-window-controls");
+        if (!controls) return;
+        var r = controls.getBoundingClientRect();
+        if (!r.width) return;
+        var mac = document.documentElement.classList.contains("platform-mac");
+        var s = document.documentElement.style;
+        // Windows/Linux: the group hugs the top-right edge, so the cut runs
+        // from the group's LEFT edge to the window edge. macOS: it hugs the
+        // top-left, so the cut runs from the window edge to the group's
+        // RIGHT edge. Either way one x coordinate + the bottom edge.
+        s.setProperty("--dialog-cut-x", Math.round(mac ? r.right : r.left) + "px");
+        s.setProperty("--dialog-cut-y", Math.round(r.bottom) + "px");
+      };
+      updateScrimCut();
+      window.addEventListener("load", updateScrimCut);
+      window.addEventListener("resize", updateScrimCut);
     })();
   </script>
 
@@ -210,15 +236,15 @@
           </div>
         </div>
 
-        <!-- Eok overlay entry: opens the Eok overlay view in the main
+        <!-- Ember overlay entry: opens the Ember overlay view in the main
              content area (same overlay pattern as Automation / plugin
              market — single WS, shared chat instance). Shown only when the
-             General setting "eok_sidebar_launcher" is ON; sits directly
+             General setting "ember_sidebar_launcher" is ON; sits directly
              above the ESD quick launcher. -->
-        <div class="sidebar-section hidden" id="sidebar-eok-section">
+        <div class="sidebar-section hidden" id="sidebar-ember-section">
           <div class="sidebar-section-header">
-            <button type="button" class="sidebar-entry" id="btn-sidebar-eok" data-i18n-title="sidebar.eokLauncher" title="Eok">
-              <span class="sidebar-section-title" data-i18n="sidebar.eokLauncher">Eok</span>
+            <button type="button" class="sidebar-entry" id="btn-sidebar-ember" data-i18n-title="sidebar.emberLauncher" title="Ember">
+              <span class="sidebar-section-title" data-i18n="sidebar.emberLauncher">Ember</span>
               <i data-lucide="chevron-right" class="lucide"></i>
             </button>
           </div>
@@ -264,7 +290,7 @@
           </button>
         </div>
 <div class="sidebar-settings-items">
-          <!-- 基础 -->
+          <!-- Basics -->
           <button class="settings-nav-item active" data-panel="general">
             <i data-lucide="settings" class="lucide"></i>
             <span data-i18n="sidebar.general">General</span>
@@ -278,7 +304,7 @@
             <span data-i18n="sidebar.usage">Usage</span>
           </button>
           <div class="settings-nav-divider"></div>
-          <!-- 核心功能 -->
+          <!-- Core features -->
           <button class="settings-nav-item" data-panel="flow">
             <i data-lucide="message-circle" class="lucide"></i>
             <span data-i18n="sidebar.flow">Flow</span>
@@ -288,7 +314,7 @@
             <span data-i18n="sidebar.models">Models</span>
           </button>
           <button class="settings-nav-item" data-panel="agent">
-            <span class="sa-loader" data-running="false"><i></i><i></i><i class="sa-chevron"></i><i></i><i class="sa-chevron"></i><i></i><i></i><i></i><i class="sa-chevron"></i></span>
+            <span class="sa-agent-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3H5a2 2 0 0 0-2 2v10"/><path d="M9 21h10a2 2 0 0 0 2-2V9"/></svg></span>
             <span data-i18n="sidebar.agent">Agent</span>
           </button>
           <button class="settings-nav-item" data-panel="skills">
@@ -304,22 +330,21 @@
             <span data-i18n="sidebar.plugins">Plugins</span>
           </button>
           <div class="settings-nav-divider"></div>
-          <!-- 知识 / 记忆 -->
+          <!-- Knowledge & workspace -->
           <button class="settings-nav-item" data-panel="library">
             <i data-lucide="file-text" class="lucide"></i>
             <span data-i18n="sidebar.library">Library</span>
           </button>
-          <button class="settings-nav-item" data-panel="memory">
-            <img class="eok-mark eok-mark--dark" src="assets/Encre-dm.svg" alt="" />
-            <img class="eok-mark eok-mark--light" src="assets/Encre-lm.svg" alt="" />
-            <span data-i18n="sidebar.eok">Eok</span>
+          <button class="settings-nav-item" data-panel="ember">
+            <span class="ember-dots" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><circle cx="7.9" cy="12" r="2.7"/><circle cx="16.1" cy="12" r="2.7"/></svg></span>
+            <span data-i18n="sidebar.ember">Ember</span>
           </button>
           <button class="settings-nav-item" data-panel="workspace">
             <i data-lucide="monitor" class="lucide"></i>
             <span data-i18n="sidebar.workspaces">Workspaces</span>
           </button>
           <div class="settings-nav-divider"></div>
-          <!-- 连接与集成 -->
+          <!-- Connectors & integrations -->
           <button class="settings-nav-item" data-panel="gateway">
             <i data-lucide="cable" class="lucide"></i>
             <span data-i18n="sidebar.gateway">Connector</span>
@@ -337,7 +362,7 @@
             <span data-i18n="sidebar.worktrees">Worktrees</span>
           </button>
           <div class="settings-nav-divider"></div>
-          <!-- 系统与高级 -->
+          <!-- System & advanced -->
           <button class="settings-nav-item" data-panel="storage">
             <i data-lucide="hard-drive" class="lucide"></i>
             <span data-i18n="sidebar.storage">Storage</span>
@@ -351,7 +376,7 @@
             <span data-i18n="sidebar.assist">Assist Panels</span>
           </button>
           <div class="settings-nav-divider"></div>
-          <!-- 关于永远沉底，开发者模式在其之上 -->
+          <!-- About always sinks to the bottom; developer mode sits above it -->
           <button class="settings-nav-item" data-panel="about">
             <i data-lucide="info" class="lucide"></i>
             <span data-i18n="sidebar.about">About</span>
@@ -362,6 +387,12 @@
           </button>
         </div>
       </div>
+
+      <!-- Plugin sidebar slot: `ui_providers` with mount_point="sidebar" mount
+           here, never straight into <nav> (an appended child of the full-height
+           content column is flex-shrunk to zero). Hidden until a provider
+           mounts; see features/plugin_ui.ts and styles/020-sidebar.css. -->
+      <div id="plugin-sidebar-slot" class="sidebar-plugin-slot" hidden></div>
 
     </nav>
 
@@ -421,7 +452,7 @@
               <div class="settings-panel active" id="panel-general"></div>
               <div class="settings-panel" id="panel-personalization"></div>
               <div class="settings-panel" id="panel-flow"></div>
-              <div class="settings-panel" id="panel-memory"></div>
+              <div class="settings-panel" id="panel-ember"></div>
               <div class="settings-panel" id="panel-shortcuts"></div>
               <div class="settings-panel" id="panel-storage"></div>
               <div class="settings-panel" id="panel-usage"></div>
@@ -481,13 +512,13 @@
                                terminology keys (sidebar / market) so every
                                surface names these the same way. -->
                           <!-- Icons mirror the settings sidebar one-to-one:
-                               agent = the settled sa-loader chevron,
+                               agent = the broken-square sub-agent glyph,
                                skills = wand-2, connector = cable, rules =
                                list-checks, library = file-text. No tools
                                entry: tools are what the model calls, not
                                something the user picks into a message. -->
                           <button class="mention-dropdown-item" data-action="sub-res" data-res-kind="agents">
-                            <span class="sa-loader" data-running="false"><i></i><i></i><i class="sa-chevron"></i><i></i><i class="sa-chevron"></i><i></i><i></i><i></i><i class="sa-chevron"></i></span>
+                            <span class="sa-agent-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3H5a2 2 0 0 0-2 2v10"/><path d="M9 21h10a2 2 0 0 0 2-2V9"/></svg></span>
                             <span data-i18n="sidebar.agent">Sub-agents</span>
                             <i data-lucide="chevron-right" class="lucide" style="margin-left:auto;"></i>
                           </button>
@@ -723,9 +754,32 @@
        what replaces the loader SplashScreen.show() only mounts once JS runs.
        SplashScreen.show() removes it when it takes the loader over. -->
   <div id="splash-screen">
-    <div class="ea-loader ea-loader--static splash-preload">
-      <img class="splash-preload-dark" src="assets/Encre-dm.svg" alt="" />
-      <img class="splash-preload-light" src="assets/Encre-lm.svg" alt="" />
+    <!-- One flow stack: loader + error block live in the SAME container, and
+         #splash-screen centres the stack both axes. The error block folds via
+         the shared `.ea-collapse` (grid 0fr↔1fr), so the logo's rise is just
+         the re-centred layout computing live — nothing is absolutely placed.
+         The still logo below is what SplashScreen.show() replaces once JS runs. -->
+    <div class="splash-stack">
+      <div class="splash-loader-slot">
+        <div class="ea-loader ea-loader--static splash-preload">
+          <img class="theme-mark--dark" src="assets/Encre-dm.svg" alt="" />
+          <img class="theme-mark--light" src="assets/Encre-lm.svg" alt="" />
+        </div>
+      </div>
+      <div class="splash-error ea-collapse is-collapsed">
+        <div class="ea-collapse-inner">
+          <div class="splash-error-content">
+            <div class="splash-error-title"></div>
+            <div class="splash-error-detail-wrap">
+              <div class="splash-error-detail"></div>
+              <button class="btn-icon btn-icon--msg splash-error-copy-btn" data-tooltip="Copy" aria-label="Copy">
+                <i data-lucide="copy" class="lucide lucide-sm"></i>
+              </button>
+            </div>
+            <button class="splash-restart-btn btn btn-sm"></button>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 

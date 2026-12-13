@@ -30,7 +30,7 @@ from __future__ import annotations
 # metrics, backend retries, and context-usage breakdowns for a single
 # agent session.  Every record is encrypted and persisted as one JSON
 # line in ``<data_dir>/telemetry/<session_id>.jsonl``.  A companion
-# cumulative-counter file (``telemetry_cumulative.json``) survives
+# cumulative-counter file (``telemetry/cumulative.json``) survives
 # individual session deletion so cross-session totals (tokens, cost,
 # tool-call breakdown) are always available.
 #
@@ -761,13 +761,13 @@ class EncreTelemetry:
     def _cumulative_path() -> str:
         """Return the absolute path to the cumulative counter JSON file."""
         from encre.config import get_data_dir
-        return str(get_data_dir() / "telemetry_cumulative.json")
+        return str(get_data_dir() / "telemetry" / "cumulative.json")
 
     @staticmethod
     def _load_cumulative() -> dict[str, Any]:
         """Load the persistent cumulative counter file, applying defaults.
 
-        Reads ``telemetry_cumulative.json`` and fills in any missing
+        Reads ``telemetry/cumulative.json`` and fills in any missing
         keys with zero-valued defaults.  Returns a fresh dict when the
         file does not exist or cannot be parsed.
         """
@@ -803,7 +803,7 @@ class EncreTelemetry:
     def _save_cumulative(data: dict[str, Any]) -> None:
         """Persist the cumulative counter dict to disk.
 
-        Writes to ``telemetry_cumulative.json`` via :func:`encre.secure_io.
+        Writes to ``telemetry/cumulative.json`` via :func:`encre.secure_io.
         write_json`.  Failures are silently swallowed so telemetry I/O
         errors never crash the agent loop.
         """

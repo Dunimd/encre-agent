@@ -1,5 +1,5 @@
 ---
-name: iwork
+name: workspace
 version: 2
 priority: 2
 condition: ~

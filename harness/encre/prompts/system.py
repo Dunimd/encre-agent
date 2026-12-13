@@ -392,8 +392,8 @@ def specialty_block_text(specialty: str | None, intents: list[str] | None = None
     return select_specialty_block(specialty, intents).content.strip()
 
 
-def _iwork_block(workspace_root: str, workspace_name: str, project_summary: str = "") -> PromptBlock:
-    """Workspace (iWork) mode block describing the project and its files."""
+def _workspace_block(workspace_root: str, workspace_name: str, project_summary: str = "") -> PromptBlock:
+    """Workspace-mode block describing the project and its files."""
     ctx = dict(workspace_name=workspace_name, workspace_root=workspace_root)
     if project_summary:
         ctx["project_snapshot"] = f"\n\n### Project Snapshot\n{project_summary}"
@@ -662,9 +662,9 @@ class EncrePromptBuilder:
             workspace_name = ""
         if agent_mode == "general" or not workspace_root:
             mode_block = _normal_mode_block(session_id)
-            blocks.pop("iwork", None)
+            blocks.pop("workspace", None)
         else:
-            mode_block = _iwork_block(workspace_root, workspace_name or workspace_root, project_summary)
+            mode_block = _workspace_block(workspace_root, workspace_name or workspace_root, project_summary)
             blocks.pop("mode", None)
         blocks[mode_block.name] = mode_block
 

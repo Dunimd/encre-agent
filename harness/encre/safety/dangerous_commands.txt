@@ -128,7 +128,7 @@
 #! severity=high category=obfuscation
 \bbase64\s+.*\|.*(?:ba)?sh\b
 \bxxd\s+.*-r.*(?:ba)?sh\b
-\beval\s
+(?:^|[;&|]\s*|\$\(\s*)eval(?:\s|$)
 \bexec\s+\d*>&\d*
 \bsource\s+\S+\.(?:sh|bash|zsh)\s+.*\|
 

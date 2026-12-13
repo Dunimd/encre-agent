@@ -59,6 +59,13 @@ logger = get_logger("encre.plugins")
 _ENTRY_POINT_GROUP = "encre.plugins"
 _EA_ENTRY_POINT_GROUP = "ea.plugins"
 
+#: Directory-name prefixes owned by the EA package scanner
+#: (:mod:`encre.plugins.ea_scan`).  Whatever the install root holds under one
+#: of these names is discovered by :meth:`PluginDiscovery._discover_ea_packages`
+#: (bundled tiers eagerly, third-party ones as PENDING shells), never by the
+#: generic directory scan.
+_EA_PACKAGE_DIR_PREFIXES = ("ea-tool-", "ea-skill-", "ea-plugin-", "ea-connector-")
+
 
 class _PendingPlugin(EncrePlugin):
     """Inert shell for a third-party plugin awaiting user confirmation.
@@ -120,7 +127,15 @@ class PluginDiscovery:
         self._discover_directory("./.encre/plugins/", PluginSource.PROJECT)
         from encre.paths import get_data_dir
 
-        self._discover_directory(str(get_data_dir("plugins", ensure=False)), PluginSource.USER)
+        # The data plugin dir is the EA install root, already walked by
+        # ``_discover_ea_packages``.  Let that scanner own its packages: the
+        # generic scan must only pick up what lives there in another layout
+        # (single-file plugins, plain plugin dirs without an EA prefix).
+        self._discover_directory(
+            str(get_data_dir("plugins", ensure=False)),
+            PluginSource.USER,
+            skip_ea_packages=True,
+        )
         # Auto-activate mandatory + system-default plugins immediately
         self._activate_auto_plugins()
         newly_found = len(self._plugins) - before
@@ -624,16 +639,34 @@ class PluginDiscovery:
                 logger.warning(f"Failed to register EA plugin from entry point '{ep.name}': {e}")
                 self._failed[ep.name] = str(e)
 
-    def _discover_directory(self, dir_path: str, source: PluginSource) -> None:
-        """Scan a directory for plugin packages and single-file plugins."""
+    def _discover_directory(
+        self,
+        dir_path: str,
+        source: PluginSource,
+        *,
+        skip_ea_packages: bool = False,
+    ) -> None:
+        """Scan a directory for plugin packages and single-file plugins.
+
+        ``skip_ea_packages`` skips the directory names owned by the EA package
+        scanner (:mod:`encre.plugins.ea_scan`).  It must be set for that
+        scanner's install root: two scanners over one tree used to fight --
+        the EA scan registers a market-installed package as PENDING (its code
+        never imported), then this generic scan imported the same package
+        eagerly and replaced the shell with a ``DISCOVERED`` instance that no
+        activation path picks up, so the plugin stayed invisible forever.
+        """
         path = Path(dir_path).expanduser().resolve()
         if not path.is_dir():
             return
+        skip_prefixes = _EA_PACKAGE_DIR_PREFIXES if skip_ea_packages else ()
 
         for entry in sorted(path.iterdir()):
             if entry.name.startswith("."):
                 continue
             if entry.is_dir():
+                if entry.name.startswith(skip_prefixes):
+                    continue
                 self._load_plugin_from_dir(entry, source)
             elif entry.suffix == ".py" and entry.stem != "__init__":
                 self._load_plugin_from_file(entry, source)
@@ -822,7 +855,7 @@ class PluginDiscovery:
         """Import a plugin package via its ``__init__.py`` and extract the plugin."""
         try:
             spec = importlib.util.spec_from_file_location(
-                f"yim_plugin_{Path(package_path).stem}",
+                f"encre_plugin_{Path(package_path).stem}",
                 os.path.join(package_path, "__init__.py"),
             )
             if spec is None or spec.loader is None:
@@ -838,7 +871,7 @@ class PluginDiscovery:
     def _load_module_from_file(self, filepath: str, name: str, source: PluginSource) -> None:
         """Load an arbitrary module file and extract any plugin it defines."""
         try:
-            spec = importlib.util.spec_from_file_location(f"yim_plugin_{name}", filepath)
+            spec = importlib.util.spec_from_file_location(f"encre_plugin_{name}", filepath)
             if spec is None or spec.loader is None:
                 return
             module = importlib.util.module_from_spec(spec)

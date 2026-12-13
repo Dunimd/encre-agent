@@ -43,6 +43,37 @@ export function lucideIcon(name: string, extra = "lucide", style = ""): string {
   });
 }
 
+/**
+ * Sub-agent glyph: a square whose top-right and bottom-left corners are left
+ * open, with the other two corners closed into rounds. The bundled lucide set
+ * has no such icon (`crop` is the closest, but its two lines run past the
+ * corners), so the geometry is drawn here once: 24×24, stroke 2, round caps —
+ * the same drawing language as the real icons, so it sits beside them
+ * unchanged in either theme (stroke is `currentColor`).
+ *
+ * Deliberately static: a settled agent must never animate, and the run state
+ * is already carried by the strip's status slot.
+ */
+export const SUBAGENT_GLYPH_SVG =
+  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3H5a2 2 0 0 0-2 2v10"/><path d="M9 21h10a2 2 0 0 0 2-2V9"/></svg>';
+
+/** The sub-agent glyph inside its icon slot (`span.sa-agent-mark`). */
+export function subagentGlyph(): string {
+  return `<span class="sa-agent-mark">${SUBAGENT_GLYPH_SVG}</span>`;
+}
+
+/** The shared status light: one standard 8px SVG circle (`.status-dot`).
+ *  `cls` carries the semantic modifier (`--active` / `--done` /
+ *  `--selected` / `--attention`); `attrs` is inserted verbatim
+ *  (data-tooltip, aria, data-state-dot, ...).  The circle is inset 0.4px
+ *  inside the viewBox: an edge-exact circle (r=4) has its anti-aliased
+ *  border pixels clipped by the SVG viewport whenever the element lands
+ *  on fractional device pixels (display scaling), which reads as a
+ *  truncated dot. */
+export function statusDot(cls = "", attrs = ""): string {
+  return `<svg class="status-dot${cls ? ` ${cls}` : ""}" viewBox="0 0 8 8"${attrs ? ` ${attrs}` : ""}><circle cx="4" cy="4" r="3.6"/></svg>`;
+}
+
 /** `<span class="si-empty-title">…</span>` — pass already-escaped text. */
 export function emptyTitle(text: string): string {
   return renderWidget("empty-title", { text });

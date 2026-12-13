@@ -1,0 +1,329 @@
+/* ── Unified connector authorization preview (DEMO) ───────────────
+   ONE skeleton for EVERY connector, hardcoded once: icon pair with a
+   flowing link animation, headline, description, permission rows, one
+   full-width CTA and the privacy footer.  Connectors contribute DATA
+   only (name/description/permissions/copy) · the layout can never
+   fork per adapter. */
+.connector-auth-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--bg-primary) 72%, transparent);
+  backdrop-filter: blur(var(--glass-blur-overlay));
+  opacity: 0;
+  transition: var(--transition-control);
+}
+.connector-auth-overlay.open { opacity: 1; }
+/* Exit uses the same transition; clicks are dead while fading out. */
+.connector-auth-overlay:not(.open) { pointer-events: none; }
+
+.connector-auth-card {
+  width: min(560px, calc(100vw - 48px));
+  max-height: calc(100vh - 64px);
+  overflow-y: auto;
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 44px 48px 30px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  box-shadow: 0 18px 48px color-mix(in srgb, var(--bg-primary) 40%, rgba(0, 0, 0, 0.28));
+  opacity: 0;
+  /* Entrance = the shared overlay travel: up by `--motion-travel` on the
+     canonical enter curve (matches every other floating surface), not the
+     micro `--transition-control`. */
+  transform: translate3d(0, var(--motion-travel), 0);
+  transition: opacity var(--motion-enter), transform var(--motion-enter);
+}
+.connector-auth-overlay.open .connector-auth-card { opacity: 1; transform: none; }
+
+/* Icon pair + flowing link: the connector hands off to the agent. */
+.connector-auth-icons {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 26px;
+}
+.connector-auth-icon-tile {
+  width: 58px;
+  height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-light);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.connector-auth-icon-tile img { width: 34px; height: 34px; object-fit: contain; }
+.connector-auth-icon-app { background: var(--bg-primary); }
+
+.connector-auth-flow { display: flex; gap: 2px; margin: 0 4px; }
+.connector-auth-flow i {
+  width: 7px;
+  height: 7px;
+  border: solid var(--text-muted);
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+  border-radius: 1.5px;
+  animation: connectorAuthFlow var(--loop-indeterminate) var(--easing-standard) infinite;
+}
+.connector-auth-flow i:nth-child(2) { animation-delay: 0.18s; }
+.connector-auth-flow i:nth-child(3) { animation-delay: 0.36s; }
+@keyframes connectorAuthFlow {
+  0%, 100% { opacity: 0.25; }
+  35% { opacity: 1; }
+}
+
+.connector-auth-title {
+  margin: 0 0 10px;
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.connector-auth-desc {
+  margin: 0 0 26px;
+  max-width: 380px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-secondary);
+  white-space: pre-line;
+}
+
+.connector-auth-perms {
+  width: 100%;
+  max-width: 430px;
+  margin-bottom: 30px;
+  text-align: left;
+}
+.connector-auth-perms-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 14px;
+}
+.connector-auth-perm {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 8px 0;
+}
+.connector-auth-perm-icon {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+}
+.connector-auth-perm-icon .lucide { width: 18px; height: 18px; }
+.connector-auth-perm-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.connector-auth-perm-label { font-size: 13.5px; font-weight: 600; color: var(--text-primary); }
+.connector-auth-perm-desc { font-size: 12px; line-height: 1.55; color: var(--text-secondary); }
+
+/* Stage-2 config slot: replaces the permission list, same column width so
+   the QR area / credential rows line up with the preview rows. */
+.connector-auth-slot {
+  width: 100%;
+  max-width: 430px;
+  min-height: 120px;
+}
+.connector-auth-slot[data-slot="config"] {
+  margin-bottom: 30px;
+  text-align: left;
+}
+.connector-auth-slot[data-slot="config"] #dlg-weixin-qr-area {
+  text-align: center;
+}
+
+/* ── QR scan card (WeChat/QQ-style "Personal"): the QR sits on a clean white
+   paper plate with a center brand mark and a rounded-module glyph (rounded
+   modules come from the backend's qrcode SVG; ERROR_CORRECT_M tolerates the
+   center logo).  The plate stays white in both themes — scanners need the
+   contrast, and it reads as an intentional "paper ticket". ── */
+.connector-qr-area {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  flex: 1 1 auto;
+  min-height: 240px;
+}
+.connector-qr-frame {
+  position: relative;
+  display: inline-block;
+  margin: 0 auto;
+  padding: 14px;
+  background: #ffffff;
+  border-radius: var(--radius-xl);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.04);
+}
+.connector-qr-viewport {
+  position: relative;
+  width: 240px;
+  height: 240px;
+}
+.connector-qr-img {
+  display: none;
+  width: 240px;
+  height: 240px;
+  border-radius: var(--radius-md);
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.connector-qr-logo {
+  display: none;
+}
+.connector-qr-overlay {
+  display: none;
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-md);
+  align-items: center;
+  justify-content: center;
+}
+.connector-qr-overlay--success { background: rgba(0, 0, 0, 0.35); }
+.connector-qr-overlay--refresh { background: rgba(0, 0, 0, 0.35); cursor: pointer; }
+.connector-qr-overlay-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.connector-qr-overlay--success .connector-qr-overlay-icon { background: #07C160; }
+.connector-qr-overlay--refresh .connector-qr-overlay-icon { background: #9aa0a6; }
+.connector-qr-status {
+  padding: 12px 0 0;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+.connector-qr-countdown {
+  display: none;
+  padding: 4px 0 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+/* QR + card adapt to the chassis theme: the connector PNG is a black-on-white
+   raster, so invert it (and flip the paper plate) in dark mode — scanners only
+   need local contrast, which inversion preserves. */
+[data-theme="dark"] .connector-qr-img { filter: invert(1); }
+[data-theme="dark"] .connector-qr-frame {
+  background: #1a1a1a;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.connector-auth-cta {
+  width: 100%;
+  max-width: 430px;
+  padding: 12px 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--accent, var(--text-primary));
+  color: var(--bg-primary);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: var(--transition-control);
+}
+.connector-auth-cta:hover { filter: brightness(1.08); }
+.connector-auth-cta:active { transform: scale(var(--control-press-scale)); }
+
+/* Stage-2 footer: Cancel always, Save only for manual connectors. */
+.connector-auth-footer {
+  width: 100%;
+  max-width: 430px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.connector-auth-footer .connector-auth-cta { width: 100%; }
+/* QR-scan stage: the lone Cancel sits dead center (config/manual surfaces
+   keep the right-aligned Save group). */
+.connector-auth-footer--center { justify-content: center; }
+.connector-auth-cancel,
+.connector-auth-save {
+  padding: 10px 22px;
+  border-radius: var(--radius-md);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: var(--transition-control);
+}
+.connector-auth-cancel {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+.connector-auth-cancel:hover { filter: brightness(1.06); }
+.connector-auth-unbind {
+  color: #d93025;
+  border-color: rgba(217, 48, 37, 0.4);
+}
+.connector-auth-unbind:hover {
+  filter: brightness(1);
+  background: rgba(217, 48, 37, 0.08);
+}
+.connector-auth-success-text {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.connector-auth-save {
+  border: none;
+  background: var(--accent, var(--text-primary));
+  color: var(--bg-primary);
+}
+.connector-auth-save--danger {
+  background: #d93025;
+  color: var(--control-on-accent);
+}
+.connector-auth-save:hover { filter: brightness(1.08); }
+.connector-auth-save:active,
+.connector-auth-cancel:active { transform: scale(var(--control-press-scale)); }
+
+.connector-auth-privacy {
+  display: block;
+  margin-top: 18px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+/* ── Connector auth: green-check success flash (save ≈ scan-connect) ── */
+.connector-auth-success {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 180px;
+  text-align: center;
+}
+.connector-auth-success-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: #07c160;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: connector-auth-pop var(--loop-quick) var(--easing-emphasized);
+}
+@keyframes connector-auth-pop {
+  from { transform: scale(var(--control-hidden-scale)); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+

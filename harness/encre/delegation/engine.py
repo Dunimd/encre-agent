@@ -37,8 +37,8 @@ The mechanisms themselves are not reimplemented here:
 * ``EXTERNAL_CLI`` -> :class:`~encre.delegation.bundle.SubAgentBundle`
   (argv-only spawn, minimal environment, process-tree kill).
 
-Orchestration layers (``encre.swarm``, ``encre.dag``, ``encre.task``) sit on
-top of this engine; they never spawn an agent themselves.
+Orchestration layers (``encre.swarm``, ``encre.dag``) sit on top of this
+engine; they never spawn an agent themselves.
 """
 
 import asyncio
@@ -56,14 +56,17 @@ from encre.delegation.bundle import (
     DEFAULT_MAX_OUTPUT_CHARS,
     SubAgentBundle,
 )
+from encre.execution import (
+    ExecutionClaim,
+    ExecutionStatus,
+    LostExecutionOwnership,
+    get_execution_kernel,
+)
 from encre.logging_config import get_logger
 
 logger = get_logger(__name__)
 
 __all__ = ["DelegationEngine"]
-
-#: Terminal handles kept for status lookups; older ones are pruned on spawn.
-_MAX_RETAINED_HANDLES: int = 256
 
 _TERMINAL_STATUSES = frozenset(
     {
@@ -72,6 +75,20 @@ _TERMINAL_STATUSES = frozenset(
         DelegationStatus.CANCELLED,
     }
 )
+
+
+def _delegation_status(record: Any) -> DelegationStatus:
+    """Map one durable execution record to the delegation status contract."""
+    status = getattr(record, "status", ExecutionStatus.QUEUED)
+    if status is ExecutionStatus.COMPLETED:
+        return DelegationStatus.COMPLETED
+    if status is ExecutionStatus.CANCELLED:
+        return DelegationStatus.CANCELLED
+    if status in (ExecutionStatus.FAILED, ExecutionStatus.QUARANTINED):
+        return DelegationStatus.FAILED
+    if status in (ExecutionStatus.RUNNING, ExecutionStatus.WAITING):
+        return DelegationStatus.RUNNING
+    return DelegationStatus.PENDING
 
 
 class DelegationEngine:
@@ -92,11 +109,22 @@ class DelegationEngine:
         *,
         session: Any = None,
         event_bus: Any = None,
+        execution_kernel: Any = None,
     ) -> None:
         self._agent_runner = agent_runner
         self._session = session
         self._event_bus = event_bus
-        self._handles: dict[str, DelegationHandle] = {}
+        self._kernel = execution_kernel or get_execution_kernel()
+        self._local: dict[str, DelegationHandle] = {}
+        self._heartbeats: dict[str, asyncio.Task[None]] = {}
+        for record in self._kernel.recover_orphaned():
+            if not record.kind.startswith("delegation:"):
+                continue
+            if record.status is ExecutionStatus.QUEUED:
+                self._kernel.cancel(
+                    record.execution_id,
+                    reason="orphaned delegation cannot resume without its runtime",
+                )
 
     # ------------------------------------------------------------------
     # DelegationPort surface
@@ -108,25 +136,60 @@ class DelegationEngine:
 
     def spawn(self, request: DelegationRequest) -> DelegationHandle:
         """Start ``request`` in the background and return its handle."""
-        self._prune()
         handle = DelegationHandle(
             kind=request.kind,
             status=DelegationStatus.RUNNING,
             session_id=request.session_id,
             request=request,
         )
-        self._handles[handle.id] = handle
-        handle.task = asyncio.create_task(self._execute(handle))
+        try:
+            claim = self._kernel.claim(
+                handle.id,
+                kind=f"delegation:{request.kind.value}",
+                payload={
+                    "session_id": request.session_id or "",
+                    "name": request.name,
+                    "description": str(
+                        (request.origin_metadata or {}).get("description", "")
+                    ),
+                    "parent_id": str(
+                        (request.origin_metadata or {}).get("parent_id", "")
+                    ),
+                    "surface": str(
+                        (request.origin_metadata or {}).get("surface", "")
+                    ),
+                    "prompt_chars": len(request.prompt or ""),
+                },
+            )
+        except Exception as exc:
+            handle.status = DelegationStatus.FAILED
+            logger.warning("[delegation] claim failed: %s", exc)
+            return handle
+        self._local[handle.id] = handle
+        self._heartbeats[handle.id] = asyncio.create_task(
+            self._heartbeat_claim(handle.id, claim)
+        )
+        handle.task = asyncio.create_task(self._execute(handle, claim))
+        handle.task.add_done_callback(lambda _task: self._forget(handle.id))
         return handle
 
     async def wait(self, handle: DelegationHandle) -> DelegationResult:
         """Await ``handle`` and return its result (cancellation tolerated)."""
         if handle.task is None:
-            handle.status = DelegationStatus.FAILED
+            record = self._kernel.get(handle.id)
+            if record is None:
+                return DelegationResult(
+                    status=DelegationStatus.FAILED,
+                    error="Delegation handle has no durable record",
+                    session_id=handle.session_id,
+                )
+            handle.status = _delegation_status(record)
             return DelegationResult(
-                status=DelegationStatus.FAILED,
-                error="Delegation handle has no execution task",
-                session_id=handle.session_id,
+                content=str(record.result.get("content", "")),
+                session_id=record.result.get("session_id", handle.session_id),
+                status=handle.status,
+                error=record.error,
+                cancelled=handle.status is DelegationStatus.CANCELLED,
             )
         try:
             result = await handle.task
@@ -147,30 +210,66 @@ class DelegationEngine:
         if handle.status in _TERMINAL_STATUSES:
             return
         handle.status = DelegationStatus.CANCELLED
+        record = self._kernel.cancel(handle.id, reason="cancelled by user")
+        if record is not None:
+            handle.status = _delegation_status(record)
         if handle.task is not None and not handle.task.done():
             handle.task.cancel()
 
+    def cancel_by_id(self, handle_id: str) -> DelegationStatus:
+        """Cancel a delegation through its durable id (idempotent)."""
+        handle = self._local.get(handle_id)
+        if handle is not None:
+            self.cancel(handle)
+            return handle.status
+        record = self._kernel.cancel(handle_id, reason="cancelled by user")
+        if record is None:
+            return DelegationStatus.FAILED
+        return _delegation_status(record)
+
     def status(self, handle: DelegationHandle) -> DelegationStatus:
         """Return the current lifecycle state of ``handle``."""
+        record = self._kernel.get(handle.id)
+        if record is not None:
+            handle.status = _delegation_status(record)
         return handle.status
 
     def active(self) -> list[DelegationHandle]:
-        """Return every handle that has not reached a terminal state."""
-        return [
-            handle
-            for handle in self._handles.values()
-            if handle.status not in _TERMINAL_STATUSES
-        ]
+        """Return every durable delegation that has not reached a terminal state."""
+        handles: list[DelegationHandle] = []
+        for record in self._kernel.list_records():
+            if not record.kind.startswith("delegation:") or not record.status.active:
+                continue
+            local = self._local.get(record.execution_id)
+            handles.append(
+                local
+                or DelegationHandle(
+                    id=record.execution_id,
+                    status=_delegation_status(record),
+                    session_id=str(record.payload.get("session_id") or "") or None,
+                    created_at=record.created_at,
+                )
+            )
+        return handles
 
     # ------------------------------------------------------------------
     # Internal
     # ------------------------------------------------------------------
 
-    async def _execute(self, handle: DelegationHandle) -> DelegationResult:
+    async def _execute(
+        self,
+        handle: DelegationHandle,
+        claim: ExecutionClaim,
+    ) -> DelegationResult:
         """Run one handle's request through the matching mechanism."""
         request = handle.request
         if request is None:
             handle.status = DelegationStatus.FAILED
+            self._settle_claim(
+                claim,
+                ExecutionStatus.FAILED,
+                error="Delegation handle has no request",
+            )
             return DelegationResult(
                 status=DelegationStatus.FAILED,
                 error="Delegation handle has no request",
@@ -183,8 +282,13 @@ class DelegationEngine:
                 result = await self._run_agent(request)
         except asyncio.CancelledError:
             handle.status = DelegationStatus.CANCELLED
+            self._settle_claim(
+                claim,
+                ExecutionStatus.CANCELLED,
+                error="delegation cancelled",
+            )
             raise
-        except Exception as exc:  # noqa: BLE001 - normalised into the result
+        except Exception as exc:
             result = DelegationResult(
                 status=DelegationStatus.FAILED,
                 error=f"{type(exc).__name__}: {exc}",
@@ -196,8 +300,69 @@ class DelegationEngine:
             result.session_id = request.session_id
         handle.session_id = result.session_id
         handle.status = result.status
+        durable_status = {
+            DelegationStatus.COMPLETED: ExecutionStatus.COMPLETED,
+            DelegationStatus.FAILED: ExecutionStatus.FAILED,
+            DelegationStatus.CANCELLED: ExecutionStatus.CANCELLED,
+        }.get(result.status, ExecutionStatus.FAILED)
+        self._settle_claim(
+            claim,
+            durable_status,
+            result={
+                "content": result.content,
+                "session_id": result.session_id,
+                "status": result.status.value,
+            },
+            error=result.error,
+        )
         self._request_evolution_reflect(request, result)
         return result
+
+    def _settle_claim(
+        self,
+        claim: ExecutionClaim,
+        status: ExecutionStatus,
+        *,
+        result: dict[str, Any] | None = None,
+        error: str = "",
+    ) -> None:
+        """Settle a delegation without allowing stale ownership to overwrite."""
+        try:
+            self._kernel.settle(claim, status, result=result, error=error)
+        except LostExecutionOwnership:
+            logger.warning(
+                "[delegation] stale fence ignored: %s",
+                claim.execution_id,
+            )
+
+    async def _heartbeat_claim(
+        self,
+        handle_id: str,
+        claim: ExecutionClaim,
+    ) -> None:
+        """Keep a long-running delegation lease live."""
+        interval = max(1.0, float(self._kernel.lease_seconds) / 3.0)
+        try:
+            while True:
+                await asyncio.sleep(interval)
+                await asyncio.to_thread(self._kernel.heartbeat, claim)
+        except asyncio.CancelledError:
+            raise
+        except LostExecutionOwnership:
+            logger.warning("[delegation] execution fence lost: %s", handle_id)
+        except Exception:
+            logger.warning(
+                "[delegation] execution heartbeat failed: %s",
+                handle_id,
+                exc_info=True,
+            )
+
+    def _forget(self, handle_id: str) -> None:
+        """Drop process-local task references after durable settlement."""
+        self._local.pop(handle_id, None)
+        heartbeat = self._heartbeats.pop(handle_id, None)
+        if heartbeat is not None:
+            heartbeat.cancel()
 
     def _request_evolution_reflect(
         self, request: DelegationRequest, result: DelegationResult
@@ -205,8 +370,8 @@ class DelegationEngine:
         """Close the delegation loop into the evolution control plane.
 
         A finished delegation leaves fresh memory candidates in the buffer;
-        queueing a reflect duty makes the Eok governor consolidate them on
-        its next tick and voice the outcome on the ``eok-main`` surface.
+        queueing a reflect duty makes the Ember governor consolidate them on
+        its next tick and voice the outcome on the ``ember-main`` surface.
         The control queue is deduped and bounded, so a delegation storm
         cannot flood it; failures here must never break the delegation.
         """
@@ -282,17 +447,3 @@ class DelegationEngine:
             error=content if failed else "",
         )
 
-    def _prune(self) -> None:
-        """Drop the oldest terminal handles once the registry grows large."""
-        if len(self._handles) <= _MAX_RETAINED_HANDLES:
-            return
-        terminal = sorted(
-            (
-                handle
-                for handle in self._handles.values()
-                if handle.status in _TERMINAL_STATUSES
-            ),
-            key=lambda handle: handle.created_at,
-        )
-        for handle in terminal[: len(self._handles) - _MAX_RETAINED_HANDLES]:
-            self._handles.pop(handle.id, None)

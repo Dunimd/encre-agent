@@ -1,0 +1,1495 @@
+/* ── Turn Wrapper (chat-view overrides) ───────────────────────── */
+.chat-view .turn {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+}
+
+.chat-view .turn > .ai-header,
+.chat-view .turn > .strip-item,
+.chat-view .turn > .tool-item,
+.chat-view .turn > .terminal-card,
+.chat-view .turn > .file-card,
+.chat-view .turn > .agent-wrap,
+.chat-view .turn > .agent-card,
+.chat-view .turn > .artifacts-card,
+.chat-view .turn > .assistant-text,
+.chat-view .turn > .assistant-actions {
+  margin: 0;
+  /* visual cards keep their own internal padding from card rules */
+}
+
+.chat-view .turn > .strip-item,
+.chat-view .turn > .tool-item,
+.chat-view .turn > .assistant-text,
+.chat-view .turn > .assistant-actions,
+.chat-view .turn > .ai-header {
+  padding: 0;
+  margin: 0;
+}
+
+.chat-view .file-card-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.chat-view .file-view-btn {
+  padding: 5px 14px;
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  transition: var(--transition-control-base);
+}
+
+.chat-view .file-view-btn:hover {
+  background: var(--accent);
+  color: var(--control-on-accent);
+  border-color: var(--accent);
+}
+
+/* The delegated prompt in the sub-agent view uses the SAME user bubble as
+   the main chat (light theme: #e3f8ed). The rule here used to be
+   `display: none`, which silently hid the prompt; no restyle. */
+
+/* Fallback rendering of the aggregated tool result when the inline
+   sub-agent transcript could not be restored (see chat.ts render()). */
+.sub-agent-result-fallback {
+  padding: 16px 20px;
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ---- Parallel sub-agent view (one agent, multiple concurrent tasks) ----
+   Windows-style snap layout: panes tile edge-to-edge with no outer frame.
+     1 task  -> fills the whole tape
+     2 tasks -> left / right (50/50)
+     3 tasks -> one large pane on the left (50%), two stacked panes on the right
+     4 tasks -> 2x2 grid (25% each)
+   Split ratios are fixed; panes cannot be resized by dragging.             */
+#message-list.parallel-active {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.parallel-sub-agent {
+  flex: 1 1 auto;
+  align-self: stretch;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.parallel-sub-agent[data-count="1"] {
+  flex-direction: row;
+}
+.parallel-sub-agent[data-count="1"] .parallel-tile {
+  flex: 1 1 100%;
+}
+.parallel-sub-agent[data-count="2"] {
+  flex-direction: row;
+}
+.parallel-sub-agent[data-count="2"] .parallel-tile {
+  flex: 1 1 50%;
+}
+.parallel-sub-agent[data-count="2"] .parallel-tile:first-child {
+  border-right: 1px solid var(--border-light, rgba(128,128,128,.28));
+}
+.parallel-sub-agent[data-count="3"] {
+  flex-direction: row;
+}
+.parallel-sub-agent[data-count="3"] > .parallel-tile:first-child {
+  flex: 0 0 50%;
+  border-right: 1px solid var(--border-light, rgba(128,128,128,.28));
+}
+.parallel-sub-agent-stack {
+  flex: 0 0 50%;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.parallel-sub-agent-stack .parallel-tile {
+  flex: 1 1 50%;
+}
+.parallel-sub-agent-stack .parallel-tile:first-child {
+  border-bottom: 1px solid var(--border-light, rgba(128,128,128,.28));
+}
+.parallel-sub-agent[data-count="4"] {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.parallel-sub-agent[data-count="4"] .parallel-tile {
+  flex: 1 1 50%;
+  height: 50%;
+}
+.parallel-sub-agent[data-count="4"] .parallel-tile:nth-child(1),
+.parallel-sub-agent[data-count="4"] .parallel-tile:nth-child(3) {
+  border-right: 1px solid var(--border-light, rgba(128,128,128,.28));
+}
+.parallel-sub-agent[data-count="4"] .parallel-tile:nth-child(1),
+.parallel-sub-agent[data-count="4"] .parallel-tile:nth-child(2) {
+  border-bottom: 1px solid var(--border-light, rgba(128,128,128,.28));
+}
+.parallel-tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+.parallel-tile-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  padding: 12px;
+}
+.parallel-task-pending {
+  padding: 12px 4px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+/* Animated EA brand loader.  Renders the unified animated svg
+   (assets/Encre-load.svg, self-adapting via prefers-color-scheme) and
+   stretches it to 100% of its parent's content width, capped by the
+   caller via --ea-loader-max-w.  No hard-coded size: the svg's square
+   viewBox gives the height automatically.
+
+   The loader is a flex child of #message-list, so flex:1 makes it
+   fill the list's full height and the inner flex centering pins the
+   svg dead-center both horizontally and vertically. */
+.ea-loader {
+  flex: 1 1 auto;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+}
+.ea-loader > img {
+  display: block;
+  /* Adaptive width: in wide mounts the --ea-loader-max-w cap keeps the
+     logo small; in narrow mounts `width:100%` used to balloon the logo to
+     the full container width, so a *smaller* container rendered a
+     *relatively larger* logo.  38% of the container width shrinks with the
+     mount while the cap still dominates in wide ones.  mountCentered pins
+     the img to 100% inline, so deterministic-size mounts are unaffected. */
+  width: min(38%, var(--ea-loader-max-w, 180px));
+  height: auto;
+  margin: auto;
+}
+.ea-loader--static > img {
+  width: 50px;
+  height: 50px;
+  object-fit: contain;
+}
+
+.chat-view .assistant-text {
+  position: relative;
+  padding: 4px 0 12px;
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+.chat-view .assistant-text.intermediate-text {
+  padding-bottom: 0;
+}
+
+.chat-view .assistant-text .msg-text {
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+.chat-view .msg-text p {
+  margin: 0 0 6px;
+}
+
+.chat-view .code-block-wrapper {
+  border-radius: var(--radius-sm);
+}
+
+.chat-view .code-block-header {
+  padding: 6px 12px;
+}
+
+.chat-view .code-block-wrapper pre code {
+  padding: 14px 16px;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+@media (max-width: 640px) {
+  .chat-view #message-list {
+    padding: 18px 14px 32px;
+    gap: 10px;
+  }
+}
+
+/* ── Editor Panel (VSCode Explorer + Monaco) ───────────────────── */
+.si-editor-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* Explorer action capsule (VSCode style) · fully floating: no pinned title
+   bar at all.  The capsule is invisible at rest and fades in while the
+   pointer is anywhere over the explorer panel.  Styled off the sidebar
+   tokens so light/dark themes follow automatically. */
+.si-editor-head-actions {
+  position: absolute;
+  top: 4px;
+  inset-inline-end: 8px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--editor-sidebar-border) 80%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(calc(-1 * var(--motion-travel)));
+  transition: var(--transition-control);
+}
+.si-editor-wrap:hover .si-editor-head-actions {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+.si-editor-head-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--editor-sidebar-text);
+  cursor: pointer;
+  transition: var(--transition-control);
+}
+.si-editor-head-btn:hover {
+  background: color-mix(in srgb, var(--editor-sidebar-text) 12%, transparent);
+  color: var(--text-primary);
+}
+.si-editor-head-btn:active {
+  background: color-mix(in srgb, var(--editor-sidebar-text) 18%, transparent);
+}
+
+/* Explorer sidebar */
+.si-editor-tree {
+  width: 160px;
+  min-width: 120px;
+  max-width: 400px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--editor-sidebar-border);
+  background: var(--editor-sidebar-bg);
+  overflow: hidden;
+  flex-shrink: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 13px;
+  color: var(--editor-sidebar-text);
+  user-select: none;
+}
+
+/* Tree body */
+.si-editor-tree-body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px 0;
+  background: var(--bg-primary);
+}
+
+/* Tree entries */
+.si-tree-entry {
+  display: flex;
+  align-items: center;
+  height: 22px;
+  line-height: 22px;
+  cursor: pointer;
+  white-space: nowrap;
+  padding-inline-end: 8px;
+  transition: var(--transition-control);
+}
+
+.si-tree-entry:hover {
+  background: var(--editor-sidebar-hover);
+}
+
+.si-tree-entry.selected {
+  background: var(--editor-sidebar-selected);
+}
+
+.si-tree-entry.highlighted {
+  background: var(--editor-sidebar-highlighted);
+}
+
+/* Chevron */
+.si-tree-chevron {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 22px;
+  flex-shrink: 0;
+  
+}
+
+.si-tree-chevron svg,
+.si-tree-chevron i {
+  width: 14px;
+  height: 14px;
+  color: var(--editor-chevron);
+  
+}
+
+.si-tree-chevron.expanded svg,
+.si-tree-chevron.expanded i {
+  transform: rotate(90deg);
+}
+
+/* Icons - VSCode inspired file type colors */
+.si-tree-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 22px;
+  flex-shrink: 0;
+  margin-inline-end: 4px;
+}
+
+.si-tree-icon svg,
+.si-tree-icon i {
+  width: 16px;
+  height: 16px;
+}
+
+.si-tree-icon svg.lucide-folder,
+.si-tree-icon i.lucide-folder,
+.diff-file-icon i.lucide-folder,
+.review-file-icon i.lucide-folder {
+  color: var(--editor-folder-icon);
+}
+
+.si-tree-icon .codicon {
+  font-size: 14px;
+}
+.si-tree-icon .codicon-file-code { color: #6a9955; }
+.si-tree-icon .codicon-file-text { color: var(--editor-sidebar-text); }
+.si-tree-icon .codicon-file-pdf { color: #e74c3c; }
+.si-tree-icon .codicon-file-media { color: #c586c0; }
+.si-tree-icon .codicon-file-zip { color: #e6a23c; }
+.si-tree-icon .codicon-json { color: #c5a5c5; }
+.si-tree-icon .codicon-code { color: #e34f26; }
+.si-tree-icon .codicon-terminal { color: #4ec9b0; }
+.si-tree-icon .codicon-database { color: #6c8ebf; }
+.si-tree-icon .codicon-container { color: #2496ed; }
+.si-tree-icon .codicon-gear { color: #e6a23c; }
+
+.si-tree-icon .devicon-javascript-plain:before,
+.si-tree-icon .devicon-typescript-plain:before,
+.si-tree-icon .devicon-python-plain:before,
+.si-tree-icon .devicon-rust-plain:before,
+.si-tree-icon .devicon-go-plain:before,
+.si-tree-icon .devicon-java-plain:before,
+.si-tree-icon .devicon-c-plain:before,
+.si-tree-icon .devicon-swift-plain:before,
+.si-tree-icon .devicon-kotlin-plain:before,
+.si-tree-icon .devicon-scala-plain:before,
+.si-tree-icon .devicon-php-plain:before,
+.si-tree-icon .devicon-ruby-plain:before,
+.si-tree-icon .devicon-dart-plain:before,
+.si-tree-icon .devicon-lua-plain:before,
+.si-tree-icon .devicon-r-plain:before,
+.si-tree-icon .devicon-html5-plain:before,
+.si-tree-icon .devicon-css3-plain:before,
+.si-tree-icon .devicon-sass-plain:before,
+.si-tree-icon .devicon-less-plain:before,
+.si-tree-icon .devicon-json-plain:before,
+.si-tree-icon .devicon-xml-plain:before,
+.si-tree-icon .devicon-svg-plain:before,
+.si-tree-icon .devicon-yaml-plain:before,
+.si-tree-icon .devicon-toml-plain:before,
+.si-tree-icon .devicon-markdown-plain:before,
+.si-tree-icon .devicon-bash-plain:before,
+.si-tree-icon .devicon-zsh-plain:before,
+.si-tree-icon .devicon-sqlite-plain:before,
+.si-tree-icon .devicon-docker-plain:before,
+.si-tree-icon .devicon-git-plain:before,
+.si-tree-icon .devicon-react-plain:before {
+  font-size: 14px;
+}
+
+.si-tree-icon svg.lucide-braces, .si-tree-icon i.lucide-braces,
+.diff-file-icon i.lucide-braces, .review-file-icon i.lucide-braces { color: #f7df1e; }
+
+.si-tree-icon svg.lucide-file-code, .si-tree-icon i.lucide-file-code,
+.diff-file-icon i.lucide-file-code, .review-file-icon i.lucide-file-code { color: #3178c6; }
+
+.si-tree-icon svg.lucide-file-type, .si-tree-icon i.lucide-file-type,
+.diff-file-icon i.lucide-file-type, .review-file-icon i.lucide-file-type { color: #3572A5; }
+
+.si-tree-icon svg.lucide-codepen, .si-tree-icon i.lucide-codepen,
+.diff-file-icon i.lucide-codepen, .review-file-icon i.lucide-codepen { color: #e34f26; }
+
+.si-tree-icon svg.lucide-palette, .si-tree-icon i.lucide-palette,
+.diff-file-icon i.lucide-palette, .review-file-icon i.lucide-palette { color: #c5a5c5; }
+
+.si-tree-icon svg.lucide-file-json-2, .si-tree-icon i.lucide-file-json-2,
+.diff-file-icon i.lucide-file-json-2, .review-file-icon i.lucide-file-json-2 { color: #c5a5c5; }
+
+.si-tree-icon svg.lucide-file-text, .si-tree-icon i.lucide-file-text,
+.diff-file-icon i.lucide-file-text, .review-file-icon i.lucide-file-text { color: var(--editor-sidebar-text); }
+
+.si-tree-icon svg.lucide-file-cog, .si-tree-icon i.lucide-file-cog,
+.diff-file-icon i.lucide-file-cog, .review-file-icon i.lucide-file-cog { color: #e6a23c; }
+
+.si-tree-icon svg.lucide-terminal, .si-tree-icon i.lucide-terminal,
+.diff-file-icon i.lucide-terminal, .review-file-icon i.lucide-terminal { color: #89e051; }
+
+.si-tree-icon svg.lucide-coffee, .si-tree-icon i.lucide-coffee,
+.diff-file-icon i.lucide-coffee, .review-file-icon i.lucide-coffee { color: #b07219; }
+
+.si-tree-icon svg.lucide-file-code-2, .si-tree-icon i.lucide-file-code-2,
+.diff-file-icon i.lucide-file-code-2, .review-file-icon i.lucide-file-code-2 { color: #6a9955; }
+
+.si-tree-icon svg.lucide-file-image, .si-tree-icon i.lucide-file-image,
+.diff-file-icon i.lucide-file-image, .review-file-icon i.lucide-file-image { color: #c586c0; }
+
+.si-tree-icon svg.lucide-package, .si-tree-icon i.lucide-package,
+.diff-file-icon i.lucide-package, .review-file-icon i.lucide-package { color: #e6a23c; }
+
+.si-tree-icon svg.lucide-music, .si-tree-icon i.lucide-music,
+.diff-file-icon i.lucide-music, .review-file-icon i.lucide-music { color: #c5a5c5; }
+
+.si-tree-icon svg.lucide-video, .si-tree-icon i.lucide-video,
+.diff-file-icon i.lucide-video, .review-file-icon i.lucide-video { color: #c586c0; }
+
+.si-tree-icon svg.lucide-database, .si-tree-icon i.lucide-database,
+.diff-file-icon i.lucide-database, .review-file-icon i.lucide-database { color: var(--info); }
+
+.si-tree-icon svg.lucide-container, .si-tree-icon i.lucide-container,
+.diff-file-icon i.lucide-container, .review-file-icon i.lucide-container { color: #0db7ed; }
+
+.si-tree-icon svg.lucide-file-spreadsheet, .si-tree-icon i.lucide-file-spreadsheet,
+.diff-file-icon i.lucide-file-spreadsheet, .review-file-icon i.lucide-file-spreadsheet { color: #89e051; }
+
+.si-tree-icon svg.lucide-paperclip, .si-tree-icon i.lucide-paperclip,
+.diff-file-icon i.lucide-paperclip, .review-file-icon i.lucide-paperclip { color: var(--editor-sidebar-text); }
+
+.si-tree-icon svg.lucide-file, .si-tree-icon i.lucide-file,
+.diff-file-icon i.lucide-file, .review-file-icon i.lucide-file { color: var(--editor-sidebar-text); }
+
+/* File name */
+.si-tree-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+/* Inline create / rename: the row itself becomes an input (VS Code explorer),
+   so creation never opens a modal dialog. */
+.si-tree-inline {
+  cursor: text;
+}
+
+.si-tree-inline-input {
+  flex: 1;
+  min-width: 0;
+  height: 18px;
+  padding: 0 4px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-2xs);
+  outline: none;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 16px;
+}
+
+.si-tree-inline-input::selection {
+  background: var(--editor-selection);
+}
+
+/* Explorer drag-and-drop feedback: the cursor carries a chip-shaped drag
+   image, so the source row keeps its normal look (no background flicker);
+   only the target folder gets a selected plate plus an accent outline. */
+.si-tree-entry.drag-over {
+  background: var(--item-selected-bg);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.si-editor-tree-body.drag-root {
+  background: transparent;
+}
+
+/* Empty state */
+.si-editor-tree-body .si-empty {
+  padding: 8px 20px;
+  color: var(--editor-empty);
+  font-size: 13px;
+  font-style: italic;
+}
+
+/* Resizer */
+.si-editor-divider,
+.si-review-divider {
+  width: 1px;
+  cursor: col-resize;
+  flex-shrink: 0;
+  background: var(--editor-sidebar-border);
+  position: relative;
+  z-index: var(--z-raised);
+  transition: var(--transition-control);
+}
+
+.si-editor-divider:hover,
+.si-editor-divider.resizing,
+.si-review-divider:hover,
+.si-review-divider.resizing {
+  background: var(--tab-accent);
+  width: 2px;
+}
+
+/* Empty state */
+/* Editor empty state inherits .si-panel-empty layout (kept for the existing
+   querySelector(".si-editor-empty") selector in setupEditorPanel). */
+.si-editor-empty {
+  flex: 1;
+  background: var(--bg-primary);
+}
+
+/* Code area */
+.si-editor-code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  position: relative;
+  background: var(--editor-sidebar-bg);
+  display: flex;
+  flex-direction: column;
+}
+
+/* Tab bar */
+.si-code-container {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.si-code-container .monaco-editor {
+  height: 100% !important;
+  width: 100% !important;
+}
+.si-code-container .monaco-editor .margin {
+  background: var(--editor-bg);
+  width: 44px !important;
+}
+.si-code-container .monaco-editor .margin .line-numbers {
+  font-size: 11px;
+}
+.si-code-container .monaco-editor .margin-view-overlays .codicon-line-number {
+  font-size: 11px;
+}
+
+/* Monaco paints its canvas, gutter and sticky-scroll strip from its own
+   theme palette (#1E1E1E under vs-dark), which reads as a detached panel
+   inside the shell.  Paint every one of those layers from the app's editor
+   token instead: the code area then matches the surrounding panel and
+   follows each skin/mode live, with no theme redefinition needed. */
+#session-inner-sidebar .monaco-editor,
+#session-inner-sidebar .monaco-editor .monaco-editor-background,
+#session-inner-sidebar .monaco-editor .margin,
+#session-inner-sidebar .monaco-editor .monaco-scrollable-element,
+#session-inner-sidebar .monaco-editor .sticky-widget,
+#session-inner-sidebar .monaco-editor .sticky-widget .sticky-widget-line-numbers {
+  background-color: var(--editor-bg) !important;
+}
+
+/* Current-line highlight follows the same palette; Monaco's border colour is
+   dropped so no theme value can outline the line. */
+#session-inner-sidebar .monaco-editor .view-overlays .current-line,
+#session-inner-sidebar .monaco-editor .view-overlays .current-line-exact {
+  background-color: var(--editor-line-highlight) !important;
+  border-color: transparent !important;
+}
+
+/* Monaco paints its sticky-scroll separator, its scrollbar thumb and the
+   unicode-ambiguity boxes from theme-resolved colours.  A theme value that
+   resolves to red turns the header edge and the scrollbar lane into a bright
+   red rule, so pin all three to the shell's neutral chrome here.  The
+   `!important` flags are required: Monaco sets these from its own stylesheet
+   with the same specificity. */
+#session-inner-sidebar .monaco-editor .sticky-widget {
+  border-bottom-color: transparent !important;
+  box-shadow: none !important;
+}
+#session-inner-sidebar .monaco-editor .monaco-scrollable-element > .scrollbar > .slider {
+  background: rgba(128, 128, 128, 0.28) !important;
+}
+#session-inner-sidebar .monaco-editor .monaco-scrollable-element > .scrollbar > .slider:hover {
+  background: rgba(160, 160, 160, 0.45) !important;
+}
+#session-inner-sidebar .monaco-editor .monaco-scrollable-element > .scrollbar > .slider.active {
+  background: rgba(160, 160, 160, 0.60) !important;
+}
+#session-inner-sidebar .monaco-editor .unicode-highlight {
+  border-color: transparent !important;
+  background-color: transparent !important;
+}
+
+/* Monaco draws a 1px focus ring around its overflow guard / hidden textarea
+   (`outline-color: var(--vscode-focusBorder)`) and a dotted rule on the drop
+   target decoration.  Inside this shell both read as a hard black frame
+   around the whole editor after any click or text drag, so both are dropped:
+   focus is already conveyed by the surrounding tab chrome. */
+#session-inner-sidebar .monaco-editor .synthetic-focus,
+#session-inner-sidebar .monaco-editor .overflow-guard:focus,
+#session-inner-sidebar .monaco-editor .overflow-guard:focus-within,
+#session-inner-sidebar .monaco-editor textarea:focus,
+#session-inner-sidebar .monaco-editor [tabindex="0"]:focus,
+#session-inner-sidebar .monaco-editor [tabindex="-1"]:focus {
+  outline: none !important;
+  outline-width: 0 !important;
+}
+
+#session-inner-sidebar .monaco-editor .dnd-target {
+  border: none !important;
+  border-left: none !important;
+  border-right: none !important;
+  color: inherit !important;
+}
+
+/* ── Session Inner · Review Panel (Git Diff) ──────────────────────── */
+
+/* ── Review Commit Bar ─────────────────────────────────── */
+.si-review-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--editor-sidebar-bg);
+}
+
+.si-review-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--editor-sidebar-border);
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--editor-sidebar-text);
+  min-width: 0;
+}
+/* Buttons never shrink - the JS ResizeObserver merges them into the  - 
+   menu when space is tight, so their size stays constant. */
+.si-review-toolbar > .settings-dropdown-wrap,
+.si-review-toolbar > button,
+.si-review-toolbar > .si-review-actions {
+  flex-shrink: 0;
+}
+/* Dropdowns must escape the toolbar's bounds - never clip them. */
+.si-review-toolbar .settings-dropdown-wrap {
+  overflow: visible;
+}
+
+.si-review-stats {
+  display: flex;
+  gap: 6px;
+  font-family: var(--font-mono);
+}
+
+.si-review-stat-add {
+  color: var(--success);
+}
+
+.si-review-stat-del {
+  color: var(--error);
+}
+
+.si-review-body {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+}
+
+.si-review-diff {
+  flex: 1;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 8px 10px;
+  background: var(--bg-primary);
+}
+
+.si-review-tree {
+  flex: 1;
+  overflow: auto;
+  padding: 6px 0;
+  background: var(--bg-primary);
+}
+/* Empty-state blocks dropped directly into the diff/tree panes must fill the
+   viewport and center, just like the panel-level empty states. */
+.si-review-diff > .si-empty-center,
+.si-review-tree > .si-empty-center {
+  min-height: 100%;
+  box-sizing: border-box;
+}
+/* When the panel is narrow, hide the file tree so the diff gets full width. */
+.si-review-body.tree-collapsed .si-review-tree {
+  display: none;
+}
+.si-review-body.tree-collapsed .si-review-divider {
+  display: none;
+}
+.si-review-body.tree-collapsed .si-review-diff {
+  border-right: none;
+}
+/* Draggable divider between diff and file tree (shared style above). */
+/* Auto-collapse editor file tree when the panel is narrow. */
+.si-editor-wrap.tree-collapsed .si-editor-tree,
+.si-editor-wrap.tree-collapsed .si-editor-divider {
+  display: none;
+}
+
+.si-review-diff-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: 13px;
+  padding: 20px;
+}
+
+.si-review-diff-content {
+  padding: 0;
+}
+
+.si-review-diff-file-header {
+  padding: 4px 8px;
+  margin: 4px 0;
+  background: var(--editor-sidebar-hover);
+  border-radius: var(--radius-xs);
+  color: var(--editor-tab-active-text);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.si-review-tree-group {
+  margin-bottom: 8px;
+}
+
+.si-review-tree-folder {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--editor-tab-active-text);
+}
+
+.si-review-tree-file {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px 3px 22px;
+  font-size: 11px;
+  color: var(--editor-sidebar-text);
+  cursor: pointer;
+  border-radius: var(--radius-2xs);
+  margin: 0 4px;
+}
+
+.si-review-tree-file:hover {
+  background: var(--editor-sidebar-hover);
+  color: var(--editor-tab-active-text);
+}
+
+.si-review-tree-file--active {
+  background: var(--editor-sidebar-hover);
+  color: var(--editor-tab-active-text);
+}
+
+.si-review-tree-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.si-review-tree-status {
+  font-size: 9px;
+  padding: 1px 4px;
+  border-radius: var(--radius-2xs);
+  flex-shrink: 0;
+}
+
+.si-review-staged {
+  background: color-mix(in srgb, var(--success) 15%, transparent);
+  color: var(--success);
+}
+
+.si-review-unstaged {
+  background: rgba(239, 160, 45, 0.15);
+  color: #efa02d;
+}
+
+.si-review-untracked {
+  background: rgba(130, 130, 130, 0.15);
+  color: var(--editor-empty);
+}
+
+/* ── Reusable panel empty state (terminal-like) ────────────────── */
+.si-panel-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--bg-primary);
+  color: var(--text-muted);
+  font-size: 13px;
+  user-select: none;
+}
+.si-panel-empty i {
+  width: 28px;
+  height: 28px;
+  opacity: 0.35;
+}
+.si-panel-empty .si-panel-empty-title {
+  font-size: 14px;
+  font-weight: 500;
+  opacity: 0.8;
+}
+.si-panel-empty .si-panel-empty-sub {
+  font-size: 12px;
+  opacity: 0.5;
+}
+
+/* ── Shared centered empty state (unified across sidebar/panel empties) ── */
+.si-empty-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 100%;
+  box-sizing: border-box;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 13px;
+  user-select: none;
+}
+.si-empty-center .lucide {
+  width: 28px;
+  height: 28px;
+  opacity: 0.35;
+}
+.si-empty-center .si-empty-title {
+  font-size: 14px;
+  font-weight: 500;
+  opacity: 0.8;
+}
+.si-empty-center .si-empty-sub {
+  font-size: 12px;
+  opacity: 0.5;
+}
+
+/* ── Unified empty-state placement ────────────────────────────────────
+   `.si-empty-center` centres itself with `min-height:100%`, which only
+   resolves when its parent has a definite height. Terminal bodies, file-tree
+   bodies and the diff/tree panes all qualify. Collapsible panel bodies
+   (`.si-panel-inner`), the agent root and a tab panel that keeps a toolbar
+   above the empty state do not, so they get an explicit height instead. */
+.si-panel-inner > .si-empty-center,
+.si-agent-root > .si-empty-center {
+  min-height: 140px;
+}
+.tab-panel > .si-empty-center {
+  flex: 1 0 auto;
+  min-height: 0;
+}
+
+/* ── Office document viewer — Microsoft Office 365-style chrome ───── */
+/* Mount point inside the session-inner sidebar tab panel. */
+.si-office-viewer {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-primary);
+}
+
+/* App shell. `--office-app` is the per-app brand color (Word blue /
+   Excel green / PowerPoint orange); deep variants are used in dark mode. */
+.si-office-app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+.si-office-app[data-app="word"] { --office-app: #2b579a; --office-app-deep: #1e3e63; }
+.si-office-app[data-app="excel"] { --office-app: #217346; --office-app-deep: #17482c; }
+.si-office-app[data-app="ppt"] { --office-app: #c43e1c; --office-app-deep: #812a12; }
+html[data-theme="dark"] .si-office-app[data-app="word"] { --office-app: #1e3e63; }
+html[data-theme="dark"] .si-office-app[data-app="excel"] { --office-app: #17482c; }
+html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #812a12; }
+
+/* Top bar: app-colored header with glyph, file name and toolbar. */
+.si-office-topbar {
+  flex-shrink: 0;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  background: var(--office-app);
+  color: var(--control-on-accent);
+}
+.si-office-appicon {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.22);
+}
+.si-office-appicon svg { width: 15px; height: 15px; }
+.si-office-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.si-office-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.si-office-tbtn {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  padding: 0;
+}
+.si-office-tbtn svg { width: 16px; height: 16px; }
+.si-office-tbtn:hover { background: rgba(255, 255, 255, 0.18); color: var(--control-on-accent); }
+.si-office-tbtn.active { background: rgba(255, 255, 255, 0.26); }
+.si-office-tbtn:disabled { opacity: 0.35; cursor: default; background: transparent; }
+.si-office-tbtn[hidden] { display: none; }
+
+/* Body: optional outline rail + scrollable content. */
+.si-office-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.si-office-side {
+  display: none;
+  flex-direction: column;
+  width: 200px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  padding: 8px;
+  gap: 1px;
+  border-right: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+.si-office-app.outline-open .si-office-side { display: flex; }
+.si-office-outline-item {
+  border: none;
+  background: transparent;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  padding: 5px 8px;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.si-office-outline-item.lvl-h1 { padding-left: 8px; font-weight: 600; color: var(--text-primary); }
+.si-office-outline-item.lvl-h2 { padding-left: 22px; }
+.si-office-outline-item.lvl-h3 { padding-left: 36px; }
+.si-office-outline-item:hover { background: var(--bg-hover); color: var(--text-primary); }
+.si-office-outline-item.active {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  box-shadow: inset 2px 0 0 var(--office-app);
+}
+.si-office-content {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  background: var(--bg-secondary);
+}
+
+/* ── Office: Word (docx) paper ────────────────────────────────────── */
+.si-office-page.docx {
+  max-width: 820px;
+  margin: 16px auto;
+  padding: 40px 48px;
+  background: #fff;
+  color: #1a1a1a;
+  border-radius: var(--radius-xs);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  line-height: 1.65;
+  font-size: 13px;
+}
+.si-office-page.docx h1,
+.si-office-page.docx h2,
+.si-office-page.docx h3 {
+  margin: 0.9em 0 0.4em;
+  line-height: 1.3;
+  scroll-margin-top: 12px;
+}
+.si-office-page.docx p { margin: 0.6em 0; }
+.si-office-page.docx img { max-width: 100%; height: auto; }
+.si-office-page.docx table { border-collapse: collapse; }
+.si-office-page.docx table td,
+.si-office-page.docx table th {
+  border: 1px solid #ccc;
+  padding: 4px 8px;
+}
+.si-office-page.docx a { color: var(--office-app, #2b579a); }
+
+/* Find highlights (Word text marks). */
+.si-office-page mark.si-find-hit {
+  background: color-mix(in srgb, var(--warning) 30%, transparent);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+.si-office-page mark.si-find-hit.si-find-current {
+  background: color-mix(in srgb, var(--warning) 55%, transparent);
+  outline: 2px solid var(--warning);
+}
+
+/* ── Office: Excel (xlsx) grid ────────────────────────────────────── */
+.si-office-page.xlsx-page {
+  min-width: 100%;
+  background: var(--bg-primary);
+  padding: 0;
+}
+.si-office-page.xlsx-page table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+}
+.si-office-page.xlsx-page td,
+.si-office-page.xlsx-page th {
+  border-right: 1px solid var(--border-light, var(--border));
+  border-bottom: 1px solid var(--border-light, var(--border));
+  padding: 4px 10px;
+  white-space: nowrap;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+/* Freeze first row + first column (sticky). */
+.si-office-page.xlsx-page table tr:first-child > th,
+.si-office-page.xlsx-page table tr:first-child > td {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg-secondary);
+  font-weight: 600;
+}
+.si-office-page.xlsx-page table tr > *:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+.si-office-page.xlsx-page table tr:first-child > *:first-child { z-index: 3; }
+/* Cell find hits. */
+.si-office-page.xlsx-page .si-xlsx-hit { background: color-mix(in srgb, var(--warning) 40%, transparent); }
+.si-office-page.xlsx-page .si-xlsx-hit-current {
+  background: color-mix(in srgb, var(--warning) 60%, transparent);
+  outline: 2px solid var(--warning);
+  outline-offset: -2px;
+}
+
+/* Bottom sheet tab bar (Excel). */
+.si-office-sheetbar {
+  flex-shrink: 0;
+  height: 32px;
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  background: var(--bg-secondary);
+  border-top: 1px solid var(--border);
+}
+.si-office-sheet-tab {
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  padding: 0 16px;
+  cursor: pointer;
+  border-top: 2px solid transparent;
+  border-bottom: 2px solid transparent;
+}
+.si-office-sheet-tab:hover { background: var(--bg-hover); color: var(--text-primary); }
+.si-office-sheet-tab.active {
+  background: var(--bg-primary);
+  color: var(--office-app);
+  font-weight: 600;
+  border-bottom-color: var(--office-app);
+}
+
+/* ── Office: find bar (under the top bar) ─────────────────────────── */
+.si-office-findbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+}
+.si-office-findbar.hidden { display: none; }
+.si-office-findbar .si-office-tbtn {
+  width: 26px;
+  height: 26px;
+  color: var(--text-secondary);
+}
+.si-office-findbar .si-office-tbtn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.si-office-find-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  /* Control fill, not the content paper (see .model-form-input). */
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 12px;
+  padding: 0 10px;
+  outline: none;
+}
+.si-office-find-input:focus { border-color: var(--office-app); }
+.si-office-find-count {
+  font-size: 12px;
+  color: var(--text-secondary);
+  min-width: 48px;
+  text-align: center;
+  user-select: none;
+}
+
+/* ── Office: status bar (stats + zoom) ────────────────────────────── */
+.si-office-statusbar {
+  flex-shrink: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 6px 0 12px;
+  background: var(--bg-secondary);
+  border-top: 1px solid var(--border);
+}
+.si-office-stats {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+.si-office-zoomgrp {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+.si-office-zoomgrp .si-office-tbtn {
+  width: 26px;
+  height: 26px;
+  color: var(--text-secondary);
+}
+.si-office-zoomgrp .si-office-tbtn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.si-office-zoomlabel {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  min-width: 44px;
+  text-align: center;
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+  height: 26px;
+}
+.si-office-zoomlabel:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+/* ── Office: PPT slide viewer ─────────────────────────────────────── */
+.si-office-ppt-viewer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: row;
+  background: var(--bg-secondary);
+}
+.si-office-ppt-rail {
+  width: 172px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-right: 1px solid var(--border);
+  background: var(--bg-primary);
+}
+.si-office-ppt-thumb {
+  position: relative;
+  width: 148px;
+  height: 83px;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  border: 2px solid transparent;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+  background: #fff;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.si-office-ppt-thumb:hover { border-color: var(--text-muted); }
+.si-office-ppt-thumb.active { border-color: var(--office-app); }
+.si-office-ppt-thumb-inner {
+  width: 960px;
+  height: 540px;
+  transform: scale(0.15417);
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.si-office-ppt-thumb-inner img,
+.si-office-ppt-thumb-inner svg { display: block; }
+.si-office-ppt-thumb-num {
+  position: absolute;
+  bottom: 2px;
+  right: 4px;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--control-on-accent);
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: var(--radius-2xs);
+  padding: 2px 5px;
+  pointer-events: none;
+}
+.si-office-ppt-stage {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow: hidden;
+}
+.si-office-ppt-stage-slide {
+  display: none;
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: #fff;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+}
+.si-office-ppt-stage-slide.active { display: block; }
+.si-office-ppt-stage-inner {
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+  width: 960px;
+  height: 540px;
+  transform-origin: 0 0;
+}
+.si-office-ppt-stage-inner img,
+.si-office-ppt-stage-inner svg { display: block; }
+.si-office-ppt-nav {
+  position: absolute;
+  bottom: 14px;
+  right: 14px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+.si-office-ppt-nav.hidden { display: none; }
+.si-office-ppt-nav .si-office-tbtn {
+  width: 28px;
+  height: 28px;
+  color: var(--text-secondary);
+}
+.si-office-ppt-nav .si-office-tbtn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.si-office-ppt-counter {
+  min-width: 44px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-secondary);
+  user-select: none;
+}
+
+/* Grid overview overlay (PPT). */
+.si-office-grid {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  overflow: auto;
+  padding: 20px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 240px);
+  gap: 18px;
+  align-content: start;
+  justify-content: center;
+  background: var(--bg-primary);
+}
+.si-office-grid.hidden { display: none; }
+.si-office-grid-item {
+  cursor: pointer;
+  text-align: center;
+}
+.si-office-grid-slide {
+  position: relative;
+  width: 240px;
+  height: 135px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: #fff;
+  border: 2px solid transparent;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+}
+.si-office-grid-item:hover .si-office-grid-slide { border-color: var(--office-app); }
+.si-office-grid-inner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 960px;
+  height: 540px;
+  transform: scale(0.25);
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.si-office-grid-num {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  user-select: none;
+}
+
+/* Present mode (PPT): single slide over everything. */
+.si-office-present {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #101010;
+}
+.si-office-present-slide {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  background: #fff;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6);
+}
+.si-office-present-inner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 960px;
+  height: 540px;
+  transform-origin: 0 0;
+}
+.si-office-present-inner img,
+.si-office-present-inner svg { display: block; }
+.si-office-present-num {
+  position: absolute;
+  bottom: 16px;
+  right: 20px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.75);
+  user-select: none;
+}
+.si-office-present-exit {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.si-office-present-exit:hover { background: rgba(255, 255, 255, 0.26); color: var(--control-on-accent); }
+

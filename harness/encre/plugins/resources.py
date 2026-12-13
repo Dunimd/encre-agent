@@ -111,15 +111,21 @@ class PluginResources:
             elif key < (current[0], current[1]):
                 logger.warning(
                     "Tool name conflict %r: %r shadows %r (higher-trust source wins)",
-                    tool.name, owner, current[2][1],
+                    tool.name,
+                    owner,
+                    current[2][1],
                 )
                 winners[tool.name] = (key[0], key[1], (manifest, owner, tool))
             else:
                 logger.warning(
                     "Tool name conflict %r: %r is ignored, %r already provides it",
-                    tool.name, owner, current[2][1],
+                    tool.name,
+                    owner,
+                    current[2][1],
                 )
-        self._resolved_tools = [winners[name][2] for name in sorted(winners, key=lambda k: winners[k][1])]
+        self._resolved_tools = [
+            winners[name][2] for name in sorted(winners, key=lambda k: winners[k][1])
+        ]
         return self._resolved_tools
 
     def _select_tools(self, activation: str | None) -> list[Any]:
@@ -137,8 +143,8 @@ class PluginResources:
     def get_core_tools(self) -> list[Any]:
         """Return tools from activated plugins declaring ``activation="core"``.
 
-        The tier is a grouping label only: :meth:`get_all_tools` injects both
-        tiers, so these are model-visible from the first turn either way.
+        The tier is a grouping label only: :meth:`get_all_tools` registers
+        both tiers.  Model visibility is decided separately by discovery.
         """
         if self._core_tool_cache is None:
             self._core_tool_cache = self._select_tools("core")
@@ -147,10 +153,9 @@ class PluginResources:
     def get_deferred_tools(self) -> list[Any]:
         """Return tools from activated plugins declaring ``activation="deferred"``.
 
-        Kept for the manifest tier vocabulary: with register-as-activate the
-        split is informational only — the agent injects every activated
-        plugin's tools via :meth:`get_all_tools`, and all of them join the
-        model-facing payload immediately.
+        Kept for the manifest tier vocabulary.  The split is informational:
+        :meth:`get_all_tools` registers every activated plugin's tools, while
+        the session's discovery activation controls model visibility.
         """
         if self._deferred_tool_cache is None:
             self._deferred_tool_cache = self._select_tools("deferred")
@@ -159,9 +164,9 @@ class PluginResources:
     def get_all_tools(self) -> list[Any]:
         """Return every tool from activated plugins, collisions resolved.
 
-        This is the injection source for the agent's tool registry:
-        registration IS activation, so every tool returned here becomes
-        active and model-visible immediately.
+        This is the injection source for the agent's executable tool registry.
+        Registration alone does not expose a tool to the model; discovery
+        owns that decision.
         """
         if self._tool_cache is None:
             self._tool_cache = self._select_tools(None)
@@ -176,14 +181,24 @@ class PluginResources:
         for name in self.list_activated():
             transport = self._transports.get(name)
             if transport is not None:
-                for skill in absorb(transport.get_skill_metas, default=(), context=f"transport {name!r} get_skill_metas"):
-                    skill_name = getattr(skill, "name", "") if not isinstance(skill, dict) else skill.get("name", "")
+                for skill in absorb(
+                    transport.get_skill_metas,
+                    default=(),
+                    context=f"transport {name!r} get_skill_metas",
+                ):
+                    skill_name = (
+                        getattr(skill, "name", "")
+                        if not isinstance(skill, dict)
+                        else skill.get("name", "")
+                    )
                     if skill_name and skill_name not in seen:
                         seen.add(skill_name)
                         skills.append(skill)
                 continue
             plugin = self._plugins[name]
-            for skill in absorb(plugin.get_skills, default=(), context=f"plugin {name!r} get_skills"):
+            for skill in absorb(
+                plugin.get_skills, default=(), context=f"plugin {name!r} get_skills"
+            ):
                 skill_name = getattr(skill, "name", "")
                 if skill_name and skill_name not in seen:
                     seen.add(skill_name)
@@ -207,16 +222,24 @@ class PluginResources:
         for name in self.list_activated():
             transport = self._transports.get(name)
             if transport is not None:
-                for event_type, hook_meta in absorb(transport.get_hook_metas, default=(), context=f"transport {name!r} get_hook_metas"):
+                for event_type, hook_meta in absorb(
+                    transport.get_hook_metas,
+                    default=(),
+                    context=f"transport {name!r} get_hook_metas",
+                ):
                     handler = hook_meta.get("handler") if isinstance(hook_meta, dict) else hook_meta
                     if handler is not None:
-                        desc = dict(hook_meta) if isinstance(hook_meta, dict) else {"handler": handler}
+                        desc = (
+                            dict(hook_meta) if isinstance(hook_meta, dict) else {"handler": handler}
+                        )
                         desc["handler"] = handler
                         desc.setdefault("source", name)
                         hooks.setdefault(event_type, []).append(desc)
                 continue
             plugin = self._plugins[name]
-            for event_type, handler in absorb(plugin.get_hooks, default=(), context=f"plugin {name!r} get_hooks"):
+            for event_type, handler in absorb(
+                plugin.get_hooks, default=(), context=f"plugin {name!r} get_hooks"
+            ):
                 hooks.setdefault(event_type, []).append({"handler": handler, "source": name})
         # Declarative manifest hooks (resolved handlers with priority /
         # timeout metadata), keyed per plugin so deactivation drops them.
@@ -240,7 +263,9 @@ class PluginResources:
                 # (they live in a separate process/remote host)
                 continue
             plugin = self._plugins[name]
-            backends.update(absorb(plugin.get_backends, default=(), context=f"plugin {name!r} get_backends"))
+            backends.update(
+                absorb(plugin.get_backends, default=(), context=f"plugin {name!r} get_backends")
+            )
         # Declarative manifest backends (``contributes.backends`` name ->
         # "module:Class", resolved at activation).
         for name, decl in self._decl_backends.items():
@@ -305,7 +330,13 @@ class PluginResources:
         providers: list[Any] = []
         for name in self.list_activated():
             plugin = self._plugins[name]
-            providers.extend(absorb(plugin.get_context_providers, default=(), context=f"plugin {name!r} get_context_providers"))
+            providers.extend(
+                absorb(
+                    plugin.get_context_providers,
+                    default=(),
+                    context=f"plugin {name!r} get_context_providers",
+                )
+            )
         self._context_cache = providers
         return providers
 
@@ -320,7 +351,11 @@ class PluginResources:
         providers: list[Any] = []
         for name in self.list_activated():
             plugin = self._plugins[name]
-            providers.extend(absorb(plugin.get_ui_providers, default=(), context=f"plugin {name!r} get_ui_providers"))
+            providers.extend(
+                absorb(
+                    plugin.get_ui_providers, default=(), context=f"plugin {name!r} get_ui_providers"
+                )
+            )
         self._ui_cache = providers
         return providers
 
@@ -375,7 +410,13 @@ class PluginResources:
         adapters: list[Any] = []
         for name in self.list_activated():
             plugin = self._plugins[name]
-            adapters.extend(absorb(plugin.get_gateway_adapters, default=(), context=f"plugin {name!r} get_gateway_adapters"))
+            adapters.extend(
+                absorb(
+                    plugin.get_gateway_adapters,
+                    default=(),
+                    context=f"plugin {name!r} get_gateway_adapters",
+                )
+            )
         self._gateway_cache = adapters
         return adapters
 
@@ -390,7 +431,13 @@ class PluginResources:
         stores: list[Any] = []
         for name in self.list_activated():
             plugin = self._plugins[name]
-            stores.extend(absorb(plugin.get_memory_stores, default=(), context=f"plugin {name!r} get_memory_stores"))
+            stores.extend(
+                absorb(
+                    plugin.get_memory_stores,
+                    default=(),
+                    context=f"plugin {name!r} get_memory_stores",
+                )
+            )
         self._memory_cache = stores
         return stores
 

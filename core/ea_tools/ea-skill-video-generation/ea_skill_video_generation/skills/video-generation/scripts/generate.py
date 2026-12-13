@@ -1,3 +1,39 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+"""Video generation helper script.
+
+Generates a video from a text prompt, optionally conditioned on reference
+images, using either the Gemini (Veo) or MiniMax video API. The provider is
+resolved in order: a ``<SKILL>_PROVIDER`` env override > existing credentials >
+MiniMax fallback. This is a standalone script invoked by the skill runtime and
+prints a human-readable result or error to stdout.
+
+Usage:
+    python scripts/generate.py --prompt-file <path> --output-file <path> \
+        [--reference-images <path> ...] [--aspect-ratio 16:9]
+"""
+
 from __future__ import annotations
 
 import base64
@@ -25,6 +61,10 @@ def _resolve_provider(override_env: str, existing_provider: str, has_existing_cr
 
 
 def _minimax_host() -> str:
+    """Return the MiniMax API host, allowing the base URL to be overridden via
+    ``MINIMAX_API_HOST`` and normalising the trailing slash so concatenated
+    paths never double up.
+    """
     return os.getenv("MINIMAX_API_HOST", MINIMAX_DEFAULT_HOST).rstrip("/")
 
 
@@ -36,12 +76,23 @@ def _ensure_output_dir(output_file: str) -> None:
 
 
 def _check_base_resp(payload: dict) -> None:
+    """Raise if the MiniMax response carries a non-zero ``base_resp.status_code``.
+
+    A non-zero status code signals a query-level error (bad task id, bad auth)
+    rather than an in-flight task, so callers surface it immediately instead of
+    polling forever.
+    """
     base = payload.get("base_resp") or {}
     if base.get("status_code", 0) != 0:
         raise Exception(f"MiniMax error {base.get('status_code')}: {base.get('status_msg')}")
 
 
 def _guess_mime(image_path: str) -> str:
+    """Map a file extension to a MIME type for the data URL.
+
+    Defaults to JPEG so an unknown extension still produces a valid inline
+    image, which keeps reference-image uploads from failing on odd files.
+    """
     ext = os.path.splitext(image_path)[1].lower()
     return {
         ".png": "image/png",
@@ -53,6 +104,11 @@ def _guess_mime(image_path: str) -> str:
 
 
 def _to_data_url(image_path: str) -> str:
+    """Encode a local image as a base64 data URL using its guessed MIME type.
+
+    The data URL is embedded inline in the JSON request body so the provider
+    receives the image without a separate upload step.
+    """
     with open(image_path, "rb") as f:
         b64 = base64.b64encode(f.read()).decode("utf-8")
     return f"data:{_guess_mime(image_path)};base64,{b64}"
@@ -60,6 +116,11 @@ def _to_data_url(image_path: str) -> str:
 
 def _poll_video_task(host: str, auth: str, task_id: str,
                      max_attempts: int = 120, interval: int = 3) -> str:
+    """Poll the MiniMax video-generation task until it succeeds or fails.
+
+    Returns the produced ``file_id`` on success; raises on terminal failure or
+    after ``max_attempts`` polls so a stuck task cannot hang the caller forever.
+    """
     for _ in range(max_attempts):
         response = requests.get(
             f"{host}/v1/query/video_generation",
@@ -86,6 +147,7 @@ def _poll_video_task(host: str, auth: str, task_id: str,
 
 
 def _retrieve_file_url(host: str, auth: str, file_id: str) -> str:
+    """Resolve a generated file id to a downloadable URL via the files endpoint."""
     response = requests.get(
         f"{host}/v1/files/retrieve",
         headers={"Authorization": auth},
@@ -99,6 +161,7 @@ def _retrieve_file_url(host: str, auth: str, file_id: str) -> str:
 
 
 def _download(url: str, output_file: str) -> None:
+    """Stream a remote URL to the output file, creating parent directories first."""
     response = requests.get(url, timeout=300)
     response.raise_for_status()
     _ensure_output_dir(output_file)
@@ -109,6 +172,12 @@ def _download(url: str, output_file: str) -> None:
 def _generate_video_minimax(
     prompt: str, reference_images: list[str], output_file: str
 ) -> str:
+    """Generate a video via the MiniMax Hailuo API.
+
+    MiniMax drives framing via resolution/duration rather than an aspect ratio,
+    so ``aspect_ratio`` does not apply here. Returns a human-readable success or
+    error message.
+    """
     api_key = os.getenv("MINIMAX_API_KEY")
     if not api_key:
         return "MINIMAX_API_KEY is not set"
@@ -134,6 +203,7 @@ def _generate_video_minimax(
 
 
 def download(url: str, output_file: str) -> None:
+    """Download a Gemini-generated video using the API key as the auth header."""
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
         raise ValueError("GEMINI_API_KEY is not set")
@@ -147,6 +217,12 @@ def download(url: str, output_file: str) -> None:
 def _generate_video_gemini(
     prompt: str, reference_images: list[str], output_file: str
 ) -> str:
+    """Generate a video via the Gemini Veo preview API.
+
+    Submits the prompt (plus any reference images) as a long-running prediction,
+    then polls the operation until the generated sample video is ready to
+    download. Returns a human-readable success message.
+    """
     reference_payload = []
     request_json = {"instances": [{"prompt": prompt}]}
     for reference_image in reference_images:
@@ -192,6 +268,11 @@ def generate_video(
     output_file: str,
     aspect_ratio: str = "16:9",
 ) -> str:
+    """Read the prompt file and dispatch to the selected provider.
+
+    Returns a human-readable message on success; raises on an unknown provider
+    so the caller can surface the configuration error directly.
+    """
     with open(prompt_file, "r", encoding="utf-8") as f:
         prompt = f.read()
     provider = _resolve_provider(

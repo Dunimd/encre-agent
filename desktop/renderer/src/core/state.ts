@@ -1422,7 +1422,9 @@ export function appendContent(content: string): void {
   if (msg) {
     msg.content += content;
     syncSessionState();
-    emit();
+    // Only the transcript changed: key the notification so sidebar/settings/
+    // market subscribers are not woken for every token.
+    emit("messages");
   }
 }
 
@@ -1448,19 +1450,21 @@ export function appendTextDelta(text: string, sessionId = state.sessionId): void
   }
   msg.content += text;
   syncSessionState(sessionId);
-  emit();
+  // Streaming hot path: key the notification so only transcript subscribers
+  // run, instead of every state subscriber in the renderer.
+  emit("messages");
 }
 
 /**
- * Commits one complete Eok answer block.
+ * Commits one complete Ember answer block.
  *
- * Eok never streams: a block is written once, when it is finished.  The user
+ * Ember never streams: a block is written once, when it is finished.  The user
  * may already have sent the next message (it queues behind this reply), so the
  * block must keep landing in the running reply's bubble instead of opening a
  * new one below the queued message.  When the turn has no bubble yet, one is
  * created just above the queued bubble to preserve chronological order.
  */
-export function appendEokTextBlock(text: string, sessionId = state.sessionId): void {
+export function appendEmberTextBlock(text: string, sessionId = state.sessionId): void {
   if (!text) return;
   if (sessionId && state.sessionId && sessionId !== state.sessionId) return;
   finishThinking();
@@ -1487,15 +1491,15 @@ export function appendEokTextBlock(text: string, sessionId = state.sessionId): v
   }
   msg.content += text;
   syncSessionState(sessionId);
-  emit();
+  emit("messages");
 }
 
 /**
  * Starts a queued turn in place.
  *
- * Eok paints a prompt's bubble the moment it is sent, so a queued prompt
+ * Ember paints a prompt's bubble the moment it is sent, so a queued prompt
  * already has its bubble in the transcript: this adopts that bubble and starts
- * the reply directly under it.  Anything else (every non-Eok session, or a
+ * the reply directly under it.  Anything else (every non-Ember session, or a
  * prompt sent while the renderer was not showing it) falls back to the plain
  * "add user bubble, then reply" pair.
  */
@@ -1548,7 +1552,7 @@ export function appendThinkingDelta(text: string, sessionId = state.sessionId): 
   }
   msg.thinking = (msg.thinking ?? "") + text;
   syncSessionState(sessionId);
-  emit();
+  emit("messages");
 }
 
 /** Appends a complete reasoning/thinking block to the last assistant message. */
@@ -1632,11 +1636,14 @@ export function updateToolCall(
   }
 }
 
-/** Sets the session state ("idle" | "running" | "awaiting_approval") for the
- *  (active) session, keeping the derived running flag in sync. */
+/** Sets the session state ("idle" | "running" | "awaiting_approval" |
+ *  "permission" | "done") for the (active) session, keeping the derived
+ *  running flag in sync. */
 export function setSessionState(state_val: string, sessionId = state.sessionId): void {
   const snapshot = getOrCreateSessionSnapshot(sessionId);
-  snapshot.running = state_val !== "idle";
+  // Only live states count as running; "done" is a finished (blue) indicator
+  // that must not resurrect the running flag.
+  snapshot.running = state_val === "running" || state_val === "awaiting_approval" || state_val === "permission";
   snapshot.sessionState = state_val as SessionState;
   syncSessionState(sessionId);
   emit();
@@ -1648,7 +1655,7 @@ export function setSessionState(state_val: string, sessionId = state.sessionId):
     traySessionsCache.normal = traySessionsCache.normal.map(e =>
       e.session_id === sid ? { ...e, state: state_val as SessionState } : e
     );
-    traySessionsCache.iwork = traySessionsCache.iwork.map(e =>
+    traySessionsCache.workspace = traySessionsCache.workspace.map(e =>
       e.session_id === sid ? { ...e, state: state_val as SessionState } : e
     );
     publishTraySessions();
@@ -2311,7 +2318,7 @@ export async function initNotificationPersistence(onLoaded?: () => void): Promis
   try {
     const appPath = await window.electronAPI?.getAppPath();
     if (appPath) {
-      _notificationsFilePath = appPath + "/notifications.enc";
+      _notificationsFilePath = appPath + "/config/notifications.enc";
       const raw = await window.electronAPI?.readFile(_notificationsFilePath);
       if (raw) {
         const { decrypt } = await import("./crypto.js");
@@ -2486,14 +2493,28 @@ export function setAllSessions(
   update({ allSessions: merged });
 }
 
+/** Preserves locally finished ("done") indicators when a backend listing
+ *  still reports the session as idle. Live states always replace them. */
+function preserveDoneStates(
+  sessions: import("./types.js").SessionEntryData[],
+  previous: readonly import("./types.js").SessionEntryData[],
+): import("./types.js").SessionEntryData[] {
+  const prevStates = new Map(previous.map((s) => [s.session_id, s.state]));
+  return sessions.map((s) =>
+    s.state === "idle" && prevStates.get(s.session_id) === "done"
+      ? { ...s, state: "done" as SessionState }
+      : s,
+  );
+}
+
 /** Replaces the sidebar session list. */
 export function setSessionsList(sessions: import("./types.js").SessionEntryData[]): void {
   const visible = dedupeSessions(sessions).filter((session) => {
     // Temp chat sessions are ephemeral and must never appear in the sidebar.
     if ((session.metadata as Record<string, unknown>)?.temp_chat) return false;
     if (isTempChatSession(session.session_id)) return false;
-    // External-channel sessions (iclaw, telegram, ...) never belong in the
-    // normal/iwork sidebar lists.
+    // External-channel sessions (telegram, ...) never belong in the
+    // normal/workspace sidebar lists.
     if (isExternalChannelSession(session.session_id)) return false;
     // Machine-initiated (autonomy) self-run sessions never belong to the
     // conversation surface: their only entry point is the evolution graph.
@@ -2501,18 +2522,23 @@ export function setSessionsList(sessions: import("./types.js").SessionEntryData[
     if (meta.origin === "autonomy" || String(meta.origin_run || "").length > 0) return false;
     if (String(session.session_id || "").startsWith("autonomy-")) return false;
     const ch = (session as { channel?: string }).channel || "normal";
-    if (ch !== "normal" && ch !== "iwork") return false;
+    if (ch !== "normal" && ch !== "workspace") return false;
     // A session only becomes "history" once it has at least one message:
     // brand-new empty sessions must not appear in "All tasks".
     return (session.message_count || 0) > 0;
   });
+  // Preserve a locally-finished ("done", blue) state across backend list
+  // refreshes: the server only knows idle/running/awaiting, so an idle push
+  // right after a run finished would otherwise wipe the blue dot and make the
+  // light vanish. A new run (running/awaiting) overwrites it naturally.
+  const kept = preserveDoneStates(visible, state.sessionsList);
   // The backend broadcasts the same list on several edges (connect snapshot,
   // no-op refreshes). Re-storing an identical list would wake the sidebar,
   // the tray and the search cache for nothing.
-  const sig = _sessionsSignature(visible);
+  const sig = _sessionsSignature(kept);
   if (sig !== _sessionsListSig) {
     _sessionsListSig = sig;
-    update({ sessionsList: visible });
+    update({ sessionsList: kept });
   }
   // Keep the global search cache in sync (never cleared by mode switches);
   // it dedupes its own signature.
@@ -2520,7 +2546,7 @@ export function setSessionsList(sessions: import("./types.js").SessionEntryData[
   // Note: do NOT update traySessionsCache here — it only has one mode's
   // data and would corrupt the dual-mode cache.  The tray cache is
   // maintained by setTraySessions() which is called from the
-  // "sessions_all" response and updates both normal + iwork at once.
+  // "sessions_all" response and updates both normal + workspace at once.
 }
 
 /** Replaces the archived session list (workspace manager archive view). */
@@ -2535,17 +2561,19 @@ export function removeArchivedSessionById(sessionId: string): void {
   update({ archivedSessions: sessions });
 }
 
-// Dual-channel session cache for the tray popup (normal + iwork).
-const traySessionsCache: { normal: any[]; iwork: any[] } = { normal: [], iwork: [] };
+// Dual-channel session cache for the tray popup (normal + workspace).
+const traySessionsCache: { normal: any[]; workspace: any[] } = { normal: [], workspace: [] };
 
-export function setTraySessions(normal: any[], iwork: any[]): void {
-  traySessionsCache.normal = normal;
-  traySessionsCache.iwork = iwork;
+export function setTraySessions(normal: any[], workspace: any[]): void {
+  // Tray listings arrive independently of the sidebar and would otherwise
+  // overwrite a just-finished blue state with the backend's idle value.
+  traySessionsCache.normal = preserveDoneStates(normal, traySessionsCache.normal);
+  traySessionsCache.workspace = preserveDoneStates(workspace, traySessionsCache.workspace);
   publishTraySessions();
 }
 
 /** Updates a single session's `state` field in the dual-mode tray cache
- *  (normal + iwork) and republishes to the tray popup.  Called from
+ *  (normal + workspace) and republishes to the tray popup.  Called from
  *  `_syncSessionEntry` during streaming so the tray's status lights stay
  *  in sync with the sidebar. */
 export function syncTraySessionState(sessionId: string, newState: SessionState): void {
@@ -2555,14 +2583,14 @@ export function syncTraySessionState(sessionId: string, newState: SessionState):
     if (e.session_id === sessionId && e.state !== newState) { changed = true; return { ...e, state: newState }; }
     return e;
   });
-  traySessionsCache.iwork = traySessionsCache.iwork.map(e => {
+  traySessionsCache.workspace = traySessionsCache.workspace.map(e => {
     if (e.session_id === sessionId && e.state !== newState) { changed = true; return { ...e, state: newState }; }
     return e;
   });
   if (changed) publishTraySessions();
 }
 
-export function getTraySessions(): { normal: any[]; iwork: any[] } {
+export function getTraySessions(): { normal: any[]; workspace: any[] } {
   return traySessionsCache;
 }
 
@@ -2571,7 +2599,7 @@ let _lastTraySig = "";
 function publishTraySessions(): void {
   let projected = buildTraySessionData(
     traySessionsCache.normal,
-    traySessionsCache.iwork,
+    traySessionsCache.workspace,
     state.workspaces,
   );
   // Demo mode: mask the name surface before it leaves the renderer (the tray
@@ -2582,14 +2610,14 @@ function publishTraySessions(): void {
       list.map((s) => ({ ...s, name: demoTaskName(s.session_id || s.name || "") }));
     projected = {
       normal: maskList(projected.normal),
-      iwork: maskList(projected.iwork),
+      workspace: maskList(projected.workspace),
       workspaces: projected.workspaces.map((w) => ({ ...w, name: demoWorkspaceName(w.path || w.name) })),
     };
   }
   const sig =
     projected.normal.map((s) => `${s.session_id}:${s.state}:${s.name}:${s.last_active}`).join("|") +
     "#" +
-    projected.iwork.map((s) => `${s.session_id}:${s.state}:${s.name}:${s.last_active}`).join("|") +
+    projected.workspace.map((s) => `${s.session_id}:${s.state}:${s.name}:${s.last_active}`).join("|") +
     "#" +
     projected.workspaces.map((w) => `${w.path}:${w.icon_data || ""}`).join("|");
   if (sig === _lastTraySig) return;
@@ -2788,8 +2816,8 @@ export function setWorkspaceConfig(path: string, config: import("./types.js").Wo
   update({ workspaceConfigs: { ...state.workspaceConfigs, [path]: config } });
 }
 
-/** Sets the workspace mode (`iwork`/`normal`). */
-export function setWorkspaceMode(mode: "iwork" | "normal"): void {
+/** Sets the workspace mode (`workspace`/`normal`). */
+export function setWorkspaceMode(mode: "workspace" | "normal"): void {
   update({ workspaceMode: mode });
 }
 
@@ -2952,9 +2980,9 @@ export function isTempChatSession(sessionId: string): boolean {
 }
 
 /**
- * Sessions owned by an external channel (iclaw, telegram, qq, ...).
+ * Sessions owned by an external channel (telegram, qq, ...).
  * They are searchable and can be opened read-only from global search,
- * but must never appear in the normal/iwork sidebar lists.
+ * but must never appear in the normal/workspace sidebar lists.
  */
 const _externalChannelSessionIds = new Set<string>();
 
@@ -2967,7 +2995,7 @@ export function markExternalChannelSession(sessionId: string): void {
   removeSessionById(sessionId);
 }
 
-/** True when the session belongs to an external channel (iclaw, ...). */
+/** True when the session belongs to an external channel (telegram, ...). */
 export function isExternalChannelSession(sessionId: string): boolean {
   return _externalChannelSessionIds.has(sessionId);
 }

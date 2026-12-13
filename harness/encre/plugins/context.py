@@ -1106,12 +1106,10 @@ class _ResourceApi:
 
     def plugin_config_set(self, key: str, value: Any) -> None:
         """Write a value into this plugin's own config namespace."""
-        from encre.config_store import load_config, save_config
+        from encre import config_store
 
         full = f"{self._PLUGIN_CONFIG_NS}{self._plugin}/{str(key).lstrip('/')}"
-        data = load_config()
-        data[full] = value
-        save_config(data)
+        config_store.set_plugin_config(full, value)
 
     async def llm_chat(
         self,

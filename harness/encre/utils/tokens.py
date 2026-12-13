@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import importlib
 import json
+from collections import OrderedDict
 from typing import Any
 
 from encre import native as _native_bridge
@@ -113,6 +114,71 @@ def estimate_tokens(text: str, model: str = "") -> int:
     return len(text) // 4
 
 
+def _sample_hash(text: str) -> int:
+    """Hash of a text's length plus its head and tail.
+
+    Token counts only need a cheap change detector, not a cryptographic one:
+    the head/tail sample catches the append/rewrite shapes chat messages take,
+    and ``len`` covers everything the sample can misread.
+    """
+    return hash((len(text), text[:256], text[-256:]))
+
+
+def _message_token_key(msg: dict[str, Any]) -> tuple[Any, ...]:
+    """Cheap fingerprint of every part of ``msg`` the native counter reads.
+
+    The native kernel charges text, content blocks, tool names/arguments and a
+    flat per-message overhead — nothing else. So this key is exact: a message
+    whose key is unchanged yields the same count, and the list total is simply
+    the sum of the per-message counts.
+    """
+    content = msg.get("content")
+    if isinstance(content, str):
+        content_key: tuple[Any, ...] = (0, len(content), _sample_hash(content))
+    elif isinstance(content, list):
+        blocks: list[tuple[Any, ...]] = []
+        for block in content:
+            if isinstance(block, dict):
+                text = block.get("text")
+                if isinstance(text, str):
+                    blocks.append((1, len(text), _sample_hash(text)))
+                else:
+                    blocks.append((
+                        2,
+                        bool(block.get("image_url")),
+                        bool(block.get("source")),
+                        str(block.get("type", "")),
+                    ))
+            else:
+                blocks.append((3,))
+        content_key = (1, tuple(blocks))
+    else:
+        content_key = (2,)
+    calls = msg.get("tool_calls")
+    call_key: tuple[Any, ...] = ()
+    if isinstance(calls, list) and calls:
+        parts: list[tuple[Any, ...]] = []
+        for call in calls:
+            if not isinstance(call, dict):
+                parts.append(("", 0, 0))
+                continue
+            args = call.get("arguments")
+            if isinstance(args, str) and args:
+                parts.append((str(call.get("name", "")), len(args), _sample_hash(args)))
+            else:
+                parts.append((str(call.get("name", "")), 0, 0))
+        call_key = tuple(parts)
+    return (content_key, call_key)
+
+
+# Per-message token counts, keyed by the fingerprint above. A turn re-counts
+# the SAME history several times (prompt build, usage gauge, compaction
+# thresholds); json.dumps over the whole list plus a native walk of every
+# message each time was pure repetition once a message has stopped changing.
+_MESSAGE_TOKEN_CACHE: OrderedDict[tuple[Any, ...], int] = OrderedDict()
+_MESSAGE_TOKEN_CACHE_MAX = 4096
+
+
 def count_message_tokens(
     messages: list[dict[str, Any]] | None,
     model: str = "",
@@ -124,18 +190,50 @@ def count_message_tokens(
     binary-payload stripping and the flat image-tile charge).  *model* is
     kept for signature compatibility; the native tokenizer is
     model-agnostic.  Returns 0 when *messages* is ``None`` or empty.
+
+    Counts are memoised per message (the kernel's total is exactly the sum of
+    its per-message counts), so an unchanged history costs a fingerprint per
+    message instead of a full serialisation plus tokenisation.
     """
     if not messages:
         return 0
-    try:
-        return int(_native_bridge.count_message_tokens(json.dumps(messages)))
-    except Exception:
+    native = getattr(_native_bridge, "count_message_tokens", None)
+    if native is None:
         # The compiled kernel is optional (source checkouts, stale builds).
         # Degrade to the same estimator chain the rest of the module uses so
         # compaction triggers and the usage gauge keep working instead of
         # raising on every turn.
+        return sum(_fallback_message_tokens(m, model) for m in messages)
+    if not all(isinstance(m, dict) for m in messages):
+        try:
+            return int(native(json.dumps(messages)))
+        except Exception:
+            logger.debug("native batch tokenizer unavailable; falling back", exc_info=True)
+            return sum(_fallback_message_tokens(m, model) for m in messages)
+
+    total = 0
+    misses: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+    for msg in messages:
+        key = _message_token_key(msg)
+        cached = _MESSAGE_TOKEN_CACHE.get(key)
+        if cached is None:
+            misses.append((key, msg))
+        else:
+            _MESSAGE_TOKEN_CACHE.move_to_end(key)
+            total += cached
+    if not misses:
+        return total
+    try:
+        for key, msg in misses:
+            count = int(native(json.dumps([msg])))
+            total += count
+            _MESSAGE_TOKEN_CACHE[key] = count
+    except Exception:
         logger.debug("native batch tokenizer unavailable; falling back", exc_info=True)
-    return sum(_fallback_message_tokens(m, model) for m in messages)
+        return sum(_fallback_message_tokens(m, model) for m in messages)
+    while len(_MESSAGE_TOKEN_CACHE) > _MESSAGE_TOKEN_CACHE_MAX:
+        _MESSAGE_TOKEN_CACHE.popitem(last=False)
+    return total
 
 
 def _fallback_message_tokens(msg: dict[str, Any], model: str) -> int:

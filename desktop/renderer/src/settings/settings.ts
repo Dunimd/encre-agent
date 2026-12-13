@@ -76,13 +76,13 @@ import {
   _showDocUrlDialogImpl,
 } from "./library.js";
 import {
-  renderEokPanelImpl,
+  renderEmberPanelImpl,
   _loadEvolutionGrowthImpl,
   _loadEvolutionConfigImpl,
   _saveEvolutionConfigImpl,
   _openEvolutionEditorImpl,
   _renderEvolutionTraceImpl,
-} from "./evolution.js";
+} from "./ember.js";
 import { renderHooksPanelImpl, requestModeHooksImpl } from "./hooks-panel.js";
 import { renderWorkspacePanelImpl } from "./workspace-panel.js";
 import {
@@ -163,7 +163,8 @@ import { modelProviderDisplayNameImpl } from "../app-model-selector.js";
 import { type AssistTileCfg } from "../session/session_inner.js";
 import { mountPluginSettingPages } from "../features/plugin_contributions.js";
 import {
-  modelEmpty,
+  emptyCenter,
+  emptyTitle,
   lucideIcon,
   settingsCard,
   settingsItemDivider,
@@ -171,6 +172,7 @@ import {
   settingsItemRow,
   modelFormRow,
   modelFormLabel,
+  subagentGlyph,
 } from "../ui/primitives.js";
 import { CONTRIBUTIONS_CHANGED } from "../core/plugin_events.js";
 import { renderPluginPanelImpl } from "./plugin-panels.js";
@@ -212,12 +214,11 @@ import { renderDeveloperImpl, renderStorageImpl, renderAboutImpl, renderGitImpl,
 initLocale();
 export const APP_VERSION = "0.5.1";
 /**
- * Frozen 3×3 pixel chevron —mirrors the chat sub-agent glyph
- * (chat_item_render.ts `.sa-loader` rendered at `data-running="false"`:
- * settled frame is a right-pointing chevron through cells 2/4/8). Settings
- * must match the conversation UI, which already swapped `sparkles` for this.
+ * Sub-agent glyph — the same broken square the chat strip and the settings
+ * sidebar use (`subagentGlyph()` in `ui/primitives.ts`), so the agent panel
+ * never drifts to a second icon.
  */
-const SUB_AGENT_GLYPH = '<span class="sa-loader" data-running="false"><i></i><i></i><i class="sa-chevron"></i><i></i><i class="sa-chevron"></i><i></i><i></i><i></i><i class="sa-chevron"></i></span>';
+const SUB_AGENT_GLYPH = subagentGlyph();
 export type PanelId =
   | "general"
   | "personalization"
@@ -238,7 +239,7 @@ export type PanelId =
   | "agent"
   | "about"
   | "developer"
-  | "memory"
+  | "ember"
   | "assist";
 const DEV_MODE_STORAGE_KEY = "encre-dev-mode";
 const DEV_TAP_THRESHOLD = 7;
@@ -358,7 +359,7 @@ private _stopShortcutCountdown(): void {
       agent: document.getElementById("panel-agent")!,
       about: document.getElementById("panel-about")!,
       developer: document.getElementById("panel-developer")!,
-      memory: document.getElementById("panel-memory")!,
+      ember: document.getElementById("panel-ember")!,
     };
     this.searchInput = document.querySelector(".sidebar-settings-search-input") as HTMLInputElement;
     this.searchInput?.addEventListener("input", () => this.onSearchInput());
@@ -406,9 +407,9 @@ private _stopShortcutCountdown(): void {
    * reference rows.
    */
 
-  public openMemoryDetail(path: string): void {
+  public openEmberMemoryDetail(path: string): void {
     this.open();
-    this.switchPanel("memory");
+    this.switchPanel("ember");
     this._openMemoryEditor(path);
   }
   private updateSidebarNav(): void {
@@ -785,7 +786,7 @@ private _libMdText = "";
     "hooks",
     "gateway",
     "library",
-    "memory",
+    "ember",
     "assist",
     "workspace",
     "git",
@@ -904,8 +905,8 @@ private _inlineEditorHost(): {
         case "agent":
           this.renderAgent();
           break;
-        case "memory":
-          this.renderEokPanel();
+        case "ember":
+          this.renderEmberPanel();
           break;
         case "assist":
           this.renderAssistPanel();
@@ -938,7 +939,7 @@ private _inlineEditorHost(): {
       // The memory editor owns live singletons (graph control, detail loader)
       // outside the editor node —tear them down with the card so a stale
       // handle is never fed updates or blocks resubscription.
-      if (editor.dataset.panel === "memory") {
+      if (editor.dataset.panel === "ember") {
         this._memoryGraphCtl?.destroy();
         this._memoryGraphCtl = null;
         this._destroyMemoryDetailLoader();
@@ -1248,39 +1249,31 @@ private _inlineEditorHost(): {
           </div>
         </div>`;
     }
-    const skillsCardHtml = skills.length === 0
-      ? modelEmpty(lucideIcon("wand-2") + `<span>${t("settings.noSkills")}</span>`)
-      : `        <div class="model-table">
+    const skillsContentHtml = skills.length === 0
+      ? emptyCenter(lucideIcon("wand-2") + emptyTitle(t("settings.noSkills")), 'data-settings-section-empty')
+      : settingsCard() + `        <div class="model-table">
           <div class="model-table-header">
             <div class="model-table-cell model-cell-name">${t("settings.skillName")}</div>
             <div class="model-table-cell model-cell-provider">${t("settings.skillDescription")}</div>
             <div class="model-table-cell model-cell-actions">${t("settings.actions")}</div>
           </div>
           ${rowsHtml}
-        </div>`;
+        </div>` + "</div>";
     const commandsHtml = this.renderCommandsHTML();
-    this.panels.skills.innerHTML = `      <div class="settings-section-title">${lucideIcon("wand-2", "lucide section-title-icon")} ${t("settings.skillsManagement")}</div>
-      ${settingsCard()}
-        <div class="model-manage-header">
-          <div class="model-manage-desc">${t("settings.skillsInstructions")}</div>
-          <button class="btn-add-model-top" id="btn-install-skill">
-            ${lucideIcon("plus")}
-            <span>${t("settings.addSkill")}</span>
-          </button>
-        </div>
-        ${skillsCardHtml}
+    this.panels.skills.innerHTML = `      <div class="settings-section-title">
+        ${lucideIcon("wand-2", "lucide section-title-icon")} ${t("settings.skillsManagement")}
+        <button type="button" class="btn-icon flex-spacer" id="btn-install-skill" data-tooltip="${t("settings.addSkill")}">
+          ${lucideIcon("plus")}
+        </button>
       </div>
-      <div class="settings-section-title">${lucideIcon("terminal", "lucide section-title-icon")} ${t("settings.slashCommands")}</div>
-      ${settingsCard()}
-        <div class="model-manage-header">
-          <div class="model-manage-desc">${t("settings.commandsDesc")}</div>
-          <button class="btn-add-model-top" id="btn-add-command">
-            ${lucideIcon("plus")}
-            <span>${t("settings.addCommand")}</span>
-          </button>
-        </div>
-        ${commandsHtml}
+      ${skillsContentHtml}
+      <div class="settings-section-title">
+        ${lucideIcon("terminal", "lucide section-title-icon")} ${t("settings.slashCommands")}
+        <button type="button" class="btn-icon flex-spacer" id="btn-add-command" data-tooltip="${t("settings.addCommand")}">
+          ${lucideIcon("plus")}
+        </button>
       </div>
+      ${commandsHtml}
       <div id="skills-rules-host"></div>`;
     // The global-rules table renders inline, in the same section-heading +
     // framed-card shape as the two sections above —no sub-page hop.
@@ -1298,7 +1291,10 @@ private _inlineEditorHost(): {
       sensitivity: "base", numeric: true
     }));
     if (cmds.length === 0) {
-      return modelEmpty(lucideIcon("terminal") + `<span>${t("settings.noCommands")}</span>`);
+      return emptyCenter(
+        lucideIcon("terminal") + emptyTitle(t("settings.noCommands")),
+        'data-settings-section-empty',
+      );
     }
     let rowsHtml = "";
     for (const cmd of cmds) {
@@ -1324,14 +1320,14 @@ private _inlineEditorHost(): {
           </div>
         </div>`;
     }
-    return `      <div class="model-table">
+    return settingsCard() + `      <div class="model-table">
         <div class="model-table-header">
           <div class="model-table-cell model-cell-name">${t("settings.commandName")}</div>
           <div class="model-table-cell model-cell-provider">${t("settings.commandTitle")}</div>
           <div class="model-table-cell model-cell-actions">${t("settings.actions")}</div>
         </div>
         ${rowsHtml}
-      </div>`;
+      </div>` + "</div>";
   }
   private showCommandCreate(editName?: string): void {
     this._renderCommandCreateDialog(editName);
@@ -1581,9 +1577,7 @@ private _inlineEditorHost(): {
           </div>
         </div>`;
     }
-    const tableHtml = servers.length === 0
-      ? modelEmpty(`${mcpMarkHtml("lucide")}<span>${t("settings.noMcpServers")}</span>`)
-      : `        <div class="model-table">
+    const tableHtml = `        <div class="model-table">
           <div class="model-table-header">
             <div class="model-table-cell model-cell-name">${t("settings.serverName")}</div>
             <div class="model-table-cell model-cell-provider">${t("settings.type")}</div>
@@ -1591,17 +1585,16 @@ private _inlineEditorHost(): {
           </div>
           ${rowsHtml}
         </div>`;
-    this.panels.mcp.innerHTML = `      <div class="settings-section-title">${mcpMarkHtml("lucide section-title-icon")} ${t("settings.mcpServers")}</div>
-      ${settingsCard()}
-        <div class="model-manage-header">
-          <div class="model-manage-desc">${t("settings.mcpInstructions")}</div>
-          <button class="btn-add-model-top" id="btn-goto-create-mcp">
-            ${lucideIcon("plus")}
-            <span>${t("settings.addMcpServer")}</span>
-          </button>
-        </div>
-        ${tableHtml}
-      </div>`;
+    const contentHtml = servers.length === 0
+      ? emptyCenter(mcpMarkHtml("lucide") + emptyTitle(t("settings.noMcpServers")))
+      : settingsCard() + tableHtml + "</div>";
+    this.panels.mcp.innerHTML = `      <div class="settings-section-title">
+        ${mcpMarkHtml("lucide section-title-icon")} ${t("settings.mcpServers")}
+        <button type="button" class="btn-icon flex-spacer" id="btn-goto-create-mcp" data-tooltip="${t("settings.addMcpServer")}">
+          ${lucideIcon("plus")}
+        </button>
+      </div>
+      ${contentHtml}`;
     if (typeof (window as any).lucide !== "undefined") {
       (window as any).lucide.createIcons({
         root: this.panels.mcp
@@ -1911,9 +1904,7 @@ private renderRules(): void {
           </div>
         </div>`;
     }
-    const tableHtml = rules.length === 0
-      ? modelEmpty(lucideIcon("list-checks") + `<span>${t("settings.noGlobalRules")}</span>`)
-      : `        <div class="model-table">
+    const tableHtml = `        <div class="model-table">
           <div class="model-table-header">
             <div class="model-table-cell model-cell-name">${t("settings.ruleSource")}</div>
             <div class="model-table-cell model-cell-provider">${t("settings.memoryTime")}</div>
@@ -1921,17 +1912,16 @@ private renderRules(): void {
           </div>
           ${rowsHtml}
         </div>`;
-    host.innerHTML = `      <div class="settings-section-title">${lucideIcon("list-checks", "lucide section-title-icon")} ${t("settings.globalRules")}</div>
-      ${settingsCard()}
-        <div class="model-manage-header">
-          <div class="model-manage-desc">${t("settings.globalRulesDesc")}</div>
-          <button class="btn-add-model-top" id="btn-add-global-rule">
-            ${lucideIcon("plus")}
-            <span>${t("settings.addGlobalRule")}</span>
-          </button>
-        </div>
-        ${tableHtml}
-      </div>`;
+    const contentHtml = rules.length === 0
+      ? emptyCenter(lucideIcon("list-checks") + emptyTitle(t("settings.noGlobalRules")), 'data-settings-section-empty')
+      : settingsCard() + tableHtml + "</div>";
+    host.innerHTML = `      <div class="settings-section-title">
+        ${lucideIcon("list-checks", "lucide section-title-icon")} ${t("settings.globalRules")}
+        <button type="button" class="btn-icon flex-spacer" id="btn-add-global-rule" data-tooltip="${t("settings.addGlobalRule")}">
+          ${lucideIcon("plus")}
+        </button>
+      </div>
+      ${contentHtml}`;
     // Bind edit
     host.querySelectorAll("[data-action='edit-rule']").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -2018,7 +2008,7 @@ private renderRules(): void {
     })).sort((x, y) => x.a.name.localeCompare(y.a.name, undefined, {
       sensitivity: "base", numeric: true
     }));
-    const tableContent = agents.length === 0 ? modelEmpty(`${SUB_AGENT_GLYPH}<span>${t("settings.noSubAgentsYet")}</span>`) : `        <div class="model-table">
+    const tableContent = `        <div class="model-table">
           <div class="model-table-header">
             <div class="model-table-cell model-cell-name">${t("settings.subAgent")}</div>
             <div class="model-table-cell model-cell-provider">${t("settings.description")}</div>
@@ -2046,17 +2036,16 @@ private renderRules(): void {
         }, tooltip: t("settings.delete")
       })}              </div>            </div>`;
     }).join("")}        </div>`;
-    this.panels.agent.innerHTML = `      <div class="settings-section-title">${SUB_AGENT_GLYPH} ${t("settings.agentManagement")}</div>
-      ${settingsCard()}
-        <div class="model-manage-header">
-          <div class="model-manage-desc">${t("settings.agentInstructions")}</div>
-          <button class="btn-add-model-top" id="btn-create-agent">
-            ${lucideIcon("plus")}
-            <span>${t("settings.addSubAgent")}</span>
-          </button>
-        </div>
-        ${tableContent}
-      </div>`;
+    const contentHtml = agents.length === 0
+      ? emptyCenter(SUB_AGENT_GLYPH + emptyTitle(t("settings.noSubAgentsYet")))
+      : settingsCard() + tableContent + "</div>";
+    this.panels.agent.innerHTML = `      <div class="settings-section-title">
+        ${SUB_AGENT_GLYPH} ${t("settings.agentManagement")}
+        <button type="button" class="btn-icon flex-spacer" id="btn-create-agent" data-tooltip="${t("settings.addSubAgent")}">
+          ${lucideIcon("plus")}
+        </button>
+      </div>
+      ${contentHtml}`;
     if (typeof (window as any).lucide !== "undefined") {
       (window as any).lucide.createIcons({
         root: this.panels.agent
@@ -2178,14 +2167,11 @@ private _evolutionTreeCache: Record<string, any> | null = null;
    * GET-with-query transport the git routes use. Until the fetch resolves
    * the rows show the backend defaults.
    */
-private _evolutionConfig: Record<string, any> = {
-    env_app_scan: false,
-    env_file_scan: false
-  };
-  private renderEokPanel(): void {
-    renderEokPanelImpl.call(this);
+private _evolutionConfig: Record<string, any> = {};
+  private renderEmberPanel(): void {
+    renderEmberPanelImpl.call(this);
   }
-  /** Growth chart loader called from `renderEokPanelImpl` through `this`. */
+  /** Growth chart loader called from `renderEmberPanelImpl` through `this`. */
   private _loadEvolutionGrowth(panel: HTMLElement): Promise<void> {
     return _loadEvolutionGrowthImpl.call(this, panel);
   }
@@ -2202,8 +2188,8 @@ private _evolutionConfig: Record<string, any> = {
    * Fetch the evolution config from the backend and reconcile the rows.
    */
 
-  private async _loadEvolutionConfig(panel: HTMLElement, hourOptions: DropdownOption[]): Promise<void> {
-    return _loadEvolutionConfigImpl.call(this, panel, hourOptions);
+  private async _loadEvolutionConfig(panel: HTMLElement): Promise<void> {
+    return _loadEvolutionConfigImpl.call(this, panel);
   }
   /**
    * Merge-write one evolution key through the admin endpoint.
@@ -2383,13 +2369,13 @@ private _evolutionConfig: Record<string, any> = {
       showDetailView(initialPath, initialTitle);
   }
   /**
-   * The memory reader as a sub-page card (memory panel →node →reader).
+   * The memory reader as a sub-page card (Ember panel →node →reader).
    * One exit only: the top-bar back arrow. Content arrival is the id-based
    * memoryDetail subscription in events_bind.
    */
 
   private _openMemoryDetail(path: string, nodeTitle?: string): void {
-    // Sub-page reader over the memory panel: the unified contract keeps the
+    // Sub-page reader over the Ember panel: the unified contract keeps the
     // back arrow on and drops the footer, since nothing here is saved.
     const { overlay } = this._showFormDialog(
       nodeTitle ? `Memory : ${nodeTitle}` : "Memory",
@@ -2622,7 +2608,7 @@ private _evolutionConfig: Record<string, any> = {
    * surface (Terminal / Explorer / Review / Browser), copied from the storage
    * page —title + description on the left, a persistent top-right
    * `btn-icon` arrow on the right that opens the surface's editor card.
-   * The section header matches every other panel (usage, general, memory—:
+   * The section header matches every other panel (usage, general, ember—:
    * section title icon + label, and the gear button on the same row (same
    * spot as the model panel's) opens the home-board tile manager.
    */

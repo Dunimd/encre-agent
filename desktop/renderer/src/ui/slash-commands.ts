@@ -175,7 +175,7 @@ const BUILTIN_SLASH_COMMANDS: SlashCommand[] = [
     description: t("slashCommands.initDesc"),
     icon: "wand-sparkles",
     kind: "action",
-    availability: ["iwork"],
+    availability: ["workspace"],
   },
 ];
 
@@ -307,7 +307,7 @@ function isAvailableInMode(cmd: SlashCommand, mode?: string): boolean {
  * Returns slash commands whose name/title/description match the query.
  *
  * @param query - The (already `/`-stripped) search query; empty returns all.
- * @param mode  - Optional session mode to filter by (e.g. "iwork", "normal").
+ * @param mode  - Optional session mode to filter by (e.g. "workspace", "normal").
  */
 export function matchingSlashCommands(query: string, mode?: string): SlashCommand[] {
   const normalized = query.toLowerCase().replace(/^\//, "");

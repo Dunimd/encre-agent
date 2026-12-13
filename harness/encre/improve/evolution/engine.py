@@ -160,7 +160,7 @@ class SelfEvolutionEngine:
         self._started = False
         # -- loop runtimes: weak refs; dead loops prune themselves on resolve
         self._runtime_bindings: list[weakref.ref] = []
-        # -- Eok control-plane requests (reflect / verify duties the Eok
+        # -- Ember control-plane requests (reflect / verify duties the Ember
         #    surface or the manage tool asked for).  The governor drains this
         #    every tick; bounded so a runaway caller cannot grow it.
         self._control_requests: deque[dict[str, Any]] = deque()
@@ -341,7 +341,7 @@ class SelfEvolutionEngine:
             self.proactive = ProactiveGovernor()
         except Exception:
             logger.warning("[evolution.engine] proactive governor unavailable", exc_info=True)
-        # -- the Eok governor (started in ``start()``): the ONE heartbeat ---
+        # -- the Ember governor (started in ``start()``): the ONE heartbeat ---
         self.governor: Any = None
         # -- the evolution port: one seam for observe / recall / reflect ----
         # The port is the *only* surface the turn engine talks to; strategies
@@ -645,11 +645,11 @@ class SelfEvolutionEngine:
                     )
 
     def start(self) -> None:
-        """Start the engine's daemon side (the Eok governor heartbeat).
+        """Start the engine's daemon side (the Ember governor heartbeat).
 
         The governor is the ONE scheduler of the self-evolution system: it
         drives the dream window (``NightlyConsolidator.maybe_run``), the
-        commitment scan, the autonomy self-runs and the Eok control-plane
+        commitment scan, the autonomy self-runs and the Ember control-plane
         requests from a single heartbeat -- there is no private dream timer
         thread any more.  Without a running event loop the governor defers;
         loop binds retry via ``ensure_started``.
@@ -658,9 +658,9 @@ class SelfEvolutionEngine:
             return
         self._started = True
         try:
-            from encre.improve.eok.governor import get_shared_eok_governor
+            from encre.improve.autonomy.governor import get_shared_autonomy_governor
 
-            self.governor = get_shared_eok_governor(self)
+            self.governor = get_shared_autonomy_governor(self)
             self.governor.ensure_started()
         except Exception:
             logger.warning("[evolution.engine] governor start failed", exc_info=True)
@@ -884,22 +884,22 @@ class SelfEvolutionEngine:
         )
 
     # ------------------------------------------------------------------
-    # Eok control plane: the management surface Eok owns
+    # Ember control plane: the management surface Ember owns
     # ------------------------------------------------------------------
 
-    #: Bounded request backlog; a runaway Eok session cannot grow it.
+    #: Bounded request backlog; a runaway Ember session cannot grow it.
     _MAX_CONTROL_REQUESTS = 32
 
     def request_reflect(self, reason: str = "", scope: str = "") -> dict[str, Any]:
         """Queue one reflect (dream consolidation) duty for the governor.
 
-        This is the Eok-side *control* channel: unlike the event mirror
-        (which only lets Eok listen), a reflect request changes what the
+        This is the Ember-side *control* channel: unlike the event mirror
+        (which only lets Ember listen), a reflect request changes what the
         governor runs next.  Bounded and deduplicated -- an identical open
         request is not queued twice.
 
         Args:
-            reason: Human-readable justification (audit + Eok report).
+            reason: Human-readable justification (audit + Ember report).
             scope: Optional scope hint (``"buffer"`` / ``"all"``).
 
         Returns:
@@ -908,7 +908,7 @@ class SelfEvolutionEngine:
         entry = {"kind": "reflect", "reason": str(reason or "")[:300], "scope": str(scope or "")}
         queued = self._push_control_request(entry)
         if queued:
-            self.notify_surface("evo_request", "eok-main", dict(entry))
+            self.notify_surface("evo_request", "ember-main", dict(entry))
         return {"ok": True, "queued": queued, "reason": entry["reason"]}
 
     def request_verify(self, skill_id: str, reason: str = "") -> dict[str, Any]:
@@ -916,7 +916,7 @@ class SelfEvolutionEngine:
 
         Args:
             skill_id: Id of the candidate skill to re-verify.
-            reason: Human-readable justification (audit + Eok report).
+            reason: Human-readable justification (audit + Ember report).
 
         Returns:
             ``{"ok": bool, "queued": bool, "reason": str}``.
@@ -927,7 +927,7 @@ class SelfEvolutionEngine:
         entry = {"kind": "verify", "skill_id": sid, "reason": str(reason or "")[:300]}
         queued = self._push_control_request(entry)
         if queued:
-            self.notify_surface("evo_request", "eok-main", dict(entry))
+            self.notify_surface("evo_request", "ember-main", dict(entry))
         return {"ok": True, "queued": queued, "reason": entry["reason"]}
 
     def _push_control_request(self, entry: dict[str, Any]) -> bool:
@@ -974,7 +974,7 @@ class SelfEvolutionEngine:
           itself.
 
         Every outcome is announced on the surface mirror as
-        ``arbitration_veto`` so the Eok bus and the renderer timeline see
+        ``arbitration_veto`` so the Ember bus and the renderer timeline see
         the user's hand, and bridged to the ``memory:veto`` gateway hook.
 
         Args:

@@ -123,6 +123,7 @@ desktop/release
 #   desktop/renderer/vendor/     (vendored lucide, etc.)
 #   desktop/renderer/codicon.*   (vendored icon font)
 #   desktop/renderer/xterm.css   (vendored terminal styles)
+#   desktop/renderer/katex.css + desktop/renderer/katex-fonts/  (vendored KaTeX styles + fonts)
 #   desktop/renderer/devicon.css
 #   desktop/renderer/_components.css
 #   desktop/renderer/design-system.css  (single source of truth for design tokens)
@@ -272,6 +273,8 @@ docs/help/screenshot-nav.png
 # =============================================================================
 /release/
 # Electron Builder installers & update artifacts (produced by build.py)
+/EA-*.*
+# Legacy "EA Setup <version>" naming, kept so old local artifacts stay ignored.
 /EA Setup*.exe
 /Encre Setup*.exe
 *.blockmap

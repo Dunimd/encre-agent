@@ -25,15 +25,14 @@ from __future__ import annotations
 
 """Plugin factory and manifest for ``ea-tool-task``.
 
-This plugin consolidates the entire task lifecycle — create, list, get,
-output, stop, update — into a single ``task`` tool. Previously these were
-six separate packages that could be independently uninstalled, creating
-logical impossibilities (e.g. creating tasks but never being able to stop
-them). The merged package ensures the lifecycle is atomic: install or
-uninstall the whole thing.
+The plugin exposes a single ``task`` tool that projects durable agent
+delegations: create, list, get, output and stop. Execution ownership comes
+from the Encre execution kernel; the plugin keeps no task registry and runs
+no execution path of its own.
 """
 
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+
 from ea_tool_task.tool import task_tool
 
 
@@ -61,7 +60,7 @@ class _TaskPlugin(EncrePlugin):
         display_name="Task",
         icon="play-circle",
         version="0.5.1",
-        description="EA (Encre Agent) system-default tools: task (create, list, get, output, stop, update).",
+        description="EA (Encre Agent) system-default tools: task (create, list, get, output, stop).",
         author="Dunimd Team <dunimd@outlook.com>",
         license="Apache-2.0",
         homepage="https://github.com/mf2023/Encre",

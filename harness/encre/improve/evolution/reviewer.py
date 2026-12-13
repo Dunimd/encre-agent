@@ -108,7 +108,11 @@ def _format_recent_turns(messages: list[dict[str, Any]]) -> str:
     lines = []
     for m in messages[-40:]:
         role = m.get("role", "unknown")
-        content = m.get("content", "")
+        content = m.get("content")
+        if content is None:
+            content = ""
+        elif not isinstance(content, str):
+            content = str(content)
         if len(content) > 500:
             content = content[:500] + "..."
         if tool_calls := m.get("tool_calls"):

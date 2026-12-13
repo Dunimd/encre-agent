@@ -32,7 +32,7 @@
 | Service | Description | Availability |
 |---|---|---|
 | **Encre Agent Desktop** | Local-first AI agent Encre Agent Desktop | Windows, macOS, Linux |
-| **Encre Agent** | Python gateway and Rust native core | Open source, github.com/mf2023/Encre |
+| **Encre Agent** | Encre Agent and Rust native core | Open source, github.com/mf2023/Encre |
 | **Chat-platform integrations** | Connectors to 18 chat platforms | Per-platform availability |
 | **PiscesLx** | Hosted LLM inference (optional) | Subscription |
 | **StadionOS** | Operating system project | Separate license |

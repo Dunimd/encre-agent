@@ -33,9 +33,9 @@ relationship with the user:
 - IDENTITY.md  -- background story, capabilities, self-description
 - USER.md      -- knowledge about the user (preferences, history)
 
-The files live in the data directory next to ``memory/`` and are encrypted at
-rest with AES-256-GCM (through :mod:`encre.crypto`).  They are read at
-startup and injected into the agent's system prompt.
+The files live inside ``memory/soul/`` under the data directory and are
+encrypted at rest with AES-256-GCM (through :mod:`encre.crypto`).  They are
+read at startup and injected into the agent's system prompt.
 
 :class:`EncreSoulSystem` loads the three documents lazily on first access,
 either from :meth:`EncreSoulSystem.build_prompt` or
@@ -147,7 +147,7 @@ class EncreSoulSystem:
     def __init__(self, soul_dir: str | None = None) -> None:
         """Create a soul system rooted at *soul_dir*.
 
-        Without a directory the standard location ``<data_dir>/soul`` is used.
+        Without a directory the standard location ``<data_dir>/memory/soul`` is used.
         Nothing is read at construction time, so callers that build the system
         without needing it immediately pay no I/O cost.
 
@@ -157,7 +157,7 @@ class EncreSoulSystem:
         """
         if soul_dir is None:
             from encre import get_data_dir
-            soul_dir = str(get_data_dir() / "soul")
+            soul_dir = str(get_data_dir() / "memory" / "soul")
         self._soul_dir = soul_dir
         self._files = SoulFiles()
         self._loaded = False

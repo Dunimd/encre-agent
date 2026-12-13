@@ -188,17 +188,27 @@ class CronSchedule:
         return None
 
 
+_EXECUTION_STATE_LABELS = {
+    "queued": "PENDING",
+    "running": "RUNNING",
+    "waiting": "PENDING",
+    "completed": "COMPLETED",
+    "failed": "FAILED",
+    "cancelled": "CANCELLED",
+    "quarantined": "FAILED",
+}
+
+
 @dataclass
 class JobExecution:
-    """A single execution record for a job.
+    """Read-only projection of one durable scheduler execution record.
 
-    The execution itself lives as a regular sub-agent session under
-    ``<data_dir>/sub_agents/<session_id>/`` -- exactly the same place
-    where the in-chat ``agent`` tool stores its sub-agent sessions. The
-    scheduler only keeps a lightweight reference here so the
-    automation history list stays cheap to render. The full messages
-    snapshot must be loaded from the sub-agent session on demand via
-    :func:`EncreSession.load_from_dir`.
+    ``execution_id`` identifies the ``scheduler_run`` record owned by
+    :class:`~encre.execution.kernel.ExecutionKernel`. The sub-agent transcript
+    remains under ``<data_dir>/sub_agents/<session_id>/``; this value object
+    carries only the lightweight history fields needed by the automation UI.
+
+    ``from_dict`` remains as the one-time legacy-history migration decoder.
     """
 
     time: float
@@ -208,6 +218,12 @@ class JobExecution:
     fail_count: int = 0
     name: str = ""
     job_id: str = ""
+    execution_id: str = ""
+
+    @property
+    def entry_id(self) -> str:
+        """Return the stable history identity used by automation clients."""
+        return self.execution_id or f"{self.job_id}_{self.time}"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -218,10 +234,37 @@ class JobExecution:
             "fail_count": self.fail_count,
             "name": self.name,
             "job_id": self.job_id,
+            "execution_id": self.execution_id,
         }
 
     @classmethod
+    def from_record(cls, record: Any) -> JobExecution:
+        """Project a durable ``scheduler_run`` record into a history entry."""
+        payload = record.payload or {}
+        stored = record.result or {}
+        started_at = float(
+            stored.get("started_at")
+            or payload.get("fired_at")
+            or record.created_at
+        )
+        state = str(stored.get("state_label") or _EXECUTION_STATE_LABELS.get(
+            record.status.value,
+            "FAILED",
+        ))
+        return cls(
+            time=started_at,
+            state=state,
+            result=str(stored.get("result") or record.error or ""),
+            session_id=stored.get("session_id") or payload.get("session_id"),
+            fail_count=int(stored.get("fail_count") or 0),
+            name=str(payload.get("custom_name") or payload.get("name") or ""),
+            job_id=str(payload.get("job_id") or ""),
+            execution_id=record.execution_id,
+        )
+
+    @classmethod
     def from_dict(cls, d: dict[str, Any]) -> JobExecution:
+        """Decode a legacy ``automation_history.json`` entry for migration."""
         return cls(
             time=d["time"],
             state=d["state"],
@@ -230,6 +273,7 @@ class JobExecution:
             fail_count=d.get("fail_count", 0),
             name=d.get("name", ""),
             job_id=d.get("job_id", ""),
+            execution_id=d.get("execution_id", ""),
         )
 
 
@@ -259,7 +303,6 @@ class ScheduledJob:
     metadata: dict[str, Any] = field(default_factory=dict)
     model_index: int = -1
     session_id: str | None = None
-    executions: list[JobExecution] = field(default_factory=list)
     _agent_config: dict[str, Any] | None = None
     # DAG workflow fields -- when set, the job executes a multi-step
     # DAG instead of a single prompt.  ``dag_definition`` is a JSON
@@ -313,10 +356,6 @@ class ScheduledJob:
         )
         job.session_id = data.get("session_id")
         job._agent_config = data.get("agent_config")
-        # Executions are now stored in a separate global history file.
-        # The legacy ``executions`` field is only used for one-time migration
-        # when _load() detects it.
-        job.executions = [JobExecution.from_dict(execution) for execution in (data.get("executions") or [])]
         return job
 
 

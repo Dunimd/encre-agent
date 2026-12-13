@@ -20,6 +20,15 @@
  * Non-compliance may result in service termination or legal liability.
  */
 
+/**
+ * Monaco code editor integration.
+ *
+ * Loads the Monaco editor bundle lazily (on first file open), maps file
+ * extensions to Monaco language ids, and defines the app's light/dark themes
+ * from the current skin tokens so the editor blends into the panel. Keeps a
+ * registry of live editors so theme/skin changes re-apply to all of them.
+ */
+
 let monacoReady: Promise<typeof monaco.editor> | null = null;
 let monacoEditor: typeof monaco.editor | null = null;
 let monacoReject: ((err: Error) => void) | null = null;

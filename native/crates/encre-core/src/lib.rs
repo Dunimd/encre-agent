@@ -47,7 +47,7 @@ pub mod tool_ledger;
 
 pub use bash_safety::analyze_bash_command;
 pub use crypto_kernel::{hkdf_sha256_expand, hkdf_sha256_extract};
-pub use diff::{apply_diff, compute_diff};
+pub use diff::{apply_diff, compute_diff, diff_ops, unified_diff};
 pub use embedding::{cosine_similarity, text_similarity};
 pub use fs::{read_file, write_file};
 pub use landlock::{landlock_abi_version, landlock_available};

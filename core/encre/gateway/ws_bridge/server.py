@@ -485,7 +485,7 @@ class WsBridgeServer:
             await self._send(ws, GatewayMessage.error("Engine not ready", request_id=request_id))
             return
         try:
-            async with router.iclaw_context():
+            async with router.router_context():
                 if source_dict is not None:
                     source = SessionSource.from_dict(source_dict)
                     session_id = await self._runner.resolve_session(conn.name, source)
@@ -559,7 +559,7 @@ class WsBridgeServer:
             return
         text_len = 0
         try:
-            async with router.iclaw_context():
+            async with router.router_context():
                 if source_dict is not None:
                     source = SessionSource.from_dict(source_dict)
                     session_id = await self._runner.resolve_session(conn.name, source)

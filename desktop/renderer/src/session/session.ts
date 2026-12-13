@@ -44,8 +44,8 @@ import { nameHue, workspaceIconHtml } from "../chat/session-projection.js";
 import { isDemoMode, demoTaskName } from "../features/demo_mode.js";
 import type { SessionEntryData, SessionSource, WorkspaceEntry } from "../core/types.js";
 import { escapeText as escHtml } from "../core/text.js";
-import { lucideIcon } from "../ui/primitives.js";
-import { EOK_SESSION_ID } from "../chat/eok_profile.js";
+import { lucideIcon, statusDot } from "../ui/primitives.js";
+import { EMBER_SESSION_ID, setEmberMode } from "../chat/ember_profile.js";
 
 /** Display name for a session: in demo mode the real title/preview is replaced
  *  with a neutral "Task N" label (stable per session id); real data is kept
@@ -106,9 +106,9 @@ export class Session {
       const wsListSig = workspacesSig(st.workspaces);
       const wsListChanged = wsListSig !== lastWsListSig;
       const sidChanged = st.sessionId !== lastSid;
-      // The backend's iwork snapshot spans EVERY workspace (never filtered
+      // The backend's workspace snapshot spans EVERY workspace (never filtered
       // by the active one), so switching the active workspace must NOT
-      // rebuild the list — only a real mode flip (normal <-> iwork) changes
+      // rebuild the list — only a real mode flip (normal <-> workspace) changes
       // which channel's rows belong here.
       const wsChanged = st.workspaceMode !== lastWsMode;
       if (listChanged || sidChanged || wsChanged || wsListChanged) {
@@ -204,6 +204,16 @@ export class Session {
     else this.selectedIds.delete(sid);
     const cb = row.querySelector<HTMLInputElement>(".session-checkbox");
     if (cb) cb.checked = checked;
+    this.syncSelectionDot(row, checked);
+  }
+
+  /** A selected row's state light turns blue; deselection restores the
+   *  semantic state (running / attention / done) captured at render time. */
+  private syncSelectionDot(row: HTMLElement, selected: boolean): void {
+    const dot = row.querySelector<SVGElement>(".status-dot[data-state-dot]");
+    if (!dot) return;
+    dot.classList.remove("status-dot--active", "status-dot--attention", "status-dot--done", "status-dot--selected");
+    dot.classList.add(selected ? "status-dot--selected" : (dot.dataset.stateDot || "status-dot--done"));
   }
 
   private batchSelectAll(): void {
@@ -256,11 +266,11 @@ export class Session {
     const currentSid = st.sessionId;
 
     // The backend scopes sessions_list to the current context (channel and,
-    // in iwork mode, the active workspace), so the sidebar renders exactly
+    // in workspace mode, the active workspace), so the sidebar renders exactly
     // what it receives.  Only defence left here: temp-chat sessions are
     // ephemeral and must never appear in the list.
     const filteredSessions = sessions.filter(
-      s => s.session_id !== EOK_SESSION_ID && !(s.metadata as Record<string, unknown>)?.temp_chat,
+      s => s.session_id !== EMBER_SESSION_ID && !(s.metadata as Record<string, unknown>)?.temp_chat,
     );
 
     const emptyHtml = `<div class="session-empty si-empty-center">
@@ -382,14 +392,20 @@ export class Session {
   private rowHtml(s: SessionEntryData, active: boolean): string {
     const preview = s.preview || t("general.emptySessionName");
     const displayName = sessionDisplayName(s.session_id, s.name || preview);
+    const stateDotClass = s.state === "running"
+      ? "status-dot--active"
+      : (s.state === "awaiting_approval" || (s.state as string) === "permission")
+        ? "status-dot--attention"
+        : "status-dot--done";
+    const selected = this.batchMode && this.selectedIds.has(s.session_id);
     const runningBadge = s.state && s.state !== "idle"
-      ? `<span class="${s.state === "awaiting_approval" ? "session-waiting" : "session-running"}"></span>`
+      ? statusDot(selected ? "status-dot--selected" : stateDotClass, `data-state-dot="${stateDotClass}"`)
       : "";
     const wsPathRaw = (s.metadata as any)?.workspace_path || (s.metadata as any)?.workspace || "";
     const wsPath = this.esc(wsPathRaw);
-    // Each iWork history row carries the icon of the workspace it belongs to —
+    // Each Workspace history row carries the icon of the workspace it belongs to —
     // forced on for workspace-channel sessions so it NEVER disappears.
-    const wsIcon = this.wsIconHtml(wsPathRaw, s.channel === "iwork");
+    const wsIcon = this.wsIconHtml(wsPathRaw, s.channel === "workspace");
     const batchMode = this.batchMode;
     // Generic plugin override point (PLUGIN_SLOTS.sessionRow): a plugin may replace the
     // row markup declaratively or via the JS runtime; the markup below is the
@@ -420,7 +436,7 @@ export class Session {
     );
   }
 
-  /** Renders the owning workspace's icon for a session row.  iWork rows are
+  /** Renders the owning workspace's icon for a session row.  Workspace rows are
    *  FORCED to always show an icon (neutral avatar when the workspace path
    *  is missing) so it never disappears —shared with the workspace manager
    *  archive view. */
@@ -490,6 +506,10 @@ export class Session {
       }
       if ((e.target as HTMLElement).tagName === "INPUT") return;
       if (sid !== getState().sessionId) {
+        // Leaving Ember is a click-time decision. Waiting for the backend
+        // session_ready keeps `ember-mode` on while the next transcript loads,
+        // which paints an ordinary conversation with Ember bubble styling.
+        if (sid !== EMBER_SESSION_ID) setEmberMode(false);
         // Wipe the entire content area BEFORE flipping the session id so
         // every residual widget from the previous session is gone.  The
         // (window as any).__appCleanupContentArea() bridge is set by app.ts
@@ -518,13 +538,13 @@ export class Session {
           removeSessionById(oldSid);
           send({ type: "delete_session", session_id: oldSid });
         }
-        // In iWork mode the flat list mixes every workspace's sessions, so
+        // In Workspace mode the flat list mixes every workspace's sessions, so
         // the clicked session may live in a different workspace than the
         // active one. Sync the local active-workspace pointer (state only,
         // no backend round-trip) so the workspace selector and session
         // context stay consistent with the session being opened.
         const wsMeta = target.dataset.ws;
-        if (getState().workspaceMode === "iwork" && wsMeta && wsMeta !== getState().activeWorkspace) {
+        if (getState().workspaceMode === "workspace" && wsMeta && wsMeta !== getState().activeWorkspace) {
           setActiveWorkspace(wsMeta);
         }
         setSessionId(sid);
@@ -555,14 +575,16 @@ export class Session {
       } else {
         this.selectedIds.delete(sid);
       }
+      const row = cb.closest<HTMLElement>(".ws-tree-session-item");
+      if (row) this.syncSelectionDot(row, cb.checked);
     });
   }
 
   private showContextMenu(x: number, y: number): void {
-    // Archiving is a workspace (iWork) concept —it only appears in the
+    // Archiving is a workspace (Workspace) concept —it only appears in the
     // workspace-mode sidebar, not in the normal-mode conversation list.
     const archiveItems: ContextMenuItemSpec[] =
-      getState().workspaceMode === "iwork"
+      getState().workspaceMode === "workspace"
         ? [
             { id: "ctx-archive", icon: "archive", label: this.esc(t("session.archive")), onClick: () => this.handleArchive() },
             { divider: true },

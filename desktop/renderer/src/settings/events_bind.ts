@@ -451,7 +451,7 @@ export function initSettingsDomEvents(this: any): void {
       if (!app?.classList.contains("settings-mode")) return;
       if (getState().memoryGraph !== lastMemoryGraphRef) {
         lastMemoryGraphRef = getState().memoryGraph;
-        if (this.currentPanel !== "memory" || !this._memoryGraphCtl || this._memoryGraphCtl.isInteracting()) return;
+        if (this.currentPanel !== "ember" || !this._memoryGraphCtl || this._memoryGraphCtl.isInteracting()) return;
         // Card closed: the controller survives as a zombie reference to a
         // detached host.  Drop it instead of repainting into nowhere.
         const host = document.getElementById("memory-graph-host");

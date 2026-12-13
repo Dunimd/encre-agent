@@ -77,6 +77,7 @@ from encre.storage.io import read_text as read_stored_text, write_text as write_
 logger = get_logger(__name__)
 
 __all__ = [
+    "PANEL_SETTING_KEYS",
     "UI_SETTING_KEYS",
     "adapter_flat_view",
     "config_dir",
@@ -93,6 +94,7 @@ __all__ = [
     "save_group",
     "save_overlay",
     "save_settings_file",
+    "set_plugin_config",
 ]
 
 # --------------------------------------------------------------------------
@@ -118,6 +120,12 @@ GROUP_FILES: dict[str, str] = {
 #: from an unrelated JSON blob.
 _SCHEMA_KEY = "_encre_config_schema"
 _SCHEMA_VERSION = 2
+
+#: Groups whose file is owned by a dedicated store (plugin config, hooks).
+#: ``EncreConfig.to_dict()`` never carries keys for them, so :func:`save_config`
+#: merges into these files instead of rewriting them -- a plain config save
+#: must never erase a plugin's settings or the user's hooks.
+_INDEPENDENT_GROUPS = frozenset({"plugin_config", "hooks"})
 
 #: Where the pre-split, do-everything config file lived.
 _LEGACY_CONFIG_PARTS = ("model", "config.toml")
@@ -267,6 +275,21 @@ UI_SETTING_KEYS = frozenset({
     "network_proxy_bypass",
     # Auxiliary-panel home board layout (opaque JSON string from the renderer).
     "assist_tiles",
+})
+
+#: Keys the settings panel renders and restores.
+#:
+#: :data:`UI_SETTING_KEYS` is the overlay-owned subset; the panel additionally
+#: reads typed fields that are persisted by another group
+#: (``device_context_providers`` is a runtime-group list).  The server ships
+#: exactly this set to the desktop as the ``ui_settings`` bag inside
+#: ``config_data`` / ``config_patch``, so the renderer never keeps a second,
+#: hand-maintained copy of the list -- adding a setting here is enough for it
+#: to survive a restart.
+PANEL_SETTING_KEYS = UI_SETTING_KEYS | frozenset({
+    "device_context_providers",
+    "fetch_domain_policy",
+    "fetch_domain_default",
 })
 
 #: Adapter fields are stored/transported flattened as ``adapter_<id>_<field>``
@@ -600,6 +623,8 @@ def save_config(data: dict[str, Any]) -> None:
     :meth:`EncreConfig.save`).  The UI group preserves any non-schema keys
     already on disk (e.g. ``custom_slash_commands``, which is not an
     :class:`~encre.config.EncreConfig` field) instead of clobbering them.
+    Independent groups (``plugin_config`` and ``hooks``) are merged when the
+    payload carries their keys and left untouched when it carries none.
     """
     buckets: dict[str, dict[str, Any]] = {group: {} for group in GROUP_FILES}
     for key, value in data.items():
@@ -621,6 +646,18 @@ def save_config(data: dict[str, Any]) -> None:
         # the next start (the old code needed a bespoke "stale keys" sweep
         # for exactly this reason).
         bucket = dict(bucket)
+        if group in _INDEPENDENT_GROUPS:
+            # These groups are owned by their own store and are absent from
+            # ``EncreConfig.to_dict()``: rewriting the file from a config save
+            # would wipe them (plugin settings and hooks silently disappeared
+            # on any unrelated setting change).  Merge instead, and leave the
+            # file untouched when this save carries no keys for it.
+            if not bucket:
+                continue
+            existing = _read_encrypted_json(group_path(group, ensure=False)) or {}
+            existing.pop(_SCHEMA_KEY, None)
+            existing.update(bucket)
+            bucket = existing
         bucket[_SCHEMA_KEY] = _SCHEMA_VERSION
         _write_encrypted_json(group_path(group), bucket)
 
@@ -644,6 +681,31 @@ def load_group(group: str) -> dict[str, Any]:
         return {}
     data.pop(_SCHEMA_KEY, None)
     return data
+
+
+def set_plugin_config(key: str, value: Any) -> None:
+    """Write one plugin setting in the canonical ``plugin_config`` group.
+
+    Plugin settings are namespaced ``plugin_config/<plugin>/<field>`` and own
+    their whole group file.  This is the canonical single-key writer: it reads
+    the group, updates the one key and writes it back.  :func:`save_config`
+    preserves and merges this independent group rather than replacing it from
+    an ``EncreConfig`` snapshot, so an unrelated settings save cannot erase a
+    plugin's values (and a plugin cannot clobber the user's config).
+
+    Args:
+        key: Namespaced key, ``plugin_config/<plugin>/<field>``.
+        value: JSON-serialisable value to store.
+
+    Raises:
+        ValueError: When *key* is not in the plugin-config namespace.
+    """
+    text = str(key)
+    if not text.startswith("plugin_config/"):
+        raise ValueError(f"not a plugin config key: {key!r}")
+    group = load_group("plugin_config")
+    group[text] = value
+    save_group("plugin_config", group)
 
 
 # --------------------------------------------------------------------------

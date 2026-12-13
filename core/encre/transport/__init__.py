@@ -48,8 +48,7 @@ that the Electron renderer speaks are :mod:`encre.server.protocol`.
       protocol, including the optional AES-256-GCM frame encryption.
     * :mod:`encre.transport.http` --
       :class:`~encre.transport.http.channel.HTTPChannel` for request/response
-      REST plus NDJSON streaming, and the OpenAI-compatible API surface in
-      :mod:`encre.transport.http.openai_api`.
+      REST plus NDJSON streaming.
 
 Gateway platform adapters (telegram, discord, wechat, ...) are deliberately
 not part of this package. They are outbound bridges to third-party IM vendors,

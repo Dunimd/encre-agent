@@ -1,6 +1,40 @@
-from __future__ import annotations
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
-"""火山引擎联网搜索 API 客户端"""
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+"""Client for the Volcano Engine (bytedance) web-search API.
+
+This module is the CLI/entry point used by the byted-web-search skill. It
+resolves credentials (API key first, then AK/SK with HMAC signing, then
+VeFaaS IAM), builds a ``WebSearch`` request body, calls either the
+key-authenticated internal endpoint or the signed public endpoint, and
+formats the result for the console.
+
+The skill is a thin wrapper around :func:`do_search`; the ``requests``
+library is imported lazily so a missing optional dependency produces a
+clear message instead of an import-time crash.
+"""
+
+from __future__ import annotations
 
 # Credential priority: 1) WEB_SEARCH_API_KEY or --api-key  2) VOLCENGINE_ACCESS_KEY+SECRET_KEY  3) VeFaaS IAM
 
@@ -103,7 +137,7 @@ def _load_legacy_env_files() -> None:
         _load_legacy_env_file(normalized)
 
 
-# ---- 请求签名（HMAC-SHA256） ----
+# ---- Request signing (HMAC-SHA256) ----
 
 def _hmac_sha256(key: bytes, content: str) -> bytes:
     return hmac.new(key, content.encode("utf-8"), hashlib.sha256).digest()
@@ -209,7 +243,14 @@ def _sign_request(method: str, ak: str, sk: str, body: str, session_token: str =
 
 
 def _get_credentials() -> tuple:
-    """返回 (ak, sk, session_token)。"""
+    """Return the ``(ak, sk, session_token)`` triple for signing.
+
+    Prefers the ``VOLCENGINE_ACCESS_KEY`` / ``VOLCENGINE_SECRET_KEY``
+    environment pair. When neither is set, falls back to the VeFaaS IAM
+    credential provider, which yields a short-lived session token. Returns
+    ``(None, None, "")`` when no credential source is configured so the
+    caller can print a setup hint rather than crash.
+    """
     ak = os.getenv("VOLCENGINE_ACCESS_KEY")
     sk = os.getenv("VOLCENGINE_SECRET_KEY")
     if ak and sk:
@@ -313,7 +354,7 @@ def do_search(
     return response.json()
 
 
-# ---- 输出格式化 ----
+# ---- Output formatting ----
 
 def format_output(data: dict, search_type: str) -> str:
     result = data.get("Result", {})

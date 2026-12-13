@@ -182,12 +182,12 @@ class DeliveryRouter:
             max_output: Maximum output length before truncation is applied.
                 Defaults to :data:`MAX_PLATFORM_OUTPUT`.
             audit_dir: Directory for saving truncated output files. Defaults
-                to ``<data_dir>/delivery_audit`` if not provided.
+                to ``<data_dir>/telemetry/audit/delivery`` if not provided.
         """
         self._am = adapter_manager
         self._max_output = max_output
         if audit_dir is None:
-            audit_dir = Path(get_data_dir()) / "delivery_audit"
+            audit_dir = Path(get_data_dir("telemetry", "audit")) / "delivery"
         self._audit_dir = Path(audit_dir)
 
     # --- Adapter lookup ---

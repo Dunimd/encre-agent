@@ -39,6 +39,7 @@ compatibility).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import pathlib
@@ -63,6 +64,17 @@ def _read_text(key: str) -> str | None:
 def _write_text(key: str, payload: str) -> None:
     """Store one UTF-8 document through the active store."""
     get_store().write(key, payload.encode("utf-8"))
+
+
+def _payload_digest(payload: bytes) -> bytes:
+    """Return a stable 16-byte digest used to detect an unchanged write.
+
+    Saves used to re-encrypt and rewrite every ``turn_NNNN.json`` on each dirty
+    flush, so the cost of saving a session grew with its whole history even
+    though only the tail turns can change.  Comparing payload digests keeps the
+    write set proportional to what actually changed.
+    """
+    return hashlib.blake2b(payload, digest_size=16).digest()
 
 
 def _turn_keys(dirpath: str) -> list[str]:
@@ -380,14 +392,25 @@ class SessionPersistence:
         if not overwrite_refused:
             for idx, msgs in enumerate(turns):
                 fpath = str(d / f"turn_{idx:04d}.json")
-                payload = json.dumps(msgs, ensure_ascii=False, separators=(",", ":"))
+                payload = json.dumps(msgs, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                digest = _payload_digest(payload)
+                if (
+                    self._turn_digests.get(fpath) == digest
+                    and store.exists(fpath)
+                ):
+                    # Older turns are immutable once written; re-encrypting and
+                    # rewriting every one of them on each dirty save made a long
+                    # session's save cost grow with its whole history.
+                    continue
                 # Fail closed: the store encrypts before touching disk.
-                store.write(fpath, payload.encode("utf-8"))
+                store.write(fpath, payload)
+                self._turn_digests[fpath] = digest
 
             keep = {str(d / f"turn_{idx:04d}.json") for idx in range(len(turns))}
             for key in existing_turn_files:
                 if key not in keep:
                     store.delete(key)
+                    self._turn_digests.pop(key, None)
 
         # Persist / clear the pre-compaction archive.  Old turns physically
         # leave the turn files after a compaction (the summary replaces them

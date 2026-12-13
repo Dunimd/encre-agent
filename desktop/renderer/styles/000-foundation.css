@@ -1,0 +1,504 @@
+/* ── Text-selection policy: the window is an application, not a document ──
+   Dragging the pointer across the interface must not smear a highlight over
+   rails, headers, tabs, list rows, panel titles, menus, buttons or the empty
+   background between them. `user-select` is inherited, so the shell switches
+   it off ONCE here, and the surfaces that genuinely carry text a reader may
+   want to copy opt back in immediately below.
+   The many per-element `user-select: none` rules further down the file stay
+   as they are: they record which chrome must never select, and they still win
+   wherever they apply. Anything NOT in the opt-in list below is chrome and
+   stays unselectable · a new content surface belongs in that list. */
+body {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Content: everything the reader reads or types. */
+input,
+textarea,
+[contenteditable="true"],
+[contenteditable=""],
+.msg-text,
+.user-bubble,
+.markdown-preview-body,
+.markdown-preview-raw,
+.diff-content,
+.diff-split-scroll-side,
+.si-panel-body,
+.si-code-container,
+.si-review-diff,
+.si-review-diff-content,
+.si-office-viewer,
+.log-row,
+.log-cell,
+.log-msg-text,
+.automation-detail-card,
+.automation-detail-scroll,
+.child-webview {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* ── Scrollbar gutter: unified stable reservation for scroll containers ────
+   ONE authoritative rule: every vertical scroll container in the app
+   reserves the scrollbar's width on the inline-end side, so a scrollbar
+   appearing / disappearing never shifts content horizontally.
+   Deliberately scoped instead of a global `*` rule: lucide icons are <svg>
+   with UA-default overflow:hidden · a global rule reserved a phantom gutter
+   inside every icon and broke them all; overflow:hidden clip boxes have the
+   same problem. This list matches ONLY elements that actually scroll
+   vertically (overflow-y auto/scroll in styles.css / design-system.css /
+   _components.css).  #chat-container is excluded on purpose: its right-edge
+   ChatScrollIndicator replaces the native bar entirely (see the Scrollbar
+   block below).
+   When adding a NEW vertical scroll container, add its selector here. */
+#detail-panel,
+#panel-about.active,
+#session-list,
+#settings-view,
+.agent-content,
+.automation-detail-card,
+.automation-detail-scroll,
+.chat-view .strip-body,
+.chat-view .strip-body .diff-body,
+.child-view-content,
+.configured-list,
+.context-menu,
+.dc-home,
+.dc-page-body,
+.dc-tbody,
+.dev-state-json,
+.diag-table-wrap,
+.diff-split-scroll-side,
+.encre-menu-dropdown,
+.encre-menu-sub,
+.history-calendar-dropdown,
+.history-timeline,
+.info-card-body,
+.info-card-code,
+.log-table-body,
+.markdown-preview-body,
+.market-body,
+.mention-dropdown,
+.model-picker-list,
+.notification-panel,
+.panel-editor .panel-editor-dialog > .dialog-body,
+.md-reader-content,
+.parallel-tile-body,
+.plugin-error-detail,
+.prompt-input,
+.dock-panel-body,
+.search-results,
+.session-inner-sidebar-body,
+.setting-rich-text,
+.shortcuts-scroll,
+.si-editor-tree-body,
+.si-office-ppt-rail,
+.si-office-ppt-stage,
+.si-office-viewer,
+.si-review-diff,
+.si-review-diff .diff-body,
+.si-review-tree,
+.sidebar-settings-items,
+.summary-panel-body,
+.tab-add-dropdown,
+.tab-panel,
+.terminal-output,
+.toast-dialog.dialog-wide .dialog-body,
+.toast-dialog.dialog-wide textarea.model-form-input,
+.web-fetched-content,
+.workspace-mgr-body,
+.settings-dropdown,
+.strip-body,
+.terminal-body {
+  scrollbar-gutter: stable;
+}
+
+/* ── Structure + mode-level constants ──────────────────────────────
+   Skin-dependent colours are NOT defined here any more · they live in
+   themes/<skin>.css (imported at the top of this file).  Everything in
+   this section is identical across skins; the two [data-theme] blocks
+   only carry constants that flip with the light/dark mode. */
+:root {
+  /* The tab strip's accent · now follows the skin accent so the tick and
+     the drag line stay "one UI" with the active theme. */
+  --tab-accent: var(--accent);
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-full: 9999px;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Helvetica Neue', sans-serif;
+  --font-mono: "Cascadia Code", "Fira Code", "JetBrains Mono", monospace;
+  /* The single material scale. Every glass layer reads these, so blur can
+     never drift between surfaces again. Tuned to the macOS / iOS 26 "liquid
+     glass" reading: a wide radius with pushed saturation, so the backdrop
+     diffuses into colour instead of staying legible behind the panel. */
+  --glass-blur: 28px;
+  --glass-saturate: 180%;
+  --glass-blur-overlay: 12px;
+  --header-height: 40px;
+
+  /* Editor panel - all aliased to global vars for unified theming.  The
+     aliases resolve at use time, so one definition here tracks whichever
+     skin/mode is active.  The code surface uses the same content paper as
+     the markdown preview, diff and tree panes (--bg-primary): any other
+     plate leaves a visible seam against the surrounding panel chrome. */
+  --editor-bg: var(--bg-primary);
+  --editor-text: var(--text-primary);
+  --editor-line-highlight: var(--bg-hover);
+  --editor-selection: color-mix(in srgb, var(--accent) 40%, transparent);
+  --editor-line-number: var(--text-tertiary);
+  --editor-line-number-active: var(--text-secondary);
+  --editor-cursor: var(--text-primary);
+  --editor-sidebar-bg: var(--bg-secondary);
+  --editor-sidebar-text: var(--text-secondary);
+  --editor-sidebar-hover: var(--bg-hover);
+  --editor-sidebar-selected: var(--item-selected-bg);
+  --editor-sidebar-highlighted: var(--accent-light);
+  --editor-sidebar-border: var(--border);
+  --editor-toolbar-bg: var(--bg-secondary);
+  --editor-divider-hover: var(--accent);
+  --editor-empty: var(--text-muted);
+  --editor-folder-icon: #dcb67a;
+  --editor-scrollbar: var(--border);
+  --editor-scrollbar-hover: var(--text-tertiary);
+  --editor-chevron: var(--text-tertiary);
+  --editor-tab-bg: transparent;
+  --editor-tab-text: var(--text-secondary);
+  --editor-tab-active-bg: var(--bg-tertiary);
+  --editor-tab-active-text: var(--text-primary);
+}
+
+[data-theme="dark"] {
+  /* Row-highlight depth scale (shared by the session tree, workspace rows,
+     archive rows and every other selectable container):
+       hover           - --bg-hover          (faintest step)
+       right-click     - --item-target-bg    (menu target, lighter)
+       selected        - --item-selected-bg  (persistent selection, deeper)
+     Keeping "selected" deeper than "target" lets a row stay visibly selected
+     while a different row is the active right-click target.
+     All four plates are NEUTRAL mode-level tokens defined in
+     themes/tokens.css so the main window and the tray share them. */
+  --checkbox-hover-bg: rgba(255, 255, 255, 0.08);
+
+  /* Media viewer floating toolbar. The surface itself is glass; these only
+     colour the icons, dividers and slider track inside it. */
+  --toolbar-border: rgba(255, 255, 255, 0.12);
+  --toolbar-fg: #fff;
+  --toolbar-hover: rgba(255, 255, 255, 0.15);
+  --toolbar-track: rgba(255, 255, 255, 0.2);
+}
+
+/* Connector/platform icons rendered as <img class="adapter-platform-icon">.
+   Simplex and Matrix brand marks are pure black (#000000) — invert them
+   in dark mode so they stay visible on the dark chassis. */
+[data-theme="dark"] .adapter-platform-icon[src*="simplex"],
+[data-theme="dark"] .adapter-platform-icon[src*="matrix"] {
+  filter: invert(1);
+}
+
+[data-theme="light"] {
+  --checkbox-hover-bg: rgba(0, 0, 0, 0.06);
+
+  /* Media viewer floating toolbar (light). Surface is glass; these only
+     colour the icons, dividers and slider track inside it. */
+  --toolbar-border: rgba(0, 0, 0, 0.12);
+  --toolbar-fg: #3a3a3a;
+  --toolbar-hover: rgba(0, 0, 0, 0.08);
+  --toolbar-track: rgba(0, 0, 0, 0.18);
+}
+
+/* Surface roles, segmented-control tokens and the four-level elevation
+ * scale live in themes/tokens.css. Keeping them there prevents this file
+ * from overriding the active skin after all palette imports. */
+
+/* ── Dynamic glass ──────────────────────────────────────────────────
+   `src/ui/glass.ts` samples the live backdrop behind each floating
+   surface and writes --g-surface onto it. This rule only consumes that
+   variable, so the material follows scroll, resize, drag and skin changes
+   instead of being frozen. The --glass-* skin tokens are the pre-sample
+   fallback for the first frame.
+
+   ONE material, no tiers. Every glass layer uses the same tint, the same blur
+   and the same saturation, so two panes can never come out a different shade.
+   Nothing is added on top: no drop shadow, no inner shade, and no specular
+   hairline — an inset edge line on every pane stacked into visible stripes
+   across nested surfaces. The material is exactly two properties: diffusion
+   and a translucent tint. */
+[data-glass] {
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate)) !important;
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate)) !important;
+  background-color: var(--g-surface, var(--glass-tint)) !important;
+  background-image: none !important;
+}
+
+/* The app shell wraps the whole window and is the ancestor of every fixed
+   overlay. A backdrop-filter here would turn it into the containing block for
+   those overlays and blur the entire window in one pass, so it keeps the
+   sampled material but never the filter. */
+#app-shell[data-glass] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* ── Software-compositing tier ──────────────────────────────────────
+   Without a usable GPU (VM, container, blocklisted driver) Chromium runs
+   `backdrop-filter` on the CPU. Collapsing the blur to zero was a mistake:
+   with no blur the tint reads as a flat slab and the pane stops looking like
+   glass at all. The radius is reduced instead — enough diffusion to hide the
+   text behind it, few enough pixels for the CPU to keep up. */
+[data-glass-tier="flat"] {
+  --glass-blur: 16px;
+  --glass-blur-overlay: 10px;
+}
+
+/* A sticky header inside a glass sheet keeps its own opaque fill and would
+   punch an unblurred hole in the material. */
+[data-glass] .notification-panel-header,
+[data-glass] .notification-detail-header {
+  background: transparent !important;
+}
+
+/* Interactive rows inside a glass surface share one state language: the
+   hover and selected washes are derived from the text colour, so they read as
+   part of the material instead of a flat opaque grey patch sitting on top of
+   it. The base rules above already use this recipe, so no override is needed
+   here. */
+
+/* Editor dialogs — the model editor and the provider editor — are reading
+   surfaces, not materials. They use exactly the content paper so a form never
+   sits on a tinted pane that fights the fields inside it. They are deliberately
+   absent from the glass target list in `ui/glass.ts`. */
+.panel-editor-dialog,
+.toast-dialog.dialog-wide,
+.toast-dialog.dialog-wide .toast-title,
+.toast-dialog.dialog-wide .dialog-footer {
+  background-color: var(--paper-primary) !important;
+}
+
+/* Drag-and-drop veil on the composer samples the same glass material. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* ── Text Selection (unified across Windows / macOS / Linux) ─────── */
+::selection {
+  background: var(--selection-bg);
+}
+
+/* ── Checkbox (themed, adapts to dark/light) ────────────────────── */
+:where(input[type="checkbox"]) {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  border: 1.5px solid var(--checkbox-border);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  vertical-align: middle;
+  position: relative;
+  transition: var(--transition-control-base);
+}
+:where(input[type="checkbox"]):hover {
+  background: var(--checkbox-hover-bg);
+}
+:where(input[type="checkbox"]):checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+:where(input[type="checkbox"]):checked:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+:where(input[type="checkbox"])::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+  inset-inline-end: 0;
+  bottom: 0;
+  margin: auto;
+  width: 5px;
+  height: 9px;
+  border: solid var(--accent-contrast);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  opacity: 0;
+  transition: var(--transition-control-base);
+}
+:where(input[type="checkbox"]):checked::after {
+  opacity: 1;
+}
+:where(input[type="checkbox"]):disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+:where(input[type="checkbox"]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+html,
+body {
+  height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  font-size: 14px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* The frameless window has no system rounded corners or shadow on Windows 10
+   or older Linux WMs, so the app reads as a flat slab indistinguishable from
+   the desktop behind it. A single hairline inset ring lifts the client area
+   off the background. macOS and Windows 11 already get system corners, so
+   they are deliberately excluded. Kept subtle (a translucent 1px ring, not a
+   heavy border) per the design intent: separation, not decoration. */
+.platform-win html,
+.platform-linux html {
+  box-shadow: inset 0 0 0 1px var(--window-border);
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  /* Chassis transition layer: the skin supplies --page/--blob1/--blob2, the transition colour lives only here —
+     surfaces above it and all controls stay solid. A skin without --page (ink) falls back to chassis grey
+     --bg-secondary (one step lighter than the content's --bg-primary, the original layering) */
+  background:
+    var(--blob1, none),
+    var(--blob2, none),
+    var(--page, var(--bg-secondary));
+  background-attachment: fixed;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* ── Lucide Icons ────────────────────────────────────────────────── */
+.lucide {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+
+.lucide-sm {
+  width: 14px;
+  height: 14px;
+}
+
+.lucide-xs {
+  width: 12px;
+  height: 12px;
+}
+
+/* ── Icon ink: icons are always monochrome ──────────────────────────
+   Every Lucide glyph takes the mode's ink (--text-primary: black on
+   light, near-white on dark) and NEVER the skin accent, even when an
+   active parent tints its text with --accent (an explicit colour on the
+   icon always beats inheritance). Contexts that need a local glyph
+   colour — accent-filled buttons, danger hovers — set --icon-color or
+   declare an explicit, higher-specificity colour on the icon. */
+.lucide,
+.lucide-sm,
+.lucide-xs {
+  color: var(--icon-color, var(--text-primary));
+}
+
+/* Filled accent surfaces keep their on-accent glyph colour. */
+.assist-icon-cell--on,
+.assist-icon-cell--on:hover,
+.info-btn.active,
+.chat-view .file-view-btn:hover,
+.q-action-btn--primary,
+.btn-add-model,
+.btn-add-model:hover,
+.btn-add-model-page,
+.btn-model-set-active:hover,
+.mcp-transport-option.active {
+  --icon-color: var(--control-on-accent);
+}
+.tab-favicon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  align-self: center;
+  border-radius: 2px;
+  object-fit: contain;
+  /* In an inline formatting context an <img> sits on the text baseline,
+     which makes it look pushed up next to the label. Line it up on the
+     same centre line as the text instead. */
+  vertical-align: middle;
+}
+
+/* Wrapper around a browser tab icon (favicon or its globe fallback).
+   Without this the wrapper is a bare inline span, so the icon inside it
+   aligns to the baseline and floats above the label's optical centre. */
+.tab-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* State indicator light pinned to the top-right corner of the tab icon.
+   The dot is inserted as the first child of `.tab-icon-wrap` (see
+   `SessionInner.setTabState`), so without absolute positioning it renders
+   inline *before* the icon instead of overlaying its corner · and it would
+   otherwise be positioned against `.header-tabs .tab`, which is the nearest
+   positioned ancestor. Ringed in the tab-bar background so it stays legible
+   on top of a colourful favicon. */
+.tab-icon-wrap .tab-indicator-pos {
+  position: absolute;
+  inset-block-start: -2px;
+  /* The wrapper is exactly as wide as the icon (a favicon used to add its own
+     4px trailing margin on top), so 2px keeps the dot over the corner instead
+     of floating out beside it. */
+  inset-inline-end: 2px;
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--bg-secondary);
+  border-radius: 50%;
+  margin: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+/* ── App Layout ──────────────────────────────────────────────────── */
+#app-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  overflow: hidden;
+  /* Transparent chassis: body's gradient (--page + blobs) IS the shell chassis,
+     so the sidebar/top-bar areas show the transition colour directly */
+  background: transparent;
+}
+
+#app {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+}
+

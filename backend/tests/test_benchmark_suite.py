@@ -23,11 +23,19 @@
 
 from __future__ import annotations
 
-"""Tests for the benchmark evaluation suite: scoring, diagnosis, and summarization.
+"""Tests for benchmark scoring, diagnosis, summarization, and runner extraction.
 
 These tests validate how raw benchmark task results are scored against
 required tokens, classified into failure buckets, and aggregated into
-summaries and analyses."""
+summaries and analyses. They also pin the benchmark runner's final-response
+selection and judge prompt assembly."""
+
+# ruff: noqa: E402
+
+import asyncio
+import importlib.util
+from pathlib import Path
+from types import SimpleNamespace
 
 from encre.improve.eval.benchmark_suite import (
     analyze_benchmark_results,
@@ -36,6 +44,8 @@ from encre.improve.eval.benchmark_suite import (
     score_task_output,
     summarize_benchmark_results,
 )
+from encre.loop.stability import checkpoint_gate_relaxed
+from encre.utils.types import Finish, TextDelta, ToolCallStart
 
 
 class TestBenchmarkScoring:
@@ -57,12 +67,14 @@ class TestBenchmarkScoring:
         forbidden text must pass with full coverage and an empty
         forbidden list.
         """
-        task = normalize_task({
-            "id": "research-1",
-            "must_include": ["python", "release"],
-            "any_of": ["october", "2024"],
-            "must_exclude": ["hallucinated"],
-        })
+        task = normalize_task(
+            {
+                "id": "research-1",
+                "must_include": ["python", "release"],
+                "any_of": ["october", "2024"],
+                "must_exclude": ["hallucinated"],
+            }
+        )
         result = score_task_output(task, "Python 3.13 release landed in October 2024.")
         # Full coverage is expected because every required token matched
         # and no forbidden token was present in the response.
@@ -78,10 +90,12 @@ class TestBenchmarkScoring:
         in ``missing`` and set ``passed`` to False so downstream tools
         can identify which constraints went unfulfilled.
         """
-        task = normalize_task({
-            "id": "coding-1",
-            "must_include": ["loop", "retry", "test"],
-        })
+        task = normalize_task(
+            {
+                "id": "coding-1",
+                "must_include": ["loop", "retry", "test"],
+            }
+        )
         result = score_task_output(task, "Loop behavior is described, but verification is absent.")
         # Both "retry" and "test" are absent from the response, so they
         # must appear in the missing list and the overall pass flag must
@@ -110,11 +124,13 @@ class TestBenchmarkDiagnosis:
         stage or did not recognize the need for tool use, which the
         diagnosis engine should flag as a tool-selection deficiency.
         """
-        task = normalize_task({
-            "id": "coding-2",
-            "preferred_tools": ["file_read", "grep"],
-            "must_include": ["file", "function"],
-        })
+        task = normalize_task(
+            {
+                "id": "coding-2",
+                "preferred_tools": ["file_read", "grep"],
+                "must_include": ["file", "function"],
+            }
+        )
         result = {
             "passed": False,
             "finish_reason": "stop",
@@ -143,11 +159,13 @@ class TestBenchmarkDiagnosis:
         horizon without converging on a complete answer, which the
         diagnosis engine should bucket as long_horizon_drift.
         """
-        task = normalize_task({
-            "id": "long-1",
-            "max_turn_count": 8,
-            "must_include": ["summary"],
-        })
+        task = normalize_task(
+            {
+                "id": "long-1",
+                "max_turn_count": 8,
+                "must_include": ["summary"],
+            }
+        )
         result = {
             "passed": False,
             "finish_reason": "stop",
@@ -295,3 +313,86 @@ class TestBenchmarkSummary:
         assert analysis["top_first_token_latency_tasks"][0]["id"] == "slow-1"
         # The highest-priority fix must be one of the two failure buckets present.
         assert analysis["prioritized_fixes"][0]["bucket"] in {"runtime_or_budget_failure", "tool_selection_gap"}
+
+
+def _load_backend_runner():
+    path = Path(__file__).resolve().parents[1] / "benchmarks" / "runner.py"
+    spec = importlib.util.spec_from_file_location("benchmark_runner_under_test", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class TestBenchmarkRunnerResponse:
+    """Pin final-response selection and judge prompt assembly."""
+
+    def test_final_response_discards_intermediate_narration(self, monkeypatch):
+        runner = _load_backend_runner()
+
+        class _Session:
+            def __init__(self):
+                self.id = "session-1"
+                self.metadata = {}
+                self.artifacts = []
+                self.references = []
+                self.turn_count = 1
+
+            def get_context_messages(self):
+                return [{"role": "assistant", "content": "I'll inspect the repository."}]
+
+        class _Config:
+            workspace = ""
+
+        class _Agent:
+            def __init__(self):
+                self.config = _Config()
+                self.session = _Session()
+                self.prompt = ""
+
+            async def run(self, prompt):
+                self.prompt = prompt
+                yield TextDelta(text="I'll inspect the repository. ")
+                yield ToolCallStart(name="bash", id="1")
+                yield TextDelta(text="Final ")
+                yield TextDelta(text="answer.")
+                yield Finish(reason="stop")
+
+        monkeypatch.setattr(runner, "_collect_metrics", lambda *_args: {})
+        monkeypatch.setattr(
+            runner,
+            "_collect_attribution",
+            lambda *_args: {"reason": "completed", "detail": "run finished normally"},
+        )
+
+        agent = _Agent()
+        result = asyncio.run(
+            runner._run_task(
+                agent,
+                {"id": "task-1", "must_include": ["final", "answer"]},
+            )
+        )
+
+        assert "fully autonomous benchmark run" in agent.prompt
+        assert checkpoint_gate_relaxed(agent.prompt) is True
+        assert result["final_text"] == "Final answer."
+        assert result["score"]["passed"] is True
+
+    def test_judge_prompt_includes_final_assistant_response(self):
+        runner = _load_backend_runner()
+        replay = SimpleNamespace(
+            ended={"reason": "completed", "detail": "run finished normally"},
+            final_state="done",
+            tool_calls=[],
+            permission_decisions=[],
+            state_timeline=[],
+        )
+
+        prompt = runner._build_judge_prompt(
+            replay,
+            task_prompt="Explain the fix.",
+            final_text="The final answer cites file A and verification B.",
+        )
+
+        assert "Final assistant response:" in prompt
+        assert "The final answer cites file A and verification B." in prompt

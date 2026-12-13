@@ -161,7 +161,7 @@ class TerminalChannel(Channel):
         info = router.session_manager.create_session()
         session_id = info.session_id
 
-        print(f"iClaw terminal -- session {session_id[:8]}", flush=True)
+        print(f"Encre gateway terminal -- session {session_id[:8]}", flush=True)
         print("Type /new for fresh session, /exit to quit", flush=True)
 
         while self._running:

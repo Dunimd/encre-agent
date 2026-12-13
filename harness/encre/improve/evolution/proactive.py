@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
@@ -25,7 +24,7 @@
 
 The governor answers exactly one question -- "is now the moment for the
 agent to quietly do something on its own, and if so, what?" -- and nothing
-else.  It never executes: the Eok governor consumes the plan and drives the
+else.  It never executes: the Ember governor consumes the plan and drives the
 bounded self-run through the delegation engine in ``AgentMode.IDLE``, so user-
 initiated turns share none of this path and none of its failure modes.
 
@@ -126,7 +125,7 @@ class Ewma:
     what the autonomy produced?"  Pure state, no I/O.
     """
 
-    __slots__ = ("value", "_alpha", "_floor", "_ceiling", "_seeded")
+    __slots__ = ("_alpha", "_ceiling", "_floor", "_seeded", "value")
 
     def __init__(
         self,
@@ -165,7 +164,7 @@ class Ewma:
 class RollingBudget:
     """Sliding-window count budget (deque of run timestamps, no I/O)."""
 
-    __slots__ = ("_window", "_cap", "_stamps")
+    __slots__ = ("_cap", "_stamps", "_window")
 
     def __init__(self, window_seconds: float, cap: int) -> None:
         self._window = max(1.0, float(window_seconds))
@@ -378,7 +377,8 @@ class ProactiveGovernor:
             return None
         # Budget cap is hot-read too (same-window semantics, new cap only).
         self._budget._cap = max(
-            0, int(cfg.get(_AUTONOMY_DAILY_BUDGET_KEY, _AUTONOMY_DAILY_BUDGET_DEFAULT)),
+            0,
+            int(cfg.get(_AUTONOMY_DAILY_BUDGET_KEY, _AUTONOMY_DAILY_BUDGET_DEFAULT)),
         )
         if not self._budget.allows(ts):
             return None
@@ -554,7 +554,10 @@ class ProactiveGovernor:
             "idle_for": max(0.0, ts - self._last_activity),
             "in_flight": self._in_flight,
             "budget_spent_today": self._budget.spent(ts),
-            "budget_cap": _AUTONOMY_DAILY_BUDGET_DEFAULT,
+            "budget_cap": max(
+                0,
+                int(cfg.get(_AUTONOMY_DAILY_BUDGET_KEY, _AUTONOMY_DAILY_BUDGET_DEFAULT)),
+            ),
             "usefulness": round(self._usefulness.value, 4),
             "pending_verdicts": len(self._pending_outcomes),
         }

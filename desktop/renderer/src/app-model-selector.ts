@@ -113,7 +113,7 @@ export function bindInputModelSelectorImpl(this: any): void {
   // dialog, ...) renders its own UI but applies switches through one gate.
   const workspaceLabelSuffix = (): string => {
     const s = getState();
-    if (s.workspaceMode !== "iwork") return "";
+    if (s.workspaceMode !== "workspace") return "";
     const ws = (s.workspaces || []).find((w) => w.path === s.activeWorkspace);
     if (ws && isDemoMode()) return " · " + demoWorkspaceName(ws.path);
     return " · " + (ws ? ws.name : t("workspace.selectWorkspace"));
@@ -180,7 +180,7 @@ export function bindInputModelSelectorImpl(this: any): void {
     let activeIdx = st.activeModelIndex;
     const active = allModels[activeIdx];
     const enabledModels = allModels.filter((m) => m.enabled !== false);
-    // Apply workspace model pool restriction when in iwork mode:
+    // Apply workspace model pool restriction when in workspace mode:
     // only show models that the active workspace has explicitly allowed.
     // The pool is "on" when explicitly enabled OR when a config
     // omitted models_enabled but still carries allowed models.  Critically,
@@ -188,7 +188,7 @@ export function bindInputModelSelectorImpl(this: any): void {
     // (models=[]), not a fallback to the full list.
     let models = enabledModels;
     let poolActive = false;
-    if (st.workspaceMode === "iwork" && st.activeWorkspace) {
+    if (st.workspaceMode === "workspace" && st.activeWorkspace) {
       const wsConfig = st.workspaceConfigs[st.activeWorkspace];
       const wsModels = Array.isArray(wsConfig?.models) ? wsConfig.models : [];
       poolActive = wsConfig?.models_enabled === true
@@ -270,13 +270,13 @@ export function bindInputModelSelectorImpl(this: any): void {
         ${lucideIcon("chevron-right")}
       </button>`;
 
-    // Workspace entry -- only in workspace (iwork) mode, below permission
+    // Workspace entry -- only in workspace (workspace) mode, below permission
     // mode and above add-model.  Switching is a pre-conversation decision:
     // once a message has been sent the session belongs to its workspace,
     // so the entry renders muted (greyed out, unclickable) instead of
     // allowing navigation to the sub-page.
     let workspaceEntry = "";
-    if (st.workspaceMode === "iwork") {
+    if (st.workspaceMode === "workspace") {
       const wsList = st.workspaces || [];
       const activeWs = wsList.find((w) => w.path === st.activeWorkspace);
       const wsLabel = activeWs ? activeWs.name : t("workspace.selectWorkspace");

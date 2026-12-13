@@ -31,11 +31,11 @@
  * permissions of the page, when any were requested, are always the very
  * last block.
  *
- *   header    [favicon] 页面标题
- *   大小      12.4 KB
- *   修改时间   2026-09-10 17:30
- *   位置      D:\…\file.ts
- *   [camera] 摄像头  [mic] 麦克风
+ *   header    [favicon] Page title
+ *   size      12.4 KB
+ *   modified  2026-09-10 17:30
+ *   location  D:\…\file.ts
+ *   [camera] Camera  [mic] Microphone
  */
 
 import { t } from "../features/i18n.js";

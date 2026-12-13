@@ -28,12 +28,15 @@ import MarkdownIt from "markdown-it";
 // show up (js/ts/python/rust/go/java/c/cpp/bash/sql/json/yaml/xml/markdown/…)
 // and is API-compatible with the full instance (getLanguage/highlight).
 import hljs from "highlight.js/lib/common";
+// KaTeX typesets the `$…$` / `$$…$$` formulas models emit in chat answers.
+import katex from "katex";
 import { escapeHtml } from "../core/text.js";
 // Re-exported so every chat-surface importer keeps one escapeHtml entry point.
 export { escapeHtml };
 import { t } from "../features/i18n.js";
 import { getState, openRoutedLink, showToast } from "../core/state.js";
 import { flashCopyButton } from "./chat_tool_display.js";
+import { smoothScrollBehavior } from "../core/motion.js";
 
 const md = new MarkdownIt({
   html: true,
@@ -42,7 +45,7 @@ const md = new MarkdownIt({
   breaks: true,
 });
 
-// linkify-it treats scheme-less tokens like `refines.md` or `查看记忆.md` as
+// linkify-it treats scheme-less tokens like `refines.md` or `view-memory.md` as
 // web domains because `.md` (and a few other source/doc extensions) are also
 // real country-code TLDs, and non-ASCII names get punycode-encoded into
 // `http://xn--.../`. Those are almost always file references the model cites
@@ -62,7 +65,7 @@ md.linkify.set({
 
 /**
  * The info string after a fence is written by the model, not by us: it can be
- * ```Python, ```py title="x", ```{.js}, or localised (```命令). Resolve it to a
+ * ```Python, ```py title="x", ```{.js}, or localised (```command). Resolve it to a
  * highlight.js grammar id when one exists, otherwise keep the raw token for
  * display -- label comes from the info string, never from a generic fallback.
  */
@@ -135,6 +138,166 @@ md.renderer.rules.code_inline = (tokens: any[], idx: number) => {
   const content = tokens[idx].content;
   return `<code class="inline-code">${escapeHtml(content)}</code>`;
 };
+
+// ── Math (LaTeX) ───────────────────────────────────────────────────
+// Models write formulas as `$…$` / `$$…$$` (sometimes the LaTeX `\(…\)` /
+// `\[…\]` pair). markdown-it has no math rule of its own, so both forms are
+// parsed here and typeset with KaTeX. Rendered HTML is memoised per
+// (mode, tex): the streaming re-parse re-runs this renderer every ~90 ms, and
+// without the cache a message holding ten formulas would re-typeset all of
+// them on every tick.
+const mathCache = new Map<string, string>();
+const MATH_CACHE_MAX = 500;
+
+function renderMathHtml(tex: string, displayMode: boolean): string {
+  const key = (displayMode ? "D:" : "I:") + tex;
+  const cached = mathCache.get(key);
+  if (cached !== undefined) return cached;
+  let html: string;
+  try {
+    html = katex.renderToString(tex, {
+      displayMode,
+      throwOnError: false,
+      errorColor: "#e5484d",
+      strict: "ignore",
+      trust: false,
+      output: "htmlAndMathml",
+    });
+  } catch (err) {
+    // A malformed formula must never take the whole message down with it.
+    console.warn("[markdown] katex failed:", err);
+    html = `<span class="math-error">${escapeHtml(tex)}</span>`;
+  }
+  if (mathCache.size >= MATH_CACHE_MAX) mathCache.clear();
+  mathCache.set(key, html);
+  return html;
+}
+
+/**
+ * Block math: `$$ … $$` or `\[ … \]`, delimiters on one line or spanning
+ * several. Registered before `fence` so the opener is claimed first.
+ */
+md.block.ruler.before("fence", "math_block", (state: any, startLine: number, endLine: number, silent: boolean): boolean => {
+  const src: string = state.src;
+  const pos = state.bMarks[startLine] + state.tShift[startLine];
+  const lineEnd = state.eMarks[startLine];
+  let open = "";
+  let close = "";
+  if (src.startsWith("$$", pos)) {
+    open = "$$";
+    close = "$$";
+  } else if (src.startsWith("\\[", pos)) {
+    open = "\\[";
+    close = "\\]";
+  } else {
+    return false;
+  }
+  const firstLine = src.slice(pos + open.length, lineEnd);
+  let tex = "";
+  let lastLine = startLine;
+  const onOpenLine = firstLine.indexOf(close);
+  if (onOpenLine !== -1) {
+    tex = firstLine.slice(0, onOpenLine);
+  } else {
+    const parts = [firstLine];
+    let found = false;
+    for (let line = startLine + 1; line < endLine; line++) {
+      const text = src.slice(state.bMarks[line] + state.tShift[line], state.eMarks[line]);
+      const at = text.indexOf(close);
+      lastLine = line;
+      if (at !== -1) {
+        parts.push(text.slice(0, at));
+        tex = parts.join("\n");
+        found = true;
+        break;
+      }
+      parts.push(text);
+    }
+    if (!found) return false;
+  }
+  tex = tex.trim();
+  if (!tex) return false;
+  if (silent) return true;
+  const token = state.push("math_block", "math", 0);
+  token.block = true;
+  token.content = tex;
+  token.markup = open;
+  token.map = [startLine, lastLine + 1];
+  state.line = lastLine + 1;
+  return true;
+}, { alt: ["paragraph", "reference", "blockquote", "list"] });
+
+/**
+ * Inline math: `$ … $` or `\( … \)`. The `$` form keeps the usual currency
+ * guards (no space just inside the delimiters, no digit right after the
+ * closing `$`), so "$5 and $10" stays prose instead of becoming a formula.
+ */
+md.inline.ruler.before("escape", "math_inline", (state: any, silent: boolean): boolean => {
+  const src: string = state.src;
+  const pos = state.pos;
+  let close = "";
+  let openLen = 0;
+  let display = false;
+  if (src.charCodeAt(pos) === 0x24 && src.charCodeAt(pos + 1) === 0x24) {
+    // `$$…$$` written mid-sentence: still typeset as display math, but inside
+    // the paragraph's own flow (a block token cannot be split out of one).
+    close = "$$";
+    openLen = 2;
+    display = true;
+  } else if (src.charCodeAt(pos) === 0x24) {
+    close = "$";
+    openLen = 1;
+  } else if (src.charCodeAt(pos) === 0x5c && src.charCodeAt(pos + 1) === 0x28) {
+    close = "\\)";
+    openLen = 2;
+  } else {
+    return false;
+  }
+  const start = pos + openLen;
+  if (close === "$" || close === "$$") {
+    const c = src.charCodeAt(start);
+    if (c === 0x20 || c === 0x09 || c === 0x0a || (c >= 0x30 && c <= 0x39)) return false;
+    if (close === "$" && c === 0x24) return false;
+  }
+  const lineEnd = src.indexOf("\n", start);
+  let end = src.indexOf(close, start);
+  while (end !== -1) {
+    if (close === "$" || close === "$$") {
+      const prev = src.charCodeAt(end - 1);
+      if (prev === 0x20 || prev === 0x09 || prev === 0x5c) {
+        end = src.indexOf(close, end + 1);
+        continue;
+      }
+      if (close === "$" && src.charCodeAt(end + 1) >= 0x30 && src.charCodeAt(end + 1) <= 0x39) {
+        end = src.indexOf(close, end + 1);
+        continue;
+      }
+    }
+    break;
+  }
+  if (end === -1 || (lineEnd !== -1 && end > lineEnd)) return false;
+  const tex = src.slice(start, end).trim();
+  if (!tex) return false;
+  if (!silent) {
+    const token = state.push("math_inline", "math", 0);
+    token.content = tex;
+    token.markup = openLen === 1 ? "$" : openLen === 2 ? "$$" : "\\(";
+    token.display = display;
+  }
+  state.pos = end + close.length;
+  return true;
+});
+
+md.renderer.rules.math_inline = (tokens: any[], idx: number) => {
+  const token = tokens[idx];
+  if (token.display) {
+    return `<span class="math-inline math-block--inline">${renderMathHtml(token.content, true)}</span>`;
+  }
+  return `<span class="math-inline">${renderMathHtml(token.content, false)}</span>`;
+};
+
+md.renderer.rules.math_block = (tokens: any[], idx: number) =>
+  `<div class="math-block">${renderMathHtml(tokens[idx].content, true)}</div>\n`;
 
 // ── Reference chips ────────────────────────────────────────────────
 // The model wraps anything the user may want to open (file, directory,
@@ -357,7 +520,7 @@ export function scrollToMarkdownAnchor(container: HTMLElement, anchor: string): 
   const safe = CSS.escape(id);
   const el = container.querySelector(`[id="${safe}"], a[name="${safe}"]`);
   if (!el) return false;
-  el.scrollIntoView({ behavior: "smooth", block: "start" });
+  el.scrollIntoView({ behavior: smoothScrollBehavior(), block: "start" });
   return true;
 }
 

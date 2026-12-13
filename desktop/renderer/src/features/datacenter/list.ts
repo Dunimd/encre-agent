@@ -136,7 +136,7 @@ export function buildList(input: ListInput): string {
 }
 
 /**
- * The pager under a record table: previous, `第 x / y 页`, next. It renders
+ * The pager under a record table: previous, `Page x / y`, next. It renders
  * nothing for a single page; `module.ts` owns the current page number and
  * re-renders on click.
  */

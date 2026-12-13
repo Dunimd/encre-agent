@@ -62,6 +62,7 @@ Public API highlights:
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import time
@@ -70,11 +71,11 @@ from typing import Any
 
 from encre import AgentConfig, ModelConfig
 from encre import ProviderConfig, SubAgentConfig
-from encre import load_config, save_config
+from encre import config_store, load_config
 from encre.keybinds import save_keybinds
 from encre.model_selection import model_identity, resolve_model_index
 from encre.protocol.handlers.base import _inject_context_windows, _resolve_model_context_windows
-from encre.protocol.handlers.workspace_store import _save_workspace_config
+from encre.protocol.handlers.workspace_store import _load_workspace_config, _save_workspace_config
 from encre.server.protocol import (
     ClientAgentCreate,
     ClientAgentDelete,
@@ -109,7 +110,6 @@ from encre.server.protocol import (
 )
 from encre import is_synthetic_user_message
 from encre.settings_manager import (
-    _GENERAL_SETTINGS_KEYS,
     load_settings,
     save_custom_slash_commands,
 )
@@ -198,11 +198,17 @@ class SettingsHandlers:
           persistence.
         - ``custom_slash_commands``, ``keybinds`` -> their own persistence
           helpers.
+        - ``plugin_config/<plugin>/<field>`` -> the canonical plugin-settings
+          store (:func:`encre.config_store.set_plugin_config`).  Plugin rows in
+          the settings panel write here, so a value set in the UI is the same
+          one the plugin reads at runtime through
+          :meth:`encre.plugins.context.PluginContext.plugin_config_get`.
         - ``network_proxy_*`` -> persisted like every other UI key, then
           mirrored onto the proxy environment variables by
-          :func:`encre.proxy_env.apply_network_proxy` and the backend is
-          rebuilt so LLM clients pick the new tunnel up. Empty strings are
-          honoured here (clearing a field is a real operation).
+          :func:`encre.proxy_env.apply_network_proxy`; the backend is rebuilt
+          **after** that apply, because HTTP clients snapshot the proxy when
+          they are constructed. Empty strings are honoured here (clearing a
+          field is a real operation).
         - ``permission_settings`` -> :func:`Agent.safety.set_policies` for
           immediate enforcement plus a merge into config. An empty dict is a
           read request and returns the persisted values.
@@ -238,57 +244,120 @@ class SettingsHandlers:
         )
         _rebuild = (_backend_keys | _network_proxy_keys) & set(msg.config.keys())
         logger.info("[configure] keys=%s, rebuild=%s", list(msg.config.keys()), _rebuild)
+        # Plugin-declared settings rows write into the canonical
+        # ``plugin_config/<plugin>/<field>`` namespace.  They are collected
+        # here and handed to the plugin-config store below: a generic
+        # ``setattr`` cannot own them (they are not EncreConfig fields) and
+        # silently dropping them is exactly why plugin settings never survived
+        # a restart.
+        _plugin_patch: dict[str, Any] = {}
+        _applied_panel_values: dict[str, Any] = {}
+        _string_list_keys = {"device_context_providers", "model_pool_cycle_order"}
         for key, value in msg.config.items():
-            # Proxy fields treat "" as a deliberate clear (blanking the
-            # username/password/host is a meaningful action there); all other
-            # keys retain the skip-empty rule so a half-filled form cannot
-            # wipe working settings.
-            if value is None or (value == "" and not key.startswith("network_proxy_")):
-                logger.info("[configure] skip key=%s (empty/null)", key)
+            # Null means "do not change" for every field.  An empty string is
+            # a real value for text/path/proxy fields: it clears the previous
+            # value.  Lists may also be emptied explicitly (provider
+            # whitelist, model-cycle order).
+            if value is None:
+                logger.info("[configure] skip key=%s (null)", key)
                 continue
-            if key == "default_search_engine_url":
-                set_search_engine_url(str(value))
+            if key == "permission_settings":
+                # Owned by the dedicated merge/read branch below.  Generic
+                # setattr here would replace the whole policy table before
+                # that branch could merge the partial patch.
+                continue
             if hasattr(session.agent.config, key):
                 old_val = getattr(session.agent.config, key)
-                # The renderer sends toggle values as the strings "true"/"false".
-                # Coerce them back to the field's original type so a bool field
-                # cannot end up holding the truthy string "false".
-                if isinstance(old_val, bool) and not isinstance(value, bool):
-                    value = str(value).strip().lower() in ("1", "true", "yes", "on")
-                elif isinstance(old_val, int) and not isinstance(old_val, bool) and not isinstance(value, int):
-                    with contextlib.suppress(TypeError, ValueError):
+                try:
+                    if isinstance(old_val, bool) and not isinstance(value, bool):
+                        value = str(value).strip().lower() in ("1", "true", "yes", "on")
+                    elif isinstance(old_val, int) and not isinstance(old_val, bool) and not isinstance(value, int):
                         value = int(value)
+                    elif isinstance(old_val, float) and not isinstance(value, (int, float)):
+                        value = float(value)
+                    elif key in _string_list_keys and not isinstance(value, list):
+                        if isinstance(value, str) and value.strip():
+                            decoded = json.loads(value)
+                            if not isinstance(decoded, list):
+                                raise ValueError("expected a JSON list")
+                            value = decoded
+                        elif value == "":
+                            value = []
+                        else:
+                            raise ValueError("expected a list")
+                    if key in _string_list_keys:
+                        if not isinstance(value, list):
+                            raise ValueError("expected a list")
+                        value = [str(item) for item in value if str(item)]
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    logger.warning("[configure] key=%s rejected invalid value %r", key, value)
+                    continue
                 setattr(session.agent.config, key, value)
+                if key in config_store.PANEL_SETTING_KEYS:
+                    _applied_panel_values[key] = value
                 logger.info("[configure] set %s: %r -> %r", key, old_val, value)
+            elif key.startswith("plugin_config/"):
+                _plugin_patch[key] = value
             else:
                 logger.warning("[configure] key=%s NOT found on EncreConfig, skipping", key)
-        # Mirror general settings (language, language_preference, etc.) into
-        # _default_config so sessions created later (new_session / resume)
-        # inherit them rather than falling back to "auto"/"en".
-        for key in _GENERAL_SETTINGS_KEYS:
-            if key in msg.config and msg.config.get(key) != "" and hasattr(self._default_config, key):
-                setattr(self._default_config, key, msg.config[key])
-        # Force clear the live session's system-prompt cache whenever language
-        # or language_preference changes. The cache is keyed on the old
-        # language, so leaving it would make the next turn keep using the
-        # previous language's instructions.
-        if {"language", "language_preference"} & set(msg.config.keys()):
+        # Mirror accepted panel settings into _default_config so sessions
+        # created later (new_session / resume) inherit them instead of stale
+        # values.  _applied_panel_values excludes rejected/unknown keys and
+        # null values; canonical request values preserve coercion and
+        # deliberate empty strings/lists.
+        _previous_global_language = getattr(self._default_config, "language", None)
+        for key, value in _applied_panel_values.items():
+            if hasattr(self._default_config, key):
+                setattr(self._default_config, key, value)
+        if "default_search_engine_url" in _applied_panel_values:
+            set_search_engine_url(_applied_panel_values["default_search_engine_url"])
+        # Existing sessions keep the config snapshot they were created with;
+        # run_config is only used when a session is loaded/created.  Mirror
+        # process-global panel values into those live objects too, otherwise
+        # the same setting works in one conversation and silently stays stale
+        # in another until restart.  A workspace's explicit language override
+        # is the exception: it must survive a global language change.
+        if _applied_panel_values and self._manager is not None:
+            for other in self._manager.iter_sessions():
+                if other is session:
+                    continue
+                other_cfg = getattr(getattr(other, "agent", None), "config", None)
+                if other_cfg is None:
+                    continue
+                workspace = str(getattr(other_cfg, "workspace", "") or "").strip()
+                workspace_overrides: dict[str, Any] | None = None
+                for key, value in _applied_panel_values.items():
+                    if not hasattr(other_cfg, key):
+                        continue
+                    if key == "language":
+                        if workspace_overrides is None:
+                            workspace_overrides = _load_workspace_config(workspace) if workspace else {}
+                        if "language" in workspace_overrides:
+                            continue
+                        # Preserve a value that differs from the previous
+                        # global default (for example an externally resumed
+                        # session with its own language), but update sessions
+                        # that still inherit the old global value.
+                        if getattr(other_cfg, key, None) != _previous_global_language:
+                            continue
+                    setattr(other_cfg, key, value)
+                if {"language", "language_preference"} & _applied_panel_values.keys():
+                    other_loop = getattr(getattr(other, "agent", None), "loop", None)
+                    if other_loop is not None:
+                        other_loop._sys_prompt_cache = None
+        # The requesting session may have a workspace language override too:
+        # restore it after applying a global language patch to the live object.
+        _request_workspace = str(getattr(session.agent.config, "workspace", "") or "").strip()
+        _request_ws_overrides = _load_workspace_config(_request_workspace) if _request_workspace else {}
+        if "language" in _request_ws_overrides:
+            session.agent.config.language = _request_ws_overrides["language"]
+        # Force clear the requesting session's system-prompt cache whenever
+        # language or language_preference changes. The cache is keyed on the
+        # old language, so leaving it would reuse the previous instructions.
+        if {"language", "language_preference"} & _applied_panel_values.keys():
             if hasattr(session, "agent") and hasattr(session.agent, "loop"):
                 session.agent.loop._sys_prompt_cache = None
                 logger.info("[configure] cleared _sys_prompt_cache due to language change")
-        if _rebuild:
-            session.agent.rebuild_backend()
-            logger.info("[configure] backend rebuilt due to key change")
-            # Mirror the backend keys into _default_config so adapter and iClaw
-            # sessions spawned by the EventRouter use the same credentials
-            # instead of the stale startup values.
-            for key in _backend_keys:
-                if key in msg.config and msg.config.get(key):
-                    setattr(self._default_config, key, msg.config[key])
-            if "models" in msg.config and isinstance(msg.config["models"], list):
-                self._default_config.models = [ModelConfig.from_dict(m) if isinstance(m, dict) else m for m in msg.config["models"]]
-                self._default_config.apply_active_model()
-                logger.info("[configure] synced models to _default_config")
         if self._adapter_manager:
             adapter_keys = {k: v for k, v in msg.config.items() if k.startswith("adapter_")}
             if adapter_keys:
@@ -349,12 +418,26 @@ class SettingsHandlers:
                     # (splitting capabilities from per-tool entries itself), so
                     # writing it here is all that is needed.
                     session.agent.config.permission_settings = {**session.agent.config.permission_settings, **raw}
+                    self._default_config.permission_settings = dict(session.agent.config.permission_settings)
                     session.agent.safety.invalidate_policy_cache()
+                    for other in self._manager.iter_sessions() if self._manager is not None else ():
+                        if other is session:
+                            continue
+                        other_cfg = getattr(getattr(other, "agent", None), "config", None)
+                        if other_cfg is None:
+                            continue
+                        other_cfg.permission_settings = dict(session.agent.config.permission_settings)
+                        with contextlib.suppress(Exception):
+                            other.agent.safety.invalidate_policy_cache()
                     logger.info("[configure] applied permission_settings (%d entries)", len(raw))
         # A single write at the end: models, adapters, UI settings and
         # permission_settings all hit disk in one pass, so a partially
         # updated config can never be saved.
         self._persist_config(session)
+        if _plugin_patch:
+            for pkey, pvalue in _plugin_patch.items():
+                config_store.set_plugin_config(pkey, pvalue)
+            logger.info("[configure] saved %d plugin setting(s)", len(_plugin_patch))
         if _proxy_reapply_keys:
             # Reflect the just-persisted proxy settings into the process
             # environment. Runs AFTER the persist so load_settings() reads the
@@ -377,13 +460,47 @@ class SettingsHandlers:
                 apply_network_proxy(proxy_settings)
             except Exception as exc:
                 logger.warning("[configure] network proxy apply failed: %s", exc)
-        await self._send(ws, "configured", config=msg.config)
+        if _rebuild:
+            # The backend is rebuilt AFTER the proxy environment is refreshed:
+            # every HTTP client snapshots the proxy configuration when it is
+            # constructed, so building it first captured the previous tunnel
+            # and the new proxy setting appeared to have no effect.
+            session.agent.rebuild_backend()
+            logger.info("[configure] backend rebuilt due to key change")
+            # Mirror the backend keys into _default_config so adapter
+            # sessions spawned by the EventRouter use the same credentials
+            # instead of the stale startup values.
+            for key in _backend_keys:
+                if key in msg.config and msg.config.get(key):
+                    setattr(self._default_config, key, msg.config[key])
+            if "models" in msg.config and isinstance(msg.config["models"], list):
+                self._default_config.models = [ModelConfig.from_dict(m) if isinstance(m, dict) else m for m in msg.config["models"]]
+                self._default_config.apply_active_model()
+                logger.info("[configure] synced models to _default_config")
+        # Echo canonical values: accepted fields use their coerced value,
+        # while rejected/null fields echo the current config so an optimistic
+        # renderer can roll back immediately.  Unknown keys are omitted;
+        # adapter and special stores retain their original request values.
+        configured_echo: dict[str, Any] = {}
+        for key in msg.config:
+            if key in _applied_panel_values:
+                configured_echo[key] = _applied_panel_values[key]
+            elif hasattr(session.agent.config, key):
+                configured_echo[key] = getattr(session.agent.config, key)
+            elif key.startswith("plugin_config/"):
+                configured_echo[key] = msg.config[key]
+            elif key.startswith("adapter_") or key in {
+                "custom_slash_commands", "keybinds", "permission_settings"
+            }:
+                configured_echo[key] = msg.config[key]
+        await self._send(ws, "configured", config=configured_echo)
         # Config changed -- push ONLY the fields the patch touched. A full
         # unified push here re-walked every session index, memory store, and
         # telemetry file to refresh the panels the edited keys never affect;
         # incremental patch keeps the same payload shape, so the frontend
         # applies it via the same config applier.
-        await self._send_config_patch(ws, session, before_snapshot)
+        patch = await self._send_config_patch(ws, session, before_snapshot)
+        await self._broadcast_panel_settings(ws, patch)
 
     async def _h_wechat_scan(self, ws: Any, msg: ClientWechatScan) -> None:
         """Request a platform QR code for login and start background polling.
@@ -481,9 +598,10 @@ class SettingsHandlers:
             config_data = await asyncio.to_thread(self._build_config_data, info)
         except Exception:
             config_data = info.agent.config.to_dict(encrypt_api_keys=False)
+            self._apply_panel_settings(config_data, self._default_config or info.agent.config)
         available = await self._build_skills_list(info)
         config_data["available_skills"] = available
-        config_data["workspace_mode"] = "iwork" if self._workspace_path else "normal"
+        config_data["workspace_mode"] = "workspace" if self._workspace_path else "normal"
         config_data["workspace_path"] = self._workspace_path
         from encre.protocol.handlers.base import _apply_session_files_dir
 
@@ -777,7 +895,7 @@ class SettingsHandlers:
             info.agent.config.apply_active_model()
             info.agent.rebuild_backend()
             # Remember the choice in the scope that owns the model (this session in
-            # general mode, the entire workspace in iwork mode).
+            # general mode, the entire workspace in workspace mode).
             self._sync_model_scope(info, msg.model_index)
             self._persist_config(info)
             await self._send_models_updated(ws, info)
@@ -1613,9 +1731,7 @@ class SettingsHandlers:
     async def _h_plugin_config_set(self, ws: Any, msg: ClientPluginConfigSet) -> None:
         """Persist one plugin-config value and confirm to the sender."""
         try:
-            data = load_config()
-            data[str(msg.key)] = msg.value
-            save_config(data)
+            config_store.set_plugin_config(str(msg.key), msg.value)
             await self._send(ws, "plugin_config_saved", key=str(msg.key))
         except Exception as exc:
             logger.error("[plugin_config_set] failed: %s\n%s", exc, traceback.format_exc())
@@ -1640,14 +1756,28 @@ class SettingsHandlers:
         """
         info = self._get_or_create_session()
         self._manager.touch(info.session_id)
-        if msg.system_prompt:
+        if msg.system_prompt is not None:
             info.agent.config.system_prompt = msg.system_prompt
-        if msg.specialty:
+            if not self._workspace_path:
+                self._default_config.system_prompt = msg.system_prompt
+        if msg.specialty is not None and msg.specialty:
             info.agent.config.default_specialty = msg.specialty
-        if msg.permission_mode:
+            if not self._workspace_path:
+                self._default_config.default_specialty = msg.specialty
+        if msg.permission_mode is not None and msg.permission_mode:
             info.agent.config.permission_mode = msg.permission_mode
-        if msg.max_turns > 0:
-            info.agent.config.max_turns = msg.max_turns
+            if not self._workspace_path:
+                self._default_config.permission_mode = msg.permission_mode
+        if msg.max_turns is not None:
+            try:
+                max_turns = int(msg.max_turns)
+            except (TypeError, ValueError):
+                max_turns = -1
+            if max_turns >= 0:
+                info.agent.config.max_turns = max_turns
+                if not self._workspace_path:
+                    self._default_config.max_turns = max_turns
+        info.agent.loop._sys_prompt_cache = None
         self._persist_config(info)
         # A workspace-bound session inherits these fields from the project
         # own ``.encre/config.json`` (see ``_apply_workspace_config``), which
@@ -1660,13 +1790,13 @@ class SettingsHandlers:
         # so the overlay matches the applied config.
         if self._workspace_path:
             ws_patch: dict[str, Any] = {}
-            if msg.system_prompt:
-                ws_patch["system_prompt"] = msg.system_prompt
-            if msg.specialty:
+            if msg.system_prompt is not None:
+                ws_patch["system_prompt"] = msg.system_prompt or None
+            if msg.specialty is not None and msg.specialty:
                 ws_patch["specialty"] = msg.specialty
-            if msg.permission_mode:
+            if msg.permission_mode is not None and msg.permission_mode:
                 ws_patch["permission_mode"] = msg.permission_mode
-            if msg.max_turns > 0:
+            if msg.max_turns is not None and msg.max_turns >= 0:
                 ws_patch["max_turns"] = msg.max_turns
             if ws_patch:
                 try:

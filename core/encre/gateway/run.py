@@ -25,7 +25,7 @@ from __future__ import annotations
 
 """Gateway runner: adapter lifecycle manager and inbound message router.
 
-This module is the Python gateway layer of Encre. It manages the lifecycle of
+This module is part of the Encre Agent product layer. It manages the lifecycle of
 every IM platform adapter registered in
 :data:`encre.gateway.platform_registry.platform_registry` and is the single
 entry point that turns an inbound platform message into a run of the agent
@@ -196,7 +196,7 @@ class GatewayRunner:
       stop/start cycles, so an adapter can be re-enabled without the frontend
       re-sending its tokens.
     - Every adapter registered in ``_instances`` is mirrored into
-      ``router._connected_adapters``, which is what the agent's iClaw prompt
+      ``router._connected_adapters``, which is what the agent's router prompt
       reports as "active IM platforms".
     - ``_session_store`` is closed only by :meth:`stop`.
 
@@ -610,7 +610,7 @@ class GatewayRunner:
             logger.warning("[gateway] relay registration failed (non-fatal): %s", e)
 
         # Replay submit requests that were queued (and persisted) when the
-        # previous process ended.  The drain tasks manage their own iClaw
+        # previous process ended.  The drain tasks manage their own router
         # lock, so no wrapping context is needed here.
         if self._router is not None:
             try:
@@ -769,7 +769,7 @@ class GatewayRunner:
                     await adapter.replay_pending()
                 except Exception as replay_err:
                     logger.warning("[gateway] Pending message replay failed for '%s': %s", name, replay_err)
-                # The router advertises connected adapters into the iClaw
+                # The router advertises connected adapters into the router
                 # prompt, so this list must change together with _instances.
                 if self._router:
                     self._router.set_connected_adapters(list(self._instances.keys()))
@@ -1066,7 +1066,7 @@ class GatewayRunner:
 
         The whole agent interaction is wrapped in two timeouts: an outer
         600 s wall-clock bound so a stuck backend cannot hang the adapter
-        forever, and an inner 30 s bound on :meth:`iclaw_context` so one slow
+        forever, and an inner 30 s bound on :meth:`router_context` so one slow
         desktop session cannot starve platform messages indefinitely.
 
         Args:
@@ -1134,7 +1134,7 @@ class GatewayRunner:
             ]
         try:
             async with asyncio.timeout(600):
-                async with self._router.iclaw_context(timeout=30.0):
+                async with self._router.router_context(timeout=30.0):
                     async for agent_event in self._router.submit_stream(
                         source.platform, event.text, session_id=session_id,
                         target_model_ids=target_model_ids,
@@ -1177,7 +1177,7 @@ class GatewayRunner:
         The adapter is removed from ``_instances`` *before* the status is
         pushed so the UI never shows a dead adapter as connected, and the
         router's connected-adapters list is refreshed in the same tick so
-        the iClaw prompt stops advertising a dead platform.
+        the router prompt stops advertising a dead platform.
 
         Args:
             adapter: The adapter that hit the fatal error. Its private

@@ -98,6 +98,13 @@ _MAX_FILE_STATES_BYTES = 4 * 1024 * 1024
 _MAX_STATE_BYTES = 12 * 1024 * 1024
 _MAX_MESSAGES = 200
 
+#: Commit blobs kept per session.  Every commit embeds the *full* session state,
+#: so an unbounded chain costs O(turns^2) disk (a live tree was measured at
+#: ~9 GB of blobs across ~600 sessions).  The newest window is the rollback
+#: depth a user actually reaches; anything older is unreachable from HEAD and
+#: is pruned on each commit.
+_MAX_COMMITS_PER_SESSION = 64
+
 
 def _json_len(obj: Any) -> int:
     return len(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
@@ -317,6 +324,7 @@ class EncreRollbackGit:
         # Update index
         self._session_index[session_id] = str(_session_dir(session_id))
         self._save_index()
+        self._prune_chain(session_id)
 
         _record_state(
             session,
@@ -330,6 +338,43 @@ class EncreRollbackGit:
         )
 
         return commit_hash
+
+    def _prune_chain(self, session_id: str) -> None:
+        """Delete commit blobs older than the newest ``_MAX_COMMITS_PER_SESSION``.
+
+        A commit carries the full session state, so keeping every turn grows a
+        session quadratically.  The retained window is the rollback depth that
+        is actually reachable; everything below it is deleted here.  The oldest
+        retained commit keeps its ``parent`` pointer, which now resolves to
+        nothing -- "older than the window" is the same answer :meth:`log`
+        already produces for a missing blob, so no pointer rewriting (which
+        would re-hash the whole chain) is needed.
+
+        Args:
+            session_id: Session whose chain to bound.
+        """
+        entries = self.log(session_id, max_count=_MAX_COMMITS_PER_SESSION + 1)
+        if len(entries) <= _MAX_COMMITS_PER_SESSION:
+            return
+        current: str | None = entries[_MAX_COMMITS_PER_SESSION].commit_hash
+        visited: set[str] = set()
+        removed = 0
+        while current and current not in visited:
+            visited.add(current)
+            blob = self._read_object(session_id, current)
+            if blob is None:
+                break
+            try:
+                get_store().delete(str(_obj_path(session_id, current)))
+            except Exception:
+                _log.debug("[rollback] blob delete failed", exc_info=True)
+                break
+            removed += 1
+            current = blob.get("parent")
+        if removed:
+            _log.info(
+                "[rollback] pruned %d commit blob(s) for %s", removed, session_id,
+            )
 
     def log(self, session_id: str, max_count: int = 50) -> list[CommitEntry]:
         """Walk the commit chain from HEAD back to root."""

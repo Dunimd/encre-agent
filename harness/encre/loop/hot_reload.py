@@ -154,7 +154,10 @@ def config_fingerprint(config: Any) -> str:
         return ""
     try:
         canonical = json.dumps(
-            payload, sort_keys=True, default=str, ensure_ascii=False,
+            payload,
+            sort_keys=True,
+            default=str,
+            ensure_ascii=False,
         )
     except Exception:
         logger.warning("[reload] config fingerprint failed", exc_info=True)
@@ -240,13 +243,17 @@ def apply_config_reload(loop: Any, new_config: Any) -> ReloadReport:
     )
     logger.info(
         "[reload] config_changed=%s skills=%d warnings=%d",
-        report.config_changed, report.skills_reloaded, len(report.warnings),
+        report.config_changed,
+        report.skills_reloaded,
+        len(report.warnings),
     )
     return report
 
 
 def _step(
-    failures: list[str], name: str, action: Callable[[], Any],
+    failures: list[str],
+    name: str,
+    action: Callable[[], Any],
 ) -> Any:
     """Run one guarded refresh step.
 
@@ -281,16 +288,13 @@ def _swap_config(loop: Any, new_config: Any) -> None:
 
 
 def _refresh_mode_profile(loop: Any) -> None:
-    """Re-derive the capability profile and the tool set it implies."""
+    """Re-derive the capability profile for the active mode."""
     from encre.modes.mode_profiles import AgentMode, get_mode_profile
 
     raw = getattr(loop, "mode", None)
     mode = raw if isinstance(raw, AgentMode) else AgentMode.GENERAL
     loop.mode = mode
     loop._profile = get_mode_profile(mode)
-    resolver = getattr(loop, "_resolve_tool_set_for_mode", None)
-    if callable(resolver):
-        loop._tool_set_name = resolver()
 
 
 def _refresh_thinking(loop: Any) -> None:
@@ -302,7 +306,9 @@ def _refresh_thinking(loop: Any) -> None:
     thinking = active_model.thinking_config or config.thinking_config
     if thinking is None:
         thinking = resolve_thinking_config(
-            None, config.model, backend_type=config.backend_type,
+            None,
+            config.model,
+            backend_type=config.backend_type,
         )
     loop._thinking_config = thinking
 

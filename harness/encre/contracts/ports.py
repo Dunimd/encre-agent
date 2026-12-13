@@ -231,6 +231,18 @@ class StorePort(Protocol):
         """Store ``data`` under ``key`` (UTF-8 document payload)."""
         ...
 
+    def compare_and_swap(self, key: str, expected: bytes | None, new: bytes) -> bool:
+        """Atomically replace ``key`` when its current value equals ``expected``.
+
+        ``expected=None`` means the key must not exist. The comparison and
+        replacement happen under one store-level critical section. Returns
+        ``True`` when the value was replaced, ``False`` when the current value
+        differs. Stores backed by a shared database or object service must use
+        the service's native atomic primitive; a read followed by a separate
+        write is not a valid implementation.
+        """
+        ...
+
     def delete(self, key: str) -> None:
         """Remove ``key``; missing keys are ignored."""
         ...

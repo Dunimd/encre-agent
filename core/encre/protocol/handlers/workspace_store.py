@@ -25,20 +25,20 @@ from __future__ import annotations
 
 """Workspace persistence: registry, per-workspace config, icons, indices.
 
-Module-level helpers backing the iwork workspace system used by
+Module-level helpers backing the workspace workspace system used by
 ``WorkspacesHandlers`` and the session manager.  Everything here is plain
-filesystem state under ``<data_dir>/iwork`` plus a ``.encre`` directory inside
+filesystem state under ``<data_dir>/workspace`` plus a ``.encre`` directory inside
 each project folder; there is no database.
 
 Four storage areas are managed:
 
-* **Workspace registry** -- ``<data_dir>/iwork/index.json``, an encrypted JSON
+* **Workspace registry** -- ``<data_dir>/workspace/index.json``, an encrypted JSON
   list of ``{id, path, name, opened_at, created_at}`` records.  The id is a
   stable 12-char sha256 prefix of the folder path, so a workspace moved away
   and back to the same path resumes the same identity.
 * **Per-workspace config** -- ``<workspace>/.encre/config.json``, a plaintext
   JSON overlay applied on top of the global config when the workspace is opened.
-* **Icons** -- ``<data_dir>/iwork/<id>/icon.svg`` (generated letter avatar) or
+* **Icons** -- ``<data_dir>/workspaces/<id>/icon.svg`` (generated letter avatar) or
   ``icon.png`` (custom upload); only one is ever considered, with uploads
   taking precedence.
 * **Session index** -- the workspace-scoped session index at
@@ -294,7 +294,7 @@ def _get_workspaces_path() -> str:
         The registry path as a string.  A stale directory left at this path
         is removed before returning so the next save can write through it.
     """
-    path = get_data_dir("iwork", "index.json", ensure=False)
+    path = get_data_dir("workspaces", "index.json", ensure=False)
     if path.is_dir():
         # Self-heal a directory left behind at this path by an mkdir call.
         with contextlib.suppress(OSError):
@@ -326,9 +326,9 @@ def _get_workspace_dir(ws_id: str) -> str:
         ws_id: Workspace id from :func:`_make_workspace_id`.
 
     Returns:
-        ``<data_dir>/iwork/<ws_id>`` as a string.
+        ``<data_dir>/workspaces/<ws_id>`` as a string.
     """
-    return str(get_data_dir("iwork", ws_id))
+    return str(get_data_dir("workspaces", ws_id))
 
 
 def _find_workspace_path(ws_id: str) -> str | None:

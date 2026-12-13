@@ -44,6 +44,8 @@ import { applyServerCommands } from "../ui/slash-commands.js";
 import { hideViewAnimated, showViewAnimated } from "../ui/animate.js";
 import { platformIconHtml, searchEngineIconSrc } from "../ui/icons.js";
 import { formatShortcut } from "../ui/shortcut-display.js";
+import { smoothScrollBehavior } from "../core/motion.js";
+import { TransitionHelper } from "../ui/transition-helper.js";
 // Chart.js is lazy-loaded on first render of the usage panel (see
 // _renderUsageSection), which keeps it out of startup parsing.
 import { showTooltipAt, hideTooltip } from "../ui/tooltip.js";
@@ -213,18 +215,18 @@ export function updateSidebarNavImpl(this: any): void {
     mcp: t("sidebar.mcp"),
     library: t("sidebar.library"),
     skills: t("sidebar.skills"),
-    memory: t("sidebar.eok"),
+    ember: t("sidebar.ember"),
     developer: t("sidebar.developer"),
     about: t("sidebar.about"),
   };
   this.nav.querySelectorAll<HTMLElement>(".settings-nav-item").forEach((item) => {
     const panel = item.getAttribute("data-panel");
     if (panel && labelMap[panel]) {
-      // The agent nav item leads with a `.sa-loader` glyph span — target the
-      // label span explicitly or the glyph grid gets overwritten with text
-      // (CJK labels then wrap one character per 4px grid row, stacking
-      // vertically).
-      const span = item.querySelector("span:not(.sa-loader)");
+      // Several nav items lead with a glyph span (`.sa-agent-mark`,
+      // `.ember-dots`) instead of a `<i data-lucide>`. Target the label by its
+      // `data-i18n` key — a positional `span:not(...)` selector lands on the
+      // glyph slot and replaces the mark with text.
+      const span = item.querySelector("span[data-i18n]");
       if (span) span.textContent = labelMap[panel];
     }
   });
@@ -247,10 +249,11 @@ export async function closeImpl(this: any): Promise<void> {
   // its right edge on exit. Freezing the transition for one frame makes the
   // margin snap instantly, so the content surface stays put.
   const mc = document.getElementById("main-content");
-  // The panel leaves through the shared exit motion instead of vanishing:
-  // it is lifted out of the flow so the chat can take the slot on this very
-  // same frame, and dissolves above it (see `.view-exit` in styles.css).
+  // The panel fades out through the shared exit motion. `.view-leaving` keeps
+  // it displayed (over the chat) until the opacity transition ends, then the
+  // helper applies `.hidden`.
   const settingsView = document.getElementById("settings-view");
+  hideViewAnimated(settingsView, { force: true });
   if (mc) {
     const prev = mc.style.transition;
     mc.style.transition = "none";
@@ -260,7 +263,6 @@ export async function closeImpl(this: any): Promise<void> {
   } else {
     document.getElementById("app")?.classList.remove("settings-mode");
   }
-  hideViewAnimated(settingsView);
   // Leaving settings: shelf everything that belongs to the panel the user was
   // on (an unanswered unbind confirm, a form draft) so it reappears when
   // settings is reopened on that same panel, rather than floating above the
@@ -418,7 +420,7 @@ export function highlightInPanelImpl(this: any, panelId: PanelId, query: string)
   }
   if (!target) return;
 
-  target.scrollIntoView({ behavior: "smooth", block: "center" });
+  target.scrollIntoView({ behavior: smoothScrollBehavior(), block: "center" });
   target.classList.add("settings-search-flash");
   setTimeout(() => target?.classList.remove("settings-search-flash"), 1600);
 }
@@ -476,6 +478,28 @@ export function switchPanelImpl(this: any, id: PanelId): void {
     item.classList.toggle("active", item.getAttribute("data-panel") === id);
   });
 
+  // Crossfade the outgoing panel: keep it painted as an absolute overlay
+  // while the incoming panel fades in through @starting-style.
+  document.querySelectorAll<HTMLElement>("#settings-view .settings-panel.leaving")
+    .forEach((panel) => panel.classList.remove("leaving"));
+  document.querySelectorAll<HTMLElement>("#settings-view .settings-panel.active")
+    .forEach((panel) => {
+      if (panel.id === `panel-${id}`) return;
+      panel.classList.remove("active");
+      panel.classList.add("leaving");
+      let done = false;
+      const finish = (ev?: Event): void => {
+        if (done) return;
+        if (ev && ev.target !== panel) return;
+        done = true;
+        panel.removeEventListener("animationend", finish);
+        window.clearTimeout(timer);
+        panel.classList.remove("leaving");
+      };
+      const timer = window.setTimeout(finish, TransitionHelper.step("--motion-exit", 120) + 40);
+      panel.addEventListener("animationend", finish);
+    });
+
   Object.entries(this.panels).forEach(([key, el]) => {
     el.classList.toggle("active", false);
   });
@@ -521,12 +545,12 @@ export function switchPanelImpl(this: any, id: PanelId): void {
   } else if (id === "agent") {
     this.panels.agent.classList.add("active");
     this.renderAgent();
-  } else if (id === "memory") {
-    // Self-evolution: the memory panel slot hosts the self-evolution config
-    // page. The memory graph is a drill-in view of this panel, not a separate
+  } else if (id === "ember") {
+    // Ember hosts the self-evolution console; the memory graph is a drill-in
+    // view of this panel, not a separate settings destination.
     // one.
-    this.panels.memory.classList.add("active");
-    this.renderEokPanel();
+    this.panels.ember.classList.add("active");
+    this.renderEmberPanel();
   } else if (id === "usage") {
     this.panels.usage.classList.add("active");
     void this._renderUsageSection();
@@ -631,7 +655,7 @@ export function renderAllImpl(this: any): void {
   run("library", () => this.renderLibrary());
   run("skills", () => this.renderSkills());
   run("hooks", () => this.renderHooks());
-  run("memory", () => this.renderEokPanel());
+  run("ember", () => this.renderEmberPanel());
   run("mcp", () => this.renderMcp());
   run("git", () => this.renderGit());
   run("worktrees", () => this.renderWorktrees());

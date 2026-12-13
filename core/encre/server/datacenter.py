@@ -56,7 +56,7 @@ from pathlib import Path
 from typing import Any
 
 from encre import get_data_dir
-from encre.server.session_manager import EOK_SESSION_ID
+from encre.server.session_manager import EMBER_SESSION_ID
 
 logger = logging.getLogger("encre.server.datacenter")
 
@@ -74,18 +74,6 @@ _trace_cache_payload: dict[str, Any] | None = None
 # Safety valve: the largest real tree (rollback/) holds ~7.7k entries; a
 # hard cap keeps a pathological directory from pinning a worker thread.
 _MAX_ENTRIES = 50_000
-
-# Loose files that sit directly in the data root.  They belong to no
-# dedicated subtree, so they are counted under the ``cache`` module.
-_ROOT_LOOSE_FILES = (
-    "ea_manifest_cache.json",
-    "keybinds.json",
-    "autostart.json",
-    "gateway_routing.db",
-    "mcp.json",
-    "yimd.pid",
-    "automation_history.json.bak",
-)
 
 
 def _walk_stats(path: Path) -> tuple[int, int]:
@@ -129,7 +117,7 @@ def _walk_stats(path: Path) -> tuple[int, int]:
 def _dir_tree_stats(path: Path) -> tuple[int, int]:
     """Return ``(child_dirs, bytes)`` for a directory-shaped store in one pass.
 
-    Directory stores (``sessions/``, ``iwork/``, ``sub_agents/``,
+    Directory stores (``sessions/``, ``workspace/``, ``sub_agents/``,
     ``rollback/``) report child directories as their record unit *and* their
     bytes via a single walk.  The root's direct child directories are
     counted while the stack descent collects bytes, under the same
@@ -267,9 +255,8 @@ def _survey_uncached() -> dict[str, Any]:
     """Run the uncached scan behind :func:`survey` (same scan, same contract)."""
     root = get_data_dir(ensure=False)
 
-    # Inline location builders keep the spec table below legible: the table
+    # Inline location builder keeps the spec table below legible: the table
     # is the actual contract with the renderer.
-    root_file = lambda name: (root / name, "file")  # noqa: E731
     root_tree = lambda name: (root / name, "tree")  # noqa: E731
 
     module_specs: dict[str, dict[str, list[tuple[Path, str]]]] = {
@@ -285,31 +272,27 @@ def _survey_uncached() -> dict[str, Any]:
             "perms": [],
         },
         "logs": {
-            "runlog": [(root / "yimd.log", "file")],
-            "events": [root_tree("events")],
+            "runlog": [(root / "encre.log", "file")],
+            "events": [root_tree("telemetry/events")],
             "telemetry": [root_tree("telemetry")],
-            "audit": [root_tree("audit")],
-            "evolution": [root_tree("evolution"), root_tree("memory/evolution")],
+            "audit": [root_tree("telemetry/audit")],
+            "evolution": [root_tree("memory/evolution")],
             "fillaudit": [(root / "telemetry" / "fill.jsonl", "file")],
         },
         "runtime": {
             "sessions": [(root / "sessions", "dirs")],
-            "workspaces": [(root / "iwork", "dirs")],
+            "workspaces": [(root / "workspaces", "dirs")],
             "subagents": [(root / "sub_agents", "dirs")],
-            "iclaw": [root_tree("iclaw")],
-            "autohistory": [root_file("automation_history.json")],
-            "jobs": [root_file("jobs.json")],
+            "autohistory": [(root / "runtime" / "automation_history.json", "file")],
+            "jobs": [(root / "runtime" / "jobs.json", "file")],
         },
         "system": {
             "keyfile": [(root / "keys" / "keyfile", "file")],
             "rollback": [(root / "rollback", "dirs")],
             "safety": [root_tree("safety")],
             "device": [root_tree("device_context")],
-            "bridge": [
-                root_tree("weixin"),
-                root_file("notifications.enc"),
-            ],
-            "cache": [(root / name, "file") for name in _ROOT_LOOSE_FILES],
+            "bridge": [root_tree("gateway/connectors/weixin")],
+            "cache": [root_tree("cache"), root_tree("config"), root_tree("gateway")],
         },
     }
 
@@ -637,11 +620,11 @@ _BROWSER_ROW_READERS = {
 
 # Desktop sessions are spread over several stores that all follow the same
 # layout (``index.json`` summary table + one directory per session carrying
-# an encrypted ``meta.json``): the global tree, the iClaw tree where the
-# gateway persists IM-adapter conversations, and one tree per registered
-# iWork workspace.  The sessions module page spans all of them so the
+# an encrypted ``meta.json``): the global tree, the gateway's adapter tree,
+# and one tree per registered Workspace workspace.  The sessions module page spans
+# Workspace workspace.  The sessions module page spans all of them so the
 # operator sees every conversation the app holds, archived sessions included.
-_EXCLUDED_SESSION_CHANNELS = frozenset({"automation", "sub_agent", "eok"})
+_EXCLUDED_SESSION_CHANNELS = frozenset({"automation", "sub_agent", "ember"})
 
 
 def _is_autonomy_session_meta(meta_metadata: Any) -> bool:
@@ -669,9 +652,8 @@ def _iter_sessions_stores(root: Path) -> Any:
     """Yield every sessions directory that can hold desktop sessions.
 
     The union mirrors ``SessionManager._all_sessions_dirs``: the global
-    store, the iClaw store (where gateway/IM conversations persist), and one
-    store per iWork workspace directory.  Missing stores are skipped -- an
-    install with no iWork workspaces has no rows to lose.
+    store plus one store per Workspace workspace directory.  Missing stores are
+    skipped -- an install with no Workspace workspaces has no rows to lose.
 
     Args:
         root: The data root.
@@ -680,10 +662,9 @@ def _iter_sessions_stores(root: Path) -> Any:
         Existing sessions directory paths.
     """
     yield root / "sessions"
-    yield root / "iclaw" / "sessions"
-    iwork = root / "iwork"
+    workspace_root = root / "workspaces"
     try:
-        for ws_dir in iwork.iterdir():
+        for ws_dir in workspace_root.iterdir():
             if ws_dir.is_dir():
                 yield ws_dir / "sessions"
     except OSError:
@@ -741,7 +722,7 @@ def _rows_for_sessions(root: Path) -> list[dict[str, Any]]:
 
     Returns:
         Rows sorted newest-activity first.  ``channel`` keeps the raw wire
-        value (``normal`` / ``iwork`` / ``iclaw`` / platform name) so the
+        value (``normal`` / ``workspace`` / platform name) so the
         filter dropdown shows exactly what the store holds.
     """
     from encre.secure_io import read_json
@@ -764,7 +745,7 @@ def _rows_for_sessions(root: Path) -> list[dict[str, Any]]:
             continue
         for entry in children:
             sid = entry.name
-            if sid.startswith(".") or sid == EOK_SESSION_ID:
+            if sid.startswith(".") or sid == EMBER_SESSION_ID:
                 continue
             meta = read_json(Path(entry.path) / "meta.json")
             if not isinstance(meta, dict):
@@ -812,10 +793,10 @@ def _rows_for_workspaces(root: Path) -> list[dict[str, Any]]:
     """Project every registered workspace into one session-list row.
 
     The display name comes from the encrypted workspace registry (the same
-    source the sidebar uses), never from the ``iwork/<id>`` directory name,
+    source the sidebar uses), never from the ``workspaces/<id>`` directory name,
     which is a storage key, not a name.  One row per registry entry; the
     conversation count is the number of session dirs with a readable
-    ``meta.json`` under that workspace's ``iwork/<id>/sessions``, and
+    ``meta.json`` under that workspace's ``workspaces/<id>/sessions``, and
     ``updated`` is the newest such meta mtime -- a workspace's activity equals
     its conversations' activity.  ``created`` is the registry's own
     ``created_at`` (the record's own timestamp, not a stat guess).
@@ -855,7 +836,7 @@ def _rows_for_workspaces(root: Path) -> list[dict[str, Any]]:
             {
                 "id": ws_id,
                 "name": str(ws.get("name") or ws_id),
-                "channel": "iwork",
+                "channel": "workspace",
                 "source": "",
                 "platform": "",
                 "workspace": str(ws.get("name") or ws_id),

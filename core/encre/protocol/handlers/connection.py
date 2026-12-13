@@ -108,7 +108,6 @@ class ConnectionState:
     # Tasks spawned on this connection's behalf; cancelled on disconnect so a
     # dead client cannot keep the Encre Agent Core busy or hold a session open.
     tasks: set[asyncio.Task[Any]] = field(default_factory=set)
-    iclaw_task: asyncio.Task[Any] | None = None
     wechat_poll_tasks: dict[str, asyncio.Task[Any]] = field(default_factory=dict)
 
     def reset_binding(self) -> None:
@@ -338,6 +337,5 @@ CONNECTION_SCOPED_ATTRS: tuple[str, ...] = (
     "term_sessions",
     "term_seq",
     "tasks",
-    "iclaw_task",
     "wechat_poll_tasks",
 )

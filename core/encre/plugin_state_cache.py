@@ -41,12 +41,12 @@ from encre import get_data_dir
 
 logger = get_logger(__name__)
 
-FILENAME = "plugin_states.json"
+_CACHE_NAME = "cache.json"
 
 
 def _path():
     """Return the path of the persisted snapshot under the data tree."""
-    return get_data_dir(FILENAME, ensure=False)
+    return get_data_dir("plugins", "state", _CACHE_NAME, ensure=False)
 
 
 def read_plugin_states() -> list[dict[str, Any]] | None:

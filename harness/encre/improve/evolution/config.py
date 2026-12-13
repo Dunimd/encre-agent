@@ -65,7 +65,7 @@ class EvolutionConfig:
         from encre.improve.evolution.reviewer import BackgroundReviewer
 
         return cls(
-            learner=EncreEvolutionLearner(storage_path=str(get_data_dir() / "evolution" / "state.json")),
+            learner=EncreEvolutionLearner(storage_path=str(get_data_dir() / "memory" / "evolution" / "state.json")),
             optimizer=EncreStrategyOptimizer(),
             reflex=EncreReflexLoop(enabled=True),
             meta=EncreMetaCognition(),
@@ -82,7 +82,7 @@ class EvolutionConfig:
         from encre.improve.evolution.reflex import EncreReflexLoop
 
         return cls(
-            learner=EncreEvolutionLearner(storage_path=str(get_data_dir() / "evolution" / "state.json")),
+            learner=EncreEvolutionLearner(storage_path=str(get_data_dir() / "memory" / "evolution" / "state.json")),
             optimizer=EncreStrategyOptimizer(),
             reflex=EncreReflexLoop(enabled=False),
             meta=EncreMetaCognition(),

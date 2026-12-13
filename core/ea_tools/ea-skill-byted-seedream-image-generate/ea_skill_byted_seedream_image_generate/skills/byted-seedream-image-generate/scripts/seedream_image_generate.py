@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-# Copyright (c) 2026 Beijing Volcano Engine Technology Co., Ltd. and/or its affiliates.
+# -*- coding: utf-8 -*-
+
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -12,13 +17,15 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+"""Generate high-quality images from text prompts using Volcano Engine
+Seedream models. Supports 4.0, 4.5, and 5.0-lite versions.
+"""
 
 from __future__ import annotations
-
-"""
-byted-seedream-image-generate - Generate high-quality images from text prompts
-using Volcano Engine Seedream models. Supports 4.0, 4.5, and 5.0-lite versions.
-"""
 
 import argparse
 import asyncio

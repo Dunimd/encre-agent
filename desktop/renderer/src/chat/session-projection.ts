@@ -43,7 +43,7 @@ function escIconText(s: string): string {
  * list, the workspace manager archive view and (mirrored) the tray popup so
  * every surface renders the same icons.
  *
- * With `force` (workspace/iWork rows), an icon is ALWAYS returned: the real
+ * With `force` (workspace/Workspace rows), an icon is ALWAYS returned: the real
  * icon when the workspace is known, a deterministic letter avatar derived
  * from the path when the workspace list has not loaded it yet, and a neutral
  * default avatar when the session carries no workspace path at all — the icon
@@ -77,9 +77,9 @@ export function workspaceIconHtml(
 
 export interface TraySessionData {
   normal: SessionEntryData[];
-  iwork: SessionEntryData[];
+  workspace: SessionEntryData[];
   /** Workspace records (path/name/icon_data only) so the tray popup can
-   *  render each iWork session's owning-workspace icon. */
+   *  render each Workspace session's owning-workspace icon. */
   workspaces: Array<{ path: string; name: string; icon_data?: string }>;
 }
 
@@ -104,14 +104,14 @@ export function dedupeSessions(sessions: readonly SessionEntryData[]): SessionEn
 }
 
 /**
- * Builds the tray popup session data. Both normal and iwork channels are
+ * Builds the tray popup session data. Both normal and workspace channels are
  * flattened, deduplicated session lists — mirroring the unified sidebar
- * "All tasks" view, so the tray no longer groups iwork sessions by
+ * "All tasks" view, so the tray no longer groups workspace sessions by
  * workspace tree.
  */
 export function buildTraySessionData(
   normalSessions: readonly SessionEntryData[],
-  iworkSessions: readonly SessionEntryData[],
+  workspaceSessions: readonly SessionEntryData[],
   workspaces?: readonly { path: string; name: string; icon_data?: string }[],
 ): TraySessionData {
   // Only sessions with at least one message count as history — brand-new
@@ -133,7 +133,7 @@ export function buildTraySessionData(
   };
   return {
     normal: active(normalSessions),
-    iwork: active(iworkSessions),
+    workspace: active(workspaceSessions),
     // Only the fields the tray needs for icon rendering travel over IPC.
     workspaces: (workspaces || [])
       .filter((w) => w && w.path && w.name)

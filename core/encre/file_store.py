@@ -23,7 +23,6 @@
 
 from __future__ import annotations
 
-
 """Product-layer encrypted file store.
 
 The harness ships an in-memory store that writes nothing to disk.  This module
@@ -35,15 +34,67 @@ Product entry points (gateway and desktop server) call :func:`install_storage`
 once, before any session is loaded, so the harness in-memory default is never
 the store that persists anything.
 """
+
+import contextlib
 import os
+import time
+from collections.abc import Iterator
 from pathlib import Path
 
-from encre import StoreEntry
+from encre import StoreEntry, set_secret_codec, set_store, set_summary_db_provider
 from encre.crypto import decrypt, encrypt
-from encre import set_secret_codec, set_store, set_summary_db_provider
 from encre.secure_io import read_bytes, read_text, write_bytes, write_text
 
 __all__ = ["CryptoSecretCodec", "FileStore", "install_storage"]
+
+
+@contextlib.contextmanager
+def _exclusive_file_lock(path: Path, *, timeout_s: float = 10.0) -> Iterator[None]:
+    """Hold an OS-level exclusive lock for one store path.
+
+    OS locks are released by the kernel when a process exits, so a crash cannot
+    leave a permanent stale lock file behind. The lock file itself is harmless
+    and intentionally retained; ownership is the OS lock, not file existence.
+    """
+    lock_path = path.with_name(path.name + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + timeout_s
+    with open(lock_path, "a+b") as handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                if handle.read(1) == b"":
+                    handle.write(b"\0")
+                    handle.flush()
+                while True:
+                    try:
+                        handle.seek(0)
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError(
+                                f"timed out acquiring store lock: {lock_path}"
+                            ) from None
+                        time.sleep(0.01)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            yield
+        finally:
+            with contextlib.suppress(Exception):
+                if os.name == "nt":
+                    import msvcrt
+
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 class CryptoSecretCodec:
@@ -82,6 +133,15 @@ class FileStore:
 
     def write(self, key: str, data: bytes) -> None:
         write_text(key, data.decode("utf-8"))
+
+    def compare_and_swap(self, key: str, expected: bytes | None, new: bytes) -> bool:
+        path = Path(key)
+        with _exclusive_file_lock(path):
+            current = self.read(key)
+            if current != expected:
+                return False
+            self.write(key, new)
+            return True
 
     def delete(self, key: str) -> None:
         try:
@@ -146,6 +206,7 @@ class FileStore:
     # ---- binary object: base64-free encrypted blobs -----------------------
 
     def put_object(self, key: str, data: bytes, *, content_type: str = "") -> None:
+        _ = content_type
         write_bytes(key, data)
 
     def get_object(self, key: str) -> bytes | None:

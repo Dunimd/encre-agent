@@ -40,7 +40,59 @@ def test_public_api_version_is_declared() -> None:
 def test_all_is_stable_and_non_empty() -> None:
     assert isinstance(encre.__all__, list)
     assert len(encre.__all__) == len(set(encre.__all__))
-    assert len(encre.__all__) >= 250
+    # The advertised surface is a curated contract, not a symbol count.  Every
+    # entry point, port, loop-extension and product facade that the SDK, the
+    # product layer and bundled plugins import must stay exported; deleting a
+    # feature means deleting its exports deliberately, never padding the list
+    # with empty names.
+    contract = {
+        "Agent",
+        "AgentConfig",
+        "EncreConfig",
+        "ModelConfig",
+        "run",
+        "stream",
+        "delegate",
+        "SubAgentSpec",
+        "Tool",
+        "ToolSpec",
+        "ToolResult",
+        "Backend",
+        "Phase",
+        "PhaseContext",
+        "PhaseResult",
+        "Skill",
+        "Command",
+        "Hook",
+        "Plugin",
+        "MemoryPort",
+        "EvolutionPort",
+        "EvolutionStrategy",
+        "Event",
+        "EventPort",
+        "StorePort",
+        "Policy",
+        "Session",
+        "Store",
+        "PermissionMode",
+        "PermissionRequest",
+        "PermissionDecision",
+        "AgentError",
+        "ErrorKind",
+        "AgentEvent",
+        "TextDelta",
+        "ThinkingDelta",
+        "ToolCallStart",
+        "ToolCallEnd",
+        "EncreAgent",
+        "EncreSDK",
+        "EncreSession",
+        "EncreScheduler",
+        "EncreTaskPlanner",
+        "ToolRegistry",
+    }
+    missing = sorted(contract - set(encre.__all__))
+    assert not missing, f"public contract names disappeared: {missing}"
 
 
 def test_every_exported_name_resolves() -> None:

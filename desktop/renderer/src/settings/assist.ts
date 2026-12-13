@@ -60,7 +60,7 @@ import { DEFAULT_TERM_WORD_SEPARATORS, Settings, type AssistKind } from "./setti
  * surface (Terminal / Explorer / Review / Browser), copied from the storage
  * page —title + description on the left, a persistent top-right
  * `btn-icon` arrow on the right that opens the surface's editor card.
- * The section header matches every other panel (usage, general, memory—:
+ * The section header matches every other panel (usage, general, ember—:
  * section title icon + label, and the gear button on the same row (same
  * spot as the model panel's) opens the home-board tile manager.
  */

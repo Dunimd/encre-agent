@@ -129,12 +129,12 @@ class LearningEngine:
         """
         if self._verifier is None:
             self._verifier = SkillVerifier(self._agent)
-            # The Eok governor's verify duties execute through this gate;
+            # The Ember governor's verify duties execute through this gate;
             # register it once so a control-plane request can re-verify.
             try:
-                from encre.improve.eok.governor import get_shared_eok_governor
+                from encre.improve.autonomy.governor import get_shared_autonomy_governor
 
-                get_shared_eok_governor().register_skill_verifier(self._verifier)
+                get_shared_autonomy_governor().register_skill_verifier(self._verifier)
             except Exception:
                 logger.debug(
                     "[learning] governor verifier registration failed", exc_info=True,

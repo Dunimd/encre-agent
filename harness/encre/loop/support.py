@@ -192,7 +192,10 @@ class LoopSupportMixin:
             budget = self._max_output_tokens_override
             self._max_output_tokens_override = None
             return budget
-        if self.config.default_slot_tokens and self.config.default_slot_tokens < self.config.max_tokens:
+        if (
+            self.config.default_slot_tokens
+            and self.config.default_slot_tokens < self.config.max_tokens
+        ):
             return self.config.default_slot_tokens
         return self.config.max_tokens
 
@@ -263,7 +266,9 @@ class LoopSupportMixin:
         """
         return self._working_set._summarize_args(args)
 
-    def _refresh_working_set(self, prompt: str, prepared: list[dict[str, Any]] | None = None) -> None:
+    def _refresh_working_set(
+        self, prompt: str, prepared: list[dict[str, Any]] | None = None
+    ) -> None:
         """Refresh the working-set view from the latest prompt and tools.
 
         Args:
@@ -317,7 +322,9 @@ class LoopSupportMixin:
         """
         return self._working_set.build_stage_prompt()
 
-    def _should_delegate_sub_agent(self, prompt: str, prepared: list[dict[str, Any]]) -> tuple[bool, str, str]:
+    def _should_delegate_sub_agent(
+        self, prompt: str, prepared: list[dict[str, Any]]
+    ) -> tuple[bool, str, str]:
         """Decide whether to delegate the current task to a sub-agent.
 
         Delegation is only considered at the top level (``sub_agent_depth == 0``)
@@ -342,13 +349,22 @@ class LoopSupportMixin:
         prompt_lower = (prompt or "").lower()
         stage = str(self._state_mgr.task_stage)
         tool_count = len(prepared)
-        search_count = sum(1 for p in prepared if p.get("semantics", {}).get("semantic_type") in {"search", "read", "network"})
-        write_count = sum(1 for p in prepared if p.get("semantics", {}).get("semantic_type") in {"write", "exec"})
+        search_count = sum(
+            1
+            for p in prepared
+            if p.get("semantics", {}).get("semantic_type") in {"search", "read", "network"}
+        )
+        write_count = sum(
+            1 for p in prepared if p.get("semantics", {}).get("semantic_type") in {"write", "exec"}
+        )
 
         if stage == "discover" and (
             # English and Chinese variants of the "dig in" verb: 调研 means
             # "investigate / survey", kept because some users phrase prompts in CJK.
-            search_count >= 3 or any(x in prompt_lower for x in ("compare", "investigate", "research", "analyze", "调研"))
+            search_count >= 3
+            or any(
+                x in prompt_lower for x in ("compare", "investigate", "research", "analyze", "调研")
+            )
         ):
             return True, "researcher", "parallel research would reduce repeated discovery turns"
         # WORKSPACE mode: before heavy implementation begins, force a
@@ -357,17 +373,29 @@ class LoopSupportMixin:
         # persisted as a contract artifact (see save_architecture_contract)
         # and re-injected on every turn.
         if self._profile.workspace_delegation and stage == "execute" and write_count >= 2:
-            return True, "planner", "workspace delivery requires a written architecture contract before implementation"
+            return (
+                True,
+                "planner",
+                "workspace delivery requires a written architecture contract before implementation",
+            )
         if stage == "execute" and write_count >= 2 and tool_count >= 4:
-            return True, "executor", "execution has become multi-step and benefits from a focused implementer"
-        if stage in {"verify", "report"} or any(x in prompt_lower for x in ("review", "audit", "check regression", "inspect", "复核")):
+            return (
+                True,
+                "executor",
+                "execution has become multi-step and benefits from a focused implementer",
+            )
+        if stage in {"verify", "report"} or any(
+            x in prompt_lower for x in ("review", "audit", "check regression", "inspect", "复核")
+        ):
             return True, "critic", "a reviewer sub-agent can inspect regressions and residual risks"
         should_delegate, reason = self.meta.should_delegate(prompt)
         if should_delegate:
             return True, "researcher", reason
         return False, "", ""
 
-    async def _maybe_run_advisor_sub_agent(self, prompt: str, prepared: list[dict[str, Any]]) -> str:
+    async def _maybe_run_advisor_sub_agent(
+        self, prompt: str, prepared: list[dict[str, Any]]
+    ) -> str:
         """Run an advisor sub-agent and return its condensed guidance.
 
         First consults :meth:`_should_delegate_sub_agent`; if delegation is not
@@ -389,7 +417,14 @@ class LoopSupportMixin:
         if not should_delegate or not delegate:
             return ""
         try:
-            role = next((sa for sa in getattr(self.config, "sub_agents", []) if str(sa.name).lower() == delegate.lower()), None)
+            role = next(
+                (
+                    sa
+                    for sa in getattr(self.config, "sub_agents", [])
+                    if str(sa.name).lower() == delegate.lower()
+                ),
+                None,
+            )
         except Exception:
             role = None
         if role is None:
@@ -424,11 +459,17 @@ class LoopSupportMixin:
 
                     if is_contract_role(delegate):
                         ws = getattr(self.config, "workspace", "") or ""
-                        _saved = save_architecture_contract(ws, delegate, content, parent_task=prompt)
+                        _saved = save_architecture_contract(
+                            ws, delegate, content, parent_task=prompt
+                        )
                         if _saved:
-                            logger.info("[delegate] saved %s contract artifact: %s", delegate, _saved)
+                            logger.info(
+                                "[delegate] saved %s contract artifact: %s", delegate, _saved
+                            )
                 except Exception:
-                    logger.warning("[delegate] failed to persist %s contract artifact", delegate, exc_info=True)
+                    logger.warning(
+                        "[delegate] failed to persist %s contract artifact", delegate, exc_info=True
+                    )
                 history = list(self._state_mgr.delegate_history)
                 history.append(
                     {
@@ -470,7 +511,9 @@ class LoopSupportMixin:
         lines.append("1. State what is already known.")
         lines.append("2. State the smallest missing fact.")
         lines.append("3. Choose one next action that differs from the repeated loop.")
-        lines.append("4. Prefer reading existing artifacts or summarizing rather than repeating the same call.")
+        lines.append(
+            "4. Prefer reading existing artifacts or summarizing rather than repeating the same call."
+        )
         return "\n".join(lines)
 
     def _record_stuck_event(self, signature: tuple[str, ...]) -> None:
@@ -507,7 +550,7 @@ class LoopSupportMixin:
         self._emit_plugin_event("session_end")
         # The self-evolution engine is a PROCESS-WIDE singleton: this loop
         # only unbinds its own runtime handle -- it must never stop the
-        # shared engine or the Eok governor heartbeat, which other live
+        # shared engine or the Ember governor heartbeat, which other live
         # sessions still depend on.
         engine = getattr(self, "evolution_engine", None)
         if engine is not None:
@@ -522,7 +565,9 @@ class LoopSupportMixin:
             try:
                 await self.backend.aclose()
             except Exception as e:
-                logger.warning(f"Error closing backend: {e}", extra={"backend": type(self.backend).__name__})
+                logger.warning(
+                    f"Error closing backend: {e}", extra={"backend": type(self.backend).__name__}
+                )
 
     def cancel(self) -> None:
         """Signal the agent loop to stop at the next checkpoint.
@@ -595,10 +640,14 @@ class LoopSupportMixin:
             last = msgs[-1] if msgs else None
             if last is not None and last.get("role") == "assistant":
                 if pending_thinking:
-                    last["reasoning_content"] = (last.get("reasoning_content") or "") + pending_thinking
+                    last["reasoning_content"] = (
+                        last.get("reasoning_content") or ""
+                    ) + pending_thinking
                 if pending_text:
                     existing = last.get("content") or ""
-                    last["content"] = (existing + "\n\n" + pending_text) if existing else pending_text
+                    last["content"] = (
+                        (existing + "\n\n" + pending_text) if existing else pending_text
+                    )
                 segs = list(last.get("segments") or [])
                 if pending_thinking:
                     segs.append({"kind": "thinking", "text": pending_thinking})
@@ -666,7 +715,9 @@ class LoopSupportMixin:
         missing = declared - have
         if not missing:
             return 0
-        tombstone = "[Error: This tool call was cancelled before it completed. No result was produced.]"
+        tombstone = (
+            "[Error: This tool call was cancelled before it completed. No result was produced.]"
+        )
         added = 0
         for mid in sorted(missing):
             self.session.add_tool_result(mid, tombstone, is_error=True)
@@ -704,7 +755,9 @@ class LoopSupportMixin:
                     current.status = "cancelled"
                 self._review_event = None
                 self._review_decision = None
-                logger.info("[review] pending review cancelled with the turn: %s", entry.get("review_id"))
+                logger.info(
+                    "[review] pending review cancelled with the turn: %s", entry.get("review_id")
+                )
                 return entry
         return None
 
@@ -766,7 +819,9 @@ class LoopSupportMixin:
                         notice_task = asyncio.ensure_future(notices.get())
                     waiters.append(notice_task)
                 done, _pending = await asyncio.wait(
-                    waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED,
+                    waiters,
+                    timeout=timeout,
+                    return_when=asyncio.FIRST_COMPLETED,
                 )
                 if not done:
                     timed_out = True
@@ -786,7 +841,9 @@ class LoopSupportMixin:
                     anext_task = None
                     yield event
         except TimeoutError:
-            logger.error("[run] backend.chat() timed out after %.0fs -- check API key / network", timeout)
+            logger.error(
+                "[run] backend.chat() timed out after %.0fs -- check API key / network", timeout
+            )
             yield BackendError(f"API request timed out after {timeout}s")
         except Exception:
             raise
@@ -795,7 +852,9 @@ class LoopSupportMixin:
                 if pending_task is not None and not pending_task.done():
                     pending_task.cancel()
         if timed_out:
-            logger.error("[run] backend.chat() timed out after %.0fs -- check API key / network", timeout)
+            logger.error(
+                "[run] backend.chat() timed out after %.0fs -- check API key / network", timeout
+            )
             yield BackendError(f"API request timed out after {timeout}s")
 
     # --- Skill bridges ---
@@ -933,6 +992,14 @@ class LoopSupportMixin:
                 )
                 self._streaming_tool_clients.discard(client_id)
                 return
+            if not self.discovery.is_tool_visible(self.session.id, tool_name):
+                logger.info(
+                    "[pre_execute] inactive tool %s for %s; deferring to normal gate",
+                    tool_name,
+                    client_id,
+                )
+                self._streaming_tool_clients.discard(client_id)
+                return
 
             # Streaming pre-execution applies to any tool with auto-approve
             # permission -- not just read-only ones.  Write tools that are
@@ -975,16 +1042,18 @@ class LoopSupportMixin:
                     }
                     return
                 _bash_mi = (_pre_bash or {}).get("modified_input") or {}
-                if isinstance(args, dict) and isinstance(_bash_mi.get("command"), str) and _bash_mi["command"]:
+                if (
+                    isinstance(args, dict)
+                    and isinstance(_bash_mi.get("command"), str)
+                    and _bash_mi["command"]
+                ):
                     args = {**args, "command": _bash_mi["command"]}
 
             # Idempotency journal parity: the post-streaming path journals
             # every write tool under a content-addressed key; the streaming
             # fast path must do the same or crash-resume replay silently
             # misses writes that already landed on disk.
-            _turn_key = (
-                f"{getattr(self.session, 'id', '') or ''}|{getattr(self.session, 'active_branch_id', '') or ''}|{self.session.turn_count}"
-            )
+            _turn_key = f"{getattr(self.session, 'id', '') or ''}|{getattr(self.session, 'active_branch_id', '') or ''}|{self.session.turn_count}"
 
             executor = RetryableExecutor(self.recovery_engine)
             state = await executor.execute(

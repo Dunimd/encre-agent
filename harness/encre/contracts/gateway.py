@@ -70,7 +70,6 @@ class Platform(enum.Enum):
     SMS = "sms"
     WEBHOOK = "webhook"
     BLUEBUBBLES = "bluebubbles"
-    API_SERVER = "api_server"
     GOOGLE_CHAT = "google_chat"
     IRC = "irc"
     LINE = "line"

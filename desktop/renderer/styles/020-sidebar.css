@@ -1,0 +1,914 @@
+/* ── Sidebar ─────────────────────────────────────────────────────── */
+#sidebar {
+  width: 256px;
+  min-width: 256px;
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+  flex-shrink: 0;
+  z-index: 5;
+  /* Sidebar ALWAYS lives in flex flow - never overlays main-area. Collapse
+     happens by shrinking the sidebar's actual width so main-area is pushed
+     right, not covered. The width/min-width glide comes from the ONE shared
+     `#sidebar` fold rule in design-system.css. */
+  overflow: hidden;
+}
+
+/* Sidebar content is pinned to the expanded width (256px) and clipped by
+   #sidebar's overflow:hidden, so it never reflows while the sidebar's own
+   width transitions. The opacity transition is synced to the SAME slow
+   duration as the width · a fast fade made collapse (content gone, then
+   empty box shrank) and expand (content appeared cramped, then grew) read
+   as two different moves; matching durations makes the two directions a
+   perfect mirror. */
+#sidebar > * {
+  width: 256px;
+  min-width: 256px;
+  /* The fade MUST ride the SAME slow token as the width glide: on the old
+     control timing (0.18s) the content went invisible ~100ms before the box
+     finished shrinking — the exact "content vanishes first, box follows"
+     desync the user banned for every sliding container. */
+  transition: var(--transition-slow);
+}
+#app.sidebar-collapsed #sidebar > * {
+  opacity: 0;
+}
+
+/* ── Plugin sidebar slot ─────────────────────────────────────────── */
+/* Reserved space for `ui_providers` panels that declare
+   `mount_point: "sidebar"` (mounted by features/plugin_ui.ts).  A panel MUST
+   NOT be appended straight into <nav>: the sidebar is an overflow:hidden flex
+   column whose content column already fills it, so an appended `height:100%`
+   child is flex-shrunk to zero height and clipped by its paint containment.
+   This slot is a real flex item with a capped height, so the panel always
+   keeps usable space; it is hidden until the first provider mounts. */
+.sidebar-plugin-slot {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  height: clamp(160px, 38vh, 320px);
+  max-height: 45%;
+  min-height: 0;
+  overflow: hidden;
+  border-top: 1px solid var(--border-light);
+}
+.sidebar-plugin-slot[hidden] {
+  display: none;
+}
+
+/* ── Workspace Header (in app header bar) ──────────────────────── */
+.workspace-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  justify-content: flex-start;
+  padding-inline-start: 4px;
+  -webkit-app-region: no-drag;
+}
+
+.workspace-header-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 200px;
+}
+
+/* ── Sidebar Nav ───────────────────────────────────────────────── */
+.sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 10px 6px;
+  gap: 1px;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  font-weight: 500;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: var(--transition-control);
+  text-align: start;
+  width: 100%;
+}
+
+.nav-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* The New-task row is ALWAYS active in chat view (it is the current view,
+   not a selected list row). It must stay unplated; hover is the only
+   feedback it gets. Real selectable rows (.settings-nav-item.active,
+   session rows) keep the --item-selected-bg plate. */
+.nav-item.active {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+/* The New-task row is permanently .active in chat view, so its transparent
+   active rule would otherwise beat :hover on source order and kill the
+   hover plate. Restore hover explicitly. */
+.nav-item.active:hover {
+  background: var(--bg-hover);
+}
+
+.nav-item-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+}
+
+.nav-item-grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.nav-item-square {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: var(--transition-control);
+  flex-shrink: 0;
+}
+
+.nav-item-square .lucide {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.5;
+}
+
+.nav-item-square:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.nav-item-square.active {
+  color: var(--text-primary);
+  background: var(--accent-light);
+}
+
+/* Temp chat indicator in sidebar */
+.temp-chat-indicator {
+  padding: 8px 12px;
+  margin: 4px 8px;
+  font-size: 11px;
+  color: var(--accent);
+  background: rgba(255, 162, 0, 0.08);
+  border-radius: var(--radius-sm);
+  text-align: center;
+  line-height: 1.4;
+}
+
+.temp-chat-indicator .hint {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  display: block;
+  margin-top: 2px;
+}
+
+.nav-item .lucide {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.8;
+}
+
+.badge-beta {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: var(--radius-xs);
+  background: var(--warning);
+  color: #000;
+  line-height: 1.3;
+  letter-spacing: 0.3px;
+}
+
+/* ── Shortcuts Dialog ──────────────────────────────────────── */
+/* The shortcuts reference card borrows the `.panel-editor-dialog` spacing
+   pattern (zero card padding, per-section insets, divider between body and
+   footer) so the close button sits on its own row instead of being glued to
+   the last shortcut. */
+.encre-dialog-card:has(.shortcuts-scroll) {
+  padding: 0;
+  height: 85vh;
+  max-height: 85vh;
+}
+.encre-dialog-card:has(.shortcuts-scroll) > .encre-dialog-title {
+  padding: 15px 24px;
+  border-bottom: 1px solid var(--border);
+  margin: 0;
+}
+.shortcuts-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 24px 0;
+}
+
+/* Pin the footer below the scroll area with a divider, mirroring the
+   `.panel-editor-dialog > .dialog-footer` pattern used by the model-config
+   dialog so the close button isn't visually glued to the last shortcut row. */
+.shortcuts-scroll + .encre-dialog-footer {
+  border-top: 1px solid var(--border);
+  padding: 14px 24px 18px;
+  margin: 0;
+}
+
+.shortcuts-grid {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0;
+}
+
+.sc-col {
+  padding: 6px 16px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--text-tertiary);
+  display: flex;
+  align-items: center;
+}
+
+.sc-col-desc { }
+.sc-col-key {
+  justify-content: flex-end;
+  text-align: end;
+}
+
+.sc-divider {
+  grid-column: 1 / -1;
+  height: 1px;
+  background: var(--border);
+  margin: 0 16px;
+}
+
+.sc-category {
+  grid-column: 1 / -1;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: var(--text-tertiary);
+  padding: 10px 16px 3px;
+}
+
+.sc-cell {
+  padding: 3px 16px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  display: flex;
+  align-items: center;
+}
+
+.sc-cell-key {
+  font-family: var(--font-mono, monospace);
+  color: var(--text-secondary);
+  justify-content: flex-end;
+  text-align: end;
+  white-space: nowrap;
+}
+
+.sc-cell-desc {
+  color: var(--text-primary);
+}
+
+/* ── End Shortcuts Dialog ──────────────────────────────────── */
+
+/* ── Settings Shortcut Key Button ─────────────────────────── */
+.shortcut-category-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 8px 16px 4px;
+}
+.shortcut-category-label:not(:first-child) {
+  margin-top: 4px;
+  border-top: 1px solid var(--border-light);
+  padding-top: 12px;
+}
+.shortcut-key-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 80px;
+  padding: 5px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: var(--transition-control);
+  user-select: none;
+}
+.shortcut-key-btn:hover {
+  background: var(--bg-hover);
+}
+.shortcut-key-btn.recording {
+  /* Monochrome "in progress" state · accent tokens only, same understated
+     language as .tool-spinner, instead of a saturated glow that fought the
+     grey design system. */
+  background: var(--accent-light);
+  border-color: var(--text-primary);
+  color: var(--text-primary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  gap: 6px;
+}
+.shortcut-key-btn.recording:hover {
+  background: var(--accent-light);
+}
+/* Mini spinner ring ahead of the number · the same idiom the tool rows use
+   for "running", so recording reads as a live state, not a warning. */
+.shortcut-key-btn.recording::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border: 1.5px solid var(--accent);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spin var(--loop-spin) linear infinite;
+}
+/* Last 5 seconds: shift to the danger token so urgency reads while staying
+   inside the monochrome language. */
+.shortcut-key-btn.recording.urgent {
+  border-color: var(--error);
+  color: var(--error);
+}
+.shortcut-key-btn.recording.urgent::before {
+  border-color: var(--error);
+  border-top-color: transparent;
+}
+.shortcut-key-btn .key-icon {
+  font-size: 13px;
+  line-height: 1;
+}
+
+/* ── Sidebar section groups ───────────────────────────────────── */
+.sidebar-section {
+  margin-top: 0;
+}
+
+.sidebar-section-header {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  /* Match the session-list row rhythm (1px gap between rows).  Fixed height
+     keeps every section header (new-task / automation / market / all-tasks)
+     exactly the same size; content is vertically centered.  34px = the
+     tallest header content (32px square buttons) + 2px vertical padding. */
+  height: 34px;
+  padding: 1px 10px;
+}
+
+/* "All tasks" title is indented off the panel edge to match the entry rows
+   (automation / plugin market) text baseline. */
+#session-section .sidebar-section-header {
+  padding-left: 18px;
+}
+
+.sidebar-section-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+}
+
+/* Sidebar entry rows (automation / plugin market) sit inside their own
+   .sidebar-section-header like every other group. */
+.sidebar-entry {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+  text-align: start;
+  transition: var(--transition-control-base);
+}
+
+.sidebar-entry:hover {
+  background: var(--bg-hover);
+}
+
+.sidebar-entry .lucide {
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+.sidebar-entry:hover .lucide {
+  opacity: 1;
+}
+
+/* The new-task row lives in a section header too: match the entry rows'
+   horizontal padding so both land on the same text baseline. */
+.sidebar-nav-header {
+  gap: 2px;
+}
+
+.sidebar-nav-header .nav-item {
+  padding: 8px;
+}
+
+.sidebar-section-items {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 10px;
+}
+
+/* Temp chat is a normal-mode feature; hide its entry in Workspace mode. */
+#app.workspace-mode #btn-temp-chat {
+  display: none;
+}
+
+/* ── Workspace Tree View ───────────────────────────────────────── */
+
+/* Mode-switch transition variables (reference the design-system tokens) */
+:root {
+  --input-max-w: 720px;
+  --mode-transition-duration: var(--duration-slow);
+  --mode-transition-easing: var(--easing-standard);
+}
+
+/* ── Unified slide-out transition classes (driven by TransitionHelper.slide) ───── */
+.mode-slide-exit {
+  pointer-events: none;
+}
+
+/* ── Button content container ────────────────────── */
+.btn-content {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ws-tree-session-item {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 7px 12px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  margin-bottom: 2px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.4;
+  transition: var(--transition-control);
+}
+
+.ws-tree-session-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.ws-tree-session-item.active {
+  background: var(--item-selected-bg);
+  color: var(--text-primary);
+}
+
+/* ── Batch Action Bar ─────────────────────────────────────────── */
+#batch-action-bar {
+  display: none;
+  gap: 1px;
+}
+
+#batch-action-bar:not(.hidden) {
+  display: flex;
+}
+
+.batch-color-accent {
+  color: var(--accent) !important;
+}
+
+.batch-color-accent:hover {
+  color: var(--accent-hover) !important;
+}
+
+.batch-color-danger {
+  color: var(--error) !important;
+}
+
+.batch-color-danger:hover {
+  opacity: 0.7;
+}
+
+.session-checkbox {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+/* A batch checkbox has exactly two appearances: empty when unchecked, green
+   when checked.  Hovering must not tint the empty box grey or brighten that
+   green to #17bd85 · those two `:where()` states made the control keep
+   shifting shade under the cursor. */
+.session-checkbox:hover {
+  background: transparent;
+}
+
+.session-checkbox:checked,
+.session-checkbox:checked:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.nav-sub {
+  font-size: 13px;
+  font-weight: 400;
+  padding: 7px 10px;
+}
+
+#session-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+/* The history rows no longer animate on their own: the whole "All tasks"
+   section (header + list) slides as one unit on a mode switch, so the rows
+   are carried by that move instead of trailing behind the header. */
+
+/* Constrain sidebar content height so the settings trigger stays visible */
+.sidebar-content-normal {
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  /* Top breathing room (was provided by the removed .sidebar-nav). */
+  padding-top: 8px;
+}
+
+/* The section holding #session-list must also flex to fill the space */
+.sidebar-content-normal > .sidebar-section:last-child {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.session-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.session-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+/* Owning-workspace icon shown at the start of each Workspace history row.
+   Mirrors the workspace-mgr icon but sized for a sidebar row. */
+.session-ws-icon {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  user-select: none;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.session-ws-icon-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.session-ws-icon-letter {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--control-on-accent);
+  line-height: 1;
+}
+
+/* ── Unified status indicator ────────────────────────────────────────
+   ONE status light for the entire app: a static 8px circle rendered as a
+   standard SVG <circle> (never a CSS-drawn or animated dot). There is no
+   other size, shape, colour or animation — every status render must map
+   onto one of the three semantic modifiers below. Do not add new dot
+   classes; extend this component instead.
+     · running / active                → green  (--success) .status-dot--active
+     · done / finished / selected       → blue   (--info)    .status-dot--done / --selected
+     · attention: waiting / permission /
+       error / pending / skipped / offline → orange (--warning) .status-dot--attention
+   Bare `.status-dot` is a neutral (muted) bullet for non-state rows.
+   Session/selection indicators only: never substitute this for a tool's
+   declared glyph in a tool card or its detail header. */
+.status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  fill: var(--text-muted);
+  /* The circle touches the viewBox edges; the SVG root's default
+     overflow:hidden would clip its anti-aliased edge pixels whenever the
+     element lands on fractional device pixels (display scaling), which
+     reads as a truncated dot. Let it paint in full. */
+  overflow: visible;
+}
+.status-dot--active { fill: var(--success); }
+.status-dot--done,
+.status-dot--selected { fill: var(--info); }
+.status-dot--attention { fill: var(--warning); }
+
+/* Inline settings titles need separation before the same shared status dot. */
+.settings-item-title > .status-dot {
+  margin-inline-start: 8px;
+}
+
+/* Platform-origin pill for adapter-sourced sessions (Phase 5).  Uses
+   rgba + the existing --text-muted var so it adapts to dark/light themes
+   without a per-theme override. */
+.session-source-badge {
+  display: inline-block;
+  font-size: 10px;
+  line-height: 1.4;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: rgba(128, 128, 128, 0.18);
+  color: var(--text-muted);
+  margin-inline-start: 6px;
+  vertical-align: middle;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.session-empty {
+  padding: 16px 12px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+/* ── Settings trigger (above footer) ───────────────────────────── */
+.sidebar-settings-trigger {
+  margin-top: auto;
+  padding: 6px 10px 12px;
+}
+
+/* ── Command Palette ──────────────────────────────────────────── */
+#search-overlay,
+#review-commit-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(var(--glass-blur-overlay));
+  -webkit-backdrop-filter: blur(var(--glass-blur-overlay));
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 18vh;
+  z-index: var(--z-overlay);
+}
+
+.search-palette {
+  display: flex;
+  flex-direction: column;
+  width: 560px;
+  max-width: 90vw;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+
+.search-palette:focus-within {
+  border-color: var(--focus-ring);
+}
+
+.search-overlay-inner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+}
+
+.search-overlay-icon {
+  width: 18px;
+  height: 18px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+#search-input,
+.palette-input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  font-size: 15px;
+  outline: none;
+  font-family: inherit;
+  font-weight: 500;
+}
+
+#search-input::placeholder,
+.palette-input::placeholder {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.search-esc-hint {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-tertiary);
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  font-family: inherit;
+  flex-shrink: 0;
+  letter-spacing: 0.5px;
+}
+
+.search-results {
+  max-height: 340px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+  padding: 8px 6px;
+}
+
+.search-results:empty {
+  display: none;
+}
+
+.search-result-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-secondary);
+  transition: var(--transition-control);
+  margin-bottom: 2px;
+}
+.search-result-item:last-child {
+  margin-bottom: 0;
+}
+
+.search-result-item.selected {
+  background: var(--item-selected-bg);
+  color: var(--text-primary);
+}
+
+.search-result-item:hover:not(.selected) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.search-result-item .lucide {
+  margin-top: 1px;
+  flex-shrink: 0;
+}
+
+.search-result-file-icon {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  flex-shrink: 0;
+  margin-top: 1px;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.search-result-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.search-result-kind {
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text-muted);
+}
+
+.search-result-snippet {
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-result-count {
+  padding: 8px 16px 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+
+/* ── Plugin-contributed search modes (declarative contributions) ── */
+.search-plugin-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 16px 2px;
+}
+
+.search-plugin-mode-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1;
+  padding: 5px 10px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  transition: var(--transition-control);
+}
+
+.search-plugin-mode-chip:hover {
+  background: var(--bg-tertiary, rgba(128, 128, 128, 0.12));
+  color: var(--text-primary);
+}
+
+.search-plugin-mode-chip.active {
+  background: var(--accent, #4f9eff);
+  border-color: transparent;
+  color: var(--control-on-accent);
+}
+
+.search-result-section-title {
+  padding: 8px 16px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+.search-result-preview {
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted);
+  opacity: 0.65;
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.search-result-mark {
+  background: var(--accent, #4f9eff);
+  color: var(--control-on-accent);
+  border-radius: 2px;
+  padding: 0 2px;
+}
+

@@ -1,0 +1,694 @@
+/* ── Unified Icon Button System ──────────────────────────────────── */
+.btn-icon {
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  transition: var(--transition-control);
+  width: 28px;
+  height: 28px;
+}
+
+.btn-icon:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.btn-icon:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.btn-icon:disabled:hover {
+  background: none;
+  color: var(--text-secondary);
+}
+
+/* Lucide icons inside buttons default to 14px; they follow the button's
+   own (neutral) text colour, including the danger hover. */
+.btn-icon .lucide {
+  width: 14px;
+  height: 14px;
+  color: inherit;
+}
+
+/* An icon that is a link wears the same dialect; the UA underline must not
+   come with it. */
+a.btn-icon {
+  text-decoration: none;
+}
+
+/* Size: extra small 20px (was .si-files-btn) */
+.btn-icon--xs {
+  width: 20px;
+  height: 20px;
+  border-radius: 0;
+}
+
+/* Size: small 24px (was .btn-icon.btn-sm) */
+.btn-icon--sm {
+  width: 24px;
+  height: 24px;
+}
+
+/* Size: medium 26px (was .si-browser-btn, .btn-close) */
+.btn-icon--md {
+  width: 26px;
+  height: 26px;
+}
+
+/* Behavior: fade · starts with reduced opacity (was .si-files-btn, .section-add-btn) */
+.btn-icon--fade {
+  opacity: 0.7;
+}
+.btn-icon--fade:hover {
+  opacity: 1;
+}
+
+/* Behavior: ghost · very faded (was .section-add-btn) */
+.btn-icon--ghost {
+  opacity: 0.45;
+}
+.btn-icon--ghost:hover {
+  opacity: 1;
+  color: var(--text-secondary);
+}
+
+/* Behavior: danger hover (was .msg-action-danger) · the red plate is a
+   translucent wash like --bg-hover, so it reads as a tint of whatever
+   surface sits under it instead of a solid chip; 8% keeps it slightly
+   lighter than the neutral hover step. */
+.btn-icon--danger:hover {
+  background: color-mix(in srgb, var(--error) 8%, transparent);
+  color: var(--error);
+}
+
+/* Behavior: message action · auto-sized, padding:4px, 14px svg (was .msg-action) */
+.btn-icon--msg {
+  width: auto;
+  height: auto;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+}
+.btn-icon--msg svg {
+  width: 12px;
+  height: 12px;
+}
+.btn-icon--msg:hover {
+  color: var(--text-secondary);
+}
+
+/* Behavior: input button · muted color, no hover bg (was .btn-icon.input-btn) */
+.btn-icon--input {
+  color: var(--text-muted);
+}
+.btn-icon--input:hover {
+  color: var(--text-secondary);
+  background: transparent;
+}
+
+/* ── Unified Header Bar - Mica Alt (Tabbed) ──────────────────────────── */
+#header-bar {
+  height: var(--header-height);
+  min-height: var(--header-height);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0;
+  user-select: none;
+  z-index: var(--z-raised);
+  -webkit-app-region: drag;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+  padding-inline-start: 12px;
+  -webkit-app-region: no-drag;
+}
+
+/* ── Input-area Selector ─────────────────────────────────────────
+   The input area's "selectors" (model / workspace) are a fork of the dropdown trigger: they no longer
+   define their own box model but **reuse** .settings-dropdown-trigger's full metrics
+   (both classes live in one selector group, see the "Settings Dropdown" section), overriding only
+   the visible border and background to transparent so they sit more lightly inside the input box.
+   Why the metrics must be shared: this used to be border:none, so the container was 2px shorter
+   than the trigger, and the same chevron, though centred in each container, looked off by 1px
+   in the model selector compared with the dropdown.
+   This section keeps only the input-area-specific parts: label text truncation and the chevron
+   rotation when expanded. The label's flex base styles are shared with the dropdown trigger's
+   sub-label (see the "Settings Dropdown" section) and are not repeated here */
+.input-selector-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Chevron rotates 180° when expanded, same as the dropdown */
+#input-model-selector-wrap:has(#input-model-dropdown:not(.hidden)) .input-selector-chevron {
+  transform: rotate(180deg);
+}
+
+#input-model-selector-wrap .mention-dropdown {
+  bottom: calc(100% + 6px);
+  top: auto;
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  min-width: 220px;
+  display: block; /* override base display:none · controlled by .hidden class */
+}
+
+#input-model-dropdown .mention-dropdown-item {
+  font-weight: 500;
+  text-align: start;
+  justify-content: flex-start;
+}
+
+/* The add-model row reads like the reasoning/permission/workspace entries:
+   label left, glyph pushed to the right edge by the inline `margin-inline-
+   start: auto` on its icon, so the plus lines up with their chevrons. */
+
+#input-model-dropdown .mention-dropdown-item .lucide {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+#input-model-dropdown .mention-dropdown-item.active {
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
+  color: var(--text-primary);
+}
+
+#input-model-dropdown .mention-dropdown-item.active .lucide {
+  color: var(--text-primary);
+}
+
+#input-model-dropdown .mention-dropdown-item.muted {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Model picker has exactly ONE scroll container.  The dropdown itself never
+   scrolls (the shared .mention-dropdown rule's max-height/overflow-y are
+   overridden here), and the height cap sits DIRECTLY on the scrolling list  - 
+   no flex-shrink chain involved, so the list scrolls reliably no matter what.
+   Reasoning level / permission mode / workspace / add-model live below the
+   list and never scroll.  The thinking / permission / workspace sub-pages are
+   flat lists, so they own their own scroll caps. */
+#input-model-dropdown {
+  max-height: none;
+  overflow: visible;
+}
+
+#input-model-dropdown .model-picker-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  /* Show at most ~6 model rows plus their provider group headers
+     (34px rows: 8px padding * 2 + 18px line), everything beyond scrolls
+     inside the list. */
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+/* Provider group header (OpenCode-style picker, deliberately NO icon):
+   a smaller, muted, non-interactive caption above each provider's models.
+   11px/600 vs the 13px model rows · the header always reads BELOW the
+   model entries, never competing with them. */
+#input-model-dropdown .model-picker-group-label {
+  padding: 4px 10px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+  cursor: default;
+}
+#input-model-dropdown .model-picker-group-label:not(:first-child) {
+  margin-top: 2px;
+}
+
+/* ── Pool cycling strategy: drag-sortable cycle order ─────────────────
+   Native settings-list look: a bordered container with hairline dividers,
+   transparent rows that tint on hover, and the pending panel's drop-slot
+   insert line as the drag cue.  No permanent row background. */
+.pool-cycle-list {
+  display: flex;
+  flex-direction: column;
+  /* No internal height cap: the editor body is the single scroll track, so
+     EVERY configured model is reachable with the standard scrollbar. */
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.pool-cycle-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--text-primary);
+  transition: var(--transition-control);
+}
+.pool-cycle-row + .pool-cycle-row {
+  border-top: 1px solid var(--border);
+}
+.pool-cycle-row:hover {
+  background: var(--bg-hover);
+}
+.pool-cycle-drag {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  opacity: 0.65;
+  cursor: grab;
+  transition: var(--transition-control);
+}
+.pool-cycle-row:hover .pool-cycle-drag {
+  opacity: 1;
+  color: var(--text-secondary);
+}
+.pool-cycle-drag:active {
+  cursor: grabbing;
+  opacity: 1;
+}
+.pool-cycle-drag .lucide {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+.pool-cycle-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* Model names read at full strength · same solid body text as every other
+     list; only the provider hint beside them is muted. */
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.pool-cycle-provider {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: end;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.pool-cycle-row--disabled .pool-cycle-name,
+.pool-cycle-row--disabled .pool-cycle-provider {
+  opacity: 0.5;
+}
+.pool-cycle-pos {
+  flex-shrink: 0;
+  min-width: 16px;
+  text-align: end;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.pool-cycle-list:has(.pool-cycle-drag:active) .pool-cycle-row {
+  opacity: 0.55;
+  transition: var(--transition-control);
+}
+.pool-cycle-row.drop-target {
+  opacity: 1;
+  background: var(--bg-hover);
+}
+.pool-cycle-row.drop-target::before,
+.pool-cycle-row.drop-target::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  background: var(--tab-accent);
+  border-radius: 1px;
+  pointer-events: none;
+  z-index: 1;
+}
+.pool-cycle-row.drop-target::before {
+  top: -2px;
+}
+.pool-cycle-row.drop-target::after {
+  bottom: -2px;
+}
+.pool-cycle-row.drop-target:first-child::before {
+  display: none;
+}
+.pool-cycle-row.drop-target:last-child::after {
+  display: none;
+}
+
+/* Pool cycling strategy entry: plain `settings-card` + `settings-item-row`
+   chrome (the gateway adapter-card pattern) · no leading icon, no hover
+   background; the corner arrow-up-right is the only way in. */
+
+#input-model-dropdown .mention-page[data-page="thinking"],
+#input-model-dropdown .mention-page[data-page="permission"],
+#input-model-dropdown .mention-page[data-page="workspace"] {
+  max-height: min(46vh, 340px);
+  overflow-y: auto;
+}
+
+/* ── Merged Thinking Level (page navigation inside model dropdown) ── */
+.model-thinking-entry {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.model-thinking-entry .lucide {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+  -webkit-app-region: no-drag;
+}
+
+/* Header toolbar buttons: uniform size */
+#header-bar .btn-icon {
+  width: 25px;
+  height: 25px;
+}
+#header-bar .btn-icon .lucide {
+  width: 14px;
+  height: 14px;
+}
+#header-bar .btn-icon #btn-encre-menu-icon {
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#header-bar .btn-icon #btn-encre-menu-icon img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  /* Do not set `display` here: these imgs are the `.theme-mark--*` pair, and a
+     two-id selector would outrank the pair's `display: none` and show both
+     brand marks at once. The flex parent already blockifies visible children. */
+}
+
+/* ── Encre Menu Dropdown (top-left app menu) ───────────────────── */ 
+.encre-menu-dropdown {
+  position: absolute;
+  z-index: var(--z-dropdown);
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 200px;
+  max-width: var(--dd-max-w, calc(100vw - 24px));
+  max-height: var(--dd-max-h, 360px);
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--glass-tint);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+
+  animation: ea-motion-in var(--motion-enter) both;
+}
+
+
+
+
+
+.encre-menu-dropdown.closing {
+  animation: ea-motion-out var(--motion-exit) both;
+}
+
+#encre-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+  background: transparent;
+  -webkit-app-region: no-drag;
+}
+
+.encre-menu-backdrop.closing {
+  animation: ea-motion-out var(--motion-exit) both;
+}
+
+.encre-menu-main {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.encre-menu-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-family: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: var(--transition-control);
+}
+.encre-menu-item-row:hover { background: var(--bg-hover); }
+.encre-menu-item-row:active { background: var(--accent-light); }
+
+/* A destructive row, carrying the red tint the app's menus already use for
+   them (the context menu's .context-menu-item-danger). */
+.encre-menu-item-danger { color: var(--error); }
+.encre-menu-item-danger .encre-menu-item-title .lucide { color: inherit; }
+.encre-menu-item-danger:hover { background: color-mix(in srgb, var(--error) 16%, transparent); color: var(--error); }
+
+.encre-menu-item-info {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.encre-menu-item-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.encre-menu-item-title .lucide {
+  width: 14px;
+  height: 14px;
+  color: var(--text-secondary);
+}
+
+.encre-menu-item-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.encre-menu-unread {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: var(--bg-primary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.encre-menu-item-divider {
+  height: 1px;
+  margin: 2px 8px;
+  background: var(--border);
+}
+
+.encre-menu-sub {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* Notification panel embedded in the Encre menu: fills the sub-container, drops fixed positioning/border/shadow, reuses the other panel styles */
+.encre-menu-dropdown .notification-panel {
+  position: static;
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  max-height: none;
+  overflow-y: visible;
+  border: none;
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+  background: transparent;
+}
+
+.encre-menu-dropdown .notification-panel-header,
+.encre-menu-dropdown .notification-detail-header {
+  position: static;
+  padding: 4px 4px 6px;
+  background: transparent;
+  border-bottom: none;
+}
+
+.encre-menu-dropdown .notification-panel-title {
+  font-weight: 600;
+}
+
+/* Notification sub-container fills the slot so the empty state ("no notifications yet") centres both axes */
+.encre-menu-dropdown .encre-notif-content {
+  display: flex;
+  flex-direction: column;
+}
+
+.encre-menu-dropdown .encre-notif-content .si-empty-center {
+  min-height: 0;
+}
+
+.token-count {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  padding: 0 6px;
+}
+
+.user-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: var(--transition-control-base);
+  margin: 0 6px;
+}
+
+.user-avatar:hover {
+  transform: scale(var(--control-hover-scale));
+}
+
+.user-avatar .lucide {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2;
+}
+
+/* Window controls in header */
+.header-window-controls {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  margin-inline-start: 4px;
+}
+
+.window-btn {
+  width: 40px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: var(--transition-control);
+  outline: none;
+}
+
+.window-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* The light-theme generic hover below has higher specificity, so without this
+   twin selector the close button falls back to the flat grey hover instead of
+   the conventional red. */
+.window-btn-close:hover,
+[data-theme="light"] .window-btn-close:hover {
+  background: var(--error);
+  color: var(--control-on-accent);
+}
+
+.window-btn svg {
+  width: 10px;
+  height: 10px;
+  stroke-width: 2;
+}
+
+/* Maximize button swaps to the restore glyph while the window is maximized
+   (Windows convention). The .maximized class is toggled by the inline script
+   in index.html via IPC events from the main process. */
+.window-btn .icon-restore { display: none; }
+.window-btn.maximized .icon-maximize { display: none; }
+.window-btn.maximized .icon-restore { display: block; }
+
+/* ── macOS window controls ────────────────────────────────────────── */
+/* macOS puts its three traffic-light buttons at the TOP-LEFT, and they are
+   round and icon-less until hovered. The `platform-mac` class is added by the
+   early inline script in index.html (before the app bundle), so there is no
+   flash of the Windows-style right-aligned buttons.
+   The per-button colours below are ID-scoped on purpose: an ID beats both the
+   generic `.window-btn:hover` grey and the `.window-btn-close:hover` red, so
+   hovering never repaints the traffic-light colour -- it only reveals the
+   glyph (see the svg opacity rules). */
+.platform-mac #header-bar { justify-content: flex-start; }
+.platform-mac .header-right { order: -1; margin-inline-end: 8px; }
+.platform-mac #child-header-tabs { margin-inline-start: auto; }
+
+.platform-mac .header-window-controls {
+  gap: 8px;
+  margin-inline-start: 12px;
+}
+
+.platform-mac .window-btn {
+  position: relative;
+  width: 12px;
+  min-height: 0;
+  height: 12px;
+  padding: 0;
+  border-radius: 50%;
+  color: rgba(0, 0, 0, 0.5);
+}
+
+/* Glyph hidden until hover -- the traffic lights are bare dots at rest. */
+.platform-mac .window-btn svg { opacity: 0; }
+.platform-mac .window-btn:hover svg { opacity: 1; }
+.platform-mac .window-btn:hover { color: rgba(0, 0, 0, 0.75); }
+
+.platform-mac #btn-minimize { background: #febc2e; }
+.platform-mac #btn-maximize { background: #28c840; }
+.platform-mac #btn-close { background: #ff5f57; }
+

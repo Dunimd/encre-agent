@@ -36,8 +36,11 @@
  *     gradient drifts, glow pulses) stop. Entered on weak hardware and
  *     under sustained main-thread saturation.
  *   - `motion-off`  — every animation and transition collapses to a
- *     near-zero duration (state still updates instantly). Entered on the
- *     user's `prefers-reduced-motion` setting and on extreme saturation.
+ *     near-zero duration (state still updates instantly). Entered ONLY on
+ *     the user's `prefers-reduced-motion` setting: runtime load never
+ *     reaches it (see `loadCeilingIdx`), because collapsing every
+ *     transition under transient boot/stream load made one-shot motions
+ *     land as an instant jump — the "everything snapped" glitch.
  *
  * Two orthogonal signals feed the level:
  *
@@ -88,6 +91,20 @@ function clampLevel(level: MotionLevel): MotionLevel {
   return LEVEL_ORDER[Math.min(LEVEL_ORDER.indexOf(level), LEVEL_ORDER.indexOf(_baseLevel))];
 }
 
+/**
+ * Deepest level runtime load may degrade to.
+ *
+ * `off` is reserved for the user's explicit reduced-motion preference. When
+ * load alone drove the level into `off`, every transition in the app —
+ * including one-shot folds, panels and the splash — landed as a 0.01ms jump,
+ * which reads as a rendering glitch rather than a performance win. Heavy
+ * boot or stream load therefore bottoms out at `lite`: decorative loops stop,
+ * while functional feedback and layout transitions keep their timing.
+ */
+function loadCeilingIdx(): number {
+  return _baseLevel === "off" ? LEVEL_ORDER.indexOf("off") : LEVEL_ORDER.indexOf("lite");
+}
+
 function applyLevel(): void {
   const root = document.documentElement;
   for (const name of Object.values(LEVEL_CLASS)) root.classList.remove(name);
@@ -120,9 +137,9 @@ function reevaluate(): void {
   const load = loadFraction(now);
   const currentIdx = LEVEL_ORDER.indexOf(_runtimeLevel);
   if (load >= SATURATED_LOAD) {
-    // Saturated: drop one step and hold it, so recovery waits for real
-    // quiet instead of thrashing between levels mid-stream.
-    _runtimeLevel = LEVEL_ORDER[Math.min(currentIdx + 1, LEVEL_ORDER.length - 1)];
+    // Saturated: drop one step (never below the load ceiling) and hold it, so
+    // recovery waits for real quiet instead of thrashing between levels.
+    _runtimeLevel = LEVEL_ORDER[Math.min(currentIdx + 1, loadCeilingIdx())];
     _holdUntil = now + DOWNGRADE_HOLD_MS;
   } else if (now >= _holdUntil && load <= QUIET_LOAD && currentIdx > 0) {
     _runtimeLevel = LEVEL_ORDER[currentIdx - 1];
@@ -174,6 +191,11 @@ export function setRunningMotion(running: boolean): void {
   if (running === _streaming) return;
   _streaming = running;
   document.documentElement.classList.toggle("streaming", running);
+}
+
+/** Shared scroll behavior. `motion-off` users get the native instant jump. */
+export function smoothScrollBehavior(): ScrollBehavior {
+  return _level === "off" ? "auto" : "smooth";
 }
 
 /**

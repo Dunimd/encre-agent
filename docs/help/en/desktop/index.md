@@ -11,7 +11,7 @@ Encre Agent is a local AI agent platform. It is not just a chat tool — it can 
 | Mode | Use case |
 | --- | --- |
 | **General** | Everyday chat, questions, problem analysis |
-| **Work (iWork)** | Working on a specific folder / code project |
+| **Work (Workspace)** | Working on a specific folder / code project |
 | **Automation** | Scheduled tasks that run and push results |
 
 ![Main interface overview](/screenshots/main-overview.png)

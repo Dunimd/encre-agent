@@ -93,11 +93,11 @@ class TestLoadCatalogLadder:
         _fake_ea_cwh(monkeypatch, [{"name": "demo"}])
         payload = market_catalog.load_catalog()
         assert payload["source"] == "index"
-        cache = data_dir / "market_catalog.json"
+        cache = data_dir / "cache" / "market_catalog.json"
         assert json.loads(cache.read_text(encoding="utf-8"))["plugins"][0]["name"] == "demo"
 
     def test_verify_falls_back_to_cache(self, data_dir):
-        (data_dir / "market_catalog.json").write_text(
+        (data_dir / "cache" / "market_catalog.json").write_text(
             json.dumps({"index_version": "0.0.9", "generated_at": "g", "plugins": [{"name": "cached"}]}),
             encoding="utf-8")
         payload = market_catalog.load_catalog()
@@ -109,7 +109,7 @@ class TestLoadCatalogLadder:
         assert payload == {"source": "none", "index_version": "", "generated_at": "", "plugins": []}
 
     def test_verify_corrupt_cache_is_ignored(self, data_dir):
-        (data_dir / "market_catalog.json").write_text("{not json", encoding="utf-8")
+        (data_dir / "cache" / "market_catalog.json").write_text("{not json", encoding="utf-8")
         assert market_catalog.load_catalog()["source"] == "none"
 
 
@@ -326,7 +326,7 @@ class TestFrozenRefresh:
 
     def test_verify_current_version_skips_download(self, monkeypatch, data_dir):
         monkeypatch.setattr(sys, "frozen", True, raising=False)
-        (data_dir / "market_catalog.json").write_text(
+        (data_dir / "cache" / "market_catalog.json").write_text(
             json.dumps({"index_version": "9.9.9", "generated_at": "g", "plugins": []}),
             encoding="utf-8")
         monkeypatch.setattr(market_catalog, "_http_get_json", lambda _url: {

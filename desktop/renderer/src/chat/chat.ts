@@ -39,7 +39,8 @@ import { findSlashCommand } from "../ui/slash-commands.js";
 import { EALoader } from "../features/ealoader.js";
 import { MediaViewer } from "./media-viewer.js";
 import { renderMarkdown, escapeHtml } from "./chat_markdown.js";
-import { getToolSummary, getToolInlineSummary, getToolBodyText, _toolStatusHtml, getAgentName, formatAgentLabel, createLucideIcons, saveVideoPlayback, restoreVideoPlayback, flashCopyButton } from "./chat_tool_display.js";
+import { smoothScrollBehavior } from "../core/motion.js";
+import { getToolSummary, getToolInlineSummary, getToolBodyText, getAgentName, formatAgentLabel, createLucideIcons, saveVideoPlayback, restoreVideoPlayback, flashCopyButton } from "./chat_tool_display.js";
 import { buildTimeline, buildRenderKey, buildSubAgentTimeline, selectSubAgentTaskMessages, pickRandomQuote, _fmtTokens, fmtSize } from "./timeline.js";
 import { reportUiFault } from "../core/ui_boundary.js";
 import { TOOL_META_UPDATED } from "../core/plugin_events.js";
@@ -48,7 +49,7 @@ import type { TimelineItem, StatusQuote } from "./timeline.js";
 import { normalizeToolTimelineMode } from "./timeline.js";
 import { ChatScrollIndicator } from "./chat_scroll_indicator.js";
 import { renderSpecCardImpl, renderReviewCardImpl, renderWorkflowCardImpl } from "./chat_review_cards.js";
-import { renderItemHTMLImpl, renderAIHeaderImpl, renderModeCardImpl, eokReplyActionImpl, renderUserItemImpl, renderThinkingStripImpl, renderToolCallImpl, renderToolTimelineImpl, renderQuestionCardImpl, renderInfoCardImpl, renderFileCardImpl, renderTerminalCardImpl, renderExpandableStripImpl, renderToolItemSimpleImpl, renderAgentImpl, _agentTaskDividersImpl, renderAssistantTextImpl, renderErrorCardImpl, renderWarningCardImpl, renderBranchSwitcherImpl, renderCompactStartingCardImpl, renderCompactCardImpl, renderCompactNoticeImpl, renderModelSwitchNoticeImpl, renderRetryNoticeImpl, renderSystemMessageImpl } from "./chat_item_render.js";
+import { renderItemHTMLImpl, renderAIHeaderImpl, renderModeCardImpl, emberReplyActionImpl, renderUserItemImpl, renderThinkingStripImpl, renderToolCallImpl, renderToolTimelineImpl, renderQuestionCardImpl, renderInfoCardImpl, renderFileCardImpl, renderTerminalCardImpl, renderExpandableStripImpl, renderToolItemSimpleImpl, renderAgentImpl, _agentTaskDividersImpl, renderAssistantTextImpl, renderErrorCardImpl, renderWarningCardImpl, renderBranchSwitcherImpl, renderCompactStartingCardImpl, renderCompactCardImpl, renderCompactNoticeImpl, renderModelSwitchNoticeImpl, renderRetryNoticeImpl, renderSystemMessageImpl } from "./chat_item_render.js";
 import { handleDelegateClickImpl, toggleItemImpl, performRetryImpl, autoScrollImpl, toggleWelcomeImpl, scrollToBottomImpl, scrollToBottomAfterMediaImpl, syncScrollButtonImpl, resetScrollButtonImpl, mountStatusBarImpl, syncStatusBarPositionImpl, startStatusBarFollowImpl, _updateStatusBarImpl } from "./chat_actions.js";
 import { requestRenderImpl, renderForceImpl, renderImpl, renderSubAgentIntoImpl, computeExpandedImpl, activeThinkingIdImpl, applyAutoExpandImpl, buildTimelineHTMLImpl, fullRenderParallelImpl, fullRenderImpl, incrementalTextUpdateImpl, appendTimelineTailImpl, patchToolItemImpl, refreshToolCardsImpl, noteBodyScroll, buildDelegatedPromptBubbleImpl } from "./chat_render_engine.js";
 
@@ -133,6 +134,15 @@ export class Chat {
    *  skipped entirely, so a long transcript costs per-frame work proportional
    *  to what is actually streaming instead of to its total length. */
   public incrementalSigs = new Map<string, string>();
+  /** `data-id` -> element index for the transcript, rebuilt on every full
+   *  render. Incremental passes then patch items without a document-wide
+   *  `querySelector` scan per streamed item. */
+  public itemEls = new Map<string, HTMLElement>();
+  /** Last time each running tool's body was re-rendered (tc id -> ms). A
+   *  chatty tool can append progress many times a second; re-serialising its
+   *  whole result into HTML on every frame is O(n^2) over the run, so the
+   *  body is throttled and the finished result always renders in full. */
+  public toolBodyAt = new Map<string, number>();
   private _lastRunning = false;
   /** Mutation stamp the cached timeline/key were built at (see renderImpl). */
   private _tlRev = -1;
@@ -163,7 +173,7 @@ export class Chat {
   public onViewChanges: ((path: string) => void) | null = null;
   /** Callback invoked when the user clicks a file/image the model mentioned: opens the in-app file viewer. */
   public onOpenFile: ((path: string, line?: number) => void) | null = null;
-  /** Callback invoked when the user clicks 「继续」 on an interrupted turn. */
+  /** Callback invoked when the user clicks "Continue" on an interrupted turn. */
   public onResume: (() => void) | null = null;
 
   /**
@@ -207,7 +217,7 @@ export class Chat {
     scrollBtn.addEventListener("click", () => {
       // Returning to the tail by hand re-arms the streaming follow.
       this.userScrolledAway = false;
-      this.container.scrollTo({ top: this.container.scrollHeight, behavior: "smooth" });
+      this.container.scrollTo({ top: this.container.scrollHeight, behavior: smoothScrollBehavior() });
     });
 
     const w = window as any;
@@ -431,6 +441,9 @@ export class Chat {
         return;
       }
       send({ type: "respond_question", tool_call_id: card.id.replace("tc-", ""), answers: answers.length > 1 ? answers : answers[0] });
+      // Answering releases the suspended question tool — the agent resumes,
+      // so the indicator returns to the running (green) state.
+      setSessionState("running");
       __markQuestionSubmitted(card);
     };
     w.__answerQuestion = (event: Event, btn: HTMLElement, _cardId?: string) => {
@@ -477,6 +490,8 @@ export class Chat {
       if (card.dataset.batch !== "1") {
         const value = btn.getAttribute("data-value") || "";
         send({ type: "respond_question", tool_call_id: card.id.replace("tc-", ""), answers: value });
+        // Option click also answers the question: resume the running light.
+        setSessionState("running");
         __markQuestionSubmitted(card);
         return;
       }
@@ -999,8 +1014,8 @@ export class Chat {
     return renderAIHeaderImpl.call(this, item);
   }
 
-  private eokReplyAction(): string {
-    return eokReplyActionImpl.call(this);
+  private emberReplyAction(): string {
+    return emberReplyActionImpl.call(this);
   }
 
   private renderModeCard(icon: string, label: string, summary?: string): string {

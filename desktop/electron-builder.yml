@@ -1,6 +1,6 @@
 appId: com.encre.desktop
 productName: Encre Agent
-artifactName: "EA Setup ${version}.${ext}"
+artifactName: "EA-${version}-${arch}.${ext}"
 copyright: "Copyright © 2025-2026 Dunimd Team"
 
 directories:
@@ -43,7 +43,6 @@ extraResources:
 win:
   target:
     - target: nsis
-      arch: [x64]
   icon: renderer/assets/Encre.ico
   signAndEditExecutable: true
 
@@ -55,12 +54,9 @@ nsis:
 mac:
   target:
     - target: pkg
-      arch: [x64, arm64]
 
 linux:
   target:
     - target: deb
-      arch: [x64, arm64]
     - target: rpm
-      arch: [x64, arm64]
   category: Utility

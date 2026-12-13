@@ -44,6 +44,7 @@
  * Keyboard/mouse isolation comes from the host policy on top of this visual.
  */
 import { t, onLocaleChange } from "./i18n.js";
+import { statusDot } from "../ui/primitives.js";
 
 /** Lifecycle phase of an agent-controlled surface. */
 export type AgentControlPhase = "operating" | "taken-over";
@@ -93,7 +94,7 @@ export function createAgentControlOverlay(opts: AgentControlOverlayOptions): Age
     ? "agent-control-overlay operating desktop-scope"
     : "agent-control-overlay operating";
   el.innerHTML = `
-    ${desktop ? '<div class="agent-control-banner"><span class="agent-control-banner-dot"></span><span class="agent-control-banner-text"></span></div>' : ""}
+    ${desktop ? '<div class="agent-control-banner">' + statusDot("status-dot--active") + '<span class="agent-control-banner-text"></span></div>' : ""}
     <div class="agent-control-pill" role="status">
       <div class="agent-control-status">
         <span class="agent-control-text"></span>

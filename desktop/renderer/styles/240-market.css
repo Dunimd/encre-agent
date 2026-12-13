@@ -1,0 +1,841 @@
+/* ── Plugin Market view (Raycast / App Store style) ────────────────
+   Content-area sub-view sharing the #agents-view slot (see "Sub-view
+   switch").  Renders the live registry lifecycle snapshot; surfaces
+   follow the settings-card language: --bg-secondary panels on
+   --bg-primary, --radius-lg containers, --border hairlines.  All
+   chrome copy goes through the market.* i18n keys. */
+.market {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-primary);
+}
+
+/* Search box, docked at the right end of the market tab bar */
+.market-search {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 240px;
+  flex-shrink: 0;
+  padding: 6px 13px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-full);
+}
+.market-search .lucide {
+  width: 14px;
+  height: 14px;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+.market-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-family: inherit;
+}
+.market-search input::placeholder {
+  color: var(--text-tertiary);
+}
+
+/* Scroll body */
+.market-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 24px 40px;
+  /* Flex column so a centred empty state fills the remaining height and
+     centres vertically, not just horizontally. */
+  display: flex;
+  flex-direction: column;
+}
+/* Content blocks (hero, filter chips, grid, detail) size themselves with
+   `max-width:1000px; margin-inline:auto` to sit as a centred column.  As flex
+   items, `margin-inline:auto` would instead shrink them to fit-content and
+   centre that — collapsing the hero to a mid-page cluster.  Forcing full
+   width restores the exact block-layout behaviour (1000px column, hero title
+   left / art right) without touching the centred empty/loader states. */
+.market-body > .market-hero,
+.market-body > .market-chips,
+.market-body > .market-grid,
+.market-body > .market-detail {
+  width: 100%;
+}
+.market-body > .si-empty-center {
+  flex: 1 0 auto;
+  min-height: 0;
+}
+/* The boot loader must fill the body and centre both axes like every other
+   empty/default state — not sit in a fixed 160px strip at the top.  Scoped to
+   a DIRECT child so the inline detail/readme loader keeps its 160px slot. */
+.market-body > .market-loader-mount {
+  flex: 1 0 auto;
+  min-height: 0;
+  height: auto;
+}
+/* The market's loading logo is intentionally GREY in both light and dark
+   themes (a muted loading indicator, not the brand mark).  The shared
+   Encre-load.svg tints itself #dcdcdc / #ededed per theme, so `brightness(0)`
+   first flattens the source to black, then `invert()` repaints it one uniform
+   grey — identical in every theme. */
+.market-body .market-loader-mount .ea-loader img {
+  filter: brightness(0) invert(0.55);
+}
+
+/* Curated-index provenance under the empty Discover state: the real version and
+   entry count, so "nothing published yet" is a stated fact rather than a
+   screen that looks like it failed to load. */
+.market-index-state {
+  font-size: 11px;
+  opacity: 0.4;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Market top bar: category tabs + search + the two actions ──────────
+   The strip names what kind of plugin each shelf holds (Plugins = everything),
+   and its right end carries the only two ways to leave the store front:
+   Installed hands over to settings' Plugins panel (installed management lives
+   there), Add plugin installs a local zip. */
+.market-topbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 10px 24px 8px;
+  /* The same divider the Automation view draws under its tab strip: the bar
+     is chrome, the body is content, and the line says where one ends. */
+  border-bottom: 1px solid var(--border);
+}
+.market-cats {
+  min-width: 0;
+  overflow-x: auto;
+}
+/* Inside the bar the strip keeps the Automation view's tab look but drops
+   its own box (the bar already provides padding and the divider). */
+.market-topbar .automation-tabs {
+  padding: 0;
+  border-bottom: none;
+  margin-bottom: 0;
+}
+.market-top-actions {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.market-top-actions .market-search {
+  margin-left: 0;
+  width: 220px;
+}
+.market-top-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: var(--transition-control-base);
+}
+.market-top-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-light);
+}
+.market-top-btn .lucide {
+  width: 14px;
+  height: 14px;
+}
+.market-top-btn-primary {
+  border-color: var(--text-primary);
+  background: var(--text-primary);
+  color: var(--bg-primary);
+}
+.market-top-btn-primary:hover {
+  background: var(--text-primary);
+  color: var(--bg-primary);
+  opacity: 0.9;
+}
+
+/* Store front: the headline sits on the store's own paper, with the plugin
+   glyphs as decoration · the icons ARE the product, so they are the art. */
+.market-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  max-width: 1000px;
+  margin-inline: auto;
+  padding: 26px 4px 4px;
+}
+.market-hero-title {
+  font-size: 26px;
+  font-weight: 780;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+.market-hero-brand {
+  font-weight: 780;
+}
+.market-hero-art {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 2px;
+}
+.market-hero-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-lg);
+  background: #ffffff;
+  border: 1px solid var(--border);
+  color: #101014;
+  box-shadow: var(--shadow-sm);
+}
+.market-hero-glyph .lucide,
+.market-hero-glyph img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+}
+.market-hero-glyph .market-emoji {
+  font-size: 17px;
+}
+.market-hero-glyph[data-i="0"] { transform: rotate(-7deg); }
+.market-hero-glyph[data-i="1"] { transform: translateY(6px) rotate(4deg); }
+.market-hero-glyph[data-i="2"] { transform: rotate(-3deg); }
+.market-hero-glyph[data-i="3"] { transform: translateY(8px) rotate(6deg); }
+.market-hero-glyph[data-i="4"] { transform: translateY(2px) rotate(-5deg); }
+
+/* Tag chips: the store's own filter row (All + the tags the index repeats).
+   Outline when idle, a light fill when chosen · never a black pill, and the
+   corner uses the project's own radius step (--radius-sm), not a capsule. */
+.market-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 1000px;
+  margin-inline: auto;
+  padding: 14px 4px 2px;
+}
+.market-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: var(--transition-control-base);
+}
+.market-chip:hover {
+  color: var(--text-primary);
+  border-color: var(--border-light);
+}
+.market-chip.active {
+  background: var(--bg-secondary);
+  border-color: transparent;
+  color: var(--text-primary);
+  font-weight: 650;
+}
+/* Settings · Plugins mounts this view verbatim; nothing is re-styled for it. */
+
+/* ── Add-plugin editor ────────────────────────────────────────────
+   The Add-plugin panel-editor borrows the model-editor sub-page language: a
+   settings-card of two picker rows (plugin type / install method), forms
+   built from the shared `.model-form-*` vocabulary · flat rows only, no
+   nested card chrome. */
+
+/* The forms swap below the pickers; nothing to lay out beyond full width,
+   the .model-form-* rows carry the rest.  No width cap: the form fields must
+   line up with the type/method rows above them · same column, same edges. */
+.market-add-form {
+  padding: 4px 0 0;
+  width: 100%;
+}
+
+/* Archive picker: a dashed drop area, the one place a file may land by click
+   or by drag.  The chosen file's name replaces the hint so the state is
+   readable without a second element. */
+.market-add-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 150px;
+  padding: 20px;
+  border: 1.5px dashed var(--border);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  cursor: pointer;
+  transition: var(--transition-control-base);
+}
+.market-add-dropzone:hover,
+.market-add-dropzone.dragover {
+  background: var(--bg-secondary);
+  border-color: var(--border-light);
+}
+.market-add-dropzone .lucide {
+  width: 22px;
+  height: 22px;
+  color: var(--text-secondary);
+}
+.market-add-drop-hint {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.market-add-drop-file {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-height: 1em;
+}
+.market-add-drop-file:empty {
+  display: none;
+}
+
+/* Store list · two columns of wide rows: the plugin's own tile on the left,
+   its name and one line of description on the right.  The row itself is only a
+   link into the detail page; installing, updating and enabling live there, so
+   a row never carries a second way to act on the same plugin. */
+.market-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(400px, 1fr));
+  gap: 6px 26px;
+  padding-top: 14px;
+  /* Two columns at a normal window width, and the same readable measure the
+     detail page uses, so switching tabs never shifts the content. */
+  max-width: 1000px;
+  margin-inline: auto;
+}
+.market-app {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  transition: var(--transition-control-base);
+}
+.market-app:hover {
+  background: var(--bg-secondary);
+  border-color: var(--border);
+}
+.market-badge {
+  /* "Update available" corner marker: the central index pins a newer version than the
+     locally installed one.  A marker only · the update itself runs on the
+     detail page. */
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--warning);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.5;
+  pointer-events: none;
+}
+/* The one marker that says a plugin was switched off: a small translucent
+   grey chip sitting INSIDE the tile's frame, in its bottom-right corner  - 
+   the tile is only the plate the icon sits on, so the state rides on the
+   icon itself and never leaves the tile's bounds.  Square with a soft
+   radius, translucent so the tile's white ground reads through (the tile is
+   white in both themes, so the chip needs no theme variable); the glyph is
+   the app's own Disable vocabulary, the same power-off the page menu uses.  It
+   keeps its pointer events so the hover tooltip can carry the word the chip
+   no longer writes out.  Inset (5px / 4px) clears the tile's own corner
+   radius, so the chip never pokes past the rounded frame. */
+.market-tile-off {
+  position: relative;
+}
+.market-off-badge {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-xs);
+  background: rgba(16, 16, 20, 0.55);
+  color: #ffffff;
+  z-index: 1;
+}
+/* The tile's own icon rule (25px) would otherwise swallow the chip's glyph. */
+.market-tile .market-off-badge .lucide {
+  width: 11px;
+  height: 11px;
+}
+/* The list row's smaller tile carries a proportionally smaller chip. */
+.market-tile-sm .market-off-badge {
+  right: 4px;
+  bottom: 4px;
+  width: 15px;
+  height: 15px;
+  border-radius: var(--radius-xs);
+}
+.market-tile-sm .market-off-badge .lucide {
+  width: 9px;
+  height: 9px;
+}
+/* The in-flight bar takes a list row's right-hand slot: the row keeps its
+   height and only the "+" gives way. */
+.market-app .workflow-progress-bar {
+  width: 80px;
+  margin: 0;
+}
+/* The waiting state is the looping bar's other home: centred under its line
+   of copy, the same 3px rule the market's other bars use. */
+.si-empty-center .workflow-progress-bar {
+  width: 160px;
+  margin: 10px 0 0;
+}
+.market-app-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.market-app-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.market-app-desc {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The row's quick-add.  It exists only while the pointer is on the row, so
+   the list stays a list and the button never competes with the name. */
+.market-add {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: var(--transition-control-base);
+}
+.market-app:hover .market-add {
+  opacity: 1;
+  pointer-events: auto;
+}
+.market-add:hover {
+  color: var(--text-primary);
+  border-color: var(--border-light);
+}
+.market-add .lucide {
+  width: 15px;
+  height: 15px;
+}
+
+/* App tiles · one unified surface for every plugin: white ground, black glyph.
+   The icon itself always comes from the plugin (its shipped image, its lucide
+   name, its emoji); the tile is only the plate it sits on, so it never varies
+   per plugin and never stands in for a missing icon. */
+.market-tile {
+  width: 54px;
+  height: 54px;
+  border-radius: var(--radius-lg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  color: #101014;
+}
+.market-tile .lucide,
+.market-tile img {
+  width: 25px;
+  height: 25px;
+  object-fit: contain;
+}
+.market-emoji {
+  font-size: 24px;
+  line-height: 1;
+}
+.market-tile-sm {
+  width: 42px;
+  height: 42px;
+  border-radius: var(--radius-md);
+}
+.market-tile-sm .lucide,
+.market-tile-sm img {
+  width: 19px;
+  height: 19px;
+  object-fit: contain;
+}
+.market-tile-sm .market-emoji {
+  font-size: 19px;
+}
+
+/* Pills (install / installed / busy) */
+.market-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-full);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  padding: 5px 15px;
+  cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.market-pill-wide {
+  width: 100%;
+  padding: 11px 15px;
+  font-size: 13.5px;
+}
+.market-pill-go {
+  background: var(--text-primary);
+  border-color: transparent;
+  color: var(--bg-primary);
+}
+.market-pill-go:hover {
+  opacity: 0.85;
+}
+
+
+/* Detail page */
+/* The crumb band above a plugin page · same top-left band the data center
+   pages use, one step larger, and pinned outside the scrolling body so it
+   never slides under the header.  The trail itself is rendered by the shared
+   crumbs component (ui/crumbs.ts), so it matches the session bar exactly. */
+.market-page-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 12px 32px;
+  font-size: 13.5px;
+}
+.market-page-bar .session-crumb-root {
+  flex-shrink: 0;
+}
+/* The crumb takes the row's width; the dot that owns Disable / Uninstall sits at its end. */
+.market-crumb-slot {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+.market-page-tools {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* The page holds one readable column, centred, so the header's action column
+   sits next to the title instead of drifting to the far edge of the window. */
+.market-detail {
+  width: min(100%, 1000px);
+  margin-inline: auto;
+  padding-bottom: 56px;
+}
+.market-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding-bottom: 24px;
+}
+.market-detail-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.market-detail-name {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 17px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+.market-version {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+/* The header's single meta line: who made it and one line of what it does.
+   The author's e-mail is not on the line · it is the tooltip on the @name.
+   The two are separated by the column's own gap, not by a written separator. */
+.market-detail-author {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.market-author {
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.market-author:hover {
+  color: var(--text-primary);
+}
+.market-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The one action column: Install / Update on the store front, Disable/Enable on the
+   settings-embedded shelf.  Buttons keep their own natural width and pin to
+   the column's right edge · no column-filling strips. */
+.market-detail-actions {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.market-detail-body {
+  display: flex;
+  flex-direction: column;
+}
+/* In-flight data mount (README fetch, first boot): hosts the project's
+   EALoader — the op progress bar stays reserved for lifecycle operations.
+   A fixed height gives mountCentered's 100%-height holder something to
+   centre in; min-height alone collapses to the top edge. */
+.market-loader-mount {
+  height: 160px;
+  display: flex;
+}
+/* The About / Details tab strip under the detail header · the market's own
+   category-row grammar, reined in for the card's inner width. */
+.market-detail-tabs {
+  padding: 8px 0 0;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+
+/* The version-history row's "current version" mark (non-interactive). */
+.market-rel-current {
+  color: var(--text-tertiary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* What a plugin provides: one card per skill / tool / MCP server, in the
+   settings card shape the rest of the app already uses.  A skill card carries
+   the launcher's corner · that opens its own SKILL.md in the reader card
+   (`.panel-editor`, the same box the memory reader and the settings skill view
+   use); a tool or server card has nothing to open, so it gets no arrow and no
+   clickable state. */
+.market-offer-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 52px 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  color: inherit;
+  font-family: inherit;
+  text-align: start;
+  /* Cards are siblings in a plain column: without this every skill / tool /
+     MCP row of a section sat flush against the next one. */
+  margin-bottom: 8px;
+}
+.market-offer-row:last-child {
+  margin-bottom: 0;
+}
+/* The launcher's corner arrow: vertically centred against the card, and one
+   step larger than a bare icon button so it reads as the way in. */
+.market-offer-row .btn-icon {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+}
+.market-offer-row .btn-icon .lucide {
+  width: 16px;
+  height: 16px;
+}
+.market-offer-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+.market-offer-icon .lucide,
+.market-offer-icon img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+}
+.market-offer-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.market-offer-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.market-offer-desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+  /* One readable line: the card is full width, and a description that ran to
+     its far end would sit under the arrow and read like a paragraph. */
+  max-width: 52ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Anything that is not prose is shown as what it is: source, aligned, scrollable
+   sideways rather than wrapped into unreadability. */
+.market-file-code {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre;
+  overflow-x: auto;
+}
+.market-file-quiet {
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+  padding: 12px 24px;
+}
+.market-sec-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 18px 0 10px;
+}
+/* How many entries the plugin really provides under this heading. */
+.market-sec-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: var(--radius-full);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+.market-cap-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.market-cap {
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 4px 9px;
+}
+/* A grant is a `.market-offer-row` like every other entry on the page,
+   stated in ONE line: glyph + plain-language label.  The risk tier colours
+   the glyph; the raw engine id rides the shared data-tooltip.  Display
+   only · managing permissions lives in the plugin's settings editor. */
+.market-grant-row {
+  cursor: default;
+}
+.market-grant-row .market-offer-title {
+  font-weight: 500;
+}
+.market-grant-icon-low {
+  color: var(--success);
+}
+.market-grant-icon-mid {
+  color: var(--warning);
+}
+.market-grant-icon-high {
+  color: var(--error);
+}
+

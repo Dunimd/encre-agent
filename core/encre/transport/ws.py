@@ -73,7 +73,7 @@ from encre.protocol.handlers.automation import AutomationHandlers
 from encre.protocol.handlers.base import HandlerBase
 from encre.protocol.handlers.chat import ChatHandlers
 from encre.protocol.handlers.datacenter import DataCenterHandlers
-from encre.protocol.handlers.eok import EokHandlers
+from encre.protocol.handlers.ember import EmberHandlers
 from encre.protocol.handlers.events import EventDispatchMixin
 from encre.protocol.handlers.history import HistoryHandlers
 from encre.protocol.handlers.permissions import PermissionHandlers
@@ -128,8 +128,8 @@ from encre.server.protocol import (
     ClientDataCenterModule,
     ClientDataCenterSession,
     ClientDataCenterSurvey,
-    ClientEokStatus,
-    ClientEokVeto,
+    ClientEmberStatus,
+    ClientEmberVeto,
     ClientFetchModels,
     ClientGetConfig,
     ClientGetSessionFilesDir,
@@ -142,7 +142,6 @@ from encre.server.protocol import (
     ClientGetProfile,
     ClientGetUsageStats,
     ClientGetWorkspaceConfig,
-    ClientIclawResume,
     ClientImportData,
     ClientGetSkillDetail,
     ClientGetSkillFile,
@@ -334,7 +333,7 @@ class EncreWSHandler(
     WorkspacesHandlers,
     ProfileHandlers,
     DataCenterHandlers,
-    EokHandlers,
+    EmberHandlers,
     AutomationHandlers,
     PluginHandlers,
     TerminalHandlers,
@@ -478,8 +477,8 @@ class EncreWSHandler(
         ClientDataCenterSurvey: DataCenterHandlers._h_data_center_survey,
         ClientDataCenterModule: DataCenterHandlers._h_data_center_module,
         ClientDataCenterSession: DataCenterHandlers._h_data_center_session,
-        ClientEokStatus: EokHandlers._h_eok_status,
-        ClientEokVeto: EokHandlers._h_eok_veto,
+        ClientEmberStatus: EmberHandlers._h_ember_status,
+        ClientEmberVeto: EmberHandlers._h_ember_veto,
         ClientRenameSession: SessionsHandlers._h_rename_session,
         ClientAgentList: SettingsHandlers._h_agent_list,
         ClientAgentCreate: SettingsHandlers._h_agent_create,
@@ -522,7 +521,6 @@ class EncreWSHandler(
         ClientLibraryRenameNode: ProfileHandlers._h_library_rename_node,
         ClientLibrarySaveContent: ProfileHandlers._h_library_save_content,
         ClientResume: RunHandlers._h_resume,
-        ClientIclawResume: SessionsHandlers._h_iclaw_resume,
         ClientTerminalListShells: TerminalHandlers._h_terminal_list_shells,
         ClientTerminalSpawn: TerminalHandlers._h_terminal_spawn,
         ClientTerminalWrite: TerminalHandlers._h_terminal_write,
@@ -1017,8 +1015,8 @@ class EncreWSHandler(
         except websockets.exceptions.ConnectionClosed:
             logger.debug("[ws] connection closed")
         finally:
-            # Release everything this connection owned: the writer task, the
-            # iClaw task, WeChat poll tasks, queued tasks, terminal sessions,
+            # Release everything this connection owned: the writer task,
+            # WeChat poll tasks, queued tasks, terminal sessions,
             # spec engines and the socket list entry, so no resource outlives
             # the client that created it.
             await self._teardown_connection(state)
@@ -1045,12 +1043,6 @@ class EncreWSHandler(
             _writer.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await _writer
-        # An in-flight iClaw (embedded CLI agent) task must not outlive its
-        # owning socket, or it would keep Encre Agent Core busy after the
-        # client is gone.
-        if state.iclaw_task and not state.iclaw_task.done():
-            state.iclaw_task.cancel()
-        state.iclaw_task = None
         for task in list(state.wechat_poll_tasks.values()):
             if not task.done():
                 task.cancel()

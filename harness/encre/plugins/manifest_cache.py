@@ -70,7 +70,7 @@ def _cache_file() -> Path:
     """Resolve the cache file through the single data-root helper."""
     from encre.paths import get_data_dir
 
-    return get_data_dir(_CACHE_FILENAME, ensure=False)
+    return get_data_dir("cache", _CACHE_FILENAME, ensure=False)
 
 
 def _ensure_cache_dir() -> None:

@@ -92,7 +92,7 @@ _CHECK_STAMP_FILENAME = "market_index_checked.json"
 
 def _cache_file() -> Path:
     """Return the path of the last known-good catalog cache file."""
-    return get_data_dir("market_catalog.json", ensure=False)
+    return get_data_dir("cache", "market_catalog.json", ensure=False)
 
 
 def _cache_stamp() -> tuple[int, int]:
@@ -129,7 +129,7 @@ def invalidate_catalog_cache() -> None:
 
 def _check_stamp_file() -> Path:
     """Return the path of the persisted last-check timestamp file."""
-    return get_data_dir(_CHECK_STAMP_FILENAME, ensure=False)
+    return get_data_dir("cache", _CHECK_STAMP_FILENAME, ensure=False)
 
 
 def read_last_check() -> float:

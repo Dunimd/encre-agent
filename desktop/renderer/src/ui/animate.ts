@@ -20,8 +20,13 @@
  * Non-compliance may result in service termination or legal liability.
  */
 
+import { TransitionHelper } from "./transition-helper.js";
+
+/** Per-element show/hide sequence for whole-slot sub-views. */
+const _viewSeq = new WeakMap<Element, number>();
+
 // ─────────────────────────────────────────────────────────────────────────────
-// Surface lifecycle — the JS counterpart of `ui/motion.ts`.
+// Surface lifecycle — one JS entry point for UI motion.
 //
 // The renderer owns one motion scale (`design-system.css`) and one pair of
 // keyframes (`ea-motion-in` / `ea-motion-out`). This module only orchestrates
@@ -36,18 +41,23 @@
 // re-opened finishes fading *out* at the new position before the enter motion
 // replays — it reads as the menu sticking or flashing.
 //
-// The fallback timer is deliberately short: every exit uses `--motion-exit`
-// (0.12s), so a long fallback holds the `.closing` marker long after the
-// animation has finished, making a view switch feel like it paused before the
-// new surface takes the slot.
+// The fallback timer is the longest motion token plus a small margin. Events
+// normally finish the exit first; the timer only covers detached nodes and
+// interrupted animations, so it must never cut a longer transition short.
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** Per-element hide sequence, so a stale `finish()` from an interrupted exit
  * can never strip the `.closing` marker belonging to a newer one. */
 const _hideSeq = new WeakMap<Element, number>();
 
-/** Fallback for a missing `animationend` (reduced-motion, detached nodes). */
-const EXIT_FALLBACK_MS = 200;
+/** Fallback for a missing exit event (reduced-motion, detached nodes). */
+function exitFallbackMs(): number {
+  if (document.documentElement.classList.contains("motion-off")) return 0;
+  return Math.max(
+    TransitionHelper.step("--motion-exit", 120),
+    TransitionHelper.step("--duration-slow", 280),
+  ) + 80;
+}
 
 /**
  * Hide a floating surface with the unified exit animation.
@@ -77,15 +87,17 @@ export function hideAnimated(el: Element | null | undefined): void {
   let done = false;
   const finish = (ev?: Event): void => {
     if (done) return;
-    if (ev && ev.target !== el) return; // a child element's animation bubbled up
+    if (ev && ev.target !== el) return; // a child element's event bubbled up
     done = true;
     el.removeEventListener("animationend", finish);
+    el.removeEventListener("transitionend", finish);
     window.clearTimeout(timer);
     if ((_hideSeq.get(el) ?? 0) !== seq) return; // a newer hide took over
     el.classList.remove("closing");
   };
-  const timer = window.setTimeout(finish, EXIT_FALLBACK_MS);
+  const timer = window.setTimeout(finish, exitFallbackMs());
   el.addEventListener("animationend", finish);
+  el.addEventListener("transitionend", finish);
 }
 
 /**
@@ -123,38 +135,79 @@ export function removeAnimated(
     if (ev && ev.target !== el) return;
     done = true;
     el.removeEventListener("animationend", finish);
+    el.removeEventListener("transitionend", finish);
     window.clearTimeout(timer);
     el.remove();
     onRemoved?.();
   };
-  const timer = window.setTimeout(finish, EXIT_FALLBACK_MS);
+  const timer = window.setTimeout(finish, exitFallbackMs());
   el.addEventListener("animationend", finish);
+  el.addEventListener("transitionend", finish);
 }
-
-/** Per-element show/hide sequence for whole-slot sub-views. */
-const _viewExitSeq = new WeakMap<Element, number>();
 
 /**
  * Show/hide a whole-slot sub-view (`#settings-view`, `#child-view`, …).
  *
- * View switches are instant by design: no enter/exit animation and no
- * fallback timer. Animating a full-slot panel
- * relayouts the entire app shell every frame — that is the visible hitch
- * users read as "the switch stutters". One synchronous class swap is always
- * smooth, so the view layer opts out of the motion scale entirely.
+ * Enter and exit are both one opacity-only fade owned by CSS
+ * (`--motion-enter` / `--motion-exit`). `.view-leaving` lifts the outgoing
+ * view out of flow for the fade, then `.hidden` is applied. No transform is
+ * involved: animating a full-slot panel's geometry relayouts the shell every
+ * frame, which is the visible hitch users read as "the switch stutters".
  *
  * `#settings-view` keeps `.hidden` permanently and is displayed purely by
  * `#app.settings-mode`, so `showViewAnimated(…, false)` there only drops the
  * marker without clearing `.hidden`.
  */
-export function hideViewAnimated(el: Element | null | undefined): void {
+export function hideViewAnimated(
+  el: Element | null | undefined,
+  options: { force?: boolean; onHidden?: () => void } = {},
+): void {
   if (!el) return;
-  _viewExitSeq.set(el, (_viewExitSeq.get(el) ?? 0) + 1);
-  el.classList.add("hidden");
+  if (!options.force && el.classList.contains("hidden")) return;
+  const seq = (_viewSeq.get(el) ?? 0) + 1;
+  _viewSeq.set(el, seq);
+  el.classList.add("view-leaving");
+  let done = false;
+  const finish = (ev?: Event): void => {
+    if (done) return;
+    if (ev && ev.target !== el) return;
+    if ((_viewSeq.get(el) ?? 0) !== seq) return;
+    done = true;
+    el.removeEventListener("transitionend", finish);
+    window.clearTimeout(timer);
+    el.classList.remove("view-leaving");
+    el.classList.add("hidden");
+    options.onHidden?.();
+  };
+  const ms = TransitionHelper.step("--motion-exit", 120);
+  const timer = window.setTimeout(finish, ms > 0 ? ms + 40 : 0);
+  el.addEventListener("transitionend", finish);
 }
 
 export function showViewAnimated(el: Element | null | undefined, removeHidden = true): void {
   if (!el) return;
-  _viewExitSeq.set(el, (_viewExitSeq.get(el) ?? 0) + 1);
+  _viewSeq.set(el, (_viewSeq.get(el) ?? 0) + 1);
+  el.classList.remove("view-leaving");
   if (removeHidden) el.classList.remove("hidden");
+}
+
+/** Axis a collapse surface folds along: rows (default) or columns. */
+export type CollapseAxis = "block" | "inline";
+
+function prepareCollapse(host: HTMLElement, axis: CollapseAxis): void {
+  if (!host.querySelector(":scope > .ea-collapse-inner")) {
+    const inner = document.createElement("div");
+    inner.className = "ea-collapse-inner";
+    while (host.firstChild) inner.appendChild(host.firstChild);
+    host.appendChild(inner);
+  }
+  host.classList.add(axis === "inline" ? "ea-collapse--inline" : "ea-collapse");
+}
+
+/** Fold/unfold an expandable surface through the shared `.ea-collapse` scene. */
+export function setCollapsed(host: HTMLElement, collapsed: boolean, axis: CollapseAxis = "block"): void {
+  if (!host) return;
+  prepareCollapse(host, axis);
+  host.classList.toggle("is-collapsed", collapsed);
+  host.setAttribute("aria-hidden", String(collapsed));
 }

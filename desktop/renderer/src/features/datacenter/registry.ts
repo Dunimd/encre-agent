@@ -141,7 +141,7 @@ export const CATEGORIES: CategoryDef[] = [
     icon: "cpu",
     color: "#22c55e",
     fg: "#ffffff",
-    items: ["sessions", "workspaces", "subagents", "iclaw", "autohistory", "jobs"],
+    items: ["sessions", "workspaces", "subagents", "autohistory", "jobs"],
   },
   {
     id: "system",
@@ -181,7 +181,6 @@ export const MODULES: Record<string, ModuleMeta> = {
   sessions: { id: "sessions", labelKey: "datacenter.module.sessions", icon: "message-square", columns: SESSION_COLUMNS, filter: "channel" },
   workspaces: { id: "workspaces", labelKey: "datacenter.module.workspaces", icon: "folder", columns: SESSION_COLUMNS, filter: "channel" },
   subagents: { id: "subagents", labelKey: "datacenter.module.subagents", icon: "users" },
-  iclaw: { id: "iclaw", labelKey: "datacenter.module.iclaw", icon: "inbox" },
   autohistory: { id: "autohistory", labelKey: "datacenter.module.autohistory", icon: "clock" },
   jobs: { id: "jobs", labelKey: "datacenter.module.jobs", icon: "list" },
   // system

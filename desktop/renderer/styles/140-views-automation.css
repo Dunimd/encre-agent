@@ -1,0 +1,787 @@
+/* ── View Containers ─────────────────────────────────────────────── */
+.chat-view,
+#search-view,
+#agents-view {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+}
+
+#main-content.sub-agent-active .chat-view {
+  height: 100%;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.chat-view {
+  position: relative;
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  opacity: 1;
+  transition: opacity var(--motion-enter);
+}
+
+/* ── Automation / Plugin Market Views ────────────────────────────── */
+/* Both cover the whole #main-body (session bar + slot + input area)
+   exactly like before · the shell UI is unchanged. Only the motion
+   changed: the old carousel slide is replaced by the shared sub-view
+   opacity fade (see "Sub-view switch" near
+   the end). */
+#automation-view,
+#market-view {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: none;
+  flex-direction: column;
+  background: var(--bg-primary);
+}
+
+#automation-view:not(.hidden),
+#market-view:not(.hidden) {
+  display: flex;
+}
+
+.automation-container {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 24px 32px;
+  min-height: 0;
+}
+
+/* Shared sub-view tab header · used by Automation and the Plugin market.
+   The container keeps a full-width bottom divider; the active tab is
+   signalled by text weight/colour only (no underline bar). */
+.automation-tabs,
+.subview-tabs {
+  display: flex;
+  align-items: center;
+  padding: 8px 32px;
+  margin-bottom: 0;
+  border-bottom: 1px solid var(--border);
+}
+.automation-tab + .automation-tab,
+.subview-tab + .subview-tab {
+  margin-inline-start: 4px;
+}
+
+.automation-create-wrap {
+  margin-inline-start: auto;
+  position: relative;
+}
+
+.automation-tab,
+.subview-tab {
+  padding: 8px 12px;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  position: relative;
+  transition: var(--transition-control-base);
+}
+
+.automation-tab:hover,
+.subview-tab:hover {
+  color: var(--text-secondary);
+}
+
+.automation-tab.active,
+.subview-tab.active {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.automation-panels {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.automation-panel {
+  display: none;
+}
+
+.automation-panel.active {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+
+
+/* ── Automation detail ──────────────────────────────────── */
+.automation-detail {
+  flex: 1;
+  display: none;
+  flex-direction: column;
+  min-height: 0;
+}
+.automation-detail.active {
+  display: flex;
+}
+.automation-detail-bar {
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 16px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 8px;
+}
+.automation-detail-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  min-width: 0;
+  overflow: hidden;
+  flex: 1;
+  padding-inline-start: 0;
+  letter-spacing: 0.01em;
+}
+.automation-detail-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 780px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 28px 24px 42px;
+  /* Fill the `flex:1` `.automation-detail-scroll` parent (which has a definite
+     height) so a child `.si-empty-center`'s `min-height:100%` resolves and the
+     execution-failed / no-messages states centre vertically. The scroll parent
+     is a block container, so `flex:1` here would NOT work — `min-height:100%`
+     is what stretches this box. */
+  min-height: 100%;
+  box-sizing: border-box;
+}
+/* The empty/error state must grow to fill the content box and centre
+   vertically. `.automation-detail-content` is `display:flex; column` with
+   `min-height:100%` (definite via the `flex:1` scroll parent), so giving the
+   `.si-empty-center` child `flex:1` stretches it to the full height and its own
+   `justify-content:center` centres the icon+text. Without this the state
+   collapses to its content height and sits at the top. */
+.automation-detail-content > .si-empty-center {
+  flex: 1 0 auto;
+}
+.automation-detail-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+  /* Matches #chat-view > #chat-container · full-width scroll container with
+     centered content inside, so the scrollbar sits at the far right of the
+     panel, identical to the normal sub-agent view. */
+}
+.automation-detail-loader {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  color: var(--text-tertiary);
+  font-size: 14px;
+}
+
+.automation-detail-card {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 10px;
+  padding: 24px 20px;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.automation-detail-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.automation-detail-task-label {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-tertiary);
+  margin-top: 4px;
+}
+.automation-detail-task-text {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--bg-hover, rgba(127, 127, 127, 0.08));
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.14));
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+}
+
+/* Automation dialog push-gateway card */
+.auto-push-gw-check {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-xs);
+  border: 2px solid var(--checkbox-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: transparent;
+  transition: var(--transition-control-base);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.auto-push-gw-item:hover .auto-push-gw-check {
+  background: var(--checkbox-hover-bg);
+}
+.auto-push-gw-check::after {
+  content: "";
+  width: 5px;
+  height: 9px;
+  border: solid var(--accent-contrast);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  opacity: 0;
+  transition: var(--transition-control-base);
+}
+.auto-push-gw-item.selected .auto-push-gw-check {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.auto-push-gw-item.selected .auto-push-gw-check::after {
+  opacity: 1;
+}
+.auto-push-gateways {
+  border-top: 1px solid var(--border);
+  padding: 12px 18px 14px;
+}
+.auto-push-gateways-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+/* Reusable target-model selection widget list: keep a gap between the
+   selectable model rows so adjacent items do not touch (matches the
+   chat-input model selector's spacing). */
+.model-selection-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  /* Show at most five models at once (5 × 34px rows + 4 × 4px gaps); any
+     further entries scroll inside the card instead of growing it. */
+  max-height: 186px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.auto-push-gw-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  border: none;
+  transition: var(--transition-control-base);
+  /* Fixed 18px line box keeps every row at 34px so the five-row viewport in
+     .model-selection-list lands exactly on a row boundary. */
+  line-height: 18px;
+}
+.auto-push-gw-item:hover {
+  background: var(--bg-secondary, rgba(127, 127, 127, 0.06));
+}
+.auto-push-gw-item.disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.auto-push-gw-item.selected {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.12));
+}
+.auto-push-gw-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Provider caption between the name and the status dot — same dimmed treatment
+   the model dropdown rows use. */
+.auto-push-gw-provider {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.configured-list,
+.history-timeline {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* Automation empty states · fill container for vertical centering */
+.configured-list > .si-empty-center,
+.history-timeline > .si-empty-center {
+  height: 100%;
+  min-height: 100%;
+}
+
+/* ── Automation Create Button & Dropdown ──────────────────────────── */
+
+.automation-create-wrap:has(.settings-dropdown.open) .btn-add-model-top .lucide:last-child {
+  transform: rotate(180deg);
+}
+
+.automation-create-wrap .btn-add-model-top .lucide {
+  transition: var(--transition-control-base);
+}
+
+#automation-create-dropdown {
+  min-width: 220px;
+  max-height: 360px;
+}
+
+/* ── History Timeline ────────────────────────────────────────────── */
+.history-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+  overflow: visible;
+}
+
+.history-filter-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  /* Control fill, not the content paper (see .model-form-input). */
+  background: var(--bg-input);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 13px;
+  cursor: pointer;
+  transition: var(--transition-control-base);
+}
+
+.history-filter-btn:hover {
+  border-color: var(--border-light);
+}
+
+.history-filter-btn .lucide {
+  width: 14px;
+  height: 14px;
+  color: var(--text-tertiary);
+}
+
+.history-filter-date {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.history-filter-date .lucide {
+  width: 14px;
+  height: 14px;
+  color: var(--text-tertiary);
+}
+
+/* History: date range · custom calendar dropdown */
+.history-date-range {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  transition: var(--transition-control-base);
+}
+.history-date-range:focus-within {
+  border-color: var(--focus-ring);
+}
+
+.history-date-field {
+  position: relative;
+}
+
+.history-date-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  transition: var(--transition-control-base);
+}
+.history-date-btn:hover {
+  background: var(--bg-hover);
+}
+.history-date-btn .lucide {
+  width: 14px;
+  height: 14px;
+  color: var(--text-tertiary);
+}
+
+.history-date-sep {
+  color: var(--text-tertiary);
+  font-size: 12px;
+  user-select: none;
+}
+
+.history-date-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: var(--transition-control-base);
+}
+.history-date-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.history-date-clear .lucide {
+  width: 14px;
+  height: 14px;
+}
+
+/* Custom calendar dropdown. Anchored to the left edge of the date field so it
+   lines up with the "Start date" trigger. The end-date field is right-aligned
+   instead (see .history-date-field--to), so its panel always stays inside the
+   date-range container instead of overflowing to the right. */
+.history-calendar-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  inset-inline-start: 0;
+  width: 260px;
+  max-width: var(--dd-max-w, calc(100vw - 24px));
+  max-height: var(--dd-max-h, 360px);
+  overflow-y: auto;
+  padding: 12px;
+  background: var(--glass-tint);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  z-index: var(--z-overlay);
+  display: none;
+  /* Same summary-panel motion as .settings-dropdown. */
+  opacity: 0;
+  transform: translate3d(0, calc(-1 * var(--motion-travel)), 0);
+  
+  transition: opacity var(--motion-enter),
+              transform var(--motion-enter),
+              display var(--duration-base) allow-discrete;
+}
+.history-calendar-dropdown.open {
+  display: block;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+@starting-style {
+  .history-calendar-dropdown.open {
+    opacity: 0;
+    transform: translate3d(0, calc(-1 * var(--motion-travel)), 0);
+  }
+}
+
+html[dir="rtl"] .history-calendar-dropdown {
+  
+}
+
+/* End-date calendar: hang from the right edge of the date field so it aligns
+   to the container's right side and never spills past it. */
+#history-date-to-wrap .history-calendar-dropdown {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  
+}
+
+.cal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.cal-header-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: var(--transition-control-base);
+}
+.cal-header-btn:hover {
+  background: var(--bg-hover);
+}
+.cal-header-btn .lucide {
+  width: 16px;
+  height: 16px;
+}
+.cal-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  margin-bottom: 4px;
+}
+.cal-weekday {
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 4px 0;
+  user-select: none;
+}
+
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+.cal-day {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: var(--transition-control-base);
+  user-select: none;
+}
+.cal-day:hover {
+  background: var(--bg-hover);
+}
+.cal-day.selected {
+  background: var(--accent);
+  color: var(--control-on-accent);
+  font-weight: 600;
+}
+.cal-day.other-month {
+  color: var(--text-muted);
+  opacity: 0.4;
+}
+.cal-day.today {
+  font-weight: 700;
+  color: var(--accent);
+}
+.cal-day.selected.today {
+  color: var(--control-on-accent);
+}
+
+.history-date-group {
+  margin-bottom: 20px;
+}
+
+.history-date-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 12px;
+}
+
+.history-timeline-item {
+  display: flex;
+  gap: 10px;
+  position: relative;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.history-timeline-item:hover {
+  background: var(--bg-hover);
+}
+
+.history-timeline-preview {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  line-height: 1.5;
+  margin-top: 4px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-all;
+}
+
+.history-timeline-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  z-index: 1;
+}
+
+.history-timeline-icon--error {
+  background: color-mix(in srgb, var(--error) 12%, transparent);
+  color: var(--error);
+}
+
+.history-timeline-icon--success {
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--success);
+}
+
+.history-timeline-icon--running {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.history-timeline-icon--pending {
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
+}
+.history-timeline-icon--running .lucide {
+  animation: spin var(--loop-spin) linear infinite;
+}
+
+.history-timeline-icon .lucide {
+  width: 12px;
+  height: 12px;
+}
+
+.history-timeline-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.history-timeline-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.history-timeline-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.history-timeline-tag {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+}
+
+.history-timeline-meta {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  margin-bottom: 4px;
+}
+
+.history-timeline-error {
+  font-size: 12px;
+  color: var(--error);
+}
+
+/* ── Search View ─────────────────────────────────────────────────── */
+.search-container {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 32px 40px;
+  max-width: 700px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.search-input-wrapper {
+  position: relative;
+  margin-bottom: 24px;
+}
+
+.search-input-icon {
+  position: absolute;
+  inset-inline-start: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  color: var(--text-muted);
+}
+
+.search-input {
+  width: 100%;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  padding: 12px 16px 12px 42px;
+  font-size: 14px;
+  outline: none;
+  transition: var(--transition-control-base);
+}
+
+.search-input:focus {
+  border-color: var(--focus-ring);
+}
+
+.search-results {
+  flex: 1;
+}
+

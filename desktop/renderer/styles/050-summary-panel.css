@@ -1,0 +1,353 @@
+/* ── Summary Floating Panel ──────────────────────────────────── */
+.summary-panel {
+  position: absolute;
+  top: 52px;
+  inset-inline-end: 16px;
+  width: 320px;
+  max-height: calc(100% - 80px);
+  background: var(--glass-tint);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  z-index: 30;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  
+  /* A floating popover, so it drops in from the button and scales up a
+     hair. Deliberately not a sideways push: this is a panel, not a mode. */
+  transition: opacity var(--motion-enter),
+              transform var(--motion-enter),
+              display var(--duration-base) allow-discrete;
+}
+
+.summary-panel.hidden {
+  display: none !important;
+  opacity: 0;
+  transform: translate3d(0, calc(-1 * var(--motion-travel)), 0);
+}
+
+@starting-style {
+  .summary-panel:not(.hidden) {
+    opacity: 0;
+    transform: translate3d(0, calc(-1 * var(--motion-travel)), 0);
+  }
+}
+
+html[dir="rtl"] .summary-panel {
+  
+}
+
+.summary-panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 16px;
+}
+
+.summary-panel-section {
+  margin-bottom: 4px;
+}
+
+.summary-panel-section + .summary-panel-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-light);
+}
+
+/* The context section is a single header row, so the full section gap
+   above the following divider read as dead air · tighten just that seam.
+   With the context section removed from the stacked view (it now lives
+   behind the session-bar ring), the sibling combinator still matches the
+   DOM — strip the divider so Progress starts clean at the top. */
+#summary-context + .summary-panel-section {
+  margin-top: 6px;
+  padding-top: 6px;
+}
+
+.summary-panel:not(.ctx-detail-mode) #summary-context + .summary-panel-section {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.summary-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.summary-panel-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text-muted);
+}
+
+.summary-panel-link {
+  font-size: 11px;
+  color: var(--text-secondary);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.summary-panel-link:hover {
+  color: var(--text-primary);
+}
+
+.summary-panel-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* ── Summary Panel Reference Groups ──────────────────────── */
+.sp-ref-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  cursor: pointer;
+  user-select: none;
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.sp-ref-header:hover {
+  color: var(--text-secondary);
+}
+
+.sp-ref-header-icon {
+  flex-shrink: 0;
+  width: 12px !important;
+  height: 12px !important;
+}
+
+.sp-ref-header-label {
+    flex: 1;
+    font-weight: 500;
+  }
+
+  .sp-ref-chevron {
+    flex-shrink: 0;
+    width: 12px !important;
+    height: 12px !important;
+    transition: var(--transition-control-base);
+    color: var(--text-muted);
+  }
+
+  .collapsed .sp-ref-chevron {
+    transform: rotate(-90deg);
+  }
+
+  .sp-ref-body {
+    opacity: 1;
+    
+  }
+
+  .collapsed .sp-ref-body {
+    opacity: 0;
+  }
+
+  /* ── Summary Panel Reference Items ──────────────────────────── */
+  .sp-todo-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 3px 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+  }
+
+.sp-todo-icon {
+  width: 12px !important;
+  height: 12px !important;
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.sp-todo-done .sp-todo-icon {
+  color: var(--success);
+}
+
+.sp-todo-done .sp-todo-text {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.sp-todo-active .sp-todo-icon {
+  color: var(--text-primary);
+  animation: spin var(--loop-spin) linear infinite;
+}
+
+.sp-todo-pending .sp-todo-icon {
+  color: var(--text-muted);
+  opacity: 0.5;
+}
+
+.sp-todo-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── Summary Panel Artifact Items ──────────────────────────── */
+.sp-artifact-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.sp-artifact-icon {
+  flex-shrink: 0;
+  width: 12px !important;
+  height: 12px !important;
+}
+
+.sp-artifact-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.sp-artifact-stats {
+  display: flex;
+  gap: 4px;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.sp-artifact-review {
+  display: none;
+  color: var(--text-muted);
+  text-decoration: none;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sp-artifact-item:hover .sp-artifact-review {
+  display: inline-flex;
+  align-items: center;
+}
+
+.sp-artifact-review:hover {
+  color: var(--text-primary);
+}
+
+.sp-todo-done-body {
+  opacity: 1;
+  
+}
+
+.sp-todo-done-section.collapsed .sp-todo-done-body {
+  opacity: 0;
+}
+
+.sp-todo-done-section.collapsed .sp-todo-chevron {
+  transform: rotate(-90deg);
+}
+
+.sp-todo-done-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  cursor: pointer;
+  user-select: none;
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.sp-todo-done-header:hover {
+  color: var(--text-secondary);
+}
+
+.sp-todo-done-icon {
+  color: var(--success);
+  flex-shrink: 0;
+  width: 12px !important;
+  height: 12px !important;
+}
+
+.sp-todo-done-label {
+  flex: 1;
+  font-weight: 500;
+}
+
+.sp-todo-chevron {
+  flex-shrink: 0;
+  width: 12px !important;
+  height: 12px !important;
+  transition: var(--transition-control-base);
+}
+
+/* ── Summary Panel Reference Items ──────────────────────────── */
+.sp-ref-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+  /* No per-row icon: reserve the group header's icon column (12px icon +
+     6px gap) so item text aligns with the header label above. */
+  padding-inline-start: 18px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sp-ref-item-text {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+
+/* Interactive reference rows: web URLs open externally, memory rows jump
+   to the Ember settings panel. Accent color + underline signal clickability. */
+.sp-ref-item-action {
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+}
+
+.sp-ref-item-action:hover .sp-ref-item-text {
+  color: var(--accent);
+}
+
+.sp-ref-link {
+  color: var(--accent);
+  text-decoration: underline;
+  /* Skip ink keeps the stroke clear of descenders (g/y/j) and round
+     bottom edges (G/Y/C); offset + thin stroke stop it from striking
+     through the glyph bottoms at this 12px size. */
+  text-decoration-skip-ink: auto;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sp-ref-link:hover {
+  filter: brightness(1.15);
+}
+
+a.sp-ref-link {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+}
+

@@ -61,6 +61,7 @@ def _make_loop(mode) -> EncreLoop:
     """
     config = EncreConfig()
     from encre.tools.registry import ToolRegistry
+
     return EncreLoop(
         config=config,
         session=EncreSession(config),
@@ -142,9 +143,7 @@ async def test_verify_pdr_advances_only_on_completed_step():
     IN_PROGRESS.
     """
     loop = _make_loop(AgentMode.WORKSPACE)
-    loop._pdr.initialize(
-        "Step one: write file. Step two: run tests. Step three: report."
-    )
+    loop._pdr.initialize("Step one: write file. Step two: run tests. Step three: report.")
     loop._pdr.start_next_step()
     current = loop._pdr.plan.current_step
     assert current is not None
@@ -160,51 +159,7 @@ async def test_verify_pdr_advances_only_on_completed_step():
     assert nxt is None or nxt.status == StepStatus.IN_PROGRESS
 
 
-# ---- Mode behaviour matrix: distinct tool bases + prompt gains ----
-
-
-@pytest.mark.asyncio
-async def test_verify_workspace_mode_always_includes_coding_tool_base():
-    """WORKSPACE mode always includes 'coding' in its resolved tool set.
-
-    Tool resolution with a generic intent must still include 'coding',
-    because WORKSPACE is the coding mode and must never lose its toolchain
-    even when the intent classifier is ambiguous.
-    """
-    loop = _make_loop(AgentMode.WORKSPACE)
-    toolset = loop._resolve_tool_set_for_mode(intents=["general"])
-    assert "coding" in toolset.split("+")
-
-
-@pytest.mark.asyncio
-async def test_verify_automation_mode_uses_bare_tool_base_with_intent_expansion():
-    """AUTOMATION mode has no fixed profile tool_sets but expands by intent.
-
-    Resolution with a generic intent stays on the bare default, while a
-    'coding' intent expands to default+coding. AUTOMATION must stay
-    lightweight but still respond to explicit coding signals, and unlike
-    WORKSPACE it has no fixed coding base.
-    """
-    loop = _make_loop(AgentMode.AUTOMATION)
-    assert get_mode_profile(AgentMode.AUTOMATION).tool_sets == ()
-    # A generic intent leaves AUTOMATION on the bare default tool set.
-    assert loop._resolve_tool_set_for_mode(intents=["general"]) == "default"
-    # A coding intent expands the set (a coding job needs coding tools), but
-    # unlike WORKSPACE, AUTOMATION has no *fixed* coding base.
-    assert loop._resolve_tool_set_for_mode(intents=["coding"]) == "default+coding"
-
-
-@pytest.mark.asyncio
-async def test_verify_general_mode_expands_only_by_intent_not_by_profile():
-    """GENERAL mode resolves tool sets solely from intents, not the profile.
-
-    It has no fixed profile tool_sets, so a generic intent yields ``default``
-    and a coding intent yields ``default+coding``. GENERAL is the neutral mode
-    and must not inject tools that the intent stream did not request.
-    """
-    loop = _make_loop(AgentMode.GENERAL)
-    assert loop._resolve_tool_set_for_mode(intents=["general"]) == "default"
-    assert loop._resolve_tool_set_for_mode(intents=["coding"]) == "default+coding"
+# ---- Mode behaviour matrix: distinct prompt gains ----
 
 
 @pytest.mark.asyncio
@@ -239,8 +194,11 @@ async def test_verify_lightweight_review_fails_and_rolls_back_on_all_error_step(
     loop._pdr.initialize("Step one: run the migration and verify it.")
     loop._pdr.start_next_step()
     loop._pdr.record_tool_call(
-        turn=1, tool_name="bash", args={"cmd": "migrate"},
-        result="Traceback: migration failed", is_error=True,
+        turn=1,
+        tool_name="bash",
+        args={"cmd": "migrate"},
+        result="Traceback: migration failed",
+        is_error=True,
     )
     grade = loop._pdr.lightweight_review()
     assert grade == ReviewGrade.FAIL

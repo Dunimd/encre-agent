@@ -157,7 +157,7 @@ export interface ModuleMeta {
   columns?: ColumnDef[];
   /**
    * Column whose distinct values become the module page's filter options —
-   * the automation history's 全部任务 pattern: pick a value, match rows,
+   * the automation history's "All tasks" pattern: pick a value, match rows,
    * instead of typing a substring. Must name one of `columns`.
    */
   filter?: string;

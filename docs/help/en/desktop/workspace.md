@@ -1,4 +1,4 @@
-Workspace (iWork) mode lets Encre Agent work inside a local folder — the best way to write code, organize documents, and run project tasks. This page covers workspace setup and management.
+Workspace mode lets Encre Agent work inside a local folder — the best way to write code, organize documents, and run project tasks. This page covers workspace setup and management.
 
 > [!NOTE]
 > The "Workspaces" area appears in the sidebar only after you switch to **Work** mode at the bottom.

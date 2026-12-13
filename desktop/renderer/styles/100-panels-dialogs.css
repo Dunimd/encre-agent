@@ -1,0 +1,352 @@
+/* ── Detail Panel ────────────────────────────────────────────────── */
+#detail-panel {
+  width: 360px;
+  min-width: 360px;
+  /* Detail panel is content paper too (user decision): it must stay white
+     in light mode / black in dark mode, never take the themed chassis. */
+  background: var(--paper-primary);
+  border-left: 1px solid var(--border);
+  overflow-y: auto;
+  /* width/min-width glide from the ONE shared `#detail-panel` fold rule in
+     design-system.css. */
+}
+
+/* Content is pinned to the panel's 360px width and clipped by the panel's
+   own overflow while it collapses — the text slides out with the panel edge
+   instead of re-wrapping narrower and narrower (a reflow reads as the content
+   "vanishing" while the box slides, the desync banned for sliding panels).
+   Fade follows the app-sidebar reference: same slow token as the width
+   glide, collapsed content fades out in lockstep with the box. */
+#detail-panel > * {
+  min-width: 360px;
+  transition: var(--transition-slow);
+}
+#detail-panel.hidden > * {
+  opacity: 0;
+}
+
+#detail-panel.hidden {
+  /* Override the GLOBAL `.hidden { display:none !important }`: display is
+     not transitionable, so letting it apply here made the panel vanish in
+     one frame — the width glide below never ran and the main content area
+     snapped to full width (the "sidebar disappears first, then the panel
+     slides over" desync). Keep it in flow at width 0 instead: the shared
+     fold rule glides width/min-width down, `overflow:hidden` + `border:none`
+     keep the zero-width state invisible, and the transitionend look is
+     identical to a display:none collapse. */
+  display: block !important;
+  width: 0;
+  min-width: 0;
+  overflow: hidden;
+  border: none;
+}
+
+.detail-header {
+  padding: 16px 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  background: var(--paper-primary);
+  z-index: 1;
+}
+
+.detail-header h3 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.detail-section {
+  padding: 14px 18px;
+}
+
+.detail-section h4 {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 9px;
+  font-weight: 600;
+}
+
+.detail-section pre {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  overflow-x: auto;
+  line-height: 1.55;
+}
+
+.detail-section pre.error {
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--error) 20%, transparent);
+}
+
+/* ── Session Context Menu ────────────────────────────────────────
+   VS Code-style plate: raised surface, hairline border, tight rows with a
+   leading icon column and hairline separators.  The popup never scrolls for
+   an ordinary menu — it is repositioned (and flipped above the pointer when
+   it would run off-screen) instead.  Only a menu taller than the viewport
+   itself falls back to an internal scrollbar. */
+.context-menu {
+  position: fixed;
+  z-index: var(--z-context);
+  min-width: 200px;
+  max-width: var(--dd-max-w, calc(100vw - 16px));
+  max-height: var(--dd-max-h, calc(100vh - 16px));
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  background: var(--glass-tint);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  /* Inherit the window's own font stack (body: Segoe UI / SF / Roboto …).
+     Do NOT pin --font-sans here: on Windows that stack resolves to plain
+     sans-serif (Arial) and the menu stops matching the rest of the UI. */
+  font-family: inherit;
+}
+
+.context-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  font-size: inherit;
+  line-height: normal;
+  /* Neutral foreground only: labels stay the same black/white as every
+     other menu in the app, no tinted secondary colour. */
+  color: var(--text-primary);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: var(--transition-control);
+}
+
+/* Leading icon column: one fixed 14px slot for every row, so rows without a
+   glyph keep their label aligned with the rest (VS Code-style indent). */
+.context-menu-item .lucide,
+.context-menu-item > svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  /* Same neutral ink as the label, just softened — never a tinted token. */
+  color: currentColor;
+  opacity: 0.75;
+}
+
+.context-menu-icon-spacer {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+}
+
+/* Stronger hover than --bg-hover: the plain token is nearly invisible
+   against the menu surface, so every context-menu row gets the same
+   distinct highlight. Danger rows keep their red tint. */
+.context-menu-item:hover {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+.context-menu-item-danger {
+  color: var(--error);
+}
+
+.context-menu-item-danger .lucide,
+.context-menu-item-danger > svg {
+  color: var(--error);
+}
+
+.context-menu-item-danger:hover {
+  background: color-mix(in srgb, var(--error) 16%, transparent);
+  color: var(--error);
+}
+
+.context-menu-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 6px;
+}
+
+/* ── Unified Button System (compact, tonal) ─────────────────────── */
+/* `.btn` base lives ONLY in design-system.css (loaded after this file).
+   The duplicate definition that used to sit here was dead on arrival. */
+.btn:hover {
+  background: var(--bg-hover);
+}
+
+
+
+.btn--danger {
+  background: var(--error);
+  color: var(--control-on-accent);
+  border-color: var(--error);
+}
+.btn--danger:hover {
+  opacity: 0.9;
+}
+
+.btn-empty {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--text-secondary);
+  opacity: 0.8;
+}
+.btn-empty:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  opacity: 1;
+}
+
+/* ── Dialog (reusable modal) ─────────────────────────────────────── */
+.encre-dialog-overlay {
+  /* FIXED on <body>: the glass scrim covers the ENTIRE window — header,
+     sidebar, dock, tab bar — so a modal reads as window-level. Inline
+     dialogs (confirmIn / promptIn, card has `--inline`) stay absolute and
+     confined to their narrow container. */
+  position: fixed;
+  inset: 0;
+  /* The scrim IS the glass: `ui/glass.ts` marks it `[data-glass]` and lands
+     the sampled material there. These fallbacks only cover the frames before
+     that first paint (no dim layer — the skin tint darkens/lightens the veil). */
+  background: var(--glass-tint);
+  backdrop-filter: blur(var(--glass-blur-overlay));
+  -webkit-backdrop-filter: blur(var(--glass-blur-overlay));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: ea-motion-in var(--motion-enter) both;
+}
+
+.encre-dialog-overlay:has(> .encre-dialog-card--inline) {
+  position: absolute;
+}
+
+/* A full-screen scrim must leave the platform window controls untouched —
+   the controls are CUT OUT of the scrim with a hard rectangular clip, so the
+   glass never covers them at all (no fade, no tint over them) while every
+   other pixel of the window stays under the scrim. Only WINDOW-LEVEL layers
+   qualify: a direct child of <body>. Docked overlays (inside a view) keep
+   their full rectangle. Which corner is cut is chosen by the platform class
+   set by the early inline script in index.html: top-right on Windows/Linux,
+   top-left traffic lights on macOS. The cut coordinates come from the inline
+   script's LIVE measurement of `.header-window-controls` (--dialog-cut-x/y
+   on <html>), so the edges always line up with the real buttons; the
+   literals here are only pre-JS fallbacks. */
+.platform-win body > .encre-dialog-overlay:not(:has(> .encre-dialog-card--inline)),
+.platform-win body > .toast-overlay,
+.platform-linux body > .encre-dialog-overlay:not(:has(> .encre-dialog-card--inline)),
+.platform-linux body > .toast-overlay {
+  clip-path: polygon(
+    0 0,
+    var(--dialog-cut-x, 124px) 0,
+    var(--dialog-cut-x, 124px) var(--dialog-cut-y, 40px),
+    100% var(--dialog-cut-y, 40px),
+    100% 100%,
+    0 100%
+  );
+}
+
+.platform-mac body > .encre-dialog-overlay:not(:has(> .encre-dialog-card--inline)),
+.platform-mac body > .toast-overlay {
+  clip-path: polygon(
+    var(--dialog-cut-x, 72px) 0,
+    100% 0,
+    100% 100%,
+    0 100%,
+    0 var(--dialog-cut-y, 40px),
+    var(--dialog-cut-x, 72px) var(--dialog-cut-y, 40px)
+  );
+}
+
+.encre-dialog-overlay.encre-dialog-dismissing {
+  animation: ea-motion-out var(--motion-exit) both;
+  pointer-events: none;
+}
+
+/* The card leaves with its backdrop: same exit motion every other floating
+   surface plays (fade + the small upward drop, reversed). */
+.encre-dialog-dismissing .encre-dialog-card,
+.toast-overlay.closing .toast-dialog {
+  animation: ea-motion-out var(--motion-exit) both;
+}
+
+.encre-dialog-card--inline {
+  min-width: 0;
+  width: min(360px, calc(100% - 32px));
+  padding: 20px;
+}
+
+/* Dialog entrance/exit used to declare local keyframes; those live in the
+   shared `fade-in` / `fade-out` keyframes in design-system.css. */
+
+.encre-dialog-card {
+  display: flex;
+  flex-direction: column;
+  /* Opaque elevated sheet — one level above the content paper so the card
+     reads as floating over the scrim; the glass lives on the overlay. */
+  background: var(--surface-secondary);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  min-width: 380px;
+  max-width: 480px;
+  max-height: 90vh;
+  animation: ea-motion-in var(--motion-enter) both;
+}
+
+.encre-dialog-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.encre-dialog-body {
+  margin: 0 0 18px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.encre-dialog-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 12px;
+  margin-bottom: 18px;
+  font-size: 13px;
+  font-family: var(--font-mono, "SF Mono", "Fira Code", monospace);
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  outline: none;
+  transition: var(--transition-control-base);
+}
+
+.encre-dialog-input:focus {
+  border-color: var(--focus-ring);
+}
+
+.encre-dialog-input--text {
+  font-family: inherit;
+}
+
+.encre-dialog-footer {
+  display: flex;
+  gap: 9px;
+  justify-content: flex-end;
+}
+

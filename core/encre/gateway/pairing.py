@@ -162,7 +162,7 @@ class PairingStore:
                 ``<data_dir>/gateway_pairing.json``.
         """
         if path is None:
-            path = Path(get_data_dir()) / "gateway_pairing.json"
+            path = Path(get_data_dir("gateway")) / "gateway_pairing.json"
         self._path = Path(path)
         self._lock = threading.Lock()
         self._codes: dict[str, PairingCode] = {}

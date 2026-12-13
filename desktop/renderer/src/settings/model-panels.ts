@@ -24,7 +24,7 @@
 import { getState, setSettings, openRoutedLink } from "../core/state.js";
 import { send } from "../core/ws.js";
 import { renderPluginSlot, PLUGIN_SLOTS } from "../plugin_sdk/slots.js";
-import { modelEmpty, lucideIcon, settingsCard, settingsItemRow, settingsItemControl, modelTableCell } from "../ui/primitives.js";
+import { emptyCenter, emptyTitle, lucideIcon, settingsCard, settingsItemRow, settingsItemControl, modelTableCell, statusDot } from "../ui/primitives.js";
 import { t } from "../features/i18n.js";
 import { isDemoMode, demoProviderName, demoItemName, demoDescText } from "../features/demo_mode.js";
 import { platformIconHtml } from "../ui/icons.js";
@@ -98,9 +98,7 @@ export function renderModelImpl(this: any): void {
       );
     }
 
-    const tableHtml = providers.length === 0
-      ? modelEmpty(lucideIcon("cpu") + `<span>${t("settings.noProvidersYet")}</span>`)
-      : `
+    const tableHtml = `
         <div class="model-table">
           <div class="model-table-header">
             ${modelTableCell("name")}${t("settings.provider")}</div>
@@ -109,25 +107,22 @@ export function renderModelImpl(this: any): void {
           </div>
           ${rowsHtml}
         </div>`;
+    const contentHtml = providers.length === 0
+      ? emptyCenter(lucideIcon("cpu") + emptyTitle(t("settings.noProvidersYet")))
+      : settingsCard() + tableHtml + "</div>";
 
     this.panels.model.innerHTML = `
       <div class="settings-section-title">
         ${lucideIcon("cpu", "lucide section-title-icon")}
         ${t("settings.providerManagement")}
-        <button class="btn-icon flex-spacer" id="btn-model-pool-settings" data-tooltip="${t("settings.modelPoolSettings")}">
+        <button type="button" class="btn-icon flex-spacer" id="btn-goto-create-provider" data-tooltip="${t("settings.addProvider")}">
+          ${lucideIcon("plus")}
+        </button>
+        <button type="button" class="btn-icon" id="btn-model-pool-settings" data-tooltip="${t("settings.modelPoolSettings")}">
           ${lucideIcon("settings")}
         </button>
       </div>
-      ${settingsCard()}
-        <div class="model-manage-header">
-          <div class="model-manage-desc">${t("settings.providerManagementDesc")}</div>
-          <button class="btn-add-model-top" id="btn-goto-create-provider">
-            ${lucideIcon("plus")}
-            <span>${t("settings.addProvider")}</span>
-          </button>
-        </div>
-        ${tableHtml}
-      </div>`;
+      ${contentHtml}`;
 
     if (typeof (window as any).lucide !== "undefined") {
       (window as any).lucide.createIcons({ root: this.panels.model });
@@ -182,8 +177,8 @@ export function renderGatewayImpl(this: any): void {
         fields?: AdapterFieldDef[];
       };
       // Only plugin connectors carry a declarative card spec.  Built-in
-      // infrastructure adapters (e.g. api_server) are not IM connectors and
-      // stay out of this panel entirely.
+      // infrastructure adapters are not IM connectors and stay out of this
+      // panel entirely.
       if (!ui.name && !(ui.fields && ui.fields.length)) continue;
       const fields = ui.fields ?? [];
       const adapterNameKey = `settings.adapterName${defId.charAt(0).toUpperCase() + defId.slice(1)}`;
@@ -200,23 +195,23 @@ export function renderGatewayImpl(this: any): void {
         return val && String(val).length > 0;
       });
 
-      // Unified status: only one state is shown at a time. Colour comes from a
-      // semantic .badge variant (no hand-drawn ●/○ glyph) so it reads like every
-      // other status indicator in the app and follows the theme tokens.
+      // Unified status light: neutral when disabled, green when connected,
+      // orange for configuration/connection attention. The localized label
+      // remains available as the tooltip and accessible name.
       let statusLabel: string;
-      let statusBadgeCls: string;
+      let statusDotCls: string;
       if (!enabled) {
         statusLabel = t("settings.adapterDisabled");
-        statusBadgeCls = "";
+        statusDotCls = "";
       } else if (!allConfigured) {
         statusLabel = t("settings.adapterNotConfigured");
-        statusBadgeCls = "";
+        statusDotCls = "status-dot--attention";
       } else if (connected) {
         statusLabel = t("settings.adapterStatusConnected");
-        statusBadgeCls = "badge-success";
+        statusDotCls = "status-dot--active";
       } else {
         statusLabel = t("settings.adapterStatusDisconnected");
-        statusBadgeCls = "badge-warning";
+        statusDotCls = "status-dot--attention";
       }
 
       // Description shows connection error, adapter description, or config hint.
@@ -230,7 +225,7 @@ export function renderGatewayImpl(this: any): void {
       if (connErr && enabled && allConfigured) {
         descHtml = `<span style="color:var(--error);font-size:11px">${lucideIcon("alert-circle", "", "width:11px;height:11px;display:inline-block;vertical-align:middle;margin-right:3px")} ${isDemoMode() ? adapterDesc : this.esc(connErr)}</span>`;
       } else if (!enabled) {
-        descHtml = `<span style="color:var(--text-muted);font-size:11px">${t("settings.adapterDisabled")} · ${adapterDesc}</span>`;
+        descHtml = `<span style="color:var(--text-muted);font-size:11px">${adapterDesc}</span>`;
       } else if (!allConfigured) {
         descHtml = `<span style="color:var(--text-muted);font-size:11px">${adapterDesc}</span>`;
       } else {
@@ -245,7 +240,7 @@ export function renderGatewayImpl(this: any): void {
               <div class="settings-item-title" style="display:flex;align-items:center">
                 ${iconHtml}
                  ${this.esc(displayName)}
-                <span class="badge ${statusBadgeCls}">${statusLabel}</span>
+                ${statusDot(statusDotCls, `role="img" aria-label="${this.esc(statusLabel)}" data-tooltip="${this.esc(statusLabel)}"`)}
               </div>
               <div class="settings-item-desc">${descHtml}</div>
             </div>`, `${settingsItemControl(' style="gap:8px"')}
@@ -266,9 +261,8 @@ export function renderGatewayImpl(this: any): void {
     // bundled connectors are still warming up, or when no connector package
     // is installed.
     if (!orderedAdapters.length) {
-      cardsHtml = modelEmpty(
-        `${lucideIcon("cable")}<span>${this.esc(t("settings.connectorEmpty"))}</span>` +
-        `<span style="max-width:420px;font-size:11px">${this.esc(t("settings.connectorEmptyDesc"))}</span>`
+      cardsHtml = emptyCenter(
+        lucideIcon("cable") + emptyTitle(this.esc(t("settings.connectorEmpty")))
       );
     }
 

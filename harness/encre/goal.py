@@ -23,22 +23,25 @@
 
 from __future__ import annotations
 
-"""Autonomous, goal-driven agent execution for Encre.
+"""Evaluator-driven goal policy for Encre.
 
-This module implements a self-improving agent loop: instead of running a single
-turn, :class:`EncreGoalRunner` repeatedly drives the standard
-:class:`~encre.loop.EncreLoop`, then asks a (typically cheaper) *evaluator*
-model whether the stated goal has been met. If the goal is unmet, the evaluator
-feedback is injected and the agent tries again, carrying its prior conversation
-history forward so partial progress is preserved. The loop stops on success, on
-timeout, or after ``max_attempts``.
+:class:`EncreGoalRunner` is deliberately a policy/controller, not an execution
+runtime. It renders the goal prompt, asks a (typically cheaper) evaluator model
+whether the stated criteria were met, and feeds the verdict into the next
+attempt. It never builds an :class:`~encre.loop.EncreLoop` or an
+:class:`~encre.session.EncreSession`; every attempt runs through an injected
+:class:`GoalTurnExecutor`.
 
-The evaluator model defaults to a fast/cheap variant of the configured provider
-(see :meth:`EncreGoalRunner._make_evaluator_backend`) and is prompted to return
-a strict JSON verdict (met / confidence / reasoning / feedback).
+The default executor, :class:`DelegationGoalExecutor`, submits a
+:class:`~encre.contracts.delegation.DelegationRequest` to the single
+:class:`~encre.delegation.engine.DelegationEngine`. That engine owns the
+durable claim, fence, lease and heartbeat in the harness ExecutionKernel, so a
+goal attempt is recovered, fenced and cancelled like every other delegated
+unit of work. The executor only folds the child's event stream into the text
+and verification evidence the evaluator judges.
 
-:class:`EncreGoalLoop` is a thin convenience wrapper that attaches the same
-behaviour to an existing agent-shaped object.
+:class:`EncreGoalLoop` is the agent-facing wrapper: it enforces the input
+guards and resolves the agent's delegation engine at execution time.
 """
 
 import json
@@ -51,17 +54,10 @@ from typing import Any
 from encre.backend import create_backend
 from encre.backends.base import BaseBackend
 from encre.config import EncreConfig
-from encre.hooks.system import EncreHookSystem
+from encre.contracts.delegation import DelegationRequest, DelegationStatus
 from encre.logging_config import get_logger
-from encre.loop import EncreLoop
-from encre.memdir.system import EncreMemorySystem
 from encre.modes.mode_profiles import AgentMode
 from encre.prompts.loader import PromptLoader
-from encre.safety import EncreSafetyEngine
-from encre.session import EncreSession
-from encre.skills.registry import EncreSkillRegistry
-from encre.telemetry import EncreTelemetry
-from encre.tools.registry import ToolRegistry
 from encre.utils.text import extract_json_object
 from encre.utils.types import (
     TextDelta,
@@ -115,19 +111,102 @@ class GoalEvent:
     message: str = ""
 
 
+@dataclass
+class GoalTurn:
+    """One attempt's output plus the evidence the evaluator judges.
+
+    ``evidence`` holds ``(tool_name, passed, snippet)`` entries for the
+    verification tools (tests, lint, type-check, shell). ``error`` is set when
+    the delegated execution did not complete normally.
+    """
+
+    output: str = ""
+    evidence: list[tuple[str, bool, str]] = field(default_factory=list)
+    error: str = ""
+
+
 _loader = PromptLoader()
 
 
-class EncreGoalRunner:
-    """Autonomous goal-driven agent execution.
+class DelegationGoalExecutor:
+    """Execute one goal attempt through the single delegation engine.
 
-    Runs an agent loop with progress evaluation:
-    1. Agent works on the goal (standard tool-using loop)
-    2. After each turn, an evaluator model checks if the goal is met
-    3. If not met, feedback is injected and the agent continues
+    The engine owns the durable execution record for the attempt; this class
+    never spawns an agent itself and never touches the ExecutionKernel
+    directly. It only forwards the prompt, applies the mode, and folds the
+    child's streamed events into a :class:`GoalTurn` for the controller.
+    """
+
+    def __init__(self, delegation: Any) -> None:
+        """Store the agent loop's delegation engine.
+
+        Args:
+            delegation: The ``DelegationEngine`` exposed by ``EncreLoop``.
+        """
+        self._delegation = delegation
+
+    async def run_turn(
+        self,
+        prompt: str,
+        *,
+        mode: AgentMode | str | None = None,
+    ) -> GoalTurn:
+        """Run ``prompt`` as one delegated attempt and fold its events."""
+        output: list[str] = []
+        evidence: list[tuple[str, bool, str]] = []
+        # Tool-name -> tool_name pairing context, reset per attempt so a stale
+        # tool name from a previous attempt can never be attributed to a fresh
+        # tool result. ``ToolResult`` lacks a tool name; the preceding
+        # ``ToolProgress`` carries it under the same client id.
+        progress_ctx: dict[str, str] = {}
+
+        async def _on_event(event: Any) -> None:
+            if isinstance(event, TextDelta):
+                output.append(event.text)
+            elif isinstance(event, ToolResult):
+                output.append(f"\n[Tool: {event.content[:500]}]")
+                ev_tool = progress_ctx.get(f"tool_name:{event.id}", "")
+                if ev_tool in _VERIFY_EVIDENCE_TOOLS and event.content:
+                    evidence.append(
+                        (ev_tool, not event.is_error, event.content[:600]),
+                    )
+            elif isinstance(event, ToolProgress):
+                ev_prog_tool = getattr(event, "tool_name", "") or ""
+                if ev_prog_tool:
+                    progress_ctx[f"tool_name:{event.id}"] = ev_prog_tool
+
+        result = await self._delegation.delegate(
+            DelegationRequest(
+                prompt=prompt,
+                event_callback=_on_event,
+                mode=mode,
+                origin_metadata={
+                    "surface": "goal",
+                    "description": prompt[:200],
+                },
+            )
+        )
+        text = "".join(output)
+        if not text:
+            text = result.content
+        error = ""
+        if result.status in (DelegationStatus.FAILED, DelegationStatus.CANCELLED):
+            error = result.error or result.content or f"delegation {result.status.value}"
+        return GoalTurn(output=text, evidence=evidence, error=error)
+
+
+class EncreGoalRunner:
+    """Policy/controller for evaluator-driven goal execution.
+
+    Runs a goal with progress evaluation:
+    1. An injected turn executor works on the goal.
+    2. After each attempt, an evaluator model checks if the goal is met.
+    3. If not met, feedback is injected and the agent tries again.
     4. If met -> success. If max attempts -> failure.
 
-    The evaluator uses a lightweight model by default (configurable).
+    Execution itself is not this class's responsibility: it never constructs a
+    loop or session. Callers wire a :class:`GoalTurnExecutor`; the default
+    wiring in :class:`EncreGoalLoop` uses :class:`DelegationGoalExecutor`.
     """
 
     # Prompt for the evaluator model
@@ -136,28 +215,29 @@ class EncreGoalRunner:
     def __init__(
         self,
         config: EncreConfig,
-        tool_registry: ToolRegistry | None = None,
-        hook_system: EncreHookSystem | None = None,
-        safety: EncreSafetyEngine | None = None,
-        memory_system: EncreMemorySystem | None = None,
-        skill_registry: EncreSkillRegistry | None = None,
-        telemetry: EncreTelemetry | None = None,
+        executor: Any = None,
     ) -> None:
+        """Create a goal policy/controller.
+
+        Args:
+            config: Configuration used to build the evaluator backend.
+            executor: Optional turn executor used by :meth:`run`. It must
+                expose ``async run_turn(prompt, *, mode) -> GoalTurn``.
+        """
         self.config = config
-        self.tool_registry = tool_registry or ToolRegistry()
-        self.hook_system = hook_system or EncreHookSystem()
-        self.safety = safety or EncreSafetyEngine(config)
-        self.memory_system = memory_system
-        self.skill_registry = skill_registry
-        self.telemetry = telemetry or EncreTelemetry(enabled=False)
+        self.executor = executor
 
     def _make_evaluator_backend(self, goal: GoalDefinition) -> BaseBackend:
         """Build the backend used for goal evaluation.
 
         Uses the goal's explicit ``evaluator_provider``/``evaluator_model`` when
-        given; otherwise it reuses the configured provider but swaps in a
-        cheaper model per provider so evaluation is inexpensive. The mapping of
-        which cheap model each provider gets is hard-coded here.
+        given; otherwise it reuses the configured provider and model.
+
+        There is deliberately no per-provider "cheap model" table here: which
+        model a provider offers is provider data owned by the product catalog,
+        and a harness-local copy drifts the moment a provider renames or retires
+        its small model. Callers that want a cheaper judge pin
+        ``GoalDefinition.evaluator_model`` explicitly.
 
         Args:
             goal: The goal whose evaluator settings should be applied.
@@ -171,28 +251,11 @@ class EncreGoalRunner:
         # A stale sampling copy persisted inside backend_kwargs must not
         # shadow the explicit values.
         _bk = {k: v for k, v in self.config.backend_kwargs.items() if k not in self.config._SAMPLING_KEYS}
-        if goal.evaluator_provider:
-            return create_backend(
-                provider,
-                api_key=self.config.api_key,
-                base_url=self.config.base_url,
-                model=model,
-                **_sampling,
-                **_bk,
-            )
-        # Use a fast/cheap model for evaluation when possible
-        eval_model = model
-        if provider == "anthropic":
-            eval_model = "claude-haiku-4-5-20251001"
-        elif provider == "openai":
-            eval_model = "gpt-4o-mini"
-        elif provider == "google":
-            eval_model = "gemini-2.0-flash"
         return create_backend(
             provider,
             api_key=self.config.api_key,
             base_url=self.config.base_url,
-            model=eval_model,
+            model=model,
             **_sampling,
             **_bk,
         )
@@ -202,8 +265,30 @@ class EncreGoalRunner:
         goal: GoalDefinition,
         on_attempt: Callable[[GoalEvent], None] | None = None,
         mode: AgentMode | str | None = None,
+        executor: Any = None,
     ) -> GoalResult:
-        """Execute a goal-driven autonomous loop and return the result."""
+        """Drive ``goal`` to a verdict through an injected turn executor.
+
+        Args:
+            goal: The definition to drive.
+            on_attempt: Optional observer called after each attempt.
+            mode: Agent mode forwarded to the executor.
+            executor: Per-call executor override; falls back to the executor
+                injected at construction.
+
+        Returns:
+            The terminal :class:`GoalResult`.
+
+        Raises:
+            RuntimeError: When no turn executor is available.
+        """
+        active_executor = executor or self.executor
+        if active_executor is None:
+            raise RuntimeError(
+                "Goal execution needs a turn executor; pass "
+                "DelegationGoalExecutor(loop.delegation) or another executor."
+            )
+
         start_time = time.time()
         result = GoalResult(status=GoalStatus.IN_PROGRESS)
 
@@ -212,18 +297,9 @@ class EncreGoalRunner:
         # Build the initial prompt with goal context
         goal_prompt = self._build_goal_prompt(goal)
 
-        # Standard agent loop
-        session = EncreSession(self.config)
-        loop = EncreLoop(
-            self.config, session, self.tool_registry,
-            self.hook_system, self.safety,
-            self.memory_system, self.skill_registry,
-            self.telemetry,
-            mode=mode,
-        )
-
         full_trace: list[str] = []
         current_feedback: str = ""
+        previous_output: str = ""
 
         for attempt in range(1, goal.max_attempts + 1):
             elapsed = time.time() - start_time
@@ -234,48 +310,30 @@ class EncreGoalRunner:
                 result.summary = f"Timed out after {elapsed:.0f}s ({attempt} attempts)"
                 return result
 
-            # Build the prompt for this attempt
+            # Build the prompt for this attempt. Each attempt is an isolated
+            # delegation, so the previous attempt's output and the evaluator's
+            # feedback carry the continuity that a shared session would.
             if attempt == 1:
                 prompt = goal_prompt
             else:
+                prior = previous_output[-5000:] if len(previous_output) > 5000 else previous_output
                 prompt = (
                     f"[CONTINUING]\nGoal not yet met. Feedback: {current_feedback}\n\n"
+                    f"Previous attempt output:\n{prior}\n\n"
                     f"Please continue working on the goal. Focus on what's missing.\n"
                     f"Goal: {goal.description}\n"
                     f"Success criteria: {goal.success_criteria}"
                 )
 
-            # Run one turn
-            turn_output: list[str] = []
-            verify_evidence: list[tuple[str, bool, str]] = []
-            # Tool-name -> tool_name pairing context, reset every attempt so a
-            # stale tool name from a previous attempt can never be attributed
-            # to a fresh tool result.
-            _progress_ctx: dict[str, str] = {}
-            async for event in loop.run(prompt):
-                if isinstance(event, TextDelta):
-                    turn_output.append(event.text)
-                elif isinstance(event, ToolResult):
-                    turn_output.append(f"\n[Tool: {event.content[:500]}]")
-                    # Collect verification evidence (test/lint/typecheck/bash
-                    # outcomes) so the evaluator can judge delivery on
-                    # evidence, not on the model's own confidence narrative.
-                    # ToolResult lacks a tool_name; match it to the tool name
-                    # stashed from the preceding ToolProgress by client_id.
-                    ev_tool = _progress_ctx.get(f"tool_name:{event.id}", "") or ""
-                    if ev_tool in _VERIFY_EVIDENCE_TOOLS and event.content:
-                        verify_evidence.append(
-                            (ev_tool, not event.is_error, event.content[:600]),
-                        )
-                elif isinstance(event, ToolProgress):
-                    ev_prog_tool = getattr(event, "tool_name", "") or ""
-                    if ev_prog_tool:
-                        # ToolProgress (carrying the tool name) precedes the
-                        # matching ToolResult; key by the shared client_id so
-                        # the pairing survives parallel tool execution.
-                        _progress_ctx[f"tool_name:{event.id}"] = ev_prog_tool
-
-            turn_text = "".join(turn_output)
+            turn = await active_executor.run_turn(prompt, mode=mode)
+            turn_text = turn.output
+            if turn.error:
+                turn_text = (
+                    f"{turn_text}\n[execution error: {turn.error}]"
+                    if turn_text
+                    else f"[execution error: {turn.error}]"
+                )
+            previous_output = turn_text
             full_trace.append(f"--- Attempt {attempt} ---\n{turn_text}")
 
             if on_attempt:
@@ -287,13 +345,18 @@ class EncreGoalRunner:
 
             # Evaluate: did we achieve the goal?  Evidence-based: the evaluator
             # sees concrete test/lint/build outcomes, not just narrative.
-            eval_result = await self._evaluate(evaluator, goal, full_trace, verify_evidence)
+            eval_result = await self._evaluate(
+                evaluator,
+                goal,
+                full_trace,
+                turn.evidence,
+            )
 
             if eval_result.get("met"):
                 result.status = GoalStatus.SUCCESS
                 result.attempts = attempt
                 result.elapsed_seconds = time.time() - start_time
-                result.final_output = turn_text
+                result.final_output = turn.output
                 result.summary = eval_result.get("reasoning", "Goal achieved.")
                 if eval_result.get("milestone"):
                     result.milestones.append(eval_result["milestone"])
@@ -314,26 +377,6 @@ class EncreGoalRunner:
                     f"\nWARNING: Progress confidence is very low ({confidence:.0%}). "
                     "Consider a different approach."
                 )
-
-            # Reset session context but preserve conversation history
-            # so the agent can build on partial progress across attempts.
-            # Instead of creating a brand-new session (which loses all prior
-            # work), we keep the existing messages and inject feedback.
-            session = EncreSession(self.config)
-            session.messages = list(loop.session.messages)
-            turn_text_trimmed = turn_text[-5000:] if len(turn_text) > 5000 else turn_text
-            session.add_message("user", (
-                f"[CONTINUING - Attempt {attempt} completed]\n"
-                f"Feedback: {current_feedback}\n\n"
-                f"Previous output:\n{turn_text_trimmed}\n\n"
-                f"Continue working. The prior conversation history is preserved above."
-            ))
-            loop = EncreLoop(
-                self.config, session, self.tool_registry,
-                self.hook_system, self.safety,
-                self.memory_system, self.skill_registry,
-                self.telemetry,
-            )
 
         result.status = GoalStatus.MAX_ATTEMPTS
         result.attempts = goal.max_attempts
@@ -447,7 +490,7 @@ class EncreGoalRunner:
 
 
 class EncreGoalLoop:
-    """Simplified goal loop that can be attached to an existing EncreAgent.
+    """Agent-facing goal wrapper that supplies the delegation executor.
 
     Usage:
         agent = EncreAgent(config)
@@ -456,6 +499,10 @@ class EncreGoalLoop:
             description="Implement user authentication",
             success_criteria="Login endpoint works with JWT tokens, tests pass",
         )
+
+    The wrapper owns no execution machinery. It validates inputs and resolves
+    the agent loop's single delegation engine at ``execute()`` time, so
+    construction stays a pure description step.
     """
 
     def __init__(
@@ -471,15 +518,18 @@ class EncreGoalLoop:
         self._success_criteria = success_criteria
         self._max_attempts = max_attempts
         self._timeout_seconds = timeout_seconds
-        self.runner = EncreGoalRunner(
-            agent.config,
-            agent.tool_registry,
-            agent.hook_system,
-            agent.safety,
-            agent.memory_system,
-            agent.skill_registry,
-            agent.telemetry,
-        )
+        self.runner = EncreGoalRunner(agent.config)
+
+    def _delegation_engine(self) -> Any:
+        """Return the agent loop's delegation engine, the only execution entry."""
+        loop = getattr(self.agent, "loop", None)
+        delegation = getattr(loop, "delegation", None)
+        if delegation is None:
+            raise RuntimeError(
+                "EncreGoalLoop requires an agent whose loop exposes a "
+                "delegation engine."
+            )
+        return delegation
 
     async def execute(
         self,
@@ -503,5 +553,9 @@ class EncreGoalLoop:
             evaluator_model=evaluator_model,
             evaluator_provider=evaluator_provider,
         )
-        return await self.runner.run(goal, on_attempt=on_progress,
-                                     mode=getattr(self.agent, "mode", None))
+        return await self.runner.run(
+            goal,
+            on_attempt=on_progress,
+            mode=getattr(self.agent, "mode", None),
+            executor=DelegationGoalExecutor(self._delegation_engine()),
+        )

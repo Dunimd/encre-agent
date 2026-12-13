@@ -32,6 +32,8 @@
 
 **Encre Agent** — 跨平台 Agentic AI 客户端。一套 Rust 原生引擎、一套 Python Agent 库、一个带 28 个聊天平台集成的 Python 运行时、53 个 LLM 提供商、256 个插件包，以及一个 Electron 桌面端。编程开发、调研、桌面自动化、定时任务与多智能体协作都跑在同一条回合循环上。
 
+**为了你。**
+
 </div>
 
 <h2 align="center">🤖 什么是 Encre Agent？</h2>
@@ -191,7 +193,7 @@ Electron + TypeScript 应用：
 - **聊天** —— Markdown 渲染、代码高亮、文件附件
 - **多会话** —— 并发聊天，支持分支与模糊搜索
 - **设置** —— 模型、网关、Agent、MCP 服务器、技能、规则、记忆
-- **iClaw 模式** —— 支持批量操作的自动化运行器
+- **自动化** —— 定时与事件驱动的 Agent 任务
 - **内嵌终端** —— xterm.js 与 node-pty，带工作目录浏览
 - **代码编辑器** —— Monaco，支持 16+ 种语言（TypeScript、JavaScript、Python、Rust、Go、Java、C/C++、PHP、Ruby、Swift、Kotlin、SQL 等）
 - **11 种界面语言** —— 英文、简体中文、繁体中文、日语、韩语、德语、西班牙语、葡萄牙语、土耳其语、阿拉伯语、希伯来语，运行时可切换

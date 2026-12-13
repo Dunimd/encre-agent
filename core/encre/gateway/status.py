@@ -211,7 +211,7 @@ def read_runtime_status(runtime_path: str | Path | None = None) -> dict[str, Any
     """
     if runtime_path is None:
         from encre import get_data_dir
-        runtime_path = get_data_dir() / "runtime.json"
+        runtime_path = get_data_dir("gateway") / "runtime.json"
     path = Path(runtime_path)
     try:
         text = path.read_text(encoding="utf-8")

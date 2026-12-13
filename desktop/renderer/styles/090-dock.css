@@ -1,0 +1,844 @@
+/* ── Dock system: the squares above the composer ─────────────
+   Two independent squares sit on one row directly above the input
+   wrapper: the mode dock (left, always visible — it owns the
+   persistent mode bar while a mode runs) and the execution queue
+   dock (right, hidden when nothing is queued).  Clicking a square
+   expands its panel upward; panels are mutually exclusive.  Sources
+   register through features/pending-dock.ts and never touch markup. */
+#dock-root {
+  max-width: var(--input-max-w);
+  margin: 0 auto;
+  position: relative;
+}
+
+/* The dock must ALWAYS share the composer's width: the input-wrapper widens
+   to the full input-area slot once a session is open (see the
+   `.session-view` rules on `.input-wrapper`), and the dock follows the exact
+   same state so the two edges line up. Same parent (`#input-area`), same
+   measure — no independent numbers. */
+body.session-view:not(:has(#welcome-screen:not(.hidden))) #dock-root {
+  max-width: 100vw;
+}
+
+.dock-layer {
+  position: relative;
+}
+
+.dock-row {
+  /* The unified bar: a soft neutral plate, NO border.  --bg-tertiary
+     already differs per theme (dark #222222 / light #f0f0f0), so the
+     surface reads as a light grey in both modes without extra rules. */
+  display: flex;
+  align-items: center;
+  height: 32px;
+  margin-bottom: 8px;
+  background: var(--bg-tertiary);
+  border: none;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+/* The bar collapses entirely when nothing is registered to show — no
+   phantom pill above the composer (driven by updateBarVisibility). */
+.dock-row.bar-hidden {
+  display: none;
+}
+
+/* Left strip: one small switcher glyph per registered dock — queue, mode,
+   and any future plugin source.  The selected one is highlighted. */
+.dock-switchers {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 100%;
+  padding: 0 5px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--card-border);
+}
+
+/* No switcher registered → the strip and its divider are not there at all. */
+.dock-switchers:not(:has(.dock-sw:not(.hidden))) {
+  display: none;
+  border-right: none;
+}
+
+.dock-content {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+}
+
+/* A switcher glyph: the small square that is the ONLY expand/collapse
+   control for its module. */
+.dock-sw {
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: var(--transition-control);
+}
+
+.dock-sw:hover {
+  /* No background plates on the strip — a hover is just the icon brightening. */
+  color: var(--text-primary);
+}
+
+/* Selected module: the highlight box exists ONLY when there are 2+ visible
+   switchers (`.dock-switchers.multi`), i.e. when there is a real choice.
+   With a single glyph it is just an icon — no border, no plate. */
+.dock-sw.selected {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-primary);
+}
+
+.dock-switchers.multi .dock-sw.selected {
+  /* A soft, near-neutral lift off the bar's grey: barely whiter in light
+     mode, barely lighter in dark — never a loud block. */
+  background: color-mix(in srgb, var(--bg-primary) 55%, var(--bg-tertiary));
+  border-color: var(--card-border);
+  color: var(--text-primary);
+}
+
+html[data-theme="dark"] .dock-switchers.multi .dock-sw.selected {
+  background: color-mix(in srgb, var(--bg-tertiary) 92%, #ffffff);
+}
+
+.dock-sw:focus-visible {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.dock-sw.hidden {
+  display: none;
+}
+
+.dock-sw .lucide {
+  width: 14px;
+  height: 14px;
+  display: block;
+  stroke-width: 2;
+}
+
+.dock-sw-ico {
+  display: inline-flex;
+}
+
+/* ── The expanded panel (one per dock, mutually exclusive) ────── */
+.dock-panel {
+  width: 100%;
+  margin-bottom: 6px;
+  background: var(--glass-tint);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  box-sizing: border-box;
+  position: relative;
+  z-index: 1;
+  overflow: hidden;
+}
+
+.dock-panel.hidden {
+  display: none;
+}
+
+/* The open task list enters exactly like the selection strip does. */
+.dock-panel:not(.hidden) {
+  animation: ea-motion-in var(--motion-enter) both;
+}
+
+.dock-panel.dock-empty .dock-panel-foot {
+  display: none;
+}
+
+/* ── The list ─────────────────────────────────────────────────
+   Folding is the tool-call strip's mechanism, not a re-invention:
+   interpolate-size: allow-keywords is set app-wide, so height 0·auto
+   interpolates for real and the rows travel with the container instead of
+   being clipped by a fixed max-height window. */
+.dock-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: hidden;
+  height: 0;
+  padding: 0 6px;
+  opacity: 0;
+  /* Motion comes from the ONE shared fold rule on `.dock-panel-body` in
+     design-system.css; only the collapsed state values live here. */
+}
+
+.dock-panel:not(.hidden) .dock-panel-body {
+  height: auto;
+  /* Four 32px rows, then the list scrolls inside the card. */
+  max-height: 150px;
+  padding: 4px 6px;
+  overflow-y: auto;
+  opacity: 1;
+}
+
+.dock-item-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 4px;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  transition: var(--transition-control-base);
+  position: relative;
+}
+
+.pending-row-source {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.pending-row-source .lucide {
+  width: 14px;
+  height: 14px;
+  display: block;
+  stroke-width: 2;
+}
+
+.pending-row-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Action cluster: one tight block at the trailing edge, always on screen and
+   content-dimmed · the row reads as a card with controls, not a hover surprise. */
+.pending-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.pending-row-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: var(--radius-2xs);
+  cursor: pointer;
+  color: var(--text-muted);
+  transition: var(--transition-control);
+}
+
+.pending-row-action:hover {
+  color: var(--text-primary);
+}
+
+/* Destructive row action (e.g. remove from queue) · unified danger hover,
+   matching .btn-icon--danger (same 8% wash, so every delete control reddens
+   by the same amount in both modes). */
+.pending-row-action.pending-row-remove:hover {
+  color: var(--error);
+}
+
+.pending-row-action:focus-visible {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.pending-row-action .lucide {
+  width: 14px;
+  height: 14px;
+  display: block;
+  stroke-width: 2;
+}
+
+.pending-row-drag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 14px;
+  height: 20px;
+  padding: 0;
+  cursor: grab;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  opacity: 0.5;
+  border-radius: var(--radius-2xs);
+  transition: var(--transition-control);
+  touch-action: none;
+}
+
+/* The handle has its own hover target.  It is only 14px wide and sits at the
+   row's leading edge, so lighting it up where the pointer actually is reads
+   better than inheriting the row's hover, which also fires when the pointer is
+   parked on the actions at the far end.  Opacity/colour only — the row
+   background must NOT deepen under the handle (it is not a button). */
+.dock-item-row .pending-row-drag:hover {
+  opacity: 1;
+  color: var(--text-primary);
+}
+
+.dock-item-row:hover .pending-row-drag {
+  opacity: 1;
+  color: var(--text-secondary);
+}
+
+.pending-row-drag:active {
+  cursor: grabbing;
+}
+
+.pending-row-drag .lucide {
+  width: 14px;
+  height: 14px;
+}
+
+/* Container-level highlight while a drag is in flight: dims sibling rows so
+   the drop indicator stands out. */
+.dock-panel-body.pending-dragging .dock-item-row {
+  opacity: 0.55;
+  transition: var(--transition-control);
+}
+
+.dock-panel-body.pending-dragging .dock-item-row.drop-target {
+  opacity: 1;
+  background: var(--card-fill);
+}
+
+/* Insert-line at the top and bottom edge of the target row, so the slot the
+   entry lands on is obvious and not just the row being displaced.  Same green
+   as the tab strip's accent, which is already the app's "this exact slot" cue. */
+.dock-panel-body.pending-dragging .dock-item-row.drop-target::before,
+.dock-panel-body.pending-dragging .dock-item-row.drop-target::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  background: var(--tab-accent);
+  border-radius: 1px;
+  pointer-events: none;
+}
+
+.dock-panel-body.pending-dragging .dock-item-row.drop-target::before {
+  top: -1px;
+}
+
+.dock-panel-body.pending-dragging .dock-item-row.drop-target::after {
+  bottom: -1px;
+}
+
+/* ── Foot strip: [source icon] | status ──────
+   Rendered ONLY when the dock has 2+ live sources (source switching is the
+   plugin hook); a single source hides it entirely. */
+.dock-panel-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 6px;
+  border-top: 1px solid var(--border);
+}
+
+.dock-panel-foot.hidden {
+  display: none;
+}
+
+.dock-source-wrap {
+  flex-shrink: 0;
+}
+
+.dock-source-wrap.hidden {
+  display: none;
+}
+
+/* The switch button: icon-only square for the current source. Hovering it
+   slides the source strip open inline — the only switching affordance. */
+.dock-source-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: var(--radius-2xs);
+  cursor: pointer;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  transition: var(--transition-control);
+}
+
+.dock-source-btn:hover {
+  color: var(--text-primary);
+}
+
+.dock-source-btn:focus-visible {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.dock-source-btn .lucide {
+  width: 14px;
+  height: 14px;
+  display: block;
+  stroke-width: 2;
+}
+
+/* The strip: source icons live INLINE in the foot row. Hovering the source
+   icon slides the strip open horizontally — it takes the space just left of
+   the status line — using the app's travel distance + enter/exit motion. No
+   popover, no overlay. */
+.dock-source-strip {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* The clip: width 0 ↔ exact content width (set inline by JS, so the motion
+   never travels over empty space). Opening rides --motion-enter (0.18s
+   emphasized), closing the quicker --motion-exit (0.12s) — the same
+   asymmetry as every app surface. */
+.dock-source-row {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  max-width: 0;
+  opacity: 0;
+}
+
+.dock-source-strip.open .dock-source-row {
+  opacity: 1;
+}
+
+/* The inner rail rides the app's standard travel distance, so the icons
+   genuinely slide into place rather than fading behind a clip edge. */
+.dock-source-row-inner {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+  transform: translateX(var(--motion-travel));
+  transition: var(--transition-control);
+}
+
+.dock-source-strip.open .dock-source-row-inner {
+  transform: translateX(0);
+  transition: var(--transition-control);
+}
+
+.dock-source-item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: var(--radius-2xs);
+  cursor: pointer;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: var(--transition-control);
+}
+
+.dock-source-item:hover {
+  color: var(--text-primary);
+}
+
+.dock-source-item:focus-visible {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.dock-source-item .lucide {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  stroke-width: 2;
+}
+
+/* The hairline after the source icon is the foot's one divider: it separates
+   the source icon from the status line the way the foot's top hairline
+   separates the foot from the list. */
+.dock-panel-status {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: var(--text-tertiary);
+  user-select: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: 8px;
+}
+
+/* ── Mode dock: ONE container, no square ────────────────────────
+   While a mode is on, the bar stretches to the FAR RIGHT — the longest
+   strip on the row — leaving only the queue square's small spot at the
+   right end.  The active mode's icon is a plain glyph inside the bar,
+   tight against the mode name: no separate box, no border, no button
+   chrome, no hover plate.  Logical properties keep RTL correct. */
+.dock-mode-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+}
+
+.dock-mode-wrap:not(.mode-active) {
+  display: none;
+}
+
+.dock-mode-wrap.mode-active {
+  flex: 1;
+}
+
+.dock-mode-bar {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 0 10px;
+  /* Inside the unified bar the mode content is transparent — the container
+     itself is the plate.  One surface, one border, one corner family for
+     every module. */
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  animation: ea-motion-in var(--motion-enter) both;
+  transform-origin: left center;
+  min-width: 0;
+}
+
+[dir="rtl"] .dock-mode-bar {
+  transform-origin: right center;
+}
+
+.dock-mode-bar.hidden {
+  display: none;
+}
+
+/* The bar keeps its mode accent even while the composer has already been
+   cleared for a session switch (no data-input-mode on #input-area then). */
+.dock-mode-bar[data-mode="goal"] {
+  --mode-accent: #3b82f6;
+}
+
+.dock-mode-bar[data-mode="spec"] {
+  --mode-accent: #8b5cf6;
+}
+
+/* The leading mode glyph is NOT a button and has NO container of its own:
+   it lives directly in the bar and sits tight against the mode name. */
+/* The mode glyph lives INSIDE the content area, tight against the sentence:
+   the left strip is reserved for the queue/plugin dock switchers only. */
+.dock-mode-lead {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--mode-accent, var(--text-muted));
+  cursor: default;
+  background: none;
+  border: none;
+}
+
+.dock-mode-lead .lucide {
+  width: 16px;
+  height: 16px;
+  display: block;
+  stroke-width: 2.1;
+}
+
+.dock-mode-bar-chip {
+  /* The mode NAME is gone from the content area: the switcher glyph already
+     says which module this is — the sentence starts immediately. */
+  display: none;
+}
+
+/* Controls are quiet glyphs with a small hover plate: the accent wash keeps
+   them visible without turning the bar into a button row. */
+.dock-mode-icon,
+.dock-mode-exit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: var(--transition-control);
+}
+
+.dock-mode-icon:hover {
+  /* Hover is a colour shift only — no plate appears behind the glyph. */
+  color: var(--text-primary);
+}
+
+.dock-mode-exit:hover {
+  color: var(--error);
+}
+
+.dock-mode-icon:focus-visible,
+.dock-mode-exit:focus-visible {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.dock-mode-icon .lucide,
+.dock-mode-exit .lucide {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2;
+}
+
+/* Paused is a REAL state of the dock's run-state machine: the chip dims and
+   the pause glyph flips to play — no dashed border (the bar has no plate). */
+
+/* ── Live goal sentence + duration on the mode bar ──
+   Layout is FIXED: left cluster = glyph + name + (truncated) sentence;
+   right cluster = duration + edit + pause + exit.  The sentence does NOT
+   grow — the duration's auto margin is what pins the right cluster to the
+   far end, so neither side ever wanders. */
+.dock-mode-sentence {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 34ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+/* While the inline editor is open the sentence stretches across the free
+   stretch between name and controls. */
+.dock-mode-sentence:has(.dock-mode-goal-edit) {
+  flex: 1 1 auto;
+  max-width: none;
+}
+
+.dock-mode-goal-edit {
+  width: 100%;
+  min-width: 0;
+  padding: 2px 8px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
+.dock-mode-goal-edit:focus {
+  border-color: var(--focus-ring);
+}
+
+.dock-mode-duration {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+/* Edit-mode chrome: the duration slot is re-dressed as the COMMIT (check)
+   button.  It inherits the icon plate styles; `margin-left: auto` is kept
+   here because the duration's own auto-margin class is swapped away. */
+.dock-mode-icon.as-confirm {
+  margin-left: auto;
+  color: var(--text-primary);
+}
+
+.dock-mode-icon.as-confirm:hover {
+  color: var(--text-primary);
+}
+
+/* ── Mode bar glyph states ──
+   Goal mode edits its drive sentence; spec mode has no editor, so the edit
+   glyph renders but is clearly inert (grayed, not clickable).  The SAME
+   disabled look covers the exit glyph while the inline editor is open —
+   the edit must be committed or dropped before the mode can be exited. */
+.dock-mode-icon.is-disabled,
+.dock-mode-exit.is-disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* A disabled exit glyph must not flash its red hover while inert. */
+.dock-mode-exit.is-disabled:hover {
+  color: var(--text-muted);
+}
+
+/* The old accent-wash plate is retired: the unified bar's surface is
+   transparent with a hairline card-border — NO blue/violet tint, in any
+   theme, light or dark.  These selectors stay only to out-rank any other
+   accent recipe that might target the bar. */
+#input-area .dock-mode-wrap.mode-active .dock-mode-bar {
+  border-color: var(--card-border);
+  background: transparent;
+}
+
+#input-area .dock-mode-wrap.mode-active .dock-mode-bar-chip {
+  color: var(--text-primary);
+}
+
+html[data-theme="dark"] #input-area .dock-mode-wrap.mode-active .dock-mode-bar {
+  background: transparent;
+}
+
+
+.input-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+}
+
+.toolbar-left,
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.toolbar-right {
+  gap: 6px;
+}
+
+/* ── Toolbar Actions ──────────────────────────────────── */
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.btn-send {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: var(--text-primary);
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: var(--transition-control);
+  flex-shrink: 0;
+}
+
+/* Hover dims only · no scale: the zoom step read as the button "jumping" the
+   instant the cursor landed on it (same issue the stop button had). */
+.btn-send:hover {
+  opacity: 0.85;
+}
+
+.btn-send:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.btn-stop.cancelling {
+  opacity: 0.5;
+  pointer-events: none;
+  animation: btn-pulse var(--loop-pulse) ease-in-out infinite;
+}
+
+@keyframes btn-pulse {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+
+.btn-mention.active {
+  color: var(--text-primary) !important;
+  background: var(--bg-hover) !important;
+}
+
+/* +/· morph: icon rotates 45· left when the dropdown opens, back to + when it closes. */
+#btn-mention .lucide {
+  transition: var(--transition-control-base);
+}
+
+#btn-mention.active .lucide {
+  transform: rotate(-45deg);
+}
+
+.btn-send .lucide {
+  width: 16px;
+  height: 16px;
+  color: var(--bg-primary);
+  stroke-width: 2.5;
+}
+
+.btn-stop {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: var(--error);
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: var(--transition-control);
+  flex-shrink: 0;
+}
+
+/* Hover dims only · no scale: growing the button on hover read as the icon
+   "jumping" instead of an intentional affordance. */
+.btn-stop:hover {
+  opacity: 0.85;
+}
+
+/* The stop glyph uses the lucide `circle` icon · the same icon system as the
+   send button, same 16px slot and stroke weight, so the two buttons read as
+   one family.  (The old hand-drawn CSS ring read too heavy; the old octagon
+   icon read as a lopsided hexagon at this size.) */
+.btn-stop .lucide {
+  width: 16px;
+  height: 16px;
+  color: var(--control-on-accent);
+  stroke-width: 2.5;
+}
+

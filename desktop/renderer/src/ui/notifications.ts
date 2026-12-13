@@ -43,6 +43,7 @@ import {
 import { MediaViewer } from "../chat/media-viewer.js";
 import { t } from "../features/i18n.js";
 import { TransitionHelper } from "./transition-helper.js";
+import { removeAnimated } from "./animate.js";
 import type { NotificationItem } from "../core/types.js";
 import { relativeTime } from "../core/format.js";
 import { emptyState, lucideIcon } from "./primitives.js";
@@ -222,8 +223,7 @@ export class Notifications {
       e.stopPropagation();
       markOneNotificationRead(item.id);
       dismissNotification(item.id);
-      toast.classList.add("removing");
-      setTimeout(() => toast.remove(), 300);
+      removeAnimated(toast, undefined, "removing");
     });
 
     toast.addEventListener("click", () => {
@@ -236,8 +236,7 @@ export class Notifications {
     const toasts = this.toastContainer!.querySelectorAll(".notification-toast");
     if (toasts.length > 3) {
       const oldest = toasts[0] as HTMLElement;
-      oldest.classList.add("removing");
-      setTimeout(() => oldest.remove(), 300);
+      removeAnimated(oldest, undefined, "removing");
     }
 
     // Every toast owns its own dismissal timer, so each toast expires
@@ -247,8 +246,7 @@ export class Notifications {
     const scheduleDismiss = (): void => {
       if (dismissTimer) clearTimeout(dismissTimer);
       dismissTimer = setTimeout(() => {
-        toast.classList.add("removing");
-        setTimeout(() => toast.remove(), 300);
+        removeAnimated(toast, undefined, "removing");
       }, 5000);
     };
     scheduleDismiss();

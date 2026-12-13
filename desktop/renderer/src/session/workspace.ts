@@ -21,11 +21,11 @@
  */
 
 /**
- * Workspace (iWork) sidebar & mode management.
+ * Workspace sidebar & mode management.
  *
- * The iWork mode reuses the normal session sidebar (#session-section) and
- * only toggles the backend session context: entering iWork mode opens a
- * workspace (and lists its sessions via `list_sessions`, channel "iwork"),
+ * The Workspace mode reuses the normal session sidebar (#session-section) and
+ * only toggles the backend session context: entering Workspace mode opens a
+ * workspace (and lists its sessions via `list_sessions`, channel "workspace"),
  * exiting restores the normal session list. This module owns the mode state
  * transitions and the external entry points (tray, mode switch, keyboard
  * shortcuts). Also exposes `syncFirstNavActive` for sidebar nav state.
@@ -53,7 +53,7 @@ import type { WorkspaceEntry, WorkspaceConfig, SessionEntryData } from "../core/
 import { TransitionGate } from "../core/transition_gate.js";
 
 /**
- * Manages iWork mode transitions (enter / exit / force-exit).
+ * Manages Workspace mode transitions (enter / exit / force-exit).
  */
 export class Workspace {
   private isInWorkspaceMode = false;
@@ -69,7 +69,7 @@ export class Workspace {
     return this.isInWorkspaceMode;
   }
 
-  /** Callback fired after entering/exiting iWork mode so the app can refresh the content area. */
+  /** Callback fired after entering/exiting Workspace mode so the app can refresh the content area. */
   public onModeChange: (() => void) | null = null;
 
   constructor() {
@@ -79,15 +79,15 @@ export class Workspace {
     // Reconcile the internal mode flag with the shared state: some entry
     // points (e.g. WorkspaceManager "new workspace" -> openFolder) send
     // open_workspace directly, and the shared workspaceMode is only flipped
-    // to "iwork" when the backend's workspace_opened confirmation arrives.
+    // to "workspace" when the backend's workspace_opened confirmation arrives.
     // Without this reconciliation the internal flag would stay false, which
     // broke exit() and toggleWorkspaceMode() afterwards.
     subscribe(() => {
       if (this._transitioning || this._exiting) return;
       const mode = getState().workspaceMode;
-      if (mode === "iwork" && !this.isInWorkspaceMode) {
+      if (mode === "workspace" && !this.isInWorkspaceMode) {
         this.isInWorkspaceMode = true;
-      } else if (mode !== "iwork" && this.isInWorkspaceMode) {
+      } else if (mode !== "workspace" && this.isInWorkspaceMode) {
         this.isInWorkspaceMode = false;
       }
     }, ["workspaceMode"]);
@@ -99,7 +99,7 @@ export class Workspace {
     return el.innerHTML;
   }
 
-  /** Toggle between normal and iWork mode. */
+  /** Toggle between normal and Workspace mode. */
   private async toggleWorkspaceMode(): Promise<void> {
     if (this._transitioning) return;
     if (this.isInWorkspaceMode) {
@@ -109,18 +109,18 @@ export class Workspace {
     }
   }
 
-  /** Enter iWork mode (no-op if already in it or mid-transition). */
+  /** Enter Workspace mode (no-op if already in it or mid-transition). */
   async enter(): Promise<void> {
     if (this._transitioning) return;
     if (!this.isInWorkspaceMode) {
       await this.enterWorkspaceMode();
-    } else if (getState().workspaceMode !== "iwork") {
+    } else if (getState().workspaceMode !== "workspace") {
       // Reconcile a desync: the internal flag says we are in workspace mode
       // but the shared state was reset to normal (e.g. a late config/close
       // snapshot). Without this the tab click would silently no-op and leave
       // the user stuck in normal mode. Re-assert the mode so the seg and the
       // content agree again.
-      setWorkspaceMode("iwork");
+      setWorkspaceMode("workspace");
       this.onModeChange?.();
     }
   }
@@ -173,9 +173,9 @@ export class Workspace {
     this._exiting = false;
 
     // Set workspace mode BEFORE sending requests so the sessions_list
-    // handler's channel check (workspaceMode === "iwork") passes when the
+    // handler's channel check (workspaceMode === "workspace") passes when the
     // response arrives.
-    setWorkspaceMode("iwork");
+    setWorkspaceMode("workspace");
 
     // Drop the outgoing (normal) session right away. onModeChange() clears
     // the DOM but then calls chat.render(), which is RAF-throttled and could
@@ -212,16 +212,16 @@ export class Workspace {
       // per-mutation broadcasts. Seed the sidebar below and render.
     }
 
-    // Seed the sidebar with the cached iWork sessions immediately, so the
+    // Seed the sidebar with the cached Workspace sessions immediately, so the
     // list never keeps showing the previous (normal) scope's rows while the
     // async open_workspace round-trip is in flight.  The seed must be the
-    // FULL iwork list (every workspace, recency-mixed) — the backend's
+    // FULL workspace list (every workspace, recency-mixed) — the backend's
     // authoritative snapshot is never filtered by the active workspace, and
     // seeding a single-workspace subset made the other workspaces' rows pop
     // in later "inserted into position" instead of everything showing at
     // once.  The authoritative response replaces this in one step; identical
     // content is deduped by the list signature, so no second render.
-    setSessionsList(getTraySessions().iwork);
+    setSessionsList(getTraySessions().workspace);
 
     this.syncFirstNavActive();
     this.onModeChange?.();
@@ -262,11 +262,11 @@ export class Workspace {
     syncFirstNavActive();
   }
 
-  /** Switch the active workspace (used when already in iWork mode). */
+  /** Switch the active workspace (used when already in Workspace mode). */
   private activate(path: string): void {
     if (this._exiting || this._transitioning || !this.isInWorkspaceMode) return;
     setActiveWorkspace(path);
-    // NO sessions-list seed here: the backend's iwork snapshot spans EVERY
+    // NO sessions-list seed here: the backend's workspace snapshot spans EVERY
     // workspace (it is never filtered by the active one), so switching
     // workspaces must not touch the list at all. Seeding would swap the
     // whole list for a single-workspace subset, invalidating every row and
@@ -502,7 +502,8 @@ export class WorkspaceManager {
    *  mounts inline inside that container — identical contents, no popup. */
   private buildShell(parent?: HTMLElement): void {
     const overlay = document.createElement("div");
-    overlay.className = "toast-overlay";
+    const inline = !!parent;
+    overlay.className = inline ? "workspace-mgr-page" : "toast-overlay";
     if (!parent) overlay.id = "workspace-mgr-overlay";
     // Inside a Settings panel the header is only the drill-down bar: the list
     // view renders its own model-style section title / add button, so the
@@ -521,11 +522,15 @@ export class WorkspaceManager {
             <button class="btn-icon btn-sm" id="wsmgr-new" title="${t("workspace.newWorkspace")}">${lucideIcon("plus")}</button>
           </div>
         </div>`;
-    overlay.innerHTML = `<div class="toast-dialog workspace-mgr-dialog">
+    const content = `
       ${header}
       <div class="workspace-mgr-body" id="wsmgr-body"></div>
-      <div class="dialog-footer workspace-mgr-footer" id="wsmgr-footer" style="display:none"></div>
-    </div>`;
+      <div class="dialog-footer workspace-mgr-footer" id="wsmgr-footer" style="display:none"></div>`;
+    // Settings hosts the manager directly: no backdrop and no elevated dialog
+    // sheet around a page that already uses the settings title/table grammar.
+    overlay.innerHTML = inline
+      ? content
+      : `<div class="toast-dialog workspace-mgr-dialog">${content}</div>`;
     this.overlay = overlay;
     if (parent) {
       // Inline mount inside a Settings panel: the panel owns the DOM, so no
@@ -597,10 +602,12 @@ export class WorkspaceManager {
     const headerEl = this.overlay.querySelector<HTMLElement>(".workspace-mgr-header");
     if (headerEl) headerEl.style.display = pageMode ? "none" : "";
     body.classList.toggle("workspace-mgr-body--page", pageMode);
-    // New-workspace / archive actions only belong to the workspace list.
+    // New-workspace / archive actions only belong to the floating dialog's
+    // header. Inline settings lists render their own title-row actions.
     const showActions = this.view === "list" && !this.inline;
-    const archiveBtn = this.overlay.querySelector<HTMLElement>("#wsmgr-archive");
-    const newBtn = this.overlay.querySelector<HTMLElement>("#wsmgr-new");
+    const dialogHeader = this.overlay.querySelector<HTMLElement>(".workspace-mgr-header");
+    const archiveBtn = dialogHeader?.querySelector<HTMLElement>("#wsmgr-archive") ?? null;
+    const newBtn = dialogHeader?.querySelector<HTMLElement>("#wsmgr-new") ?? null;
     if (archiveBtn) archiveBtn.style.display = showActions ? "" : "none";
     if (newBtn) newBtn.style.display = showActions ? "" : "none";
     // Inside a panel the back arrow only makes sense on a sub-page: on the
@@ -651,11 +658,9 @@ export class WorkspaceManager {
     const workspaces = getState().workspaces;
     if (this.inline) {
       // Settings panel: the model-provider page, one for one — section title
-      // with the trailing archive action, a description + add button header,
-      // then the shared `.model-table`.
-      const table = workspaces.length === 0
-        ? modelEmpty(lucideIcon("folder-open") + `<span>${t("workspace.noWorkspaces")}</span>`)
-        : `<div class="model-table">
+      // with the trailing add/archive actions, then the shared
+      // `.model-table`.
+      const table = `<div class="model-table">
             <div class="model-table-header">
               ${modelTableCell("name")}${this.esc(t("workspace.workspaceName"))}</div>
               ${modelTableCell("provider")}${this.esc(t("workspace.sessionCount"))}</div>
@@ -663,23 +668,20 @@ export class WorkspaceManager {
             </div>
             ${workspaces.map((w) => this.renderWorkspaceRow(w)).join("")}
           </div>`;
+      const content = workspaces.length === 0
+        ? emptyState("folder-open", t("workspace.noWorkspaces"))
+        : settingsCard() + table + "</div>";
       return `<div class="settings-section-title">
           ${lucideIcon("monitor", "lucide section-title-icon")}
           ${this.esc(t("sidebar.workspaces"))}
-          <button class="btn-icon" id="wsmgr-archive" data-tooltip="${this.esc(t("workspace.archive"))}" style="margin-inline-start:auto">
+          <button type="button" class="btn-icon flex-spacer" id="wsmgr-new" data-tooltip="${this.esc(t("workspace.newWorkspace"))}">
+            ${lucideIcon("plus")}
+          </button>
+          <button type="button" class="btn-icon" id="wsmgr-archive" data-tooltip="${this.esc(t("workspace.archive"))}">
             ${lucideIcon("archive")}
           </button>
         </div>
-        ${settingsCard()}
-          <div class="model-manage-header">
-            <div class="model-manage-desc">${this.esc(t("workspace.manageDesc"))}</div>
-            <button class="btn-add-model-top" id="wsmgr-new">
-              ${lucideIcon("plus")}
-              <span>${this.esc(t("workspace.newWorkspace"))}</span>
-            </button>
-          </div>
-          ${table}
-        </div>`;
+        ${content}`;
     }
     if (workspaces.length === 0) {
       return emptyCenter(lucideIcon("folder-open") + emptyTitle(t("workspace.noWorkspaces")) + emptySubSpan(t("workspace.empty")));

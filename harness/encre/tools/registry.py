@@ -20,8 +20,6 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-import contextlib
-from collections.abc import Callable
 from typing import Any
 
 from encre.tools.base import EncreTool
@@ -66,22 +64,16 @@ def tool_to_anthropic_format(tool: Any) -> dict[str, Any]:
 
 
 class ToolRegistry:
-    """Central registry for tool definitions.
+    """Central registry for executable tool definitions.
 
-    Manages tool lifecycle: registration, validation, lookup, and format
-    conversion (OpenAI / Anthropic).  Supports listeners for dynamic
-    tool-set changes and caches converted formats for performance.
-
-    Registration IS activation: every registered tool is executable AND
-    visible in the prompt-facing views.  There is no deferred zone --
-    plugins activate at startup and their tools join the active set
-    immediately.
+    Registration makes a tool available to the execution layer; it does not
+    make the tool visible to the model.  Model-facing visibility, search and
+    session activation are owned exclusively by
+    :class:`encre.tools.discovery.ToolDiscovery`.
     """
 
     def __init__(self) -> None:
         self._tools: dict[str, EncreTool] = {}
-        self._listeners: list[Callable[[str, EncreTool], None]] = []
-        self._format_cache: dict[str, list[dict[str, Any]]] = {}
 
     def _validate_tool(self, tool: EncreTool) -> None:
         """Validate that a tool has all required fields before registration."""
@@ -94,22 +86,10 @@ class ToolRegistry:
         if not hasattr(tool, "execute") or not callable(tool.execute):
             raise ValueError(f"Tool '{tool.name}' must have a callable 'execute' method")
 
-    def _notify_listeners(self, event: str, tool: EncreTool) -> None:
-        """Notify all registered listeners of a tool registration event."""
-        for cb in self._listeners:
-            with contextlib.suppress(Exception):
-                cb(event, tool)
-
-    def _invalidate_cache(self) -> None:
-        """Clear all cached format conversions so they are regenerated."""
-        self._format_cache.clear()
-
     def register(self, tool: EncreTool) -> None:
-        """Register a tool. Validates requirements and notifies listeners."""
+        """Register a tool. Validates requirements and replaces same-name tools."""
         self._validate_tool(tool)
         self._tools[tool.name] = tool
-        self._invalidate_cache()
-        self._notify_listeners("register", tool)
 
     def register_many(self, tools: list[EncreTool]) -> None:
         """Register multiple tools in sequence."""
@@ -118,19 +98,10 @@ class ToolRegistry:
 
     def unregister(self, name: str) -> EncreTool | None:
         """Remove a tool by name. Returns the removed tool, or None."""
-        tool = self._tools.pop(name, None)
-        if tool is not None:
-            self._invalidate_cache()
-            self._notify_listeners("unregister", tool)
-        return tool
+        return self._tools.pop(name, None)
 
     def get(self, name: str) -> EncreTool | None:
-        """Look up a tool by name in the execution layer.
-
-        Registration makes a tool callable, period.  Visibility and
-        executability are the same thing: the prompt-facing views
-        (``get_openai_tools`` etc.) expose exactly the registered set.
-        """
+        """Look up a registered tool for execution."""
         return self._tools.get(name)
 
     def list_tools(self) -> dict[str, EncreTool]:
@@ -145,33 +116,3 @@ class ToolRegistry:
     def count(self) -> int:
         """Number of registered tools."""
         return len(self._tools)
-
-    def get_by_category(self, category: str) -> list[EncreTool]:
-        """Filter tools by their category field."""
-        return [t for t in self._tools.values() if t.category == category]
-
-    def get_by_intents(self, intents: list[str]) -> list[EncreTool]:
-        """Filter tools that match at least one of the given intents."""
-        return [t for t in self._tools.values() if any(i in getattr(t, "intents", ["general"]) for i in intents)]
-
-    def register_listener(self, callback: Callable[[str, EncreTool], None]) -> None:
-        """Register a callback invoked on tool register/unregister events."""
-        self._listeners.append(callback)
-
-    def get_openai_tools(self) -> list[dict[str, Any]]:
-        """Return all tools in OpenAI function-calling format (cached)."""
-        key = "openai"
-        if key not in self._format_cache:
-            self._format_cache[key] = [tool_to_openai_format(t) for t in self._tools.values()]
-        return self._format_cache[key]
-
-    def get_openai_tools_for_intents(self, intents: list[str]) -> list[dict[str, Any]]:
-        """Return tools matching given intents in OpenAI format."""
-        return [tool_to_openai_format(t) for t in self.get_by_intents(intents)]
-
-    def get_anthropic_tools(self) -> list[dict[str, Any]]:
-        """Return all tools in Anthropic tool format (cached)."""
-        key = "anthropic"
-        if key not in self._format_cache:
-            self._format_cache[key] = [tool_to_anthropic_format(t) for t in self._tools.values()]
-        return self._format_cache[key]

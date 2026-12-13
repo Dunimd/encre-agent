@@ -345,11 +345,11 @@ class LoopStateMachine:
                 continue
             if etype == PHASE_COMPLETED_EVENT_TYPE:
                 if turn > last_phase_turn:
-                    last_phase = payload
                     last_phase_turn = turn
                     completed_this_turn = 1
                 elif turn == last_phase_turn:
                     completed_this_turn += 1
+                last_phase = payload
             elif etype == TURN_COMPLETED_EVENT_TYPE and turn > last_closed_turn:
                 last_closed_turn = turn
         if last_phase is None or last_closed_turn >= last_phase_turn:

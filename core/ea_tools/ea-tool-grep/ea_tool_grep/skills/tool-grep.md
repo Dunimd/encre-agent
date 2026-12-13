@@ -1,13 +1,13 @@
 ---
 name: tool-grep
-description: "Regex content search with ripgrep semantics (context lines, type/glob filters, literal and whole-word modes, paging, three output modes)."
+description: "Regex content search with ripgrep-compatible flags (context lines, type/glob filters, literal and whole-word modes, paging, three output modes)."
 hidden: true
 context: inline
 ---
 
 # tool-grep
 
-`grep` searches file contents for a regular expression, using ripgrep when available and a Rust-native fallback with the same flag set. Use it instead of shelling out to `grep`/`rg`: results come back structured, flags are ripgrep-compatible, and paging keeps large searches out of the context window.
+`grep` searches file contents for a regular expression through the Encre Agent Core Rust search kernel — one in-process engine, no external binary. Use it instead of shelling out to `grep`/`rg`: results come back structured, the flags mirror ripgrep, and paging keeps large searches out of the context window.
 
 ## When to Use
 
@@ -76,10 +76,10 @@ context: inline
 
 ## Common Pitfalls
 
-- Regex dialect differences: the native fallback supports the same flags but not every ripgrep-only feature (e.g. PCRE lookarounds).
-- Binary files are skipped; a "missing" match may be inside a binary or an ignored directory.
+- Regex dialect differences: the kernel uses the Rust `regex` dialect, not PCRE (e.g. no lookarounds).
+- Binary files are skipped; a "missing" match may be inside a binary file.
 - `multiline=true` without `head_limit` can return enormous blocks.
-- Ignored paths (`.gitignore`, hidden dirs) are not searched by default — point `path` at them explicitly if needed.
+- Hidden files/dirs and the standard build/cache directories (`.git`, `node_modules`, `target`, `dist`, `__pycache__`) are never walked — point `path` at them explicitly if needed.
 - A pattern with unbalanced brackets fails as an invalid regex; validate with `-F` first to confirm the text exists at all.
 
 ## Anti-patterns

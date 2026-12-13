@@ -138,16 +138,16 @@ class DiscordRecoveryStore:
     def path(self) -> Path:
         """Return the absolute database file path, creating its parent first.
 
-        Creating the ``gateway`` directory here rather than at store
-        construction time keeps :class:`DiscordRecoveryStore` cheap to
+        Creating the ``gateway/connectors/discord`` directory here rather than
+        at store construction time keeps :class:`DiscordRecoveryStore` cheap to
         instantiate and ensures the directory exists exactly when a writer
         needs it.
 
         Returns:
             Path: Absolute path of ``discord_message_recovery.db`` under the
-                profile's ``gateway`` directory.
+                profile's ``gateway/connectors/discord`` directory.
         """
-        directory = self._encre_home / "gateway"
+        directory = self._encre_home / "gateway" / "connectors" / "discord"
         directory.mkdir(parents=True, exist_ok=True)
         return directory / _DB_FILENAME
 

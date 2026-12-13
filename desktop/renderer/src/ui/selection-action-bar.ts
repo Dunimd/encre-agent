@@ -23,7 +23,7 @@
 /**
  * Selection action bar — the small horizontal strip that appears when a drag
  * selection ends inside a content surface (the model's reply, previews, diffs,
- * the code editor, the terminal) and offers 复制 / 添加到对话. The composer is
+ * the code editor, the terminal) and offers Copy / Add to conversation. The composer is
  * not one of them: selecting your own draft shows nothing.
  *
  * Right-click is untouched: the strip only ever appears at the end of a
@@ -47,7 +47,7 @@ import { getState, showToast, subscribe } from "../core/state.js";
 // fades back in). Same helper the chat tool actions, the notification panel and
 // the splash screen use — the strip does not invent its own feedback UI.
 import { flashCopyButton } from "../chat/chat_tool_display.js";
-import { EOK_DISPLAY_NAME, isEokMode } from "../chat/eok_profile.js";
+import { EMBER_DISPLAY_NAME, isEmberMode } from "../chat/ember_profile.js";
 import { escapeHtml } from "../core/text.js";
 
 const BAR_ID = "selection-action-bar";
@@ -139,7 +139,7 @@ export function installSelectionActionBar(): void {
 
 /* ── Composer quote preview ────────────────────────────────────────────
    One quote slot shared by the selection strip ("add to conversation") and
-   Eok's per-bubble "reply".  It lives ABOVE the input row inside the same
+   Ember's per-bubble "reply".  It lives ABOVE the input row inside the same
    composer surface: a gray vertical rule, the quoted excerpt, and an × on the
    right — the WeChat reply layout.  It is deliberately separate from
    `#prompt-input`, so it never touches the user's draft, caret or undo stack. */
@@ -395,9 +395,9 @@ function ensureBar(): HTMLElement {
     `<i data-lucide="copy" class="lucide"></i>` +
     `<span>${escapeHtml(t("chat.copy"))}</span>` +
     `</button>` +
-    // Eok answers per bubble ("reply"), so a text selection there only offers
+    // Ember answers per bubble ("reply"), so a text selection there only offers
     // copy; the add-to-conversation route would be a second, duplicate way in.
-    (isEokMode()
+    (isEmberMode()
       ? ""
       : `<button type="button" class="sab-btn" data-act="add" data-original-icon="corner-down-left">` +
         `<i data-lucide="corner-down-left" class="lucide"></i>` +
@@ -440,7 +440,7 @@ function flashDone(btn: HTMLElement, labelKey: string): void {
 
 /** The done beat, in one layout pass: the pressed button grows to fit its done
  *  label while the OTHER button is pushed out of the strip, so what is left is
- *  just the button you pressed (已复制 / 已添加 + its check mark). Every width
+ *  just the button you pressed (copied / added + its check mark). Every width
  *  is pinned inline first — a flex item's `width: auto` gives the transition
  *  nothing to interpolate from — and `restoreButton()` releases the pins for
  *  the next gesture. */
@@ -555,12 +555,12 @@ function anchorMessageRoot(): HTMLElement | null {
 }
 
 /** Display name for the message being quoted: the user's own or the agent.
- *  In Eok the agent speaks as Eok; every other session keeps its product name. */
+ *  In Ember the agent speaks as Ember; every other session keeps its product name. */
 export function quoteAuthorFor(root: Element | null): string {
   if (root?.closest(".user-item") || root?.classList.contains("user-item")) {
     return t("chat.quoteYou");
   }
-  return isEokMode() ? EOK_DISPLAY_NAME : t("chat.encreAgent");
+  return isEmberMode() ? EMBER_DISPLAY_NAME : t("chat.encreAgent");
 }
 
 

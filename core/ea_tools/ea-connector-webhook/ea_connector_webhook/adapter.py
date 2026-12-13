@@ -310,7 +310,8 @@ class WebhookAdapter(BasePlatformAdapter):
         _global_secret: Adapter-wide HMAC secret, the fallback when a route
             defines none.
         _static_routes: Routes from ``config.yaml``, never mutated.
-        _dynamic_routes: Routes from ``<data_dir>/webhook_subscriptions.json``,
+        _dynamic_routes: Routes from
+            ``<data_dir>/gateway/connectors/webhook/webhook_subscriptions.json``,
             refreshed by mtime.
         _routes: Effective merged view, rebuilt on every reload.
         _dynamic_routes_mtime: mtime of the last accepted subscriptions file; a
@@ -805,7 +806,7 @@ class WebhookAdapter(BasePlatformAdapter):
         from encre.pluginapi.system import get_data_dir
 
         data_dir = get_data_dir()
-        subs_path = data_dir / _DYNAMIC_ROUTES_FILENAME
+        subs_path = data_dir / "gateway" / "connectors" / "webhook" / _DYNAMIC_ROUTES_FILENAME
         if not subs_path.exists():
             if self._dynamic_routes:
                 self._dynamic_routes = {}

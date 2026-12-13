@@ -41,9 +41,7 @@ dataclass, looks the result up in
 :attr:`encre.transport.ws.EncreWSHandler._DISPATCH` to find the owning mixin
 method from :mod:`encre.protocol.handlers`, and serialises the reply with
 :func:`encode_server_message` (or one of the :func:`encode_*` helpers below)
-back through the same connection.  :mod:`encre.transport.http.openai_api`
-reuses the server-side encoders and the client-side types for its
-driver surface.
+back through the same connection.
 
 The protocol contract:
 
@@ -285,8 +283,8 @@ ClientMessageType = Literal[
     "datacenter_survey",
     "datacenter_module",
     "datacenter_session",
-    "eok_status",
-    "eok_veto",
+    "ember_status",
+    "ember_veto",
 ]
 
 
@@ -382,8 +380,6 @@ class ClientRun:
         mode_prompt: Extra prompt body appended to the selected mode for this
             single turn, so a run can carry a one-off instruction without
             touching stored settings.
-        channel: Route selector.  ``"iclaw"`` sends the run through the iClaw
-            bridge instead of the local agent loop.
         temp_chat: Mark the session as ephemeral; ephemeral sessions are never
             written to ``data/sessions/``, so a run here leaves no trace on disk.
     """
@@ -396,7 +392,6 @@ class ClientRun:
     attachments: list[dict[str, Any]] | None = None
     mode: str | None = None
     mode_prompt: str | None = None
-    channel: str | None = None  # "iclaw" routes the run through the iClaw bridge
     temp_chat: bool = False  # True = ephemeral, never written to disk
     synthetic: bool = False  # state-machine continuation, not a user prompt
 
@@ -412,7 +407,6 @@ class ClientRun:
             attachments=d.get("attachments"),
             mode=d.get("mode"),
             mode_prompt=d.get("mode_prompt"),
-            channel=d.get("channel"),
             temp_chat=bool(d.get("temp_chat", False)),
             synthetic=bool(d.get("synthetic", False)),
         )
@@ -759,45 +753,45 @@ class ClientDataCenterSession:
 
 
 @dataclass
-class ClientEokStatus:
-    """Request the Eok self-evolution status snapshot.
+class ClientEmberStatus:
+    """Request the Ember self-evolution status snapshot.
 
-    The desktop Eok card's data source: engine liveness, the Eok governor's
-    heartbeat, the user's authorization package, the queued Eok duties and
+    The desktop Ember card's data source: engine liveness, the Ember governor's
+    heartbeat, the user's authorization package, the queued Ember duties and
     the arbitration tasks still pending -- each pending task carries the
-    ``task_id`` a :class:`ClientEokVeto` aims at.  Answered once with an
-    ``eok_status`` frame.
+    ``task_id`` a :class:`ClientEmberVeto` aims at.  Answered once with an
+    ``ember_status`` frame.
     """
 
-    type: str = "eok_status"
+    type: str = "ember_status"
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> ClientEokStatus:
-        """Build a :class:`ClientEokStatus` from a decoded wire frame."""
-        return cls(type="eok_status")
+    def from_dict(cls, d: dict[str, Any]) -> ClientEmberStatus:
+        """Build a :class:`ClientEmberStatus` from a decoded wire frame."""
+        return cls(type="ember_status")
 
 
 @dataclass
-class ClientEokVeto:
+class ClientEmberVeto:
     """Apply the user's veto over one self-evolution decision.
 
     ``task_id`` targets a pending/landed arbitration task (preferred, from
-    the ``eok_status`` pending list); ``entry_id`` vetoes one memory node
+    the ``ember_status`` pending list); ``entry_id`` vetoes one memory node
     directly when no task id is known.  The veto is a real graph operation
     executed by the shared evolution engine -- never a chat message.
-    Answered once with an ``eok_veto`` frame.
+    Answered once with an ``ember_veto`` frame.
     """
 
-    type: str = "eok_veto"
+    type: str = "ember_veto"
     task_id: str = ""
     entry_id: str = ""
     reason: str = ""
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> ClientEokVeto:
-        """Build a :class:`ClientEokVeto` from a decoded wire frame."""
+    def from_dict(cls, d: dict[str, Any]) -> ClientEmberVeto:
+        """Build a :class:`ClientEmberVeto` from a decoded wire frame."""
         return cls(
-            type="eok_veto",
+            type="ember_veto",
             task_id=str(d.get("task_id", "")),
             entry_id=str(d.get("entry_id", "")),
             reason=str(d.get("reason", "")),
@@ -1074,7 +1068,7 @@ class ClientListModels:
 class ClientListSessions:
     """Fetch the session list for the current channel view.
 
-    The reply carries a ``channel`` field (``"normal"`` or ``"iwork"``) so the
+    The reply carries a ``channel`` field (``"normal"`` or ``"workspace"``) so the
     renderer knows which view it is drawing; use
     :class:`ClientListAllSessions` when both channels are needed together.
     """
@@ -1089,10 +1083,10 @@ class ClientListSessions:
 
 @dataclass
 class ClientListAllSessions:
-    """List sessions across every channel (normal + iwork), unfiltered.
+    """List sessions across every channel (normal + workspace), unfiltered.
 
     Used by the tray popup, which needs both channels' sessions at once.
-    Returns a ``sessions_all`` event with ``{normal: [...], iwork: [...]}``.
+    Returns a ``sessions_all`` event with ``{normal: [...], workspace: [...]}``.
     """
 
     type: str = "list_all_sessions"
@@ -1609,26 +1603,26 @@ class ClientUpdateAgent:
     """Adjust the base agent configuration.
 
     Applies to the default agent rather than to a named sub-agent; use
-    :class:`ClientAgentCreate` / :class:`ClientAgentUpdate` for those.  Any
-    field left at its default value is left unchanged by the handler, so a
-    partial payload is safe.
+    :class:`ClientAgentCreate` / :class:`ClientAgentUpdate` for those.  Every
+    field defaults to ``None`` meaning "not provided"; an explicit empty
+    string clears a prompt or mode and ``max_turns=0`` means unlimited.
     """
 
     type: str = "update_agent"
-    system_prompt: str = ""
-    specialty: str = "general"
-    permission_mode: str = ""
-    max_turns: int = 0
+    system_prompt: str | None = None
+    specialty: str | None = None
+    permission_mode: str | None = None
+    max_turns: int | None = None
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> ClientUpdateAgent:
         """Build a :class:`ClientUpdateAgent` from a decoded wire frame."""
         return cls(
             type="update_agent",
-            system_prompt=d.get("system_prompt", ""),
-            specialty=d.get("specialty", "general"),
-            permission_mode=d.get("permission_mode", ""),
-            max_turns=d.get("max_turns", 0),
+            system_prompt=d.get("system_prompt"),
+            specialty=d.get("specialty"),
+            permission_mode=d.get("permission_mode"),
+            max_turns=d.get("max_turns"),
         )
 
 
@@ -1968,26 +1962,6 @@ class ClientListArchivedSessions:
     def from_dict(cls, _d: dict[str, Any]) -> ClientListArchivedSessions:
         """Build a :class:`ClientListArchivedSessions` from a decoded wire frame."""
         return cls(type="list_archived_sessions")
-
-
-@dataclass
-class ClientIclawResume:
-    """Continue the latest iClaw session for this connection.
-
-    iClaw conversations belong to the gateway's
-    :class:`~encre.protocol.session_router.EventRouter` manager rather than the
-    desktop session manager, so the resume runs inside the router's iClaw
-    context to be indexed against the right store.  It replies with
-    ``session_ready`` carrying the transcript; when there is nothing to resume
-    it sends nothing and the client keeps its empty state.
-    """
-
-    type: str = "iclaw_resume"
-
-    @classmethod
-    def from_dict(cls, _d: dict[str, Any]) -> ClientIclawResume:
-        """Build a :class:`ClientIclawResume` from a decoded wire frame."""
-        return cls(type="iclaw_resume")
 
 
 @dataclass
@@ -3166,7 +3140,6 @@ ClientMessage = (
     | ClientRollbackBranch
     | ClientGetUsageStats
     | ClientWechatScan
-    | ClientIclawResume
     | ClientAutomationListJobs
     | ClientAutomationCreateJob
     | ClientAutomationCancelJob
@@ -3210,7 +3183,6 @@ _CLIENT_MESSAGE_PARSERS: dict[str, type] = {
     "get_config": ClientGetConfig,
     "get_session_files_dir": ClientGetSessionFilesDir,
     "wechat_scan": ClientWechatScan,
-    "iclaw_resume": ClientIclawResume,
     "update_providers": ClientUpdateProviders,
     "set_active_model": ClientSetActiveModel,
     "delete_model": ClientDeleteModel,
@@ -3317,8 +3289,8 @@ _CLIENT_MESSAGE_PARSERS: dict[str, type] = {
     "datacenter_survey": ClientDataCenterSurvey,
     "datacenter_module": ClientDataCenterModule,
     "datacenter_session": ClientDataCenterSession,
-    "eok_status": ClientEokStatus,
-    "eok_veto": ClientEokVeto,
+    "ember_status": ClientEmberStatus,
+    "ember_veto": ClientEmberVeto,
 }
 
 
@@ -3426,7 +3398,7 @@ ServerMessageType = Literal[
     "memory_graph",
     "memory_detail",
     "evolution_event",
-    "eok_message",
+    "ember_message",
     "global_rules_list",
     "project_rules_list",
     "global_rule_saved",
@@ -3465,8 +3437,8 @@ ServerMessageType = Literal[
     "datacenter_survey",
     "datacenter_rows",
     "datacenter_trace",
-    "eok_status",
-    "eok_veto",
+    "ember_status",
+    "ember_veto",
 ]
 
 
@@ -3781,7 +3753,7 @@ def encode_telemetry(data: dict[str, Any]) -> str:
     return encode_server_message("telemetry", data=data)
 
 
-def encode_eok_message(
+def encode_ember_message(
     *,
     session_id: str,
     text: str,
@@ -3789,15 +3761,15 @@ def encode_eok_message(
     evidence: dict[str, Any] | None = None,
     ts: str | None = None,
 ) -> str:
-    """Push one proactive Eok message to the client.
+    """Push one proactive Ember message to the client.
 
-    Unlike the request/response frames, ``eok_message`` is a server-initiated
+    Unlike the request/response frames, ``ember_message`` is a server-initiated
     notification: the agent emits it outside any client request to surface
     progress, follow-ups, or environment changes the user did not explicitly
     ask about.
 
     Args:
-        session_id: The Eok session the message belongs to.
+        session_id: The Ember session the message belongs to.
         text: The message body shown to the user.
         kind: Trigger-source category (``task_progress``,
             ``memory_followup``, ``environment_event``, or ``system``).
@@ -3806,7 +3778,7 @@ def encode_eok_message(
         ts: Optional timestamp; omitted when ``None``.
 
     Returns:
-        The encoded ``eok_message`` frame.
+        The encoded ``ember_message`` frame.
     """
     payload: dict[str, Any] = {
         "session_id": session_id,
@@ -3817,29 +3789,29 @@ def encode_eok_message(
         payload["evidence"] = evidence
     if ts is not None:
         payload["ts"] = ts
-    return encode_server_message("eok_message", **payload)
+    return encode_server_message("ember_message", **payload)
 
 
-def encode_eok_status(status: dict[str, Any], error: str = "") -> str:
-    """Answer an ``eok_status`` request with the self-evolution snapshot.
+def encode_ember_status(status: dict[str, Any], error: str = "") -> str:
+    """Answer an ``ember_status`` request with the self-evolution snapshot.
 
-    ``status`` carries the engine liveness, the Eok governor heartbeat, the
-    authorization package, the queued Eok duties and the pending arbitration
-    tasks (each with the ``task_id`` an ``eok_veto`` targets).  ``error`` is
+    ``status`` carries the engine liveness, the Ember governor heartbeat, the
+    authorization package, the queued Ember duties and the pending arbitration
+    tasks (each with the ``task_id`` an ``ember_veto`` targets).  ``error`` is
     non-empty when the snapshot failed, in which case ``status`` is ``None``.
     """
-    return encode_server_message("eok_status", status=status, error=error)
+    return encode_server_message("ember_status", status=status, error=error)
 
 
-def encode_eok_veto(result: dict[str, Any], error: str = "") -> str:
-    """Answer an ``eok_veto`` request with the veto outcome.
+def encode_ember_veto(result: dict[str, Any], error: str = "") -> str:
+    """Answer an ``ember_veto`` request with the veto outcome.
 
     ``result`` mirrors :meth:`SelfEvolutionEngine.submit_veto` -- ``ok``,
     ``stage``, ``restored``, ``archived``, ``detail`` -- so the desktop can
     render exactly what the veto did to the graph.  ``error`` is non-empty
     when the veto could not be applied at all.
     """
-    return encode_server_message("eok_veto", result=result, error=error)
+    return encode_server_message("ember_veto", result=result, error=error)
 
 
 def encode_plan_update(plan_items: list[dict[str, Any]]) -> str:

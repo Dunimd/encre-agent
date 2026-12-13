@@ -1,8 +1,32 @@
 #!/usr/bin/env python3
-from __future__ import annotations
+# -*- coding: utf-8 -*-
 
-"""
-Start one or more servers, wait for them to be ready, run a command, then clean up.
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+"""Start one or more servers, wait for them to be ready, run a command, then clean up.
+
+This helper boots the servers a web application needs (for example a backend and
+a dev frontend), polls their ports until they accept connections, runs the
+target command (typically a Playwright test), and terminates every started
+server afterwards so no orphaned process is left behind.
 
 Usage:
     # Single server
@@ -15,6 +39,8 @@ Usage:
       --server "cd frontend && npm run dev" --port 5173 \
       -- python test.py
 """
+
+from __future__ import annotations
 
 import subprocess
 import socket
@@ -35,6 +61,13 @@ def is_server_ready(port, timeout=30):
 
 
 def main():
+    """Parse CLI arguments, start every server, run the command, then clean up.
+
+    Servers are started with ``shell=True`` so compound commands (``cd ... &&
+    ...``) work as written. If any server fails to become ready within the
+    timeout, or the command exits non-zero, the started servers are still
+    terminated before the process exits.
+    """
     parser = argparse.ArgumentParser(description='Run command with one or more servers')
     parser.add_argument('--server', action='append', dest='servers', required=True, help='Server command (can be repeated)')
     parser.add_argument('--port', action='append', dest='ports', type=int, required=True, help='Port for each server (must match --server count)')

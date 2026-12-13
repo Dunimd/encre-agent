@@ -26,7 +26,7 @@ from __future__ import annotations
 """Full data-dir export/import for moving an Encre install between machines.
 
 The product data directory is bundled into a *plaintext* zip (everything
-except ``logs``, ``yimd.log`` and ``yimd.pid``).  Every file that was
+except ``logs``, ``encre.log`` and ``encre.pid``).  Every file that was
 AES-256-GCM encrypted with the *source* machine's key is decrypted first, so
 the resulting archive contains only readable plaintext.  A ``manifest.json``
 inside the archive records which files were encrypted and in which wire format
@@ -40,8 +40,10 @@ this machine's key.  A failed decrypt therefore means the file was plaintext
 on disk and it is copied verbatim.
 """
 
+import contextlib
 import json
 import re
+import shutil
 import time
 import zipfile
 from collections.abc import Callable
@@ -49,12 +51,19 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from encre import get_data_dir
-from encre.crypto import decrypt_bytes, decrypt_raw, encrypt_bytes, encrypt_raw, ensure_keyfile
+from encre.crypto import decrypt, decrypt_bytes, decrypt_raw, encrypt_bytes, encrypt_raw, ensure_keyfile
 from encre import get_logger
 
 logger = get_logger(__name__)
 
-__all__ = ["export_all", "import_all"]
+__all__ = [
+    "export_all",
+    "import_all",
+    "migrate_legacy_data_layout",
+    "migrate_legacy_workspace_layout",
+    "migrate_connector_layout",
+    "migrate_session_id_renames",
+]
 
 # Progress callback type: invoked with ``(done, total, current)`` where
 # ``current`` is the archive name of the file being processed.
@@ -71,15 +80,562 @@ _ZIP_MAGIC = b"ENCRE-ZIP\x01"
 
 # Logs are deliberately excluded from backups.  The keyfile directory is
 # excluded as well: a plaintext backup must never carry key material -- not even
-# machine-wrapped -- because the archive travels between machines; import_all
-# re-encrypts against the target machine's own key instead.
+# the wrapped master key, because the archive travels between machines;
+# import_all re-encrypts against the target machine's own key instead.
+# ``config.yaml`` is excluded too: it holds plaintext credentials (API keys, IM
+# tokens), so a backup archive must not contain it.
 _EXCLUDED_DIRS = frozenset({"logs", "keys"})
-_EXCLUDED_FILES = frozenset({"yimd.log", "yimd.pid"})
+_EXCLUDED_FILES = frozenset({"encre.log", "encre.pid", "config.yaml"})
 # Backup archives produced earlier must not be re-bundled inside a newer one.
 _BACKUP_PREFIX = "encre-backup-"
 
 # Base64 alphabet -- used to cheaply pre-screen "text"-format ciphertext.
 _BASE64_RE = re.compile(r"^[A-Za-z0-9+/=]+$")
+
+# Legacy workspace naming.  The data tree used to keep workspaces under
+# ``data/iwork`` and tag their sessions with ``channel = "iwork"``; both names
+# are spelled ``workspace`` now.  This is the only place that knows the old
+# spelling -- everything else reads the current one directly.
+_LEGACY_WORKSPACE_DIR = "iwork"
+_WORKSPACE_DIR = "workspaces"
+_LEGACY_WORKSPACE_CHANNEL = "iwork"
+_WORKSPACE_CHANNEL = "workspace"
+_NAMING_MARKER = ".workspace-naming-v1"
+
+# Legacy duplicate stores.  A root-level ``evolution/`` tree, a singular
+# ``session/`` review tree and two loose JSON files used to sit beside the
+# canonical stores (``memory/evolution/``, ``sessions/<id>/reviews/``,
+# ``plugins/state/cache.json``, ``telemetry/cumulative.json``).
+_LAYOUT_MARKER = ".data-layout-v3"
+
+#: Archived leftovers that no code reads any more (pre-release session tree,
+#: gateway router index, dead UI caches).  Everything moves under this hidden
+#: directory instead of being deleted, so a user can still recover it.
+_LEGACY_DIR_NAME = ".legacy"
+
+#: Root-level files that belong to a dedicated subtree.  Cache/derived data,
+#: user preferences and gateway state used to be written beside ``config.yaml``
+#: at the data root; the migration below moves each one into the directory that
+#: owns it.  ``mcp.json`` belongs to ``config/`` alongside the rest of the
+#: config-plane group files.
+_ROOT_FILE_MOVES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("ea_manifest_cache.json", ("cache",)),
+    ("market_catalog.json", ("cache",)),
+    ("market_index_checked.json", ("cache",)),
+    ("integrity.json", ("cache",)),
+    ("integrity_hash_cache.json", ("cache",)),
+    ("keybinds.json", ("config",)),
+    ("autostart.json", ("config",)),
+    ("gateway_routing.db", ("gateway",)),
+    ("gateway_pairing.json", ("gateway",)),
+    ("channel_directory.json", ("gateway",)),
+    ("runtime.json", ("gateway",)),
+    ("automation_history.json", ("runtime",)),
+    ("jobs.json", ("runtime",)),
+    ("ember_runs.json", ("runtime",)),
+    ("ui-theme.txt", ("config",)),
+    ("ui-locale.txt", ("config",)),
+    ("ui-skin.txt", ("config",)),
+    ("ui-interface-size.txt", ("config",)),
+    ("acl-repair.json", ("config",)),
+    ("notifications.enc", ("config",)),
+    ("mcp.json", ("config",)),
+    ("gpu-state.json", ("cache",)),
+)
+
+# Connector-era layout.  Identity, global rules, plugin state, event ledgers,
+# audit records and the sandbox scratch tree used to sit in top-level
+# directories; they now live in the subtree of the component that owns them.
+# Every IM connector also persists under ``gateway/connectors/<name>/`` instead
+# of scattering credential files at the data root.
+_LAYOUT_V4_MARKER = ".data-layout-v4"
+
+# Top-level domain directories and the owning subtree each one folds into.
+_DOMAIN_DIR_MOVES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("soul", ("memory", "soul")),
+    ("rules", ("config", "rules")),
+    ("plugin_state", ("plugins", "state")),
+    ("events", ("telemetry", "events")),
+    ("audit", ("telemetry", "audit")),
+    ("sandbox", ("cache", "sandbox")),
+    ("weixin", ("gateway", "connectors", "weixin")),
+)
+
+# Root-level connector credential/state files and the connector subtree that
+# owns each one.
+_CONNECTOR_FILE_MOVES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("slack_tokens.json", ("gateway", "connectors", "slack")),
+    ("slack-manifest.json", ("gateway", "connectors", "slack")),
+    ("auth.json", ("gateway", "connectors", "photon")),
+    ("google_chat_bot_id.json", ("gateway", "connectors", "google_chat")),
+    ("google_chat_user_token.json", ("gateway", "connectors", "google_chat")),
+    ("google_chat_user_client_secret.json", ("gateway", "connectors", "google_chat")),
+    ("google_chat_user_oauth_pending.json", ("gateway", "connectors", "google_chat")),
+    ("discord_command_sync_state.json", ("gateway", "connectors", "discord")),
+    ("discord_nonconversational_messages.json", ("gateway", "connectors", "discord")),
+    ("discord_message_recovery.db", ("gateway", "connectors", "discord")),
+    ("webhook_subscriptions.json", ("gateway", "connectors", "webhook")),
+)
+
+# Root-level connector directories and the connector subtree that owns each.
+_CONNECTOR_DIR_MOVES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("google_chat_user_tokens", ("gateway", "connectors", "google_chat")),
+    ("google_chat_user_oauth_pending", ("gateway", "connectors", "google_chat")),
+)
+
+
+def migrate_legacy_data_layout(data_dir: Path | None = None) -> bool:
+    """Fold the legacy duplicate stores into their canonical directories.
+
+    Four stores used to be written outside the directory that owns them:
+
+    1. ``data/evolution/``      -> ``data/memory/evolution/``
+    2. ``data/session/<id>/``   -> ``data/sessions/<id>/reviews/``
+    3. ``data/plugin_states.json``         -> ``data/plugins/state/cache.json``
+    4. ``data/telemetry_cumulative.json``  -> ``data/telemetry/cumulative.json``
+    5. every root-level cache, preference and gateway-state file -> the
+       ``cache/``, ``config/``, ``gateway/`` or ``runtime/`` subtree that owns
+       it (see :data:`_ROOT_FILE_MOVES`)
+    6. ``data/audit/`` -> ``data/audit/plugins/`` and
+       ``data/delivery_audit/`` -> ``data/audit/delivery/``
+    7. dead pre-release leftovers (``data/sessions/``,
+       ``dsp_cache.bin``, ``memory_index.json``, ``yimd.log``) are archived under
+       ``.legacy/`` after their live sessions are merged into ``sessions/``
+
+    Args:
+        data_dir: Data root to migrate; defaults to :func:`encre.get_data_dir`.
+
+    Returns:
+        ``True`` when this call ran the migration, ``False`` when the marker
+        file shows it already ran.
+
+    Note:
+        Merging never overwrites: an entry already present in the canonical
+        location wins and the legacy copy is left behind untouched until the
+        marker is written, so a crash mid-way is safe to retry.
+    """
+    root = Path(data_dir) if data_dir is not None else Path(get_data_dir())
+    marker = root / _LAYOUT_MARKER
+    if marker.exists():
+        return False
+
+    _merge_dir(root / "evolution", root / "memory" / "evolution")
+    _fold_review_tree(root / "session", root / "sessions")
+    _move_file(root / "plugin_states.json", root / "plugins" / "state" / "cache.json")
+    _move_file(root / "telemetry_cumulative.json", root / "telemetry" / "cumulative.json")
+    _fold_root_files(root)
+    _fold_audit_tree(root)
+    _fold_legacy_dirs(root)
+
+    try:
+        marker.write_text("1", encoding="utf-8")
+    except OSError:
+        logger.debug("exception suppressed", exc_info=True)
+    return True
+
+
+def _merge_dir(source: Path, target: Path) -> None:
+    """Move every entry of *source* into *target* without deleting conflicts.
+
+    A name that already exists in *target* is a conflict: the legacy copy is
+    left in place instead of being overwritten *or* deleted.  The caller then
+    archives the leftover tree under ``.legacy/``, so the data stays
+    recoverable.  An earlier version removed *source* unconditionally, which
+    destroyed every conflicting file (for example the legacy
+    ``evolution/state.json`` when the target already had one).
+    """
+    if not source.is_dir():
+        return
+    target.mkdir(parents=True, exist_ok=True)
+    for entry in sorted(source.iterdir()):
+        destination = target / entry.name
+        if destination.exists():
+            continue
+        shutil.move(str(entry), str(destination))
+    try:
+        source.rmdir()
+    except OSError:
+        logger.warning("[migration] kept %s: conflicting entries preserved", source.name)
+
+
+def _fold_review_tree(source: Path, sessions_root: Path) -> None:
+    """Move ``session/<id>/<mode>/`` artifacts under ``sessions/<id>/reviews/``."""
+    if not source.is_dir():
+        return
+    for sid_dir in sorted(source.iterdir()):
+        if not sid_dir.is_dir():
+            continue
+        _merge_dir(sid_dir, sessions_root / sid_dir.name / "reviews")
+    try:
+        source.rmdir()
+    except OSError:
+        logger.warning("[migration] kept %s: conflicting entries preserved", source.name)
+
+
+def _move_file(source: Path, target: Path) -> None:
+    """Move one legacy file to its canonical path when the target is free."""
+    if not source.is_file() or target.exists():
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.move(str(source), str(target))
+    except OSError:
+        logger.debug("exception suppressed", exc_info=True)
+
+
+def _fold_root_files(root: Path) -> None:
+    """Move every root-level loose file into the subtree that owns it."""
+    for name, parts in _ROOT_FILE_MOVES:
+        _move_file(root / name, root.joinpath(*parts) / name)
+
+
+def _fold_audit_tree(root: Path) -> None:
+    """Gather both audit domains under one ``audit/`` tree."""
+    audit_root = root / "audit"
+    _merge_dir(root / "delivery_audit", audit_root / "delivery")
+    if not audit_root.is_dir():
+        return
+    plugins_audit = audit_root / "plugins"
+    for entry in sorted(audit_root.iterdir()):
+        if entry.name in ("plugins", "delivery"):
+            continue
+        plugins_audit.mkdir(parents=True, exist_ok=True)
+        destination = plugins_audit / entry.name
+        if destination.exists():
+            continue
+        try:
+            shutil.move(str(entry), str(destination))
+        except OSError:
+            logger.debug("exception suppressed", exc_info=True)
+
+
+def _fold_legacy_dirs(root: Path) -> None:
+    """Merge the live part of the old session tree, archive the rest."""
+    archive = root / _LEGACY_DIR_NAME
+    _merge_dir(root / "data" / "sessions", root / "sessions")
+    _move_path(root / "data", archive / "data")
+    for name in ("dsp_cache.bin", "memory_index.json", "yimd.log"):
+        _move_path(root / name, archive / name)
+
+
+def _move_path(source: Path, target: Path) -> None:
+    """Archive a leftover file or directory when the target is free."""
+    if not source.exists() or target.exists():
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.move(str(source), str(target))
+    except OSError:
+        logger.debug("exception suppressed", exc_info=True)
+
+
+def migrate_connector_layout(data_dir: Path | None = None) -> bool:
+    """Fold connector-era data into per-component subtrees (layout v4).
+
+    Seven domains used to sit in top-level directories beside ``config.yaml``:
+
+    1. ``data/soul/``          -> ``data/memory/soul/``
+    2. ``data/rules/``         -> ``data/config/rules/``
+    3. ``data/plugin_state/``  -> ``data/plugins/state/``
+    4. ``data/events/``        -> ``data/telemetry/events/``
+    5. ``data/audit/``         -> ``data/telemetry/audit/``
+    6. ``data/sandbox/``       -> ``data/cache/sandbox/``
+    7. ``data/weixin/``        -> ``data/gateway/connectors/weixin/``
+
+    Root-level connector credential/state files (Slack, Google Chat, Discord,
+    Photon, Webhook) move under ``data/gateway/connectors/<name>/``, and the
+    legacy nested Matrix E2EE store folds into
+    ``data/gateway/connectors/matrix/store/`` with its empty skeleton archived
+    under ``.legacy/``.
+
+    Args:
+        data_dir: Data root to migrate; defaults to :func:`encre.get_data_dir`.
+
+    Returns:
+        ``True`` when this call ran the migration, ``False`` when the marker
+        file shows it already ran.
+
+    Note:
+        Merging never overwrites: an entry already present in the canonical
+        location wins and the legacy copy is left behind untouched until the
+        marker is written, so a crash mid-way is safe to retry.
+    """
+    root = Path(data_dir) if data_dir is not None else Path(get_data_dir())
+    marker = root / _LAYOUT_V4_MARKER
+    if marker.exists():
+        return False
+
+    for name, parts in _DOMAIN_DIR_MOVES:
+        _merge_dir(root / name, root.joinpath(*parts))
+    for name, parts in _CONNECTOR_FILE_MOVES:
+        _move_file(root / name, root.joinpath(*parts) / name)
+    for name, parts in _CONNECTOR_DIR_MOVES:
+        _merge_dir(root / name, root.joinpath(*parts))
+    # Legacy nested Matrix E2EE store -> the canonical connectors store.
+    _merge_dir(
+        root / "platforms" / "matrix" / "store" / "matrix" / "store",
+        root / "gateway" / "connectors" / "matrix" / "store",
+    )
+    _move_path(root / "platforms", root / _LEGACY_DIR_NAME / "platforms")
+
+    try:
+        marker.write_text("1", encoding="utf-8")
+    except OSError:
+        logger.debug("exception suppressed", exc_info=True)
+    return True
+
+
+# Session-id renames.  The dedicated Ember (formerly Eok) session used to live
+# under the id ``eok-main`` inside a workspace sessions directory; the product
+# rename moved the surface to the ``ember-main`` id in the global sessions
+# directory.  The check is self-guarding: it only fires when a directory with
+# the old id still exists, so it needs no layout marker.
+_RENAMED_SESSIONS: tuple[tuple[str, str], ...] = (("eok-main", "ember-main"),)
+
+
+def migrate_session_id_renames(data_dir: Path | None = None) -> bool:
+    """Move sessions whose id was renamed into their canonical location.
+
+    For every ``(old_id, new_id)`` pair in :data:`_RENAMED_SESSIONS`, each
+    sessions directory of the data root (the global one plus one per
+    workspace) is scanned for a directory named *old_id*.  Its files are moved
+    into the global sessions directory under *new_id* (existing target files
+    are never overwritten), the persisted meta is retagged to the new id with
+    the Ember identity, and the stale index row in the source directory is
+    dropped.  The check is self-guarding and costs one ``is_dir`` probe per
+    sessions directory per start.
+
+    Args:
+        data_dir: Data root to migrate; defaults to :func:`encre.get_data_dir`.
+
+    Returns:
+        ``True`` when at least one session directory was relocated.
+    """
+    root = Path(data_dir) if data_dir is not None else Path(get_data_dir())
+    moved = False
+    for old_id, new_id in _RENAMED_SESSIONS:
+        for sessions_dir in _iter_sessions_dirs(root):
+            source = sessions_dir / old_id
+            if not source.is_dir():
+                continue
+            target = root / "sessions" / new_id
+            target.mkdir(parents=True, exist_ok=True)
+            for entry in sorted(source.iterdir()):
+                destination = target / entry.name
+                if destination.exists():
+                    continue
+                try:
+                    shutil.move(str(entry), str(destination))
+                except OSError:
+                    logger.debug("exception suppressed", exc_info=True)
+            _retag_renamed_session_meta(target, new_id)
+            _drop_session_index_row(sessions_dir, old_id)
+            try:
+                source.rmdir()
+            except OSError:
+                logger.warning("[migration] kept %s: non-empty source", source)
+            logger.info("[migration] relocated session %s -> %s", old_id, target)
+            moved = True
+    return moved
+
+
+def _retag_renamed_session_meta(session_dir: Path, new_id: str) -> None:
+    """Rewrite the persisted meta of a renamed session to its new identity.
+
+    Sets the ``id`` field and stamps ``origin``/``channel`` from the new id's
+    prefix (``ember-main`` -> ``ember``), so the renamed session carries the
+    identity its surface expects instead of the pre-rename labels.
+
+    Args:
+        session_dir: Directory holding the relocated session's ``meta.json``.
+        new_id: The canonical session id the directory now lives under.
+    """
+    from encre.secure_io import read_text
+
+    meta_path = session_dir / "meta.json"
+    if not meta_path.is_file():
+        return
+    try:
+        meta = json.loads(read_text(str(meta_path), default="") or "{}")
+    except Exception:
+        return
+    if not isinstance(meta, dict):
+        return
+    meta["id"] = new_id
+    metadata = meta.get("metadata", {}) or {}
+    identity = new_id.split("-", 1)[0]
+    metadata["origin"] = identity
+    metadata["channel"] = identity
+    meta["metadata"] = metadata
+    try:
+        get_store().write(
+            str(meta_path),
+            json.dumps(meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+        )
+    except Exception:
+        logger.debug("exception suppressed", exc_info=True)
+
+
+def _drop_session_index_row(sessions_dir: Path, old_id: str) -> None:
+    """Remove one stale index row after a session id rename.
+
+    Best-effort: the target directory's index is rebuilt by the session loader
+    on first open, so a failure here only leaves a harmless dead row behind.
+
+    Args:
+        sessions_dir: Sessions directory whose ``index.json`` holds the row.
+        old_id: The renamed-away session id to drop.
+    """
+    from encre.secure_io import read_text
+
+    index_path = sessions_dir / "index.json"
+    if not index_path.is_file():
+        return
+    try:
+        index = json.loads(read_text(str(index_path), default="") or "{}")
+    except Exception:
+        return
+    if isinstance(index, dict) and old_id in index:
+        index.pop(old_id)
+        try:
+            get_store().write(
+                str(index_path),
+                json.dumps(index, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+            )
+        except Exception:
+            logger.debug("exception suppressed", exc_info=True)
+
+
+def migrate_legacy_workspace_layout(data_dir: Path | None = None) -> bool:
+    """Rename the legacy workspace layout in place, once per data root.
+
+    Three artefacts carry the old spelling:
+
+    1. the workspace tree ``data/iwork/`` -> ``data/workspaces/``, merged entry
+       by entry so an install that already has the new tree keeps both;
+    2. ``channel = "iwork"`` inside every session ``index.json`` and
+       ``meta.json`` -> ``"workspace"``;
+    3. ``startup_session_mode = "iwork"`` in ``settings.json`` -> ``"workspace"``.
+
+    Args:
+        data_dir: Data root to migrate; defaults to :func:`encre.get_data_dir`.
+
+    Returns:
+        ``True`` when this call ran the migration, ``False`` when the marker
+        file shows it already ran.
+
+    Note:
+        The marker file caps the cost at one startup: the walk itself is
+        idempotent, but re-reading every session index on each launch is pure
+        overhead.  A failure before the marker is written makes the next start
+        retry the whole migration.
+    """
+    root = Path(data_dir) if data_dir is not None else Path(get_data_dir())
+    marker = root / _NAMING_MARKER
+    if marker.exists():
+        return False
+
+    legacy_dir = root / _LEGACY_WORKSPACE_DIR
+    target_dir = root / _WORKSPACE_DIR
+    if legacy_dir.is_dir():
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for entry in sorted(legacy_dir.iterdir()):
+            destination = target_dir / entry.name
+            if destination.exists():
+                continue
+            shutil.move(str(entry), str(destination))
+        shutil.rmtree(legacy_dir, ignore_errors=True)
+        logger.info("[migration] moved %s -> %s", legacy_dir.name, target_dir.name)
+
+    _retag_session_channels(root)
+    _retag_startup_session_mode()
+
+    try:
+        marker.write_text("1", encoding="utf-8")
+    except OSError:
+        logger.debug("exception suppressed", exc_info=True)
+    return True
+
+
+def _retag_session_channels(root: Path) -> None:
+    """Rewrite legacy workspace channel tags in every sessions directory."""
+    from encre import EncreSession, get_store
+
+    for sessions_dir in _iter_sessions_dirs(root):
+        index_path = sessions_dir / "index.json"
+        _retag_index_file(index_path, get_store())
+        for child in sessions_dir.iterdir():
+            if not child.is_dir():
+                continue
+            try:
+                meta = EncreSession.read_meta(str(child))
+            except Exception:
+                meta = None
+            if not isinstance(meta, dict) or not _retag_node(meta):
+                continue
+            payload = json.dumps(meta, ensure_ascii=False, separators=(",", ":"))
+            # Fail closed: the store encrypts before persisting metadata.
+            with contextlib.suppress(Exception):
+                get_store().write(str(child / "meta.json"), payload.encode("utf-8"))
+
+
+def _iter_sessions_dirs(root: Path) -> list[Path]:
+    """List the global sessions directory plus one per workspace."""
+    candidates = [root / "sessions"]
+    workspace_root = root / _WORKSPACE_DIR
+    try:
+        candidates.extend(
+            ws_dir / "sessions" for ws_dir in workspace_root.iterdir() if ws_dir.is_dir()
+        )
+    except OSError:
+        logger.debug("exception suppressed", exc_info=True)
+    return [path for path in candidates if path.is_dir()]
+
+
+def _retag_index_file(path: Path, store: Any) -> None:
+    """Rewrite the legacy channel tag inside one encrypted session index."""
+    if not path.exists():
+        return
+    try:
+        raw = path.read_text(encoding="utf-8").strip()
+        if raw and not raw.startswith("{"):
+            with contextlib.suppress(Exception):
+                raw = decrypt(raw)
+        index = json.loads(raw)
+    except Exception:
+        return
+    if not isinstance(index, dict) or not _retag_node(index):
+        return
+    payload = json.dumps(index, separators=(",", ":"))
+    with contextlib.suppress(Exception):
+        store.write(str(path), payload.encode("utf-8"))
+
+
+def _retag_node(node: Any) -> bool:
+    """Rewrite ``channel`` values in a decoded JSON tree; report any change."""
+    changed = False
+    if isinstance(node, dict):
+        if node.get("channel") == _LEGACY_WORKSPACE_CHANNEL:
+            node["channel"] = _WORKSPACE_CHANNEL
+            changed = True
+        for value in node.values():
+            changed = _retag_node(value) or changed
+    elif isinstance(node, list):
+        for value in node:
+            changed = _retag_node(value) or changed
+    return changed
+
+
+def _retag_startup_session_mode() -> None:
+    """Rewrite the persisted startup mode from the legacy value."""
+    with contextlib.suppress(Exception):
+        from encre.settings_manager import load_settings, save_settings
+
+        settings = load_settings()
+        if settings.get("startup_session_mode") != _LEGACY_WORKSPACE_CHANNEL:
+            return
+        settings["startup_session_mode"] = _WORKSPACE_CHANNEL
+        save_settings(settings)
 
 
 def _fix_session_workspace(data: bytes) -> bytes:

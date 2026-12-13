@@ -502,14 +502,16 @@ def default_mcp_config_path() -> str:
 
     Order:
     1. ``$ENCRE_MCP_CONFIG`` env var if set.
-    2. ``<data_root>/mcp.json``, resolved through :func:`encre.paths.get_data_dir`.
+    2. ``<data_root>/config/mcp.json`` -- the canonical config-plane file
+       (see :data:`encre.config_store.GROUP_FILES`), resolved through
+       :func:`encre.paths.get_data_dir`.
     """
     override = os.environ.get("ENCRE_MCP_CONFIG")
     if override:
         return override
     from encre.paths import get_data_dir
 
-    return str(get_data_dir("mcp.json", ensure=False))
+    return str(get_data_dir("config", "mcp.json", ensure=False))
 
 
 async def bootstrap_mcp_servers(

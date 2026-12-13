@@ -31,7 +31,7 @@
  * outlive the view they belong to.
  *
  * Log lines come from the main process (`electronAPI.getLogs`), which reads
- * and parses `yimd.log` itself; batches of 500 are appended as the body
+ * and parses `encre.log` itself; batches of 500 are appended as the body
  * scrolls, and a 5s size poll reloads from the top when the file changes.
  */
 

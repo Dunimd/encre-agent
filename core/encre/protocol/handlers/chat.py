@@ -87,7 +87,7 @@ class ChatHandlers:
     Mixed into :class:`encre.transport.ws.EncreWSHandler`; carries no state of
     its own and uses the per-connection attributes installed by
     :class:`~encre.protocol.handlers.base.HandlerBase` (``_manager``,
-    ``_current_session_id``, ``_info``, ``_adapter_manager``, ``_iclaw_task``).
+    ``_current_session_id``, ``_info``, ``_adapter_manager``).
 
     Lifecycle: stateless, constructed once per server along with the composed
     handler and shared across every socket.
@@ -226,8 +226,8 @@ class ChatHandlers:
         """
         await self._pause_mode_for_cancel(ws, session)
         self._manager.touch(session.session_id)
-        # The owning backlog, which is not always the desktop one: an iclaw-channel
-        # session keeps its queue in the router's backlog.
+        # The owning backlog; gateway-owned sessions queue in the router's
+        # backlog rather than the desktop one.
         backlog = self._queue_backlog_for(session.session_id) or self._submit_backlog
         if session.agent_task and not session.agent_task.done():
             logger.info("[cancel] stopping desktop run session=%s", session.session_id)
@@ -323,13 +323,10 @@ class ChatHandlers:
            The fallbacks below must never intercept it, otherwise the UI flips
            to "stopped" while the desktop turn keeps running server-side and
            queued prompts sit undrained.
-        2. An iClaw task on this connection -- the in-CLI client run, which
-           executes in its own asyncio task.  Its agent loop is cancelled
-           first so the gateway EventRouter stops forwarding events promptly.
-        3. A gateway session known to the adapter manager's EventRouter -- the
+        2. A gateway session known to the adapter manager's EventRouter -- the
            path used by IM platform traffic, which is not tracked in the local
            session store at all.
-        4. The connection's current local session -- cancelled together with
+        3. The connection's current local session -- cancelled together with
            the backend HTTP client.
 
         Args:
@@ -356,20 +353,8 @@ class ChatHandlers:
                 await self._cancel_local_session(ws, named)
                 return
 
-        # iClaw task cancel: the CLI run executes concurrently in its own task (entry point 2).
-        if self._iclaw_task and not self._iclaw_task.done():
-            # Cancel the agent loop too so the gateway EventRouter stops forwarding events promptly.
-            sid = msg.session_id or self._current_session_id or ""
-            if sid and self._adapter_manager and self._adapter_manager.router:
-                info = self._adapter_manager.router.session_manager.get_session(sid)
-                if info and info.agent.loop:
-                    info.agent.loop.cancel()
-            self._iclaw_task.cancel()
-            await self._send(ws, "finish", reason="cancelled", session_id=sid)
-            return
-
         # Fallback for adapter/gateway flows, where the session is owned by
-        # the gateway EventRouter rather than this server's SessionManager (entry point 3).
+        # the gateway EventRouter rather than this server's SessionManager (entry point 2).
         if self._adapter_manager and self._adapter_manager.router:
             sid = msg.session_id or self._current_session_id or ""
             if sid and self._adapter_manager.router.cancel_session(sid):

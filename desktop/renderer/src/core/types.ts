@@ -96,8 +96,8 @@ export type ServerEvent =
   | DataCenterSurveyEvent
   | DataCenterRowsEvent
   | DataCenterTraceEvent
-  | EokStatusEvent
-  | EokVetoEvent
+  | EmberStatusEvent
+  | EmberVetoEvent
   | SessionRenamed
   | SubAgentsUpdated
   | WorkspaceOpened
@@ -109,7 +109,7 @@ export type ServerEvent =
   | MemoryGraph
   | MemoryDetailEvent
   | EvolutionEventFrame
-  | EokMessageFrame
+  | EmberMessageFrame
   | GlobalRulesList
   | ProjectRulesList
   | ModeHooksList
@@ -662,8 +662,8 @@ export type ClientMessage =
   | ClientDataCenterSurvey
   | ClientDataCenterModule
   | ClientDataCenterSession
-  | ClientEokStatus
-  | ClientEokVeto
+  | ClientEmberStatus
+  | ClientEmberVeto
   | ClientRenameSession
   | ClientArchiveSession
   | ClientUnarchiveSession
@@ -1517,7 +1517,7 @@ export interface SessionSource {
   scope_id?: string;
 }
 
-export type SessionState = "idle" | "running" | "awaiting_approval";
+export type SessionState = "idle" | "running" | "awaiting_approval" | "permission" | "done";
 
 export interface SessionEntryData {
   session_id: string;
@@ -1539,13 +1539,13 @@ export interface SessionsList {
   type: "sessions_list";
   sessions: SessionEntryData[];
   /** Snapshot mode, used to reject a response that arrived after a mode switch. */
-  channel?: "normal" | "iwork";
+  channel?: "normal" | "workspace";
 }
 
 export interface SessionsAll {
   type: "sessions_all";
   normal: SessionEntryData[];
-  iwork: SessionEntryData[];
+  workspace: SessionEntryData[];
 }
 
 export interface ArchivedSessionsList {
@@ -1792,26 +1792,26 @@ export interface DataCenterTraceEvent {
   error: string;
 }
 
-/** Ask for the Eok self-evolution status snapshot. Answered once with
- *  `eok_status`. */
-export interface ClientEokStatus {
-  type: "eok_status";
+/** Ask for the Ember self-evolution status snapshot. Answered once with
+ *  `ember_status`. */
+export interface ClientEmberStatus {
+  type: "ember_status";
 }
 
 /** Apply the user's veto over one self-evolution decision: `task_id`
  *  targets a pending/landed arbitration task, `entry_id` vetoes one memory
- *  node directly. Answered once with `eok_veto`. */
-export interface ClientEokVeto {
-  type: "eok_veto";
+ *  node directly. Answered once with `ember_veto`. */
+export interface ClientEmberVeto {
+  type: "ember_veto";
   task_id?: string;
   entry_id?: string;
   reason?: string;
 }
 
-/** Read or change the Eok authorization package: `get` snapshots it,
-/** One pending arbitration decision from the `eok_status` snapshot; its
- *  `task_id` is the handle an `eok_veto` aims at. */
-export interface EokPendingTask {
+/** Read or change the Ember authorization package: `get` snapshots it,
+/** One pending arbitration decision from the `ember_status` snapshot; its
+ *  `task_id` is the handle an `ember_veto` aims at. */
+export interface EmberPendingTask {
   task_id: string;
   kind: string;
   status: string;
@@ -1820,27 +1820,28 @@ export interface EokPendingTask {
   subject: Record<string, unknown>;
 }
 
-/** Reply to `eok_status`: the self-evolution snapshot (engine liveness,
- *  Eok governor heartbeat and work log, queued duties, pending arbitration
+/** Reply to `ember_status`: the self-evolution snapshot (engine liveness,
+ *  Ember governor heartbeat and work log, queued duties, pending arbitration
  *  tasks), or `null` status + non-empty `error` when the engine is not
  *  running. */
-export interface EokStatusEvent {
-  type: "eok_status";
+export interface EmberStatusEvent {
+  type: "ember_status";
   status: {
     engine?: Record<string, unknown>;
     governor?: {
       running?: boolean;
+      live_loops?: number;
       tick_seconds?: number | null;
-      runs?: EokRunRecord[];
+      runs?: EmberRunRecord[];
     } & Record<string, unknown>;
-    pending_tasks?: EokPendingTask[];
+    pending_tasks?: EmberPendingTask[];
     control_requests?: Record<string, unknown>[];
   } | null;
   error: string;
 }
 
-/** One row of the Eok work log (what a self-run actually did). */
-export interface EokRunRecord {
+/** One row of the Ember work log (what a self-run actually did). */
+export interface EmberRunRecord {
   at?: number;
   kind?: string;
   reason?: string;
@@ -1851,10 +1852,10 @@ export interface EokRunRecord {
   arbitration?: Record<string, number>;
 }
 
-/** Reply to `eok_veto`: the veto outcome (ok/stage/restored/archived/
+/** Reply to `ember_veto`: the veto outcome (ok/stage/restored/archived/
  *  detail), or `null` result + non-empty `error` on rejection. */
-export interface EokVetoEvent {
-  type: "eok_veto";
+export interface EmberVetoEvent {
+  type: "ember_veto";
   result: { ok?: boolean; stage?: string; restored?: string[]; archived?: string[]; detail?: string } | null;
   error: string;
 }
@@ -2030,14 +2031,14 @@ export interface EvolutionEventRecord {
   ts: number;
 }
 
-// ── Eok proactive surface ───────────────────────────────────────────────────
+// ── Ember proactive surface ───────────────────────────────────────────────────
 
-/** One proactive Eok message pushed by the backend from a background Eok
+/** One proactive Ember message pushed by the backend from a background Ember
  *  session.  Flat JSON payload.  The frame is rendered exactly like an
  *  ordinary assistant message for its own conversation; ``session_id`` is that
  *  conversation, so the usual session-scope rules apply unchanged. */
-export interface EokMessageFrame {
-  type: "eok_message";
+export interface EmberMessageFrame {
+  type: "ember_message";
   session_id: string;
   text: string;
   /** task_progress | memory_followup | environment_event | system */
@@ -2440,7 +2441,7 @@ export interface Message {
   serverId?: string;  // server-side message ID (for retry matching)
   parentId?: string;
   /** Optimistic bubble the renderer already painted for a prompt that is still
-   *  waiting in the backend queue (Eok shows a message the moment it is sent).
+   *  waiting in the backend queue (Ember shows a message the moment it is sent).
    *  `queued_run_started` adopts that bubble instead of adding a duplicate. */
   pendingEcho?: boolean;
 }
@@ -2553,7 +2554,7 @@ export interface AppState {
   archivedSessions: SessionEntryData[];
   /** Global session cache for search — NOT cleared on mode switches (unlike
    *  `sessionsList`, which is emptied when entering a workspace), so session
-   *  search stays global across normal/iwork/automation modes. */
+   *  search stays global across normal/workspace/automation modes. */
   allSessions: SessionEntryData[];
   modelConfigs: ModelConfigMeta[];
   activeModelIndex: number;
@@ -2588,7 +2589,7 @@ export interface AppState {
    *  the editor tree root in general mode. Keyed storage prevents one
    *  session's file list from leaking into another's view. */
   sessionFilesDirs: Record<string, string>;
-  workspaceMode: "iwork" | "normal";
+  workspaceMode: "workspace" | "normal";
   gitignoreContent: string;
   libraryTree: LibraryNode[];
   /** Last library content read (node id → body), cleared on node switch. */
@@ -2694,7 +2695,7 @@ export interface GatewayAdapterInfo {
   error?: string;
   /** Declarative connector-card spec from the adapter's ea-connector-*
    *  plugin (GatewayAdapterSpec.ui on the backend); empty for built-in
-   *  infrastructure adapters like api_server. */
+   *  infrastructure adapters. */
   ui?: {
     name?: string;
     desc?: string;

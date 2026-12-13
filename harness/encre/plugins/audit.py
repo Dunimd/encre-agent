@@ -78,7 +78,7 @@ def _audit_file() -> Path:
     else:
         from encre.paths import get_data_dir
 
-        base = get_data_dir("audit")
+        base = get_data_dir("telemetry", "audit", "plugins")
     base.mkdir(parents=True, exist_ok=True)
     _AUDIT_FILE = base / "audit.jsonl"
     return _AUDIT_FILE

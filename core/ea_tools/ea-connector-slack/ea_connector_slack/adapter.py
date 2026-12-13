@@ -1259,7 +1259,7 @@ class SlackAdapter(BasePlatformAdapter):
         # Tokens saved by the OAuth flow are picked up too
         from encre.pluginapi.system import get_data_dir
 
-        tokens_file = get_data_dir() / "slack_tokens.json"
+        tokens_file = get_data_dir("gateway", "connectors", "slack") / "slack_tokens.json"
         if tokens_file.exists():
             try:
                 from encre.pluginapi.system import read_json
@@ -5111,7 +5111,7 @@ def interactive_setup() -> None:
                 bot_name="Encre",
                 bot_description="Your Encre agent on Slack",
             )
-            target = Path(get_data_dir()) / "slack-manifest.json"
+            target = Path(get_data_dir("gateway", "connectors", "slack")) / "slack-manifest.json"
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(
                 _json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",

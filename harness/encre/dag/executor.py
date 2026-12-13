@@ -48,13 +48,21 @@ callables (awaited on the loop).
 """
 
 import asyncio
+import contextlib
 import inspect
 import logging
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from encre.execution import (
+    ExecutionConflict,
+    ExecutionStatus,
+    LostExecutionOwnership,
+    get_execution_kernel,
+)
 from encre.swarm.mailbox import EncreMailbox
 from encre.swarm.planner import TaskNode, TaskTree
 
@@ -71,6 +79,40 @@ NodeRunner = Callable[[TaskNode, dict[str, Any]], Any]
 # or as an awaitable -- whether the output is approved.
 ReviewerGate = Callable[..., Any]
 
+# Durable execution status -> node status label used by ``NodeResult``. The
+# label stored inside a node's durable result wins when present, because a
+# skipped node settles as ``CANCELLED`` yet must project as ``skipped``.
+_STATUS_LABELS = {
+    ExecutionStatus.COMPLETED: "completed",
+    ExecutionStatus.FAILED: "failed",
+    ExecutionStatus.CANCELLED: "skipped",
+    ExecutionStatus.QUARANTINED: "failed",
+    ExecutionStatus.RUNNING: "running",
+    ExecutionStatus.QUEUED: "queued",
+    ExecutionStatus.WAITING: "waiting",
+}
+
+
+def _dependency_skip_reason(node: TaskNode, node_results: dict[str, NodeResult]) -> str:
+    """Return the skip reason when a dependency failed or was skipped.
+
+    This is the single skip-propagation rule shared by the live scheduler and
+    the restart rebuild path, so both derive skips identically.
+    """
+    failed = [
+        dep for dep in node.dependencies
+        if dep in node_results and node_results[dep].status == "failed"
+    ]
+    if failed:
+        return f"dependency failed: {failed[0]}"
+    skipped = [
+        dep for dep in node.dependencies
+        if dep in node_results and node_results[dep].status == "skipped"
+    ]
+    if skipped:
+        return f"dependency skipped: {skipped[0]}"
+    return ""
+
 
 class SkipNodeError(Exception):
     """Raise inside a node runner to skip this node (no error logged)."""
@@ -78,7 +120,13 @@ class SkipNodeError(Exception):
 
 @dataclass
 class NodeResult:
-    """Outcome of a single DAG node execution."""
+    """Projection of a single DAG node's durable execution record.
+
+    This is never the fact source: the ``ExecutionKernel`` record keyed
+    ``dag:<workflow_id>:<node_id>`` is. :meth:`from_record` rebuilds the
+    projection from that record so a restarted process can reconstruct the
+    graph view without trusting process-local memory.
+    """
 
     node_id: str
     node_name: str
@@ -88,6 +136,26 @@ class NodeResult:
     started_at: float = 0.0
     finished_at: float = 0.0
     attempts: int = 1
+
+    @classmethod
+    def from_record(cls, record: Any) -> NodeResult:
+        """Rebuild a ``NodeResult`` projection from a durable record."""
+        payload = getattr(record, "payload", None) or {}
+        stored = getattr(record, "result", None) or {}
+        status = str(
+            stored.get("status_label")
+            or _STATUS_LABELS.get(record.status, "failed")
+        )
+        return cls(
+            node_id=str(payload.get("node_id", record.execution_id)),
+            node_name=str(payload.get("node_name", "")),
+            status=status,
+            result=str(stored.get("content", "")),
+            error=str(getattr(record, "error", "") or ""),
+            started_at=float(stored.get("started_at", 0.0) or 0.0),
+            finished_at=float(stored.get("finished_at", 0.0) or 0.0),
+            attempts=int(stored.get("attempts", 1) or 1),
+        )
 
 
 @dataclass
@@ -119,6 +187,7 @@ class DagExecutor:
         max_concurrent: int = 0,
         blackboard: Any = None,
         reviewer_gate: ReviewerGate | None = None,
+        execution_kernel: Any = None,
     ) -> None:
         self._runner = runner
         self._max_retries = max_retries
@@ -127,12 +196,15 @@ class DagExecutor:
         self._semaphore = asyncio.Semaphore(max_concurrent) if max_concurrent > 0 else None
         self._blackboard = blackboard
         self._reviewer_gate = reviewer_gate
+        self._execution_kernel = execution_kernel or get_execution_kernel()
+        self._run_id = ""
+        # Node status is a projection of the durable kernel records, never a
+        # process-local authority. ``_node_results`` is rebuilt from those
+        # records at run start (and by :meth:`project` after a restart); the
+        # queue is only scheduling transport for this process.
         self._node_results: dict[str, NodeResult] = {}
         self._context: dict[str, Any] = {}
         self._queue: asyncio.Queue[str] = asyncio.Queue()
-        self._completed: set[str] = set()
-        self._failed: set[str] = set()
-        self._skipped: set[str] = set()
         self._tree: TaskTree | None = None
         self._cancelled = False
 
@@ -168,10 +240,11 @@ class DagExecutor:
         """
         self._tree = tree
         self._context = context or {}
-        self._node_results.clear()
-        self._completed.clear()
-        self._failed.clear()
-        self._skipped.clear()
+        self._run_id = str(self._context.get("workflow_id") or uuid.uuid4().hex)
+        self._context["workflow_id"] = self._run_id
+        # The node view is rebuilt from durable records rather than reset, so a
+        # resumed run observes already-settled nodes instead of rerunning them.
+        self._node_results = self.project(tree)
         self._cancelled = False
 
         if not tree.nodes:
@@ -194,10 +267,11 @@ class DagExecutor:
 
         started = time.monotonic()
 
-        # Seed the queue with entry nodes
+        # Seed the queue with entry nodes that are not already settled by a
+        # prior (or recovered) run.
         enqueued: set[str] = set()
         for nid in tree.entry_nodes:
-            if nid in tree.nodes:
+            if nid in tree.nodes and nid not in self._node_results:
                 self._queue.put_nowait(nid)
                 enqueued.add(nid)
 
@@ -212,8 +286,7 @@ class DagExecutor:
                         nid = self._queue.get_nowait()
                     except asyncio.QueueEmpty:
                         break
-                    if (nid not in enqueued or nid in self._completed
-                            or nid in self._failed or nid in self._skipped):
+                    if nid not in enqueued or nid in self._node_results:
                         continue
                     ready_nodes.append(nid)
 
@@ -236,15 +309,9 @@ class DagExecutor:
                                 error=str(outcome),
                             )
                         self._node_results[nid] = outcome
-                        if outcome.status == "completed":
-                            self._completed.add(nid)
-                        elif outcome.status == "failed":
-                            self._failed.add(nid)
-                        elif outcome.status == "skipped":
-                            self._skipped.add(nid)
                         await self._notify(progress_cb, nid, outcome)
 
-                    if self._fail_fast and self._failed:
+                    if self._fail_fast and self._has_failure():
                         break
 
                 # Schedule to a fixpoint: enqueue newly-ready nodes and
@@ -268,26 +335,77 @@ class DagExecutor:
         # Finalization: after a cooperative cancel() or a fail_fast abort,
         # mark every node that never ran as skipped so the result set always
         # covers the full tree.
-        if self._cancelled or (self._fail_fast and self._failed):
+        if self._cancelled or (self._fail_fast and self._has_failure()):
             note = "Cancelled by executor" if self._cancelled else "Aborted by fail_fast"
             for nid, node in tree.nodes.items():
                 if nid in self._node_results:
                     continue
                 node.status = "skipped"
                 node.error = note
-                self._node_results[nid] = NodeResult(
-                    node_id=nid,
-                    node_name=node.name,
-                    status="skipped",
-                    error=note,
-                )
-                self._skipped.add(nid)
+                self._node_results[nid] = self._mark_skipped(nid, node, note)
 
         total_duration = time.monotonic() - started
-        success = len(self._failed) == 0 and len(self._node_results) == len(tree.nodes)
+        success = not self._has_failure() and len(self._node_results) == len(tree.nodes)
         return self._build_result(
             success=success,
             duration=total_duration,
+        )
+
+    # ------------------------------------------------------------------
+    # Durable projection
+    # ------------------------------------------------------------------
+
+    def _execution_id(self, nid: str) -> str:
+        """Return the canonical durable execution id for one node."""
+        return f"dag:{self._run_id}:{nid}"
+
+    def project(self, tree: TaskTree) -> dict[str, NodeResult]:
+        """Rebuild the node view from durable records for this run.
+
+        Reads every ``dag:<run_id>:<node_id>`` record and projects it into a
+        :class:`NodeResult`. Only settled records are projected, so a restarted
+        process sees completed/failed/skipped nodes and re-queues the rest.
+        """
+        projected: dict[str, NodeResult] = {}
+        for nid in tree.nodes:
+            record = self._execution_kernel.get(self._execution_id(nid))
+            if record is None or record.status.active:
+                continue
+            projected[nid] = NodeResult.from_record(record)
+        return projected
+
+    def _has_failure(self) -> bool:
+        """Return whether any projected node failed."""
+        return any(item.status == "failed" for item in self._node_results.values())
+
+    def _mark_skipped(self, nid: str, node: TaskNode, note: str) -> NodeResult:
+        """Persist a transitively-skipped node and return its projection.
+
+        A node that never ran has no claim, so its durable record is created
+        with ``enqueue`` and closed with ``cancel``. An already-settled or
+        live-claimed record is projected instead of being overwritten.
+        """
+        execution_id = self._execution_id(nid)
+        existing = self._execution_kernel.get(execution_id)
+        if existing is not None and existing.status is not ExecutionStatus.QUEUED:
+            return NodeResult.from_record(existing)
+        try:
+            self._execution_kernel.enqueue(
+                execution_id,
+                kind="dag_node",
+                payload={"node_id": nid, "node_name": node.name, "workflow_id": self._run_id},
+            )
+            self._execution_kernel.cancel(execution_id, reason=note)
+            record = self._execution_kernel.get(execution_id)
+            if record is not None:
+                return NodeResult.from_record(record)
+        except Exception:
+            logger.warning("[dag] could not persist skipped node=%s", nid, exc_info=True)
+        return NodeResult(
+            node_id=nid,
+            node_name=node.name,
+            status="skipped",
+            error=note,
         )
 
     # ------------------------------------------------------------------
@@ -310,10 +428,114 @@ class DagExecutor:
 
     async def _run_node(self, nid: str, node: TaskNode) -> NodeResult:
         """Run one node, bounded by the concurrency semaphore when set."""
+        try:
+            claim = self._execution_kernel.claim(
+                f"dag:{self._run_id}:{nid}",
+                kind="dag_node",
+                payload={"node_id": nid, "node_name": node.name, "workflow_id": self._run_id},
+            )
+        except ExecutionConflict as exc:
+            node.status = "failed"
+            node.error = str(exc)
+            return NodeResult(
+                node_id=nid,
+                node_name=node.name,
+                status="failed",
+                error=str(exc),
+            )
+
+        heartbeat = asyncio.create_task(self._heartbeat_claim(claim, nid))
+        result: NodeResult | None = None
         if self._semaphore is None:
-            return await self._execute_node(nid, node)
-        async with self._semaphore:
-            return await self._execute_node(nid, node)
+            try:
+                result = await self._execute_node(nid, node)
+            except asyncio.CancelledError:
+                self._settle_claim(claim, ExecutionStatus.CANCELLED, error="dag node cancelled")
+                raise
+            except BaseException as exc:
+                self._settle_claim(claim, ExecutionStatus.FAILED, error=str(exc))
+                raise
+            finally:
+                heartbeat.cancel()
+                with contextlib.suppress(BaseException):
+                    await heartbeat
+        else:
+            async with self._semaphore:
+                try:
+                    result = await self._execute_node(nid, node)
+                except asyncio.CancelledError:
+                    self._settle_claim(claim, ExecutionStatus.CANCELLED, error="dag node cancelled")
+                    raise
+                except BaseException as exc:
+                    self._settle_claim(claim, ExecutionStatus.FAILED, error=str(exc))
+                    raise
+                finally:
+                    heartbeat.cancel()
+                    with contextlib.suppress(BaseException):
+                        await heartbeat
+
+        if result is None:
+            result = NodeResult(
+                node_id=nid,
+                node_name=node.name,
+                status="failed",
+                error="DAG node produced no result",
+            )
+        status = ExecutionStatus.COMPLETED
+        if result.status == "failed":
+            status = ExecutionStatus.FAILED
+        elif result.status == "skipped":
+            status = ExecutionStatus.CANCELLED
+        record = self._settle_claim(claim, status, result=result)
+        # The durable record is the fact source; project the returned NodeResult
+        # from it so the in-memory view never diverges from durable state.
+        return NodeResult.from_record(record) if record is not None else result
+
+    async def _heartbeat_claim(self, claim: Any, nid: str) -> None:
+        """Keep one DAG node claim live while its runner is active."""
+        interval = max(1.0, float(self._execution_kernel.lease_seconds) / 3.0)
+        while True:
+            await asyncio.sleep(interval)
+            try:
+                await asyncio.to_thread(self._execution_kernel.heartbeat, claim)
+            except LostExecutionOwnership:
+                logger.error("[dag] execution fence lost for node=%s", nid)
+                return
+            except Exception:
+                logger.warning("[dag] execution heartbeat failed for node=%s", nid, exc_info=True)
+
+    def _settle_claim(
+        self,
+        claim: Any,
+        status: ExecutionStatus,
+        error: str = "",
+        result: NodeResult | None = None,
+    ) -> Any:
+        """Settle one node claim, persisting the full node projection.
+
+        Returns the settled durable record (or ``None`` when a stale fence
+        means another owner already advanced the execution). The record is the
+        single fact source: :meth:`NodeResult.from_record` reads it back.
+        """
+        stored: dict[str, Any] = {}
+        if result is not None:
+            stored = {
+                "content": result.result[:5000],
+                "status_label": result.status,
+                "started_at": result.started_at,
+                "finished_at": result.finished_at,
+                "attempts": result.attempts,
+            }
+        try:
+            return self._execution_kernel.settle(
+                claim,
+                status,
+                result=stored,
+                error=error,
+            )
+        except LostExecutionOwnership:
+            logger.warning("[dag] stale execution fence ignored for node=%s", claim.execution_id)
+            return None
 
     async def _execute_node(self, nid: str, node: TaskNode) -> NodeResult:
         """Run a single node with retry logic, the reviewer gate, and a
@@ -407,26 +629,14 @@ class DagExecutor:
         """
         changed = False
         for nid, node in tree.nodes.items():
-            if (nid in enqueued or nid in self._completed
-                    or nid in self._failed or nid in self._skipped):
+            if nid in enqueued or nid in self._node_results:
                 continue
-            failed_deps = [d for d in node.dependencies if d in self._failed]
-            skipped_deps = [d for d in node.dependencies if d in self._skipped]
-            if failed_deps or skipped_deps:
-                if failed_deps:
-                    reason = f"dependency failed: {failed_deps[0]}"
-                else:
-                    reason = f"dependency skipped: {skipped_deps[0]}"
+            reason = _dependency_skip_reason(node, self._node_results)
+            if reason:
                 node.status = "skipped"
                 node.error = reason
-                skip_result = NodeResult(
-                    node_id=nid,
-                    node_name=node.name,
-                    status="skipped",
-                    error=reason,
-                )
+                skip_result = self._mark_skipped(nid, node, reason)
                 self._node_results[nid] = skip_result
-                self._skipped.add(nid)
                 enqueued.add(nid)
                 await self._notify(progress_cb, nid, skip_result)
                 changed = True
@@ -445,9 +655,8 @@ class DagExecutor:
         if tree is None:
             return False
         return all(
-            dep in tree.nodes and (
-                dep in self._completed or tree.nodes[dep].status == "completed"
-            )
+            dep in tree.nodes and self._node_results.get(dep) is not None
+            and self._node_results[dep].status == "completed"
             for dep in node.dependencies
         )
 

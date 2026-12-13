@@ -205,7 +205,7 @@ def _collect_events(
     sessions: dict[str, dict[str, Any]],
     skip: set[str],
 ) -> None:
-    """Fold state-ledger signals from ``events/*.jsonl``.
+    """Fold state-ledger signals from ``telemetry/events/*.jsonl``.
 
     The ledger is the append-only session state stream the loop state machine,
     ``StateManager``, checkpoints and rollback all write to; one file per
@@ -213,11 +213,11 @@ def _collect_events(
     a session present in both sources is not double counted.
 
     Args:
-        root: Data root holding the ``events/`` directory.
+        root: Data root holding the ``telemetry/events/`` directory.
         sessions: Per-session accumulator dict, updated in place.
         skip: Session ids already collected from telemetry.
     """
-    events_dir = root / "events"
+    events_dir = root / "telemetry" / "events"
     if not events_dir.is_dir():
         return
     for path in sorted(events_dir.glob("*.jsonl")):
