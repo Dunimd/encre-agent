@@ -94,7 +94,16 @@ class _QrCodePlugin(EncrePlugin):
         provides_tools=['qr_code'],
         provides_skills=["tool-qr_code"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # Generation writes the image, decoding opens the image it is pointed at.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "file_read": ["**"],
+            "file_write": ["**"],
+        },
     )
 
     def get_tools(self) -> list:

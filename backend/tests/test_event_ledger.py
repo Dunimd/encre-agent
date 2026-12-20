@@ -302,13 +302,13 @@ class TestObserverIsolation:
 
 
 class TestEmitPhaseSemantics:
-    """emit keeps phase-hook behaviour: last non-None result, isolated failures."""
+    """emit merges handler mappings; failures stay isolated."""
 
-    async def test_emit_returns_last_non_none(self):
-        """emit returns the last non-None handler result, ignoring earlier Nones.
+    async def test_emit_merges_handler_mappings(self):
+        """emit merges every mapping handler returns, ignoring Nones.
 
         Raises:
-            AssertionError: If emit does not aggregate to the last non-None result.
+            AssertionError: If emit does not aggregate the handler mappings.
         """
         bus = EventSourcedBus("phases")
 
@@ -317,18 +317,18 @@ class TestEmitPhaseSemantics:
             return None
 
         async def first(**kw):
-            """First real handler, returning a result that gets superseded."""
+            """First real handler, contributing one merged key."""
             return {"a": 1}
 
         async def second(**kw):
-            """Last handler, whose result wins the emit() aggregation."""
+            """Second handler, contributing the other merged key."""
             return {"b": 2}
 
         bus.on("pre_model_request", none_handler)
         bus.on("pre_model_request", first)
         bus.on("pre_model_request", second)
         result = await bus.emit("pre_model_request", messages=[], tools=[])
-        assert result == {"b": 2}
+        assert result == {"a": 1, "b": 2}
 
     async def test_emit_isolates_raising_handler(self):
         """A raising handler is swallowed so later handlers still run.

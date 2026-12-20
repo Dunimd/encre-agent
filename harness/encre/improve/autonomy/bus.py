@@ -20,26 +20,26 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""The Ember trigger bus: turn real agent milestones into restrained reports.
+"""The Firmiana trigger bus: turn real agent milestones into restrained reports.
 
-The bus turns two classes of real agent state into gated ``ember_message``
-reports on the ``ember-main`` surface, each passing the
+The bus turns two classes of real agent state into gated ``firmiana_message``
+reports on the ``firmiana-main`` surface, each passing the
 :class:`~encre.improve.autonomy.gate.ProactiveReportGate` before it may be spoken:
 
 * **"ask the user" ``uncertainty_check``** (idle-gated) -- the self-evolution
   funnel made a *low-confidence destructive* arbitration call (a ``discard`` /
-  ``replace`` below :data:`_UNCERTAINTY_CONFIDENCE_FLOOR`); Ember surfaces the
+  ``replace`` below :data:`_UNCERTAINTY_CONFIDENCE_FLOOR`); Firmiana surfaces the
   actual memory at stake so the user can veto rather than let it land silently.
 * **B-class ``memory_followup``** (idle-gated) -- a standing commitment's
-  reminder came due; Ember nudges the user about the open loop.  The Ember
+  reminder came due; Firmiana nudges the user about the open loop.  The Firmiana
   governor's single commitment scan announces each stage transition as a
   ``commitment_due`` surface event; the bus only voices it.
 
 An autonomy self-run finishing is *not* voiced: the governor executes bounded
 work in the background and the user asked for it, so a "task finished" ping is
-noise.  :func:`build_task_progress_report` remains the pure text builder for
-that announcement shape, but nothing on the bus routes ``autonomy_run`` into
-it any more.
+noise.  Firmiana's own proactive conversations are not routed through this bus
+either: they are initiated explicitly by Firmiana through the governor's
+``firmiana_speak`` (authorized by the ``proactive`` scope).
 
 Arrival path (mirrors the evolution mirror, no new IPC)::
 
@@ -47,11 +47,11 @@ Arrival path (mirrors the evolution mirror, no new IPC)::
       -> event_bus.publish("arbitration_verdict" | "commitment_due", ...)
       -> SelfEvolutionEngine._dispatch_listeners(event)  # bus-kind mirror
       -> ProactiveReportBus._on_event(kind, event)            # this bus
-      -> gate.allow(<msg kind>) -> emit_ember_report(payload)
-      -> SelfEvolutionEngine.notify_surface("ember_message", "ember-main", payload)
-      -> app.py's Ember surface listener -> broadcast_event("ember_message", ...)
+      -> gate.allow(<msg kind>) -> emit_firmiana_report(payload)
+      -> SelfEvolutionEngine.notify_surface("firmiana_message", "firmiana-main", payload)
+      -> app.py's Firmiana surface listener -> broadcast_event("firmiana_message", ...)
 
-The ``memory_followup`` path has no upstream bus event of its own: the Ember
+The ``memory_followup`` path has no upstream bus event of its own: the Firmiana
 governor's single commitment scan announces each stage transition as a
 ``commitment_due`` surface event, which this bus voices through the gate.
 
@@ -70,35 +70,37 @@ ping.
 
 from __future__ import annotations
 
+import json
+import threading
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from encre.improve.autonomy.gate import ProactiveReportGate
 from encre.logging_config import get_logger
+from encre.time_format import format_datetime
 
 logger = get_logger(__name__)
 
 __all__ = [
-    "EMBER_SESSION_ID",
+    "FIRMIANA_SCOPES",
+    "FIRMIANA_SESSION_ID",
+    "FirmianaAuthority",
     "ProactiveReportBus",
     "build_memory_followup_report",
-    "build_task_progress_report",
     "build_uncertainty_check_report",
-    "emit_ember_report",
+    "emit_firmiana_report",
+    "get_firmiana_authority",
     "get_shared_proactive_report_bus",
 ]
 
-#: The surface session Ember speaks on.  This is the single source of truth;
+#: The surface session Firmiana speaks on.  This is the single source of truth;
 #: the gateway (``encre.server.session_manager``) re-exports it.
-EMBER_SESSION_ID = "ember-main"
+FIRMIANA_SESSION_ID = "firmiana-main"
 
-#: The wire/surface kind app.py broadcasts (matches ``encode_ember_message``).
-_REPORT_SURFACE_KIND = "ember_message"
-
-#: The retired A-class message kind; still carried by
-#: :func:`build_task_progress_report` so the pure builder keeps one shape.
-_TASK_PROGRESS_KIND = "task_progress"
+#: The wire/surface kind app.py broadcasts (matches ``encode_firmiana_message``).
+_REPORT_SURFACE_KIND = "firmiana_message"
 
 #: The B-class kind: a memory-driven follow-up (a due commitment reminds the
 #: user of an open loop).  Idle-gated -- the user didn't ask for it.
@@ -108,10 +110,6 @@ _MEMORY_FOLLOWUP_KIND = "memory_followup"
 #: (a low-confidence destructive arbitration) worth confirming with a human.
 #: Idle-gated -- unrequested, so it only speaks when the user is around.
 _UNCERTAINTY_CHECK_KIND = "uncertainty_check"
-
-#: The bus kind :func:`build_task_progress_report` records as its evidence
-#: source.  The bus does not consume it any more (autonomy runs stay silent).
-_SOURCE_KIND = "autonomy_run"
 
 #: The governor's scan announcement: a commitment stage transition came due.
 #: One scanner (the governor), many consumers -- the bus only voices it.
@@ -129,8 +127,8 @@ _DESTRUCTIVE_ARBITRATION_ACTIONS = frozenset({"discard", "replace"})
 _UNCERTAINTY_CONFIDENCE_FLOOR = 0.5
 
 
-def emit_ember_report(payload: dict[str, Any]) -> bool:
-    """Push one fully-formed Ember payload onto the ``ember-main`` surface.
+def emit_firmiana_report(payload: dict[str, Any]) -> bool:
+    """Push one fully-formed Firmiana payload onto the ``firmiana-main`` surface.
 
     The harness-side exit.  Rides
     :meth:`~encre.improve.evolution.engine.SelfEvolutionEngine.notify_surface`,
@@ -144,69 +142,16 @@ def emit_ember_report(payload: dict[str, Any]) -> bool:
 
         engine = get_shared_evolution_engine()
     except Exception:
-        logger.debug("[ember] no shared engine to emit on", exc_info=True)
+        logger.debug("[firmiana] no shared engine to emit on", exc_info=True)
         return False
     if engine is None:
         return False
     try:
-        engine.notify_surface(_REPORT_SURFACE_KIND, EMBER_SESSION_ID, payload)
+        engine.notify_surface(_REPORT_SURFACE_KIND, FIRMIANA_SESSION_ID, payload)
         return True
     except Exception:
-        logger.debug("[ember] surface emit failed", exc_info=True)
+        logger.debug("[firmiana] surface emit failed", exc_info=True)
         return False
-
-
-def build_task_progress_report(event: Any) -> dict[str, Any] | None:
-    """Build the (now silent) A-class progress report from an ``autonomy_run`` event.
-
-    Kept as the pure text builder for the self-run announcement shape; the bus
-    no longer routes ``autonomy_run`` into it, because a completed autonomous
-    task is work the user asked for and does not need an Ember ping.
-
-    Args:
-        event: The mirrored bus event (``.payload`` = the announce dict the
-            heartbeat published: ``kind`` / ``reason`` / ``max_turns`` /
-            ``session_id``).
-
-    Returns:
-        A ready-to-emit ``ember_message`` payload, or ``None`` when the event
-        carries nothing reportable (so a malformed announce is dropped, not
-        spoken as an empty ping).
-    """
-    payload = getattr(event, "payload", None)
-    if not isinstance(payload, dict):
-        return None
-    duty_kind = str(payload.get("kind") or "").strip()
-    reason = str(payload.get("reason") or "").strip()
-    autonomy_session = str(payload.get("session_id") or "").strip()
-    max_turns = payload.get("max_turns")
-    if not (duty_kind or reason or autonomy_session):
-        # Nothing specific to say -- an empty-recall ping is exactly what the
-        # restraint gate exists to prevent, so drop it.
-        return None
-    subject = reason or duty_kind
-    next_step = "建议下一步：在会话里查看该子会话的产出，或告诉我是否继续推进。"  # noqa: RUF001
-    text = (
-        f"刚完成一次自主任务：{subject}。"  # noqa: RUF001
-        f"（类型 {duty_kind or 'n/a'}，"  # noqa: RUF001
-        f"子会话 {autonomy_session or 'n/a'}，"  # noqa: RUF001
-        f"轮次上限 {max_turns if max_turns is not None else 'n/a'}）"  # noqa: RUF001
-        f" {next_step}"
-    )
-    evidence: dict[str, Any] = {
-        "source": _SOURCE_KIND,
-        "duty_kind": duty_kind,
-        "reason": reason,
-        "autonomy_session_id": autonomy_session,
-        "max_turns": max_turns,
-    }
-    return {
-        "session_id": EMBER_SESSION_ID,
-        "text": text,
-        "kind": _TASK_PROGRESS_KIND,
-        "evidence": evidence,
-        "ts": datetime.now(UTC).isoformat(),
-    }
 
 
 def build_uncertainty_check_report(event: Any) -> dict[str, Any] | None:
@@ -225,7 +170,7 @@ def build_uncertainty_check_report(event: Any) -> dict[str, Any] | None:
             the user is told *which* memory is at stake.
 
     Returns:
-        A ready-to-emit ``ember_message`` payload, or ``None`` when the verdict
+        A ready-to-emit ``firmiana_message`` payload, or ``None`` when the verdict
         is not a genuine uncertainty worth interrupting for.
     """
     payload = getattr(event, "payload", None)
@@ -266,7 +211,7 @@ def build_uncertainty_check_report(event: Any) -> dict[str, Any] | None:
         "excerpt": excerpt,
     }
     return {
-        "session_id": EMBER_SESSION_ID,
+        "session_id": FIRMIANA_SESSION_ID,
         "text": text,
         "kind": _UNCERTAINTY_CHECK_KIND,
         "evidence": evidence,
@@ -287,7 +232,7 @@ def build_memory_followup_report(entry: Any, stage: int) -> dict[str, Any] | Non
         stage: Its notification stage (from ``iter_due_commitments``).
 
     Returns:
-        A ready-to-emit ``ember_message`` payload, or ``None`` when the entry
+        A ready-to-emit ``firmiana_message`` payload, or ``None`` when the entry
         carries no usable content.
     """
     content = " ".join(str(getattr(entry, "content", "") or "").split())
@@ -298,7 +243,7 @@ def build_memory_followup_report(entry: Any, stage: int) -> dict[str, Any] | Non
     deadline_note = ""
     if deadline:
         try:
-            stamp = datetime.fromtimestamp(float(deadline), UTC).strftime("%m-%d %H:%M")
+            stamp = format_datetime(float(deadline), include_year=False)
             deadline_note = f"（截止 {stamp}）"  # noqa: RUF001
         except (TypeError, ValueError, OSError):
             deadline_note = ""
@@ -310,7 +255,7 @@ def build_memory_followup_report(entry: Any, stage: int) -> dict[str, Any] | Non
         "notify_stage": stage,
     }
     return {
-        "session_id": EMBER_SESSION_ID,
+        "session_id": FIRMIANA_SESSION_ID,
         "text": text,
         "kind": _MEMORY_FOLLOWUP_KIND,
         "evidence": evidence,
@@ -318,15 +263,181 @@ def build_memory_followup_report(entry: Any, stage: int) -> dict[str, Any] | Non
     }
 
 
+# ---------------------------------------------------------------------------
+# Firmiana authority: deny-by-default capability grants for the built-in
+# always-on steward.  Persisted under <data>/firmiana/grants.json.
+# ---------------------------------------------------------------------------
+
+FIRMIANA_SCOPES: tuple[str, ...] = (
+    "memory",
+    "evolution",
+    "proactive",
+    "files",
+    "browser",
+    "computer",
+    "system",
+)
+
+_DEFAULT_GRANTS: dict[str, bool] = {
+    "memory": True,
+    "evolution": True,
+    "proactive": True,
+    "files": False,
+    "browser": False,
+    "computer": False,
+    "system": False,
+}
+
+_SCOPE_DESCRIPTIONS: dict[str, str] = {
+    "memory": "Organize, consolidate and groom long-term memory through the memory tools",
+    "evolution": "Run reflection, verification and rollback for self-evolution",
+    "proactive": "Talk to the user proactively, start conversations and create tasks for them",
+    "files": "Read and write files under the user's home directory",
+    "browser": "Operate the browser tool on the user's behalf",
+    "computer": "Operate desktop/computer-use tools on the user's behalf",
+    "system": "Full tool surface for autonomous runs (all tools, including writes)",
+}
+
+
+class FirmianaAuthority:
+    """Persisted grant ledger and audit trail for Firmiana capabilities."""
+
+    def __init__(self, root: Path | None = None) -> None:
+        self._root = root
+        self._lock = threading.Lock()
+        self._grants = self._load()
+
+    def _dir(self) -> Path:
+        if self._root is not None:
+            return Path(self._root)
+        from encre.pluginapi.memory import get_data_dir
+
+        return Path(get_data_dir("firmiana"))
+
+    def _grants_path(self) -> Path:
+        return self._dir() / "grants.json"
+
+    def _audit_path(self) -> Path:
+        return self._dir() / "audit.jsonl"
+
+    def _load(self) -> dict[str, bool]:
+        grants = dict(_DEFAULT_GRANTS)
+        try:
+            raw = json.loads(self._grants_path().read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for scope in FIRMIANA_SCOPES:
+                    if scope in raw:
+                        grants[scope] = bool(raw[scope])
+        except Exception:
+            logger.debug("[firmiana] grants load skipped", exc_info=True)
+        return grants
+
+    def grants(self) -> dict[str, bool]:
+        """Return a snapshot of every scope's grant state."""
+        with self._lock:
+            return dict(self._grants)
+
+    def scopes(self) -> list[dict[str, Any]]:
+        """Return UI-facing scope descriptors with grant state."""
+        with self._lock:
+            return [
+                {
+                    "scope": scope,
+                    "granted": bool(self._grants.get(scope, False)),
+                    "description": _SCOPE_DESCRIPTIONS.get(scope, ""),
+                }
+                for scope in FIRMIANA_SCOPES
+            ]
+
+    def is_granted(self, scope: str) -> bool:
+        """Whether *scope* is currently granted to Firmiana."""
+        with self._lock:
+            return bool(self._grants.get(scope, False))
+
+    def set_grant(
+        self,
+        scope: str,
+        granted: bool,
+        *,
+        reason: str = "",
+        actor: str = "user",
+    ) -> dict[str, Any]:
+        """Persist one grant/revoke decision and audit it."""
+        if scope not in FIRMIANA_SCOPES:
+            raise ValueError(f"unknown Firmiana scope: {scope}")
+        with self._lock:
+            self._grants[scope] = bool(granted)
+            snapshot = dict(self._grants)
+            try:
+                path = self._grants_path()
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
+                tmp.replace(path)
+            except Exception:
+                logger.warning("[firmiana] grants persist failed", exc_info=True)
+        self.audit(
+            "authorize",
+            scope=scope,
+            granted=bool(granted),
+            reason=str(reason or "")[:300],
+            actor=actor,
+        )
+        return {"scope": scope, "granted": bool(granted), "grants": snapshot}
+
+    def audit(self, event: str, **payload: Any) -> None:
+        """Append one audit record; failures are logged, never raised."""
+        record = {
+            "ts": time.time(),
+            "event": str(event),
+            **{k: v for k, v in payload.items() if v is not None},
+        }
+        try:
+            path = self._audit_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except Exception:
+            logger.debug("[firmiana] audit append failed", exc_info=True)
+
+    def recent_audit(self, limit: int = 12) -> list[dict[str, Any]]:
+        """Return the tail of the audit trail for the product card."""
+        rows: list[dict[str, Any]] = []
+        try:
+            for line in self._audit_path().read_text(encoding="utf-8").splitlines():
+                try:
+                    item = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(item, dict):
+                    rows.append(item)
+        except Exception:
+            return []
+        return rows[-max(1, int(limit)):]
+
+
+_shared_authority: FirmianaAuthority | None = None
+_authority_lock = threading.Lock()
+
+
+def get_firmiana_authority() -> FirmianaAuthority:
+    """Return the process-wide Firmiana authority (created lazily)."""
+    global _shared_authority
+    with _authority_lock:
+        if _shared_authority is None:
+            _shared_authority = FirmianaAuthority()
+        return _shared_authority
+
+
 class ProactiveReportBus:
-    """Listens for agent milestones and speaks them on ``ember-main``, gated.
+    """Listens for agent milestones and speaks them on ``firmiana-main``, gated.
 
     One instance per process (see :func:`get_shared_proactive_report_bus`).  Its
     ``_on_event`` is registered as a surface listener on the shared
     evolution engine, so it observes every mirrored bus event and filters for
     the kinds it owns (``arbitration_verdict`` for uncertainty checks,
     ``commitment_due`` for memory follow-ups).  A re-entrant call is impossible:
-    the surface emit re-enters the listener list with kind ``ember_message``,
+    the surface emit re-enters the listener list with kind ``firmiana_message``,
     which this bus ignores.
     """
 
@@ -340,11 +451,11 @@ class ProactiveReportBus:
         try:
             allowed = self._gate.allow(kind)
         except Exception:
-            logger.debug("[ember] gate check failed", exc_info=True)
+            logger.debug("[firmiana] gate check failed", exc_info=True)
             return
         if not allowed:
             return
-        if emit_ember_report(report):
+        if emit_firmiana_report(report):
             # Charge only on a real dispatch so a failed emit keeps budget.
             self._gate.record()
 
@@ -355,7 +466,7 @@ class ProactiveReportBus:
         check (idle-gated), ``commitment_due`` -> B-class memory follow-up
         (idle-gated; announced by the governor's single commitment scan).
         ``autonomy_run`` is deliberately ignored: a finished self-run is work
-        the user asked for, not an update worth pushing into Ember.
+        the user asked for, not an update worth pushing into Firmiana.
         """
         kind = str(kind or "")
         if kind == _ARBITRATION_VERDICT_KIND:
@@ -377,14 +488,14 @@ class ProactiveReportBus:
         try:
             report = build()
         except Exception:
-            logger.debug("[ember] report build failed", exc_info=True)
+            logger.debug("[firmiana] report build failed", exc_info=True)
             return
         if report is None:
             return
         self._emit_gated(report, builder_msg_kind)
 
 
-#: Process-level singleton (one Ember voice, one shared gate state).
+#: Process-level singleton (one Firmiana voice, one shared gate state).
 _shared_proactive_report_bus: ProactiveReportBus | None = None
 
 
@@ -397,14 +508,14 @@ def get_shared_proactive_report_bus(engine: Any = None) -> ProactiveReportBus:
     supported construction path, mirroring
     :func:`~encre.improve.evolution.engine.get_shared_evolution_engine`.
     B-class memory follow-ups arrive as ``commitment_due`` events announced
-    by the Ember governor's single commitment scan -- the bus has no private
+    by the Firmiana governor's single commitment scan -- the bus has no private
     poll thread.
 
     Args:
         engine: The engine to listen on (the shared evolution engine).
 
     Returns:
-        The shared Ember trigger bus singleton.
+        The shared Firmiana trigger bus singleton.
     """
     global _shared_proactive_report_bus
     if _shared_proactive_report_bus is None:
@@ -414,10 +525,5 @@ def get_shared_proactive_report_bus(engine: Any = None) -> ProactiveReportBus:
         try:
             engine.add_event_listener(_shared_proactive_report_bus._on_event)
         except Exception:
-            logger.debug("[ember] listener registration failed", exc_info=True)
+            logger.debug("[firmiana] listener registration failed", exc_info=True)
     return _shared_proactive_report_bus
-
-
-#: Kept for symmetry with the clock-free default (unused today; the gate reads
-#: the wall clock).  Imported by tests that need a stable ``now``.
-_REPORT_NOW = time.time

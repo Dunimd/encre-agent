@@ -72,7 +72,7 @@ class _TaskPlugin(EncrePlugin):
         provides_tools=['task'],
         provides_skills=["tool-task"],
         activation_events=[],
-        permissions=[],
+        permissions=["tools:register"],
     )
 
     def get_tools(self) -> list:

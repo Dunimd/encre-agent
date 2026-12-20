@@ -37,6 +37,7 @@
 
 import { registerSurface, unregisterSurface } from "../core/scope.js";
 import { escapeAttr as esc } from "../core/text.js";
+import { DROPDOWN_MAX_H, capDropdownHeight } from "./context-menu.js";
 
 export interface DropdownOption {
   id: string;
@@ -51,8 +52,42 @@ export interface DropdownOption {
 const iconImg = (src: string): string =>
   `<img class="settings-dropdown-item-icon" src="${esc(src)}" alt="" draggable="false" />`;
 
-export function renderDropdownImpl(this: any, id: string, options: DropdownOption[], currentId: string, onChange: (val: string) => void, data?: Record<string, string>): string {
+/**
+ * Inner markup of one dropdown option: optional icon, the main label, and an
+ * optional trailing hint.  Both the menu rows and the closed trigger render
+ * through this single shape, so every hint-bearing dropdown — a model name
+ * with its provider, a workspace name with its directory — reads identically
+ * in either place: label on the left, dimmed hint pushed to the right and
+ * ellipsized when it runs out of room.  (The composer's model switcher does
+ * not use this dropdown; it keeps its own mention-dropdown markup.)
+ */
+function optionContentHtml(o: Pick<DropdownOption, "label" | "icon" | "hint">): string {
+  return `${o.icon ? iconImg(o.icon) : ""}<span class="settings-dropdown-item-label">${esc(o.label)}</span>${o.hint ? `<span class="settings-dropdown-item-hint">${esc(o.hint)}</span>` : ""}`;
+}
+
+/**
+ * Visual variant of a dropdown trigger.
+ *
+ * - `default` — the boxed settings dropdown surface with its up/down chevron.
+ * - `input-selector` — the borderless, chevron-less fork used for compact
+ *   inline pickers (the composer's model switcher, the settings → Worktrees
+ *   workspace picker).  It shares the dropdown's markup / binding / placement
+ *   pipeline and only swaps the trigger surface via this variant, so every
+ *   use of the fork renders the exact same classes and structure instead of a
+ *   caller patching a rendered trigger or styling its container.
+ */
+export type DropdownVariant = "default" | "input-selector";
+
+/** The trigger's class list for a variant — single source for the variant hook. */
+function triggerClass(variant: DropdownVariant): string {
+  return variant === "input-selector"
+    ? "settings-dropdown-trigger input-selector"
+    : "settings-dropdown-trigger";
+}
+
+export function renderDropdownImpl(this: any, id: string, options: DropdownOption[], currentId: string, onChange: (val: string) => void, data?: Record<string, string>, variant: DropdownVariant = "default"): string {
   void onChange;
+  const isInputVariant = variant === "input-selector";
   // Extra data-* attributes on the wrap (the plugin settings rows hang their
   // storage key there so bindRows can wire the widget after insertion).
   const attrs = data
@@ -61,26 +96,30 @@ export function renderDropdownImpl(this: any, id: string, options: DropdownOptio
   const current = options.find(o => o.id === currentId) || options[0];
   // The trailing hint is a `span` (never textContent) so a caller repainting
   // the trigger with `textContent = label` cannot wipe it.
-  const itemHtml = (o: DropdownOption) =>
-    `${o.icon ? iconImg(o.icon) : ""}${esc(o.label)}${o.hint ? `<span class="settings-dropdown-item-hint">${esc(o.hint)}</span>` : ""}`;
   const items = options.map(o =>
-    `<div class="settings-dropdown-item${o.id === currentId ? " selected" : ""}" data-value="${esc(o.id)}" data-label="${esc(o.label)}"${o.icon ? ` data-icon="${esc(o.icon)}"` : ""}>${itemHtml(o)}</div>`
+    `<div class="settings-dropdown-item${o.id === currentId ? " selected" : ""}" data-value="${esc(o.id)}" data-label="${esc(o.label)}"${o.icon ? ` data-icon="${esc(o.icon)}"` : ""}>${optionContentHtml(o)}</div>`
   ).join("");
   if (!current) {
     return `
       <div class="settings-dropdown-wrap" id="${id}-wrap"${attrs}>
-        <button class="settings-dropdown-trigger" id="${id}-trigger" type="button" disabled>
-          <span>—</span>
+        <button class="${triggerClass(variant)}" id="${id}-trigger" type="button" disabled>
+          <span${isInputVariant ? ' class="input-selector-label"' : ""}>—</span>
         </button>
         <div class="settings-dropdown" id="${id}-dropdown"></div>
       </div>`;
   }
-  const curHtml = `${current.icon ? iconImg(current.icon) : ""}${esc(current.label)}${current.hint ? `<span class="settings-dropdown-item-hint">${esc(current.hint)}</span>` : ""}`;
+  const curHtml = optionContentHtml(current);
+  // The input-selector variant carries no chevron: the up/down arrow belongs
+  // to the default dropdown trigger only, and the variant's outer label span
+  // uses the shared `.input-selector-label` class.  Only the trailing hint
+  // truncates; the primary label always renders in full.
+  const chevron = isInputVariant
+    ? ""
+    : `\n        <i data-lucide="chevron-down" class="lucide settings-dropdown-chevron"></i>`;
   return `
     <div class="settings-dropdown-wrap" id="${id}-wrap"${attrs}>
-      <button class="settings-dropdown-trigger" id="${id}-trigger" type="button">
-        <span>${curHtml}</span>
-        <i data-lucide="chevron-down" class="lucide settings-dropdown-chevron"></i>
+      <button class="${triggerClass(variant)}" id="${id}-trigger" type="button">
+        <span${isInputVariant ? ' class="input-selector-label"' : ""}>${curHtml}</span>${chevron}
       </button>
       <div class="settings-dropdown" id="${id}-dropdown">${items}</div>
     </div>`;
@@ -120,51 +159,107 @@ function bindOutsideClickClose(): void {
   }, true);
 }
 
-/** The band a menu may actually paint into: the window, narrowed by every
+/** The box a menu may actually paint into: the window, narrowed by every
  *  clipping ancestor between the menu and the root.  A panel editor's dialog
  *  body is a scroll track, and the menu is an in-wrap absolute child of it --
  *  measuring the window alone would "place" the menu into a region that never
  *  gets painted, which is what made the bottom rows of the assist cards look
- *  like their dropdowns had left the app. */
-function paintBand(el: HTMLElement): { top: number; bottom: number } {
+ *  like their dropdowns had left the app.  Both axes are narrowed so a menu
+ *  centred on its trigger can still be kept inside the visible band. */
+function paintBand(el: HTMLElement): { left: number; right: number; top: number; bottom: number } {
+  let left = 0;
+  let right = window.innerWidth;
   let top = 0;
   let bottom = window.innerHeight;
   let node: HTMLElement | null = el.parentElement;
   while (node && node !== document.documentElement) {
-    if (getComputedStyle(node).overflowY !== "visible") {
+    const cs = getComputedStyle(node);
+    const clipX = cs.overflowX !== "visible";
+    const clipY = cs.overflowY !== "visible";
+    if (clipX || clipY) {
       const r = node.getBoundingClientRect();
-      if (r.top > top) top = r.top;
-      if (r.bottom < bottom) bottom = r.bottom;
+      if (clipX) {
+        if (r.left > left) left = r.left;
+        if (r.right < right) right = r.right;
+      }
+      if (clipY) {
+        if (r.top > top) top = r.top;
+        if (r.bottom < bottom) bottom = r.bottom;
+      }
     }
     node = node.parentElement;
   }
-  return { top, bottom };
+  return { left, right, top, bottom };
 }
 
-/** Grow the menu downward (the app's unified anchor) unless the room under
- *  the trigger cannot hold it and the space above is larger -- then flip it to
- *  hang above the trigger.  Either way the menu's max height is clamped to the
- *  side it landed on, so a long list scrolls instead of painting off-screen.
- *  Shared with the color picker panel, which anchors exactly like a menu. */
+/**
+ * Real-time placement for every menu — the shared dropdown, the input-area
+ * model-picker variant, the color picker panel and plugin dropdowns alike.
+ *
+ * Horizontally the menu is CENTRED on its trigger (never aligned to the
+ * trigger's left/right edge) and clamped into the paint band, so a menu that
+ * is wider than the space beside the trigger slides inward instead of being
+ * cut off at the window or a clipping ancestor.  Vertically it keeps the
+ * unified anchor: grow downward unless the room under the trigger cannot hold
+ * it and the space above is larger, then flip above; the height is capped to
+ * the chosen side so a long list scrolls instead of painting off-screen.
+ *
+ * Call it whenever the menu opens, its content changes size, or the window
+ * resizes / a container scrolls (open `.settings-dropdown` menus are
+ * re-placed automatically by the observer at the bottom of this module). */
 export function placeDropdown(dropdown: HTMLElement, trigger: HTMLElement): void {
   const gap = 4;
   const edge = 8;
   dropdown.classList.remove("settings-dropdown--up");
   dropdown.style.removeProperty("--dd-max-h");
+  // Every menu reuses the one shared capacity (8 rows = 280px) from
+  // capDropdownHeight; custom CSS may override --dd-cap-h when needed.
+  const computedCap = parseFloat(getComputedStyle(dropdown).getPropertyValue("--dd-cap-h"));
+  const cap = Number.isFinite(computedCap) && computedCap > 0 ? computedCap : DROPDOWN_MAX_H;
+  if (!dropdown.style.getPropertyValue("--dd-cap-h")) capDropdownHeight(dropdown);
 
   const rect = trigger.getBoundingClientRect();
   const band = paintBand(dropdown);
   const below = band.bottom - rect.bottom - gap - edge;
   const above = rect.top - band.top - gap - edge;
   // Measured now that the menu is displayed: its natural (capped) height.
-  const wanted = Math.min(320, dropdown.offsetHeight);
+  const wanted = Math.min(cap, dropdown.offsetHeight);
 
-  if (below >= wanted || above <= below) {
-    if (below < 320) dropdown.style.setProperty("--dd-max-h", `${Math.max(120, Math.floor(below))}px`);
-    return;
-  }
-  dropdown.classList.add("settings-dropdown--up");
-  dropdown.style.setProperty("--dd-max-h", `${Math.max(120, Math.floor(above))}px`);
+  const up = !(below >= wanted || above <= below);
+  const room = up ? above : below;
+  const limit = Math.max(80, Math.min(cap, Math.floor(room)));
+  dropdown.style.setProperty("--dd-max-h", `${limit}px`);
+  if (up) dropdown.classList.add("settings-dropdown--up");
+
+  // Horizontal axis: centre on the trigger, then clamp to the band.
+  const menuW = dropdown.offsetWidth;
+  const menuH = dropdown.offsetHeight;
+  const centered = rect.left + rect.width / 2 - menuW / 2;
+  const minLeft = band.left + edge;
+  const maxLeft = band.right - menuW - edge;
+  const left = maxLeft <= minLeft ? minLeft : Math.min(Math.max(centered, minLeft), maxLeft);
+
+  // Vertical axis: unified anchor below/above, plus a final safety clamp for
+  // menus whose height is content-driven (the model picker caps its list, not
+  // the menu itself), so they can never land outside the band.
+  const anchoredTop = up ? rect.top - gap - menuH : rect.bottom + gap;
+  const targetTop = Math.max(band.top + edge, Math.min(anchoredTop, band.bottom - menuH - edge));
+
+  // Write the result in the offsetParent's coordinate space.  offsetParent is
+  // the element's containing block (positioned wrap, transformed panel,
+  // body), and explicit left/top override any stylesheet inset-inline-* /
+  // top / bottom fallback anchors.  Reading offsetParent's padding-box origin
+  // (not the menu's own rect) keeps the math independent of the enter
+  // animation's transform on the menu.
+  const cb = dropdown.offsetParent as HTMLElement | null;
+  const cbRect = cb ? cb.getBoundingClientRect() : { left: 0, top: 0 };
+  const cbLeft = cbRect.left + (cb ? cb.clientLeft : 0);
+  const cbTop = cbRect.top + (cb ? cb.clientTop : 0);
+  const s = dropdown.style;
+  s.right = "auto";
+  s.bottom = "auto";
+  s.left = `${Math.round(left - cbLeft)}px`;
+  s.top = `${Math.round(targetTop - cbTop)}px`;
 }
 
 export function bindDropdownImpl(this: any, id: string, onChange: (val: string) => void): void {
@@ -213,7 +308,9 @@ export function bindDropdownImpl(this: any, id: string, onChange: (val: string) 
       const hintEl = el.querySelector(".settings-dropdown-item-hint");
       const span = trigger.querySelector("span");
       if (span) {
-        span.innerHTML = (icon ? iconImg(icon) : "") + esc(label) + (hintEl ? hintEl.outerHTML : "");
+        span.innerHTML = (icon ? iconImg(icon) : "")
+          + `<span class="settings-dropdown-item-label">${esc(label)}</span>`
+          + (hintEl ? hintEl.outerHTML : "");
       }
       closeMenu(dropdown);
       dropdown.querySelectorAll(".settings-dropdown-item").forEach((other) => other.classList.remove("selected"));
@@ -227,3 +324,86 @@ export function bindDropdownImpl(this: any, id: string, onChange: (val: string) 
     });
   });
 }
+
+// ── Real-time placement for every dropdown ──────────────────────────────────
+// Not every `.settings-dropdown` opens through bindDropdownImpl: the session
+// panel menus, the automation pickers, the permission picker and plugin
+// dropdowns toggle `.open` themselves.  One observer watches that class so
+// ALL of them — plus the color picker panel — go through the same real-time
+// centring in placeDropdown, and a resize / scroll recomputes every open menu
+// so it follows its trigger and stays inside the paint band.
+
+/** Locate the trigger that owns an open menu. */
+function findTrigger(menu: HTMLElement): HTMLElement | null {
+  const wrap = menu.closest<HTMLElement>(
+    ".settings-dropdown-wrap, .settings-color-picker-wrap, .automation-create-wrap",
+  );
+  if (!wrap) return null;
+  const explicit = wrap.querySelector<HTMLElement>(
+    ".settings-dropdown-trigger, .settings-color-picker-trigger, #automation-create-btn",
+  );
+  if (explicit) return explicit;
+  // Custom triggers inside the wrap (icon buttons in the library panel): the
+  // menu's `-dropdown` id names its trigger (`-trigger`), or the wrap's first
+  // button is the trigger.
+  const named = menu.id.replace(/-dropdown$/, "-trigger");
+  if (named && named !== menu.id) {
+    const byId = document.getElementById(named);
+    if (byId && wrap.contains(byId)) return byId;
+  }
+  return wrap.querySelector<HTMLElement>("button");
+}
+
+const MENU_SELECTOR = ".settings-dropdown, .settings-color-picker-panel";
+const OPEN_MENU_SELECTOR = ".settings-dropdown.open, .settings-color-picker-panel.open";
+let _placing = false;
+let _placementObserver: MutationObserver | null = null;
+
+function placeOpenMenu(menu: HTMLElement): void {
+  if (_placing) return;
+  const trigger = findTrigger(menu);
+  if (!trigger) return;
+  _placing = true;
+  try {
+    placeDropdown(menu, trigger);
+  } finally {
+    _placing = false;
+  }
+}
+
+/** Re-place every open menu on the next animation frame. */
+let _replaceRaf = 0;
+function scheduleReplaceOpenMenus(): void {
+  if (_replaceRaf) return;
+  if (!document.querySelector(OPEN_MENU_SELECTOR)) return;
+  _replaceRaf = requestAnimationFrame(() => {
+    _replaceRaf = 0;
+    document.querySelectorAll<HTMLElement>(OPEN_MENU_SELECTOR).forEach(placeOpenMenu);
+  });
+}
+
+function installAutoPlacement(): void {
+  if (_placementObserver || typeof MutationObserver === "undefined") return;
+  _placementObserver = new MutationObserver((records) => {
+    for (const rec of records) {
+      if (rec.type !== "attributes" || rec.attributeName !== "class") continue;
+      const el = rec.target;
+      if (!(el instanceof HTMLElement)) continue;
+      if (!el.matches(MENU_SELECTOR) || !el.classList.contains("open")) continue;
+      // Only the closed → open edge places the menu: placeDropdown itself
+      // toggles `settings-dropdown--up`, which must not re-enter this handler.
+      if ((rec.oldValue || "").split(/\s+/).includes("open")) continue;
+      placeOpenMenu(el);
+    }
+  });
+  _placementObserver.observe(document.documentElement, {
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["class"],
+    attributeOldValue: true,
+  });
+  window.addEventListener("resize", scheduleReplaceOpenMenus);
+  document.addEventListener("scroll", scheduleReplaceOpenMenus, true);
+}
+
+if (typeof document !== "undefined") installAutoPlacement();

@@ -817,10 +817,16 @@ async def test_handle_admin_reload_skips_a_session_with_a_turn_in_flight(data_ro
     """
     from encre.server.admin import handle_admin
 
+    from encre.execution import session_execution_id
+
     manager, info = _manager(data_root, _config(model="busy"))
     loop = info.agent.loop
     before = loop.config
-    info.agent_task = asyncio.get_running_loop().create_future()
+    # Run ownership is the durable execution lease; the asyncio task handle is
+    # only a local transport.  Claim the lease the loop claims on a real turn.
+    manager._execution_kernel.claim(
+        session_execution_id(info.session_id), kind="session_turn"
+    )
 
     status, body, _headers = handle_admin("/reload", manager, None)
 

@@ -160,7 +160,12 @@ class DecayState:
     """Freshness/usage bookkeeping that drives forgetting (Task 5).
 
     Args:
-        last_access: Wall-clock time of the most recent access or reference.
+        last_access: Wall-clock time of the most recent access or reference
+            (retrieval included -- diagnostic only, never a retention clock).
+        last_confirmed: Wall-clock time of the last *reinforcement* (creation,
+            explicit rewrite, promotion or a user confirmation).  Retention
+            decay is anchored here; ``0.0`` marks a legacy record whose anchor
+            falls back to ``last_access``.
         access_count: Confirmed uses -- how many *verified* outcomes this
             memory took part in.  Promotion, the stable-profile gate and the
             protection rule all read it, so retrieval alone never raises it.
@@ -185,6 +190,7 @@ class DecayState:
     """
 
     last_access: float = field(default_factory=time.time)
+    last_confirmed: float = 0.0
     access_count: int = 0
     observations: int = 0
     retrieval_hits: int = 0
@@ -199,6 +205,7 @@ class DecayState:
         """Return a JSON-serialisable dict representation."""
         return {
             "last_access": self.last_access,
+            "last_confirmed": self.last_confirmed,
             "access_count": self.access_count,
             "observations": self.observations,
             "retrieval_hits": self.retrieval_hits,
@@ -229,6 +236,7 @@ class DecayState:
         )
         return cls(
             last_access=_as_float(data.get("last_access"), time.time()),
+            last_confirmed=_as_float(data.get("last_confirmed"), 0.0),
             access_count=legacy_access,
             observations=_as_int(data.get("observations"), 0),
             retrieval_hits=_as_int(data.get("retrieval_hits"), 0),

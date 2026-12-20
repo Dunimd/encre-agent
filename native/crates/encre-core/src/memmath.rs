@@ -195,10 +195,11 @@ pub fn sparse_cosine_similarity(a: &HashMap<String, f64>, b: &HashMap<String, f6
     }
     let norm_a: f64 = a.values().map(|v| v * v).sum();
     let norm_b: f64 = b.values().map(|v| v * v).sum();
-    if norm_a == 0.0 || norm_b == 0.0 {
+    let denom = (norm_a * norm_b).sqrt();
+    if denom == 0.0 {
         return 0.0;
     }
-    dot / (norm_a * norm_b)
+    (dot / denom).clamp(-1.0, 1.0)
 }
 
 /// Jaccard similarity of the token sets of two texts.

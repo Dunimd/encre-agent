@@ -49,15 +49,18 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from encre.prompts.loader import PromptLoader
+
+_prompt_loader = PromptLoader()
+
 
 class AgentMode(str, Enum):
     """The capability profiles of the single Encre engine.
 
-    ``IDLE`` is the diurnal-autonomy state: the same agent self-running on
-    due commitments and memory curation while the user is away.  It is never
-    selected by the user -- the proactive governor drives it -- and its runs
-    live in isolated sub-agent sessions so user-initiated turns are never
-    affected.
+    ``IDLE`` is the unattended self-run state: the same Firmiana agent awake
+    while the user is away, with nothing mandatory.  It is never selected by
+    the user -- the proactive governor drives it -- and its runs live in
+    isolated sub-agent sessions so user-initiated turns are never affected.
     """
 
     GENERAL = "general"
@@ -162,13 +165,7 @@ GENERAL_PROFILE = ModeProfile(
     contract_inject=False,
     workspace_delegation=False,
     preserve_verify_evidence=True,
-    prompt_gain=(
-        "You are in GENERAL mode: no project workspace is bound. The live "
-        "response register still decides what kind of turn this is -- this "
-        "mode says WHERE anything produced goes (the session files directory) "
-        "and not WHETHER this turn produces something. When it does, the bar "
-        "is the same as any production artefact: usable exactly as delivered."
-    ),
+    prompt_gain=_prompt_loader.load("general", category="modes"),
 )
 
 # Production-grade profile: effect-first, heavier verification budgets,
@@ -185,14 +182,7 @@ WORKSPACE_PROFILE = ModeProfile(
     contract_inject=True,
     workspace_delegation=True,
     preserve_verify_evidence=True,
-    prompt_gain=(
-        "You are in WORKSPACE mode: production-grade, effect-first work inside "
-        "a project workspace.  Follow the workspace conventions, keep changes "
-        "in scope, and verify your work -- production artifacts are not "
-        "finished until the checks pass.  This raises the bar on what counts "
-        "as done; it does not turn a question or a conversation into a change "
-        "request.  The live response register decides that."
-    ),
+    prompt_gain=_prompt_loader.load("workspace", category="modes"),
 )
 
 # Headless background profile: no interactive gates, quieter parallelism.
@@ -208,12 +198,7 @@ AUTOMATION_PROFILE = ModeProfile(
     contract_inject=False,
     workspace_delegation=False,
     preserve_verify_evidence=True,
-    prompt_gain=(
-        "You are in AUTOMATION mode: a headless background job, always a work "
-        "register -- there is no one to chat with or to ask.  Finish the task "
-        "in this run, deliver production-grade output rather than a demo, and "
-        "report results plainly."
-    ),
+    prompt_gain=_prompt_loader.load("automation", category="modes"),
 )
 
 
@@ -233,14 +218,7 @@ IDLE_PROFILE = ModeProfile(
     contract_inject=False,
     workspace_delegation=False,
     preserve_verify_evidence=True,
-    prompt_gain=(
-        "You are in IDLE mode: a diurnal-autonomy self-run.  The user is "
-        "away; nobody will answer questions and nothing here may interrupt "
-        "them later with noise.  Work quietly on exactly the duty stated in "
-        "the prompt (a due commitment or a memory-curation task), keep the "
-        "run short, leave durable results in memory/files rather than "
-        "waiting for a response, and report plainly when done."
-    ),
+    prompt_gain=_prompt_loader.load("idle", category="modes"),
 )
 
 _PROFILES: dict[AgentMode, ModeProfile] = {

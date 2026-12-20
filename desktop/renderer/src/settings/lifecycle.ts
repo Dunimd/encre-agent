@@ -147,7 +147,7 @@ export function handleDesktopTapImpl(this: any): void {
       clearTimeout(_eeTapTimer);
       _eeTapTimer = 0;
     }
-    window.electronAPI?.openChildWindow("easter-egg", "✦ Nebula");
+    window.electronAPI?.openChildWindow("easter-egg", "✦ For You");
   }
 }
 
@@ -202,6 +202,7 @@ export function openModelCreateImpl(this: any): void {
 
 export function updateSidebarNavImpl(this: any): void {
   const labelMap: Record<string, string> = {
+    account: t("sidebar.account"),
     general: t("sidebar.general"),
     personalization: t("sidebar.personalization"),
     flow: t("sidebar.flow"),
@@ -215,17 +216,17 @@ export function updateSidebarNavImpl(this: any): void {
     mcp: t("sidebar.mcp"),
     library: t("sidebar.library"),
     skills: t("sidebar.skills"),
-    ember: t("sidebar.ember"),
+    firmiana: t("sidebar.firmiana"),
     developer: t("sidebar.developer"),
     about: t("sidebar.about"),
   };
   this.nav.querySelectorAll<HTMLElement>(".settings-nav-item").forEach((item) => {
     const panel = item.getAttribute("data-panel");
     if (panel && labelMap[panel]) {
-      // Several nav items lead with a glyph span (`.sa-agent-mark`,
-      // `.ember-dots`) instead of a `<i data-lucide>`. Target the label by its
-      // `data-i18n` key — a positional `span:not(...)` selector lands on the
-      // glyph slot and replaces the mark with text.
+      // Several nav items lead with a glyph span (`.sa-agent-mark`) instead of
+      // a `<i data-lucide>`. Target the label by its `data-i18n` key — a
+      // positional `span:not(...)` selector lands on the glyph slot and
+      // replaces the mark with text.
       const span = item.querySelector("span[data-i18n]");
       if (span) span.textContent = labelMap[panel];
     }
@@ -507,6 +508,9 @@ export function switchPanelImpl(this: any, id: PanelId): void {
   if (id === "skills") {
     this.panels.skills.classList.add("active");
     this.renderSkills();
+  } else if (id === "account") {
+    this.panels.account.classList.add("active");
+    this.renderAccount();
   } else if (id === "hooks") {
     this.panels.hooks.classList.add("active");
     this.requestModeHooks();
@@ -525,6 +529,9 @@ export function switchPanelImpl(this: any, id: PanelId): void {
     this.renderModel();
   } else if (id === "gateway") {
     this.panels.gateway.classList.add("active");
+    // Pull a fresh snapshot on every visit: connector plugins may have been
+    // registered or hot-reloaded after the socket connected.
+    send({ type: "get_gateway_status" });
     this.renderGateway();
   } else if (id === "assist") {
     // Assist Panels: one landing page lists every auxiliary surface
@@ -545,12 +552,12 @@ export function switchPanelImpl(this: any, id: PanelId): void {
   } else if (id === "agent") {
     this.panels.agent.classList.add("active");
     this.renderAgent();
-  } else if (id === "ember") {
-    // Ember hosts the self-evolution console; the memory graph is a drill-in
+  } else if (id === "firmiana") {
+    // Firmiana hosts the self-evolution console; the memory graph is a drill-in
     // view of this panel, not a separate settings destination.
     // one.
-    this.panels.ember.classList.add("active");
-    this.renderEmberPanel();
+    this.panels.firmiana.classList.add("active");
+    this.renderFirmianaPanel();
   } else if (id === "usage") {
     this.panels.usage.classList.add("active");
     void this._renderUsageSection();
@@ -571,6 +578,9 @@ export function switchPanelImpl(this: any, id: PanelId): void {
   } else if (id === "plugins") {
     this.panels.plugins.classList.add("active");
     this.renderPlugins();
+  } else if (id === "about") {
+    this.panels.about.classList.add("active");
+    this.renderAbout();
   } else {
     // Plugin-contributed panels are not part of the constructor-time
     // `panels` snapshot; resolve them from the DOM by id.
@@ -640,6 +650,7 @@ export function renderAllImpl(this: any): void {
     if (!visible(id)) return;
     scheduleRender(`settings:${id}`, () => runRenderPhase("settings-panel", id, fn), 60);
   };
+  run("account", () => this.renderAccount());
   run("general", () => this.renderGeneral());
   run("personalization", () => this.renderPersonalization());
   run("flow", () => this.renderFlow());
@@ -655,7 +666,7 @@ export function renderAllImpl(this: any): void {
   run("library", () => this.renderLibrary());
   run("skills", () => this.renderSkills());
   run("hooks", () => this.renderHooks());
-  run("ember", () => this.renderEmberPanel());
+  run("firmiana", () => this.renderFirmianaPanel());
   run("mcp", () => this.renderMcp());
   run("git", () => this.renderGit());
   run("worktrees", () => this.renderWorktrees());

@@ -333,8 +333,8 @@
 }
 .shortcut-key-btn.recording {
   /* Monochrome "in progress" state · accent tokens only, same understated
-     language as .tool-spinner, instead of a saturated glow that fought the
-     grey design system. */
+     language as the unified loading ring, instead of a saturated glow that
+     fought the grey design system. */
   background: var(--accent-light);
   border-color: var(--text-primary);
   color: var(--text-primary);
@@ -345,17 +345,12 @@
 .shortcut-key-btn.recording:hover {
   background: var(--accent-light);
 }
-/* Mini spinner ring ahead of the number · the same idiom the tool rows use
-   for "running", so recording reads as a live state, not a warning. */
-.shortcut-key-btn.recording::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  flex-shrink: 0;
-  border: 1.5px solid var(--accent);
-  border-top-color: transparent;
-  border-radius: 50%;
-  animation: spin var(--loop-spin) linear infinite;
+/* Mini unified ring ahead of the number · the same .ea-spinner every other
+   waiting state uses, tinted accent (danger in the final 5 seconds). */
+.shortcut-key-btn.recording .ea-spinner {
+  --ea-spinner-size: 10px;
+  --ea-spinner-track: var(--accent);
+  --ea-spinner-head: transparent;
 }
 /* Last 5 seconds: shift to the danger token so urgency reads while staying
    inside the monochrome language. */
@@ -363,9 +358,8 @@
   border-color: var(--error);
   color: var(--error);
 }
-.shortcut-key-btn.recording.urgent::before {
-  border-color: var(--error);
-  border-top-color: transparent;
+.shortcut-key-btn.recording.urgent .ea-spinner {
+  --ea-spinner-track: var(--error);
 }
 .shortcut-key-btn .key-icon {
   font-size: 13px;
@@ -559,7 +553,6 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-gutter: stable;
 }
 
 /* The history rows no longer animate on their own: the whole "All tasks"
@@ -776,6 +769,16 @@
 
 .search-results:empty {
   display: none;
+}
+
+.search-loading-spinner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 0;
+}
+.search-loading-spinner .ea-spinner {
+  --ea-spinner-size: 20px;
 }
 
 .search-result-item {

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
+# You may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -483,12 +484,26 @@ def _plugin_write_paths(plugin_name: str, grants: dict[str, Any] | None) -> list
     return paths
 
 
-#: Set once a native sandbox spawn has timed out.  The Rust call that hung
-#: cannot be interrupted from Python, so every later attempt would burn another
-#: full timeout (and strand another thread) while the plain-subprocess fallback
-#: is still available.  One bad spawn therefore disables the native path for the
-#: rest of the process instead of degrading every subsequent plugin activation.
+#: Set when a native sandbox spawn has timed out.  The Rust call that hung
+#: cannot be interrupted from Python, so retrying immediately would burn
+#: another full timeout (and strand another thread) while the plain-subprocess
+#: fallback is still available.  The block is a cooldown, not a verdict: the
+#: hung call usually *finishes* in the background — on Windows it is paying the
+#: one-time AppContainer ACL propagation through the interpreter and
+#: site-packages trees (minutes on a large install, milliseconds once cached) —
+#: so the next attempt after the cooldown gets real OS confinement.
 _native_spawn_unavailable = False
+_native_spawn_unavailable_at = 0.0
+
+#: How long to stay on the plain-subprocess fallback after a timed-out spawn.
+_NATIVE_RETRY_COOLDOWN = 60.0
+
+
+def _native_spawn_allowed() -> bool:
+    """Whether to attempt the native sandbox spawn again."""
+    if not _native_spawn_unavailable:
+        return True
+    return time.monotonic() - _native_spawn_unavailable_at >= _NATIVE_RETRY_COOLDOWN
 
 
 def _spawn_native_worker(
@@ -498,10 +513,11 @@ def _spawn_native_worker(
     pkg_dir: Path,
     plugin_name: str,
     grants: dict[str, Any] | None,
+    timeout: float = 15.0,
 ) -> _NativeSandboxProcess | None:
     """Spawn through Rust; ``None`` means this native build has no API."""
-    global _native_spawn_unavailable
-    if _native_spawn_unavailable:
+    global _native_spawn_unavailable, _native_spawn_unavailable_at
+    if not _native_spawn_allowed():
         return None
     try:
         from encre import native as _native
@@ -514,7 +530,7 @@ def _spawn_native_worker(
 
         def _spawn() -> None:
             try:
-                result["value"] = spawn(
+                value = spawn(
                     argv,
                     cwd,
                     env,
@@ -522,18 +538,29 @@ def _spawn_native_worker(
                     _plugin_read_paths(pkg_dir, grants),
                     _plugin_write_paths(plugin_name, grants),
                 )
+                result["value"] = value
+                if result.get("abandoned"):
+                    # The caller already fell back: kill the child instead of
+                    # leaking a confined process that nobody owns.
+                    with contextlib.suppress(Exception):
+                        value[0].kill()
             except BaseException as exc:
                 result["error"] = exc
 
         worker = threading.Thread(target=_spawn, name="native-sandbox-spawn", daemon=True)
         worker.start()
-        worker.join(timeout=15.0)
+        worker.join(timeout=timeout)
         if worker.is_alive():
+            result["abandoned"] = True
             _native_spawn_unavailable = True
+            _native_spawn_unavailable_at = time.monotonic()
             logger.warning(
-                "Native plugin sandbox spawn timed out for '%s'; falling back "
-                "to subprocess isolation for the rest of this process",
+                "Native plugin sandbox spawn timed out for '%s' after %.0fs; "
+                "using subprocess isolation meanwhile (the OS sandbox is "
+                "retried after %.0fs)",
                 plugin_name,
+                timeout,
+                _NATIVE_RETRY_COOLDOWN,
             )
             return None
         if "error" in result:
@@ -580,6 +607,9 @@ class ProcessTransport(PluginTransport):
         self._pkg_dir = pkg_dir
         self._plugin_name = plugin_name
         self._require_isolation = require_isolation
+        # Exact ``activate`` RPC (context + grants), replayed verbatim on
+        # respawn so a restarted worker is never left without its grants.
+        self._activate_params: dict[str, Any] | None = None
         self._isolation_level = "none"
         self._limits = resource_limits or {}
         # Engine resource-grant payload (compiled from the manifest by
@@ -672,6 +702,11 @@ class ProcessTransport(PluginTransport):
             from encre.plugins.state import state_path
 
             env["ENCRE_PLUGIN_STATE_PATH"] = str(state_path(self._plugin_name))
+            # Grants travel with the spawn, not just with the later ``activate``
+            # RPC: the worker installs its interception layer with these in
+            # force, so import-time I/O is arbitrated too.
+            env["ENCRE_PLUGIN_NAME"] = self._plugin_name
+            env["ENCRE_PLUGIN_RESOURCES"] = json.dumps(self._resource_grants, ensure_ascii=False)
         if not _IS_WINDOWS:
             # POSIX sandbox: the worker self-applies RLIMIT_AS before any
             # plugin code runs; the byte cap is resolved by Rust.
@@ -684,16 +719,16 @@ class ProcessTransport(PluginTransport):
             env["PYTHONPATH"] = pkg_dir_str + os.pathsep + pythonpath
         try:
             # The native Windows sandbox deadlocks inside spawn_confined when
-            # the plugin package path contains non-ASCII characters (the
-            # product data root is under the user profile).  Optional
-            # isolation therefore falls back to the plain child process;
-            # plugins that explicitly require isolation still take the native
-            # path and fail honestly instead of silently downgrading.
-            use_native = not (
-                _IS_WINDOWS
-                and not str(self._pkg_dir).isascii()
-                and not self._require_isolation
+            # a path it has to confine is non-ASCII: the plugin package path
+            # (the product data root lives under the user profile) and the
+            # interpreter path are both handed to it.  Optional isolation
+            # therefore falls back to the plain child process; plugins that
+            # explicitly require isolation still take the native path and
+            # fail honestly instead of silently downgrading.
+            native_path_unsafe = _IS_WINDOWS and not (
+                str(self._pkg_dir).isascii() and sys.executable.isascii()
             )
+            use_native = not (native_path_unsafe and not self._require_isolation)
             native = (
                 _spawn_native_worker(
                     [sys.executable, str(_WORKER_SCRIPT)],
@@ -702,6 +737,10 @@ class ProcessTransport(PluginTransport):
                     self._pkg_dir,
                     self._plugin_name,
                     self._resource_grants,
+                    # Isolation is a bonus here, not a requirement: do not
+                    # stall the first tool call while Windows propagates the
+                    # AppContainer ACLs through the interpreter trees.
+                    timeout=15.0 if self._require_isolation else 5.0,
                 )
                 if use_native
                 else None
@@ -782,7 +821,9 @@ class ProcessTransport(PluginTransport):
             # found" after the reconnect.
             self._respawned = False
             with contextlib.suppress(Exception):
-                self._rpc_locked("activate", {"context": {}})
+                # Replay the exact activation RPC so the fresh worker gets the
+                # same resource grants as the original one.
+                self._rpc_locked("activate", self._activate_params or {"context": {}})
         if timeout_override is not None:
             timeout = float(timeout_override)
         else:
@@ -905,20 +946,19 @@ class ProcessTransport(PluginTransport):
             self._watchdog = None
 
     def activate(self, context_snapshot: dict[str, Any] | None = None) -> bool:
+        params: dict[str, Any] = {
+            "context": context_snapshot or {},
+            # Deploy the manifest resource grants into the child's own
+            # permission-engine instance (every process runs one) and
+            # name the plugin so its controlled ``resources`` API
+            # arbitrates identically to a local plugin.
+            "plugin": self._plugin_name,
+            "resources": self._resource_grants,
+        }
+        self._activate_params = params
         if not self._ensure_process():
             return False
-        result = self._rpc(
-            "activate",
-            {
-                "context": context_snapshot or {},
-                # Deploy the manifest resource grants into the child's own
-                # permission-engine instance (every process runs one) and
-                # name the plugin so its controlled ``resources`` API
-                # arbitrates identically to a local plugin.
-                "plugin": self._plugin_name,
-                "resources": self._resource_grants,
-            },
-        )
+        result = self._rpc("activate", params)
         if isinstance(result, dict):
             if result.get("ok") is False:
                 return False
@@ -1193,7 +1233,12 @@ class RemoteToolProxy:
         }
 
 
-def create_transport(manifest: Any, plugin: Any = None, pkg_dir: Path | None = None, mode: str | None = None) -> PluginTransport:
+def create_transport(
+    manifest: Any,
+    plugin: Any = None,
+    pkg_dir: Path | None = None,
+    mode: str | None = None,
+) -> PluginTransport:
     """Select and instantiate the appropriate transport for a plugin.
 
     *mode* overrides the manifest value (used by the registry's strong-

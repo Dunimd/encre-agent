@@ -207,6 +207,16 @@ def _config(**overrides: Any) -> EncreConfig:
     return EncreConfig(**base)
 
 
+@pytest.fixture(autouse=True)
+def _fresh_shared_engine():
+    """Drop the process-wide evolution engine so each test owns its data root."""
+    from encre.improve.evolution import engine as evolution_engine
+
+    evolution_engine._shared_engine = None
+    yield
+    evolution_engine._shared_engine = None
+
+
 @pytest.fixture
 def data_root(tmp_path, monkeypatch):
     """Isolate the encrypted data root to ``tmp_path``."""
@@ -245,7 +255,7 @@ def _sdk(
 
 
 def test_sdk_wraps_the_session_and_registry_it_was_given(data_root):
-    """The SDK drives the caller's session and registry, and wires builtins."""
+    """The SDK drives the caller's session and registry verbatim."""
     backend = _ScriptedBackend()
     registry = ToolRegistry()
     sdk, _ = _sdk(data_root, backend, registry)
@@ -258,14 +268,9 @@ def test_sdk_wraps_the_session_and_registry_it_was_given(data_root):
     assert sdk.config is sdk.session.config
     assert sdk.loop.config is sdk.session.config
     assert isinstance(sdk.event_bus, EventSourcedBus)
-    # The harness builtins are registered on top of the caller's tools.
-    # ``web_fetch`` is not one of them: it ships as the ea-tool-web-fetch
-    # plugin, so it only reaches the model through the plugin system.
+    # Capability tools are plugins, not harness builtins: the SDK must not
+    # mutate the registry it was handed.
     assert _TOOL_NAME in sdk.tool_registry.list_tools()
-    for builtin in ("file_read", "file_write", "file_edit", "bash",
-                    "web_search"):
-        assert builtin in sdk.tool_registry.list_tools()
-    assert "web_fetch" not in sdk.tool_registry.list_tools()
 
 
 def test_sdk_publishes_itself_as_the_parent_loop(data_root):
@@ -358,10 +363,18 @@ async def test_sdk_run_streams_the_events_of_every_turn(data_root):
     assert finishes == ["stop"]
     assert backend.chat_calls == 3
 
-    # The transcript is the loop's, persisted on the caller's session.
+    # The transcript is the loop's, persisted on the caller's session.  The
+    # loop may stage synthetic user turns (steering / recovery); only the
+    # caller's own prompt counts as a conversation turn.
     roles = [m.get("role") for m in sdk.session.messages]
     assert roles.count("tool") == 2
-    assert roles.count("user") == 1
+    users = [
+        m
+        for m in sdk.session.messages
+        if m.get("role") == "user" and not m.get("is_synthetic")
+    ]
+    assert len(users) == 1
+    assert users[0].get("content") == "probe twice"
 
 
 async def test_sdk_aclose_releases_the_backend_once_per_call(data_root):
@@ -541,6 +554,10 @@ class _RecordingManager:
     def _schedule_save(self, info: Any) -> None:
         """Record one deferred save request for later inspection."""
         self.saved.append(info)
+
+    def mark_session_event(self, sid: str | None) -> None:
+        """Record that an event touched the session (persistence dirty flag)."""
+        self.states.append((sid, "event"))
 
 
 class _Info:

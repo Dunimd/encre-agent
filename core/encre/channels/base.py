@@ -35,7 +35,7 @@ created by this module: any client endpoint that can implement
 no I/O, and holds no buffering policy. All of that belongs to a subclass,
 because the framing and lifecycle rules differ completely between the
 websocket transport, the HTTP server in :mod:`encre.transport.http.channel`,
-and the REPL in :mod:`encre.channels.terminal`.
+and the JSONL headless transport in :mod:`encre.headless`.
 
 The router is threaded into :meth:`Channel.start` rather than stored by the
 base class on purpose. It keeps the base stateless and lets a server own and

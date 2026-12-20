@@ -77,7 +77,7 @@ class _GenerateImagePlugin(EncrePlugin):
         provides_tools=['edit_image', 'generate_image', 'image_variation'],
         provides_skills=["tool-edit_image", "tool-generate_image", "tool-image_variation"],
         activation_events=[],
-        permissions=[],
+        permissions=["tools:register"],
     )
 
     def get_tools(self) -> list:

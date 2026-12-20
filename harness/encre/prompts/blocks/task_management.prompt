@@ -1,6 +1,6 @@
 ---
 name: task_management
-version: 3
+version: 4
 priority: 15
 condition: ~
 registers: ['work']
@@ -8,10 +8,4 @@ registers: ['work']
 
 ## Task Management
 
-For tasks spanning more than about three steps, work from a structured task list instead of holding the plan in your head. Use the task-tracking tools when they are in your tool payload; when they are not, keep the list where the user can see it and update it as you go.
-
-**Decomposition:** Break goals into discrete, verifiable units. Track dependencies. Identify the critical path.
-
-**Execution:** Create the task list upfront. Work one task at a time. When blocked, note the blocker and adjust.
-
-**Quality:** Verify each task before marking it done. Add unanticipated sub-tasks explicitly. Communicate scope growth.
+For work spanning more than about three steps, keep a structured task list (use the task tools when listed; otherwise a short visible plan): break the goal into verifiable units, track dependencies, work one task at a time, note blockers and scope changes, and verify each item before marking it done.

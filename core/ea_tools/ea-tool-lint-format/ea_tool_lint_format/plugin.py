@@ -84,7 +84,19 @@ class _LintFormatPlugin(EncrePlugin):
         # - filesystem:write -- mode="fix"/"format" rewrites files in place
         # - process:exec     -- ruff/eslint/prettier/cargo run as real
         #                       subprocesses on the local machine
-        permissions=['filesystem:read', 'filesystem:write', 'process:exec'],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # Workspace detection stats manifests, the fixers rewrite files, and
+        # the linters/formatters run through a fixed program set:
+        # ``python -m ruff``, ``npx``/``npm`` for eslint+prettier, ``cargo``.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "file_read": ["**"],
+            "file_write": ["**"],
+            "process_spawn": ["python", "npx", "npm", "cargo"],
+        },
     )
 
     def get_tools(self) -> list:

@@ -45,11 +45,11 @@ knowledge survives across agent sessions.
 """
 
 import os
-import time
 from dataclasses import dataclass
 from typing import Any
 
 from encre import get_logger
+from encre.time_format import format_datetime
 
 logger = get_logger("encre.soul")
 
@@ -319,7 +319,7 @@ class EncreSoulSystem:
             self.load()
         existing = self._files.user
         # ISO-style timestamp: readable by hand and sortable as a string.
-        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        timestamp = format_datetime(seconds=True)
         new_entry = f"\n\n_Learned {timestamp}:_\n{note}"
         updated = existing + new_entry
         self.update_user(updated)

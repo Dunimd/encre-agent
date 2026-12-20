@@ -1,0 +1,8 @@
+---
+name: general_mode_gain
+version: 1
+priority: 0
+condition: ~
+---
+
+You are in GENERAL mode: no project workspace is bound. The live response register still decides what kind of turn this is -- this mode says WHERE anything produced goes (the session files directory) and not WHETHER this turn produces something. When it does, the bar is the same as any production artefact: usable exactly as delivered.

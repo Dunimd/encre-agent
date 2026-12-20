@@ -47,7 +47,8 @@ _test_telemetry_dir = tempfile.mkdtemp(prefix="encre_test_telemetry_")
 os.environ["ENCRE_DATA_DIR"] = _test_telemetry_dir
 from encre.ratelimit import EncreRateLimiter, RateLimitResult
 from encre.ssrf import EncreSSRFGuard
-from encre.telemetry import EncreTelemetry, RetryRecord, ToolCallRecord, TurnRecord
+from encre.events.retry import RetryObservation
+from encre.telemetry import EncreTelemetry, ToolCallRecord, TurnRecord
 
 
 class TestSSRFGuard:
@@ -149,13 +150,13 @@ class TestSSRFGuard:
         assert hostname is None
 
     def test_verify_clear_dns_cache(self):
-        """Validate that clear_dns_cache empties the internal DNS cache.
+        """Validate that clear_dns_cache resets resolution state safely.
 
-        Cache clearing must drop every cached resolution so the next request
-        performs a fresh DNS lookup, leaving _dns_cache at length zero.
+        DNS state lives in the Rust engine, so the contract is that clearing
+        is idempotent and leaves classification correct.
         """
         self.guard.clear_dns_cache()
-        assert len(self.guard._dns_cache) == 0
+        assert self.guard.is_blocked_hostname("8.8.8.8") is False
 
 
 class TestRateLimiter:
@@ -275,13 +276,13 @@ class TestConfig:
         assert cfg.backend_kwargs["temperature"] == 0.7
 
     def test_verify_permission_mode_default(self):
-        """Validate that the default permission_mode is 'bypass'.
+        """Validate that the default permission_mode is 'auto'.
 
-        The default policy allows all tool executions without user
-        confirmation, so 'bypass' is expected out of default construction.
+        The canonical default routes decisions through the safety policy
+        engine, which auto-approves benign calls and prompts otherwise.
         """
         cfg = EncreConfig()
-        assert cfg.permission_mode == "bypass"
+        assert cfg.permission_mode == "auto"
 
     def test_verify_sandbox_enabled_default(self):
         """Validate that sandbox_enabled defaults to True.
@@ -305,7 +306,7 @@ class TestConfig:
 class TestTelemetry:
     """Validate the EncreTelemetry record types and summary pipeline.
 
-    Covers ToolCallRecord, TurnRecord and RetryRecord construction, the three
+    Covers ToolCallRecord, TurnRecord and RetryObservation construction, the three
     record_* appenders, get_summary aggregation, flush serialisation, reset,
     and the no-op behaviour of a disabled telemetry instance.
     """
@@ -344,12 +345,12 @@ class TestTelemetry:
         assert tr.latency_ms == 3000.0
 
     def test_verify_retry_record(self):
-        """Validate that RetryRecord stores attempt, error_type, error_detail, delay_s.
+        """Validate that RetryObservation stores attempt, error_type, error_detail, delay_s.
 
         Retry records must capture the full error context for later
         error-rate analysis, so every field is asserted.
         """
-        rr = RetryRecord(
+        rr = RetryObservation(
             attempt=2, error_type="http_status", error_detail="429", delay_s=1.0
         )
         assert rr.attempt == 2

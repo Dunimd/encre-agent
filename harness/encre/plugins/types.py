@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -107,7 +108,6 @@ class PluginManifest:
     # (ships with the app, removable/reinstallable), "user" (third-party).
     tier: str = "user"
     dependencies: list[str] = field(default_factory=list)
-    min_ea_version: str = "0.5.1"
     engines: dict[str, str] = field(default_factory=dict)
 
     # -- Activation semantics --------------------------------------------------
@@ -195,6 +195,11 @@ class PluginManifest:
     # ``config.sub_agents`` — they never touch the main agent's identity.
     provides_mcp: list[dict[str, Any]] = field(default_factory=list)
     provides_agent: list[dict[str, Any]] = field(default_factory=list)
+    #: Rule contributions (v0.8+).  ``provides_rules`` lists the rule names a
+    #: plugin declares under ``contributes.rules``; the rule documents
+    #: themselves are loaded from the package via ``get_rules()``.  Rules are
+    #: plugin-only — there is no file-system (global/project) rule scan.
+    provides_rules: list[str] = field(default_factory=list)
 
     #: Declarative tool presentation overrides (v0.6+).  Each entry is
     #: ``{"name": str, "meta": {"icon"|"label"|"card"|"body"|"hidden"|"prefix"
@@ -263,9 +268,9 @@ class PluginManifest:
         """Compile the ``resources`` grants into the engine payload (JSON).
 
         Single source of truth shared by the parent-process engine push and
-        the subprocess transport: the plugin's own package directory is
-        implicitly granted for read and write, everything else is
-        fail-closed from ``[tool.ea.resources]``.
+        the subprocess transport: the plugin's own package directory and its
+        ``context.data_dir`` are implicitly granted for read and write,
+        everything else is fail-closed from ``[tool.ea.resources]``.
         """
         grants = self.resources if isinstance(self.resources, dict) else {}
 
@@ -279,8 +284,23 @@ class PluginManifest:
         file_write = _strings("file_write")
         pkg_dir = str(getattr(self, "pkg_dir", "") or "")
         if pkg_dir:
-            file_read.append(pkg_dir)
-            file_write.append(pkg_dir)
+            # The bare directory covers ``open(pkg_dir)``; ``/**`` is what
+            # actually covers the files inside it, because the engine compares
+            # globs literally instead of treating a directory as a prefix.
+            file_read.extend([pkg_dir, f"{pkg_dir}/**"])
+            file_write.extend([pkg_dir, f"{pkg_dir}/**"])
+        # ``context.data_dir`` is documented as the place a plugin keeps its own
+        # files, so it is implicitly granted the same way the package is;
+        # without this every plugin that follows the SDK would be denied.
+        try:
+            from encre.paths import get_data_dir
+
+            own_dir = str(get_data_dir("plugins", self.name))
+        except Exception:  # noqa: BLE001 - never break payload compilation
+            own_dir = ""
+        if own_dir:
+            file_read.extend([own_dir, f"{own_dir}/**"])
+            file_write.extend([own_dir, f"{own_dir}/**"])
         return json.dumps(
             {
                 "network": _strings("network"),
@@ -323,21 +343,13 @@ class PluginManifest:
 
     @property
     def encre_engine(self) -> str:
-        """Authoritative harness compatibility range (``engines["encre"]``).
-
-        Falls back to the legacy ``min_ea_version`` field when the
-        ``engines`` map is unset, so hand-built manifests keep working.
-        New manifests should declare ``engines = {"encre": ">=0.5"}``.
-        """
-        return self.engines.get("encre") or self.min_ea_version
+        """Authoritative harness compatibility range (``engines["encre"]``)."""
+        return self.engines.get("encre", "")
 
     @encre_engine.setter
     def encre_engine(self, value: str) -> None:
-        """Set ``engines["encre"]`` and mirror into legacy fields (dual-write)."""
+        """Set ``engines["encre"]``."""
         self.engines["encre"] = value
-        # Keep the legacy fields consistent for consumers that still read
-        # them directly (they are deprecated aliases, not authoritative).
-        self.min_ea_version = value
 
     @property
     def is_lazy(self) -> bool:
@@ -363,7 +375,6 @@ class PluginManifest:
             "source": self.source.value,
             "tier": self.tier,
             "dependencies": self.dependencies,
-            "min_ea_version": self.min_ea_version,
             "tags": self.tags,
             "provides_tools": self.provides_tools,
             "provides_skills": self.provides_skills,
@@ -387,6 +398,7 @@ class PluginManifest:
             "provides_memory": self.provides_memory,
             "provides_mcp": self.provides_mcp,
             "provides_agent": self.provides_agent,
+            "provides_rules": self.provides_rules,
             "tools_meta": self.tools_meta,
             "danger_levels": self.danger_levels,
             "resources": self.resources,
@@ -420,7 +432,6 @@ class EncrePlugin:
                 source=PluginSource.PROJECT,
                 tier="system-default",
                 dependencies=[],
-                min_ea_version="0.5.1",
                 engines={"encre": ">=0.5"},
                 activation="core",
                 activation_events=[],
@@ -442,8 +453,27 @@ class EncrePlugin:
         return []
 
     def get_skills(self) -> list[Any]:
-        """Return skills provided by this plugin."""
-        return []
+        """Return skills provided by this plugin.
+
+        Defaults to the manifest's ``contributes.skills`` entries, so both
+        declarative plugins and packaged EA plugins (whose discovery mirrors
+        the shipped ``skills/`` tree into ``contributes.skills``) expose their
+        skills as soon as they are activated.  Override for dynamic skills.
+        """
+        from encre.plugins.manifest import load_manifest_skills
+
+        return load_manifest_skills(self.manifest)
+
+    def get_rules(self) -> list[dict[str, Any]]:
+        """Return rule documents provided by this plugin.
+
+        Defaults to the manifest's ``contributes.rules`` entries (markdown
+        files relative to the package or inline contents).  Rules are
+        plugin-owned: deactivating the plugin withdraws them.
+        """
+        from encre.plugins.manifest import load_manifest_rules
+
+        return load_manifest_rules(self.manifest)
 
     def get_hooks(self) -> list[tuple[str, Any]]:
         """Return (event_type, handler) pairs provided by this plugin."""

@@ -137,7 +137,7 @@ class _WorkflowPlugin(EncrePlugin):
         # the workflow tool only reads files that the user has explicitly
         # pointed the agent at; it does not need extra filesystem,
         # network, or system access.
-        permissions=[],
+        permissions=["tools:register"],
     )
 
     def get_tools(self) -> list:

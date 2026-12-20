@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -272,8 +273,8 @@ def setup_logging(
     level: str = "INFO",
     json_format: bool = False,
     log_file: str = "",
-    rotation: str = "10 MB",
-    retention: str = "7 days",
+    rotation: str | None = "10 MB",
+    retention: str | None = "7 days",
     intercept_stdlib: bool = True,
 ) -> None:
     """Configure Encre logging.
@@ -298,8 +299,10 @@ def setup_logging(
         json_format: Emit JSON lines instead of human-readable text.
         log_file: Optional path for a persistent log file.  When empty, output
             stays on ``stderr`` only — the harness never chooses a disk path.
-        rotation: When to rotate the log file (loguru syntax).
-        retention: How long to keep rotated logs.
+        rotation: When to rotate the log file (loguru syntax), or ``None`` to
+            disable rotation (e.g. when another handler owns the same path).
+        retention: How long to keep rotated logs, or ``None`` to disable
+            pruning.
         intercept_stdlib: Redirect stdlib ``logging`` to loguru (only
             effective when loguru is available).
 

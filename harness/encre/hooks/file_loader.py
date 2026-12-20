@@ -232,6 +232,20 @@ def _extract_entries(raw: dict[str, Any], source_path: str) -> list[HookEntry]:
     return entries
 
 
+_SECRET_ENV_RE = re.compile(
+    r"(?i)(api[_-]?key|token|secret|password|passwd|credential|auth)"
+)
+
+
+def _sanitized_hook_env() -> dict[str, str]:
+    """Return the parent environment with credential-like variables removed."""
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if not _SECRET_ENV_RE.search(key)
+    }
+
+
 async def _run_command_entry(entry: HookEntry, context: dict[str, Any]) -> HookResult:
     """Execute a single command-style hook and translate its output.
 
@@ -263,6 +277,7 @@ async def _run_command_entry(entry: HookEntry, context: dict[str, Any]) -> HookR
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=_sanitized_hook_env(),
         )
     except FileNotFoundError as e:
         logger.warning("Hook command not found: %s (%s)", entry.command, e)
@@ -414,14 +429,31 @@ def _load_json(path: str) -> dict[str, Any] | None:
     return data
 
 
-def load_project_hooks(hook_system: EncreHookSystem, workspace_path: str) -> int:
-    """Load every project-level hook file under *workspace_path*.
+def load_project_hooks(
+    hook_system: EncreHookSystem,
+    workspace_path: str,
+    *,
+    trusted: bool = False,
+) -> int:
+    """Load project-level hook files under *workspace_path* when trusted.
+
+    Project-local hook files can execute arbitrary commands with the user's
+    privileges.  They stay inert unless the operator explicitly trusts the
+    workspace (``trust_project_hooks``); untrusted workspaces are skipped and
+    a warning is logged so the omission is visible.
 
     Returns the total number of hook handlers registered.  Files that
     do not exist are silently skipped; malformed files are logged
     once via :func:`load_hooks_file`.
     """
     if not workspace_path:
+        return 0
+    if not trusted:
+        logger.warning(
+            "Project hooks under %s were not loaded: workspace is not trusted "
+            "(set trust_project_hooks to enable).",
+            workspace_path,
+        )
         return 0
     total = 0
     for rel, fmt in _PROJECT_HOOK_CANDIDATE_FILES:

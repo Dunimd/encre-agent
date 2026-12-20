@@ -46,6 +46,18 @@ from encre.backends.registry import (
     resolve_model_info,
 )
 from encre.backends.retry import DEFAULT_RETRY_CONFIG, RetryConfig
+from encre.provider_catalog import install_providers
+
+@pytest.fixture(scope="module", autouse=True)
+def _installed_providers():
+    """Install the product provider catalog once for this module.
+
+    The base harness ships only the four wire protocols; every vendor
+    backend (deepseek, groq, ollama, local, ...) is registered by the
+    product layer's ``install_providers()``.
+    """
+    install_providers()
+
 
 # ===========================================================================
 # ModelInfo dataclass
@@ -213,132 +225,59 @@ class TestBackendRegistryRegistration:
 # ===========================================================================
 
 class TestResolveModelInfo:
-    """Engineered to validate resolve_model_info fallback behaviour across providers.
+    """Validate the neutral metadata fallback of :func:`resolve_model_info`.
 
-    This test class exercises the global registry lookup and provider-inferred fallback
-    across 10 scenarios to ensure that known models resolve to their registered metadata
-    and that unknown model names fall back to provider-specific defaults (context window,
-    capability flags). The fallback mechanism guarantees that backends can be instantiated
-    even when a model has never been explicitly registered.
+    The base harness deliberately ships **no** built-in model catalog and no
+    vendor-prefix inference.  Metadata comes from three places, in order:
+    an explicitly registered :class:`ModelInfo`, an adapter-provided
+    ``model_info`` enrichment, or a neutral record that preserves the caller's
+    provider.  These tests pin that contract so a backend can always be
+    constructed without inventing provider-specific defaults.
     """
 
-    def test_verify_resolve_known_model(self):
-        """Validate that a registered model resolves with correct metadata.
+    def test_verify_unregistered_name_has_neutral_provider(self):
+        """An unknown name without a provider resolves to a neutral record."""
+        info = resolve_model_info("gpt-5-imaginary")
+        assert info.name == "gpt-5-imaginary", "Resolved name must match the query."
+        assert info.provider == "", "The base must not infer a provider from a name prefix."
+        assert info.context_window == 128000, "Neutral fallback must use the 128k default."
+        assert info.supports_tools is True, "Neutral fallback must allow tools."
+        assert info.supports_streaming is True, "Neutral fallback must allow streaming."
 
-        The test looks up "gpt-4.1" and asserts the name, provider, and 1,048,576-token
-        context window, confirming the global registry contains the expected entry.
-        """
-        info = resolve_model_info("gpt-4.1")
-        assert info.name == "gpt-4.1", "Resolved name must match the query."
-        assert info.provider == "openai", "Provider must be inferred as openai from the model name pattern."
-        assert info.context_window == 1048576, "Context window must match the openai default of 1,048,576."
+    @pytest.mark.parametrize(
+        "provider",
+        ["openai", "anthropic", "google", "deepseek", "groq", "ollama", "local", "bedrock"],
+    )
+    def test_verify_explicit_provider_is_preserved_without_invented_defaults(self, provider):
+        """An explicit provider is preserved, but no vendor default table is invented."""
+        info = resolve_model_info("unregistered-model", provider=provider)
+        assert info.provider == provider, "Explicit provider must be preserved verbatim."
+        assert info.context_window == 128000, "The neutral fallback must not guess a vendor window."
+        assert info.max_output_tokens == 8192, "The neutral fallback must not guess a vendor budget."
 
     def test_verify_resolve_registered_custom_model(self):
-        """Validate that a manually registered custom model takes priority over provider defaults.
+        """Validate that a manually registered custom model takes priority over the fallback.
 
         The test registers a model with a unique context window (999000), resolves it, asserts
         the custom value, then unregisters to avoid polluting the global registry for other tests.
         """
         mi = ModelInfo(name="known-model", provider="anthropic", context_window=999000)
         REGISTRY.register(mi)
-        info = resolve_model_info("known-model")
-        assert info.context_window == 999000, "Custom-registered context window must take priority over provider default."
-        REGISTRY.unregister("known-model")
+        try:
+            info = resolve_model_info("known-model")
+            assert info.context_window == 999000, "Custom-registered context window must take priority."
+            assert info.provider == "anthropic", "Registered provider must be preserved."
+        finally:
+            REGISTRY.unregister("known-model")
 
-    def test_verify_unregistered_openai_fallback(self):
-        """Validate that an unknown OpenAI-pattern model falls back to openai defaults.
+    def test_verify_global_registry_starts_empty_for_vendor_names(self):
+        """The base ships no bootstrap model catalog.
 
-        The test queries a fabricated "gpt-5-imaginary" name and asserts the provider is
-        inferred as openai with the standard 1,048,576-token window and tools support enabled.
+        A fresh process must not resolve vendor model names to metadata that
+        nobody registered; the product or the user supplies it explicitly.
         """
-        info = resolve_model_info("gpt-5-imaginary")
-        assert info.provider == "openai", "Provider must be inferred from the gpt-* name prefix."
-        assert info.context_window == 1048576, "Fallback context window must match the openai default."
-        assert info.supports_tools is True, "Fallback must enable tools support for openai-pattern models."
-
-    def test_verify_unregistered_anthropic_fallback(self):
-        """Validate that an unknown Anthropic-pattern model falls back to anthropic defaults.
-
-        The test queries a fabricated "claude-opus-5-imaginary" name and asserts the provider,
-        200,000-token context window, and both extended-thinking and prompt-caching flags.
-        """
-        info = resolve_model_info("claude-opus-5-imaginary")
-        assert info.provider == "anthropic", "Provider must be inferred from the claude-* name prefix."
-        assert info.context_window == 200000, "Fallback context window must match the anthropic default."
-        assert info.supports_thinking is True, "Fallback must enable thinking for anthropic-pattern models."
-        assert info.supports_prompt_caching is True, "Fallback must enable prompt caching for anthropic-pattern models."
-
-    def test_verify_unregistered_google_fallback(self):
-        """Validate that an unknown Google-pattern model falls back to google defaults.
-
-        The test queries "gemini-3-imaginary" and asserts provider=google and the 1,048,576-token
-        context window, matching the Gemini API specification.
-        """
-        info = resolve_model_info("gemini-3-imaginary")
-        assert info.provider == "google", "Provider must be inferred from the gemini-* name prefix."
-        assert info.context_window == 1048576, "Fallback context window must match the google default."
-
-    def test_verify_unregistered_deepseek_fallback(self):
-        """Validate that an unknown DeepSeek-pattern model falls back to deepseek defaults.
-
-        The test queries "deepseek-v4-imaginary" and asserts provider=deepseek with the
-        1,048,576-token context window.
-        """
-        info = resolve_model_info("deepseek-v4-imaginary")
-        assert info.provider == "deepseek", "Provider must be inferred from the deepseek-* name prefix."
-        assert info.context_window == 1048576, "Fallback context window must match the deepseek default."
-
-    def test_verify_unregistered_groq_fallback(self):
-        """Validate that an unknown Groq-pattern model falls back to groq defaults.
-
-        The test queries a fabricated name with explicit provider="groq" and asserts the
-        131,072-token context window characteristic of Groq-hosted models.
-        """
-        info = resolve_model_info("groq-model-imaginary", provider="groq")
-        assert info.provider == "groq", "Explicit provider override must be respected."
-        assert info.context_window == 131072, "Fallback context window must match the groq default."
-
-    def test_verify_unregistered_ollama_fallback(self):
-        """Validate that an unknown Ollama-pattern model falls back to ollama defaults.
-
-        The test queries with explicit provider="ollama" and asserts the 8,192-token context
-        window, the conservative default for locally served models.
-        """
-        info = resolve_model_info("some-ollama-model", provider="ollama")
-        assert info.provider == "ollama", "Explicit provider override must be respected."
-        assert info.context_window == 8192, "Fallback context window must match the ollama default."
-
-    def test_verify_unregistered_local_fallback(self):
-        """Validate that an unknown local-pattern model falls back to local defaults.
-
-        The test queries with explicit provider="local" and asserts the 4,096-token context
-        window and 2,048-token max output, the restrictive defaults for the local backend.
-        """
-        info = resolve_model_info("my-local-model", provider="local")
-        assert info.provider == "local", "Explicit provider override must be respected."
-        assert info.context_window == 4096, "Fallback context window must match the local default."
-        assert info.max_output_tokens == 2048, "Fallback max_output_tokens must match the local default."
-
-    def test_verify_explicit_provider_overrides_name_inference(self):
-        """Validate that an explicit provider argument overrides name-pattern inference.
-
-        The test queries "some-unknown-model" with provider="bedrock" and asserts the resolved
-        record carries the bedrock provider and the 200,000-token context window.
-        """
-        info = resolve_model_info("some-unknown-model", provider="bedrock")
-        assert info.provider == "bedrock", "Explicit provider must override name-pattern inference."
-        assert info.context_window == 200000, "Fallback context window must match the bedrock default."
-
-    def test_verify_global_registry_contains_known_models(self):
-        """Validate that the global REGISTRY resolves well-known model names.
-
-        The test resolves "gpt-4.1" and "claude-sonnet-4.6" and asserts both are non-None,
-        confirming the bootstrap registry is populated at import time.
-        """
-        info = REGISTRY.resolve("gpt-4.1")
-        assert info is not None, "gpt-4.1 must be present in the global registry."
-        info2 = REGISTRY.resolve("claude-sonnet-4.6")
-        assert info2 is not None, "claude-sonnet-4.6 must be present in the global registry."
+        assert REGISTRY.resolve("gpt-4.1") is None, "The base must not seed gpt-4.1."
+        assert REGISTRY.resolve("claude-sonnet-4.6") is None, "The base must not seed claude models."
 
 
 # ===========================================================================
@@ -372,7 +311,7 @@ class TestBaseBackendABC:
         The test imports LocalBackend and asserts it produces a BaseBackend instance,
         confirming the subclass implements all required abstract methods.
         """
-        from encre.backends.local import LocalBackend
+        from encre.backends.provider_local import LocalBackend
         be = LocalBackend()
         assert isinstance(be, BaseBackend), "LocalBackend must be a valid BaseBackend instance."
 
@@ -408,7 +347,7 @@ class TestBaseBackendABC:
         The test asserts the method exists and returns a bool, confirming the base class
         provides a default implementation that concrete backends can override.
         """
-        from encre.backends.local import LocalBackend
+        from encre.backends.provider_local import LocalBackend
         be = LocalBackend()
         assert hasattr(be, "supports_thinking"), "LocalBackend must expose supports_thinking."
         assert isinstance(be.supports_thinking(), bool), "supports_thinking must return a bool."
@@ -419,7 +358,7 @@ class TestBaseBackendABC:
         The test asserts the method exists and returns a bool, confirming the base class
         provides a default implementation for this optional capability.
         """
-        from encre.backends.local import LocalBackend
+        from encre.backends.provider_local import LocalBackend
         be = LocalBackend()
         assert hasattr(be, "supports_prompt_caching"), "LocalBackend must expose supports_prompt_caching."
         assert isinstance(be.supports_prompt_caching(), bool), "supports_prompt_caching must return a bool."
@@ -430,7 +369,7 @@ class TestBaseBackendABC:
         The -1 sentinel indicates the tokenizer is unavailable (tiktoken not installed);
         the test confirms the base implementation does not crash and returns the sentinel.
         """
-        from encre.backends.local import LocalBackend
+        from encre.backends.provider_local import LocalBackend
         be = LocalBackend()
         assert be.count_tokens("hello") == -1, "Default count_tokens must return -1 when tokenizer is absent."
 
@@ -440,7 +379,7 @@ class TestBaseBackendABC:
         The test runs the async close method and asserts it returns normally, confirming
         the default cleanup path is safe to invoke even when no resources were opened.
         """
-        from encre.backends.local import LocalBackend
+        from encre.backends.provider_local import LocalBackend
         be = LocalBackend()
         asyncio.run(be.aclose())
 
@@ -646,6 +585,8 @@ class TestBackendCapabilities:
         """
         be = create_backend("deepseek", api_key="sk-fake")
         assert be.supports_tool_calling() is True, "DeepSeek must advertise tool calling."
+        assert be.supports_thinking() is True, "DeepSeek profile must advertise thinking."
+        assert be.supports_prompt_caching() is True, "DeepSeek profile must advertise prompt caching."
         assert be.context_window_size() > 0, "Context window must be a positive integer."
 
     def test_verify_local_capabilities(self):
@@ -656,7 +597,8 @@ class TestBackendCapabilities:
         """
         be = create_backend("local")
         assert be.context_window_size() > 0, "Context window must be a positive integer."
-        assert isinstance(be.supports_tool_calling(), bool), "Tool-calling predicate must return a bool."
+        assert be.supports_tool_calling() is False, "Local models cannot call tools before load."
+        assert be.supports_thinking() is False, "Local models do not expose provider thinking."
 
     def test_verify_ollama_capabilities(self):
         """Validate Ollama backend reports a positive context window and bool tool-calling flag.
@@ -666,7 +608,7 @@ class TestBackendCapabilities:
         """
         be = create_backend("ollama")
         assert be.context_window_size() > 0, "Context window must be a positive integer."
-        assert isinstance(be.supports_tool_calling(), bool), "Tool-calling predicate must return a bool."
+        assert be.supports_tool_calling() is True, "Ollama's OpenAI endpoint supports tools."
 
 
 # ===========================================================================

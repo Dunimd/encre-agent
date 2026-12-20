@@ -64,9 +64,11 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica N
   #sessions-container.mode-in-forward,
   #sessions-container.mode-in-back{animation-duration:0.01ms}
 }
-#sessions-container::-webkit-scrollbar{width:4px}
-#sessions-container::-webkit-scrollbar-track{background:transparent}
-#sessions-container::-webkit-scrollbar-thumb{background:var(--tp-scrollbar);border-radius:2px}
+#sessions-container::-webkit-scrollbar{width:0;height:0}
+#tp-scroll-thumb{position:fixed;left:0;top:0;z-index:99998;width:4px;border-radius:999px;background:var(--tp-scrollbar);opacity:0;pointer-events:none;transition:opacity var(--transition-fast)}
+#tp-scroll-thumb.visible{opacity:.75;pointer-events:auto}
+#tp-scroll-thumb.visible:hover,#tp-scroll-thumb.dragging{opacity:1}
+#tp-scroll-thumb::before{content:"";position:absolute;inset:0 -5px}
 /* ── Header row: title + segmented control ── */
 .header{display:flex;align-items:center;justify-content:space-between;padding:8px 12px 4px;gap:8px}
 .sub{font-size:11px;font-weight:600;color:var(--tp-sub-color);text-transform:uppercase;letter-spacing:.4px;display:flex;align-items:center;gap:6px;flex-shrink:0}
@@ -422,6 +424,112 @@ if (window.electronAPI && window.electronAPI.onTrayData) {
 }
 
 render([]);
+
+/* ── Zero-layout overlay scrollbar for the session list ──
+   Native track is 0px (see CSS), so rows never lose width.  A floating thumb
+   lives on <body> above the list and is revealed only while the pointer is
+   near the list's right edge; it can be dragged and wheel-scrolled. */
+(function () {
+  var container = document.getElementById("sessions-container");
+  var thumb = document.createElement("div");
+  thumb.id = "tp-scroll-thumb";
+  thumb.setAttribute("aria-hidden", "true");
+  document.body.appendChild(thumb);
+  var visible = false, dragging = false, pointerId = -1;
+  var dragStartY = 0, dragStartScroll = 0, trackSize = 0, thumbSize = 0, maxScroll = 0;
+  var lastX = -1, lastY = -1, frame = 0;
+
+  function layout() {
+    if (!container || !container.isConnected) return false;
+    var max = container.scrollHeight - container.clientHeight;
+    if (max <= 1) return false;
+    var r = container.getBoundingClientRect();
+    var top = Math.max(r.top, 0) + 2;
+    var bottom = Math.min(r.bottom, window.innerHeight) - 2;
+    var track = bottom - top;
+    if (track <= 8) return false;
+    var h = Math.min(track, Math.max(24, (track * container.clientHeight) / Math.max(1, container.scrollHeight)));
+    var ratio = Math.min(1, Math.max(0, container.scrollTop / max));
+    var x = Math.min(Math.max(r.right - 4 - 2, 0), Math.max(0, window.innerWidth - 4));
+    var y = top + ratio * (track - h);
+    trackSize = track; thumbSize = h; maxScroll = max;
+    thumb.style.height = h + "px";
+    thumb.style.transform = "translate3d(" + x + "px," + y + "px,0)";
+    return true;
+  }
+  function hide(force) {
+    if (dragging && !force) return;
+    if (dragging) {
+      dragging = false;
+      thumb.classList.remove("dragging");
+      if (pointerId >= 0) { try { if (thumb.hasPointerCapture(pointerId)) thumb.releasePointerCapture(pointerId); } catch (e) {} }
+      pointerId = -1;
+    }
+    visible = false;
+    thumb.classList.remove("visible");
+  }
+  function refresh() {
+    if (!container || !layout()) { hide(false); return; }
+    visible = true;
+    thumb.classList.add("visible");
+  }
+  function update(x, y) {
+    if (dragging) { layout(); return; }
+    if (!container) return;
+    var r = container.getBoundingClientRect();
+    var nearRight = x >= r.right - 28 && x <= r.right + 6 && y >= r.top && y <= r.bottom;
+    if (nearRight && container.scrollHeight > container.clientHeight + 1) refresh();
+    else hide(false);
+  }
+  window.addEventListener("mousemove", function (ev) {
+    lastX = ev.clientX; lastY = ev.clientY;
+    if (frame) return;
+    frame = window.requestAnimationFrame(function () {
+      frame = 0;
+      update(lastX, lastY);
+    });
+  }, { passive: true });
+  container.addEventListener("scroll", function () { if (visible) layout(); }, { passive: true });
+  window.addEventListener("resize", function () { if (visible) layout(); });
+  thumb.addEventListener("pointerdown", function (ev) {
+    if (ev.button !== 0 || !container) return;
+    ev.preventDefault(); ev.stopPropagation();
+    dragging = true; pointerId = ev.pointerId;
+    lastX = ev.clientX; lastY = ev.clientY;
+    dragStartY = ev.clientY; dragStartScroll = container.scrollTop;
+    visible = true; thumb.classList.add("visible", "dragging");
+    try { thumb.setPointerCapture(ev.pointerId); } catch (e) {}
+  });
+  thumb.addEventListener("pointermove", function (ev) {
+    if (!dragging || ev.pointerId !== pointerId) return;
+    ev.preventDefault();
+    lastX = ev.clientX; lastY = ev.clientY;
+    var travel = trackSize - thumbSize;
+    if (travel > 0) {
+      container.scrollTop = dragStartScroll + ((ev.clientY - dragStartY) / travel) * maxScroll;
+      layout();
+    }
+  });
+  function finish(ev) {
+    if (!dragging) return;
+    if (ev) { lastX = ev.clientX; lastY = ev.clientY; }
+    dragging = false; pointerId = -1;
+    thumb.classList.remove("dragging");
+    if (ev) { try { if (thumb.hasPointerCapture(ev.pointerId)) thumb.releasePointerCapture(ev.pointerId); } catch (e) {} }
+    update(lastX, lastY);
+  }
+  thumb.addEventListener("pointerup", finish);
+  thumb.addEventListener("pointercancel", finish);
+  thumb.addEventListener("lostpointercapture", finish);
+  thumb.addEventListener("wheel", function (ev) {
+    if (!container) return;
+    ev.preventDefault();
+    container.scrollTop += ev.deltaY;
+    if (visible) layout();
+  }, { passive: false });
+  document.documentElement.addEventListener("mouseleave", function () { hide(true); });
+  window.addEventListener("blur", function () { hide(true); });
+})();
 </script>
 </body>
 </html>

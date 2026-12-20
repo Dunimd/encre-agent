@@ -148,8 +148,9 @@ def _make_memory_verifier(backend: Any):
                 len(candidates),
             )
             return []
-        from encre.utils.types import BackendFinish, BackendText
+        from encre.model_gateway import ModelGateway
 
+        gateway = ModelGateway(scorer)
         out: list[Any] = []
         for candidate in candidates:
             try:
@@ -157,12 +158,7 @@ def _make_memory_verifier(backend: Any):
                     {"role": "system", "content": _MEMORY_SCORER_PROMPT},
                     {"role": "user", "content": str(candidate.content or "")[:500]},
                 ]
-                full_text = ""
-                async for event in scorer.chat(messages=messages, max_tokens=16, stream=False):
-                    if isinstance(event, BackendText):
-                        full_text += event.text
-                    elif isinstance(event, BackendFinish):
-                        break
+                full_text = await gateway.complete(messages, max_tokens=16)
                 score = _parse_memory_score(full_text)
             except Exception:
                 logger.warning(
@@ -499,9 +495,7 @@ class PhaseEndOfTurnMixin:
             except Exception:
                 logger.debug("exception suppressed", exc_info=True)
             try:
-                from encre.improve.autonomy.governor import get_shared_autonomy_governor
-
-                get_shared_autonomy_governor(self.evolution_engine).ensure_started()
+                _features.get_shared_autonomy_governor(self.evolution_engine).ensure_started()
             except Exception:
                 logger.debug("exception suppressed", exc_info=True)
 

@@ -32,6 +32,11 @@
  * persist their own encrypted stores, logs are their own subtree, runtime holds
  * sessions/workspaces, and system holds keys/rollback/policy/cache.
  *
+ * Array order *is* the page order, top to bottom and clockwise from 12 o'clock
+ * on the donut. It runs from the data a user came for outwards to the internals:
+ * runtime (what the agent produced), logs (the record of it), browser (the
+ * browser's own stores), system (keys, rollback, policy, caches).
+ *
  * Deliberately absent: model, agent, MCP, skill, command, gateway, memory and
  * rules all live under the **settings** panel, and the library index is not a
  * data store. The data center must not reimplement any of them.
@@ -39,8 +44,14 @@
  * Colours reuse the project's existing accent palette — the same hues the
  * agent-mode cards and status colours already use — so the chart reads as
  * part of the app rather than as a foreign widget. Category icons are one
- * lucide line family at one size: globe (browser), file-clock (logs),
- * cpu (runtime), server (system).
+ * lucide line family at one size: cpu (runtime), file-clock (logs),
+ * globe (browser), server (system).
+ *
+ * Module icons follow the same rule with one deliberate exception: the
+ * sub-agent record module wears the shared sub-agent glyph
+ * (`ui/primitives.ts::subagentGlyph`), the same mark the sub-agent panel and
+ * the delegation tool strips draw, because no lucide icon stands for it. Every
+ * other module icon is a lucide name.
  */
 
 import type { CategoryDef, ColumnDef, ModuleMeta } from "./types.js";
@@ -115,15 +126,41 @@ const SESSION_COLUMNS: ColumnDef[] = [
   col("channel", "datacenter.col.channel", "text", "mid"),
 ];
 
+/**
+ * A delegated run (`sub_agents/<id>/`): the task it was given, how much of a
+ * conversation it produced, and when it last wrote.  No identity column -- the
+ * sub-agent's own role is not persisted beside its turns, so the table shows
+ * only what is on disk.
+ */
+const SUBAGENT_COLUMNS: ColumnDef[] = [
+  col("name", "datacenter.col.task", "strong"),
+  col("messages", "datacenter.col.messages", "num", "mid"),
+  col("turns", "datacenter.col.turns", "num", "mid"),
+  col("updated", "datacenter.col.updated", "num", "date"),
+];
+
+/**
+ * One settled scheduler firing.  `name` is also the filter column, which turns
+ * the page's dropdown into the automation panel's "all tasks" picker; `state`
+ * and `result` stay the wire values core reported (the panel localises its own
+ * copy, this table is the raw record).
+ */
+const AUTOHISTORY_COLUMNS: ColumnDef[] = [
+  col("name", "datacenter.col.task", "strong"),
+  col("state", "datacenter.col.state", "text", "mid"),
+  col("result", "datacenter.col.result", "text"),
+  col("time", "datacenter.col.started", "num", "date"),
+];
+
 export const CATEGORIES: CategoryDef[] = [
   {
-    id: "browser",
-    nameKey: "datacenter.category.browser",
-    noteKey: "datacenter.category.browserNote",
-    icon: "globe",
-    color: "#3b82f6",
+    id: "runtime",
+    nameKey: "datacenter.category.runtime",
+    noteKey: "datacenter.category.runtimeNote",
+    icon: "cpu",
+    color: "#22c55e",
     fg: "#ffffff",
-    items: ["logins", "cookies", "storage", "bookmarks", "history", "perms"],
+    items: ["sessions", "workspaces", "subagents", "autohistory"],
   },
   {
     id: "logs",
@@ -135,13 +172,13 @@ export const CATEGORIES: CategoryDef[] = [
     items: ["runlog", "events", "telemetry", "audit", "evolution", "fillaudit"],
   },
   {
-    id: "runtime",
-    nameKey: "datacenter.category.runtime",
-    noteKey: "datacenter.category.runtimeNote",
-    icon: "cpu",
-    color: "#22c55e",
+    id: "browser",
+    nameKey: "datacenter.category.browser",
+    noteKey: "datacenter.category.browserNote",
+    icon: "globe",
+    color: "#3b82f6",
     fg: "#ffffff",
-    items: ["sessions", "workspaces", "subagents", "autohistory", "jobs"],
+    items: ["logins", "cookies", "storage", "bookmarks", "history", "perms"],
   },
   {
     id: "system",
@@ -160,16 +197,15 @@ export const categoryById = (id: string): CategoryDef | undefined =>
 /**
  * Static metadata for every module, keyed by id. The category pages render
  * their module lists from `CategoryDef.items` + this map; the numbers come
- * from the provider. Icons are one lucide line family at one size.
+ * from the provider. Icons are lucide names, except `subagent`, which is the
+ * shared sub-agent glyph.
  */
 export const MODULES: Record<string, ModuleMeta> = {
-  // browser
-  logins: { id: "logins", labelKey: "datacenter.module.logins", icon: "key", columns: LOGIN_COLUMNS, filter: "origin" },
-  cookies: { id: "cookies", labelKey: "datacenter.module.cookies", icon: "cookie", columns: COOKIE_COLUMNS, filter: "domain" },
-  storage: { id: "storage", labelKey: "datacenter.module.storage", icon: "database", columns: STORAGE_COLUMNS, filter: "origin" },
-  bookmarks: { id: "bookmarks", labelKey: "datacenter.module.bookmarks", icon: "bookmark", columns: BOOKMARK_COLUMNS, filter: "folder" },
-  history: { id: "history", labelKey: "datacenter.module.history", icon: "history", columns: HISTORY_COLUMNS },
-  perms: { id: "perms", labelKey: "datacenter.module.perms", icon: "shield", columns: PERMS_COLUMNS, filter: "permission" },
+  // runtime
+  sessions: { id: "sessions", labelKey: "datacenter.module.sessions", icon: "message-square", columns: SESSION_COLUMNS, filter: "channel" },
+  workspaces: { id: "workspaces", labelKey: "datacenter.module.workspaces", icon: "monitor", columns: SESSION_COLUMNS, filter: "channel" },
+  subagents: { id: "subagents", labelKey: "datacenter.module.subagents", icon: "subagent", columns: SUBAGENT_COLUMNS },
+  autohistory: { id: "autohistory", labelKey: "datacenter.module.autohistory", icon: "clock", columns: AUTOHISTORY_COLUMNS, filter: "name" },
   // logs
   runlog: { id: "runlog", labelKey: "datacenter.module.runlog", icon: "scroll-text" },
   events: { id: "events", labelKey: "datacenter.module.events", icon: "activity" },
@@ -177,12 +213,13 @@ export const MODULES: Record<string, ModuleMeta> = {
   audit: { id: "audit", labelKey: "datacenter.module.audit", icon: "scale" },
   evolution: { id: "evolution", labelKey: "datacenter.module.evolution", icon: "sparkles" },
   fillaudit: { id: "fillaudit", labelKey: "datacenter.module.fillaudit", icon: "wand-sparkles" },
-  // runtime
-  sessions: { id: "sessions", labelKey: "datacenter.module.sessions", icon: "message-square", columns: SESSION_COLUMNS, filter: "channel" },
-  workspaces: { id: "workspaces", labelKey: "datacenter.module.workspaces", icon: "folder", columns: SESSION_COLUMNS, filter: "channel" },
-  subagents: { id: "subagents", labelKey: "datacenter.module.subagents", icon: "users" },
-  autohistory: { id: "autohistory", labelKey: "datacenter.module.autohistory", icon: "clock" },
-  jobs: { id: "jobs", labelKey: "datacenter.module.jobs", icon: "list" },
+  // browser
+  logins: { id: "logins", labelKey: "datacenter.module.logins", icon: "key", columns: LOGIN_COLUMNS, filter: "origin" },
+  cookies: { id: "cookies", labelKey: "datacenter.module.cookies", icon: "cookie", columns: COOKIE_COLUMNS, filter: "domain" },
+  storage: { id: "storage", labelKey: "datacenter.module.storage", icon: "database", columns: STORAGE_COLUMNS, filter: "origin" },
+  bookmarks: { id: "bookmarks", labelKey: "datacenter.module.bookmarks", icon: "bookmark", columns: BOOKMARK_COLUMNS, filter: "folder" },
+  history: { id: "history", labelKey: "datacenter.module.history", icon: "history", columns: HISTORY_COLUMNS },
+  perms: { id: "perms", labelKey: "datacenter.module.perms", icon: "shield", columns: PERMS_COLUMNS, filter: "permission" },
   // system
   keyfile: { id: "keyfile", labelKey: "datacenter.module.keyfile", icon: "lock" },
   rollback: { id: "rollback", labelKey: "datacenter.module.rollback", icon: "rotate-ccw" },

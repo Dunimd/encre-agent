@@ -349,6 +349,10 @@ class _Session:
         """Return the stored conversation as the model context."""
         return self.messages
 
+    def record_llm_attempt(self, model: str, status: str, error: str = "") -> None:
+        """Accept the turn-resume journal write without persisting anything."""
+        return None
+
 
 class _SteerQueue:
     """Steering queue double whose drains always come up empty."""
@@ -434,6 +438,14 @@ class _StubBackend:
         yield  # pragma: no cover - marks this as an async generator
 
 
+class _Pipeline:
+    """Compaction-pipeline double: cache edits are a no-op for these tests."""
+
+    def cache_edits_stage(self, messages, *, enabled):
+        """Return no cache-edit state without mutating the messages."""
+        return None
+
+
 class _Harness(PhaseModelMixin):
     """Drives the real ``_phase_model`` with lightweight collaborators."""
 
@@ -455,10 +467,12 @@ class _Harness(PhaseModelMixin):
         self.config = _Config()
         self._steer_queue = _SteerQueue()
         self.compact_engine = _CompactEngine()
+        self._compaction_pipeline = _Pipeline()
         self._thinking_prefill_enabled = False
         self._cache_edits_state = None
         self._tracer = _Tracer()
         self._error_orch = _ErrorOrch()
+        self.recovery_engine = _ErrorOrch()
         self.hook_system = _Hooks()
         self._state = None
         self._state_mgr = _StateMgr()
@@ -473,6 +487,11 @@ class _Harness(PhaseModelMixin):
     async def _chat_with_timeout(self, gen, timeout=120.0):
         """Forward each event from the backend generator without a real timeout."""
         async for event in gen:
+            yield event
+
+    async def _chat_with_retry_notices(self, gen, timeout=120.0):
+        """Forward the stream; these tests never exercise retry notices."""
+        async for event in self._chat_with_timeout(gen, timeout):
             yield event
 
 
@@ -540,11 +559,25 @@ async def test_phase_model_does_not_send_tools_when_degraded():
 
 async def test_phase_model_sends_tools_when_supported():
     """A fully capable model keeps tools and image references intact."""
+    from encre.backends.registry import REGISTRY, ModelInfo
+
     messages = _make_messages()
     backend = _StubBackend("gpt-4.1", tool_calling=True)
     harness = _Harness(backend, messages)
 
-    await _run_phase(harness)
+    REGISTRY.register(
+        ModelInfo(
+            name="gpt-4.1",
+            provider="openai",
+            supports_tools=True,
+            supports_images=True,
+            supports_prompt_caching=True,
+        )
+    )
+    try:
+        await _run_phase(harness)
+    finally:
+        REGISTRY.unregister("gpt-4.1")
 
     assert backend.captured["tools"] is not None
     assert backend.captured["tools"][0]["function"]["name"] == "read_file"

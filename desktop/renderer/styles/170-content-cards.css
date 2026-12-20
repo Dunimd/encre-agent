@@ -164,9 +164,9 @@
 }
 
 .user-bubble,
-/* Ember: the assistant answer is the same bubble, aligned left. */
-body.ember-mode .assistant-text .msg-text,
-body.ember-mode .turn .msg-text {
+/* Firmiana: the assistant answer is the same bubble, aligned left. */
+body.firmiana-mode .assistant-text .msg-text,
+body.firmiana-mode .turn .msg-text {
   max-width: 600px;
   border-radius: var(--radius-xl);
   background: var(--bubble-bg, var(--card-fill));
@@ -737,7 +737,7 @@ body.ember-mode .turn .msg-text {
 }
 
 /* The wide transcript column belongs to a conversation view (a session,
- * including its sub-agent chats, and Ember). Automation and other content views
+ * including its sub-agent chats, and Firmiana). Automation and other content views
  * keep the original centred measure — `session-view` is dropped while one of
  * them is on screen (see AutomationPanel.show/hide). */
 body.session-view .chat-view #message-list {
@@ -909,7 +909,7 @@ body.session-view .chat-view #message-list {
      a stable gutter that appearance/disappearance reflows the text width on
      the last frame, which reads as the "hitch" at the end of the collapse.
      Same reason `.ea-collapse` scroll surfaces reserve it. */
-  scrollbar-gutter: stable;
+  scrollbar-gutter: auto;
   min-height: 0;
   /* overflow-x removed: was clipping diff row content; diff-body manages its own scroll */
 }
@@ -958,8 +958,8 @@ body.session-view .chat-view #message-list {
 /* ── Timeline notice (context compaction / model switch) ──────────
    One visual language for three states, anchored at the last compacted
    message so the row flips in place:
-     -  "Compressing context" (live)  · same frame + a grey-white gradient band
-       sweeping left·right on its own track under the text;
+     -  "Compressing context" (live)  · same frame + the unified loading ring
+       ahead of the label;
      -  "Context compacted" (done)   · plain muted text, before/after token +
        message counts in the info tooltip;
      -  "Model changed A -> B"    · manual pick or automatic pool cycling,
@@ -1006,41 +1006,16 @@ body.session-view .chat-view #message-list {
   color: var(--text-secondary);
 }
 
-/* Live state: the shimmer band takes its own wrapped row (basis 100%
-   forces the wrap), so the caption row above keeps its exact geometry  - 
-   when compaction finishes the row is replaced by the plain notice and
-   nothing above it shifts. Mirrors the status bar's statusTextShimmer
-   (position 100%  - 0% over a 220% gradient keeps the band covering the
-   track at every offset; the crest crosses left·right). */
-.chat-view .timeline-notice--compacting {
-  flex-wrap: wrap;
+/* Live state: the unified loading ring sits inline before the caption. When
+   compaction finishes the row flips in place to the plain notice, so nothing
+   above it shifts. */
+.chat-view .timeline-notice--compacting .timeline-notice-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
-.chat-view .timeline-notice-shimmer {
-  flex: 0 0 100%;
-  height: 2px;
-  margin-top: 3px;
-  border-radius: 1px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    var(--text-muted) 35%,
-    var(--text-primary) 50%,
-    var(--text-muted) 65%,
-    transparent 100%
-  );
-  background-size: 220% 100%;
-  background-repeat: no-repeat;
-  /* Same left-to-right sweep as the status line: one shared keyframe instead
-     of a private copy that drifts out of sync with it. */
-  animation: statusTextShimmer var(--loop-shimmer) linear infinite;
-}
-
-/* Reduced motion: keep the band, drop the sweep. */
-@media (prefers-reduced-motion: reduce) {
-  .chat-view .timeline-notice-shimmer {
-    animation: none;
-    background-position: 50% 0;
-  }
+.chat-view .timeline-notice--compacting .ea-spinner {
+  --ea-spinner-size: 12px;
 }
 
 .chat-view .terminal-body {
@@ -1048,7 +1023,7 @@ body.session-view .chat-view #message-list {
   /* Same collapse-end scrollbar jitter as `.chat-view .strip-body`: the body
      scrolls while expanded, and the scrollbar's late appearance/removal during
      the height animation reflows width on the final frame. Reserve the gutter. */
-  scrollbar-gutter: stable;
+  scrollbar-gutter: auto;
 }
 
 .chat-view .terminal-output {

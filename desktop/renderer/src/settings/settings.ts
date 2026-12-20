@@ -19,7 +19,7 @@
  * DISCLAIMER: Users must comply with applicable AI regulations.
  * Non-compliance may result in service termination or legal liability.
  */
-import { getState, setCustomCommands, setTheme, setThemePreference, showToast, isEnabled } from "../core/state.js";
+import { getState, setCustomCommands, setTheme, setThemePreference, showToast, isEnabled, subscribe } from "../core/state.js";
 import { createMemoryGraph } from "../components/MemoryGraph.js";
 import { send } from "../core/ws.js";
 import { runScheduledRenderNow, runRenderPhase } from "../core/render_scheduler.js";
@@ -41,7 +41,8 @@ import { Dialog } from "../ui/dialog.js";
 import type { ConnectorAuthConfigStage } from "../ui/connector_auth.js";
 import { openConnectorAuth } from "../ui/connector_auth.js";
 import { registerSurface, unregisterSurface } from "../core/scope.js";
-import { mountPanelEditor, serializePanelEditorControls, type PanelEditorOptions } from "../ui/panel_editor.js";
+import { findPluginByProvide, pluginProvides, pluginProviderReady } from "../core/plugin_info.js";
+import { createPanelEditorGuard, mountPanelEditor, serializePanelEditorControls, type PanelEditorOptions } from "../ui/panel_editor.js";
 import {
   showAdapterConfigDialogImpl,
   qrAreaHtmlImpl,
@@ -76,13 +77,12 @@ import {
   _showDocUrlDialogImpl,
 } from "./library.js";
 import {
-  renderEmberPanelImpl,
-  _loadEvolutionGrowthImpl,
+  renderFirmianaPanelImpl,
   _loadEvolutionConfigImpl,
   _saveEvolutionConfigImpl,
   _openEvolutionEditorImpl,
   _renderEvolutionTraceImpl,
-} from "./ember.js";
+} from "./firmiana.js";
 import { renderHooksPanelImpl, requestModeHooksImpl } from "./hooks-panel.js";
 import { renderWorkspacePanelImpl } from "./workspace-panel.js";
 import {
@@ -128,8 +128,10 @@ import {
   _formatNumberImpl,
   _formatCacheRateImpl,
 } from "./usage.js";
+import { formatTimestamp } from "../core/format.js";
 import { t, initLocale, type Locale } from "../features/i18n.js";
 import { removeAnimated } from "../ui/animate.js";
+import { openPluginAddEditor, type PluginAddType } from "../features/plugin_add.js";
 import { EALoader } from "../features/ealoader.js";
 import { applyServerCommands } from "../ui/slash-commands.js";
 import { renderMarkdown } from "../chat/chat.js";
@@ -141,6 +143,7 @@ import { initSettingsDomEvents } from "./events_bind.js";
 import { renderModelImpl, renderGatewayImpl } from "./model-panels.js";
 import {
   modeHintImpl,
+  openDevicePermissionsEditorImpl,
   openNetworkProxyEditorImpl,
   renderGeneralImpl,
   renderFlowImpl,
@@ -155,8 +158,9 @@ import {
   escImpl,
   _maxTokensDefaultImpl,
 } from "./general.js";
+import { renderAccountImpl } from "./account.js";
 import { renderPersonalizationImpl, applyInterfaceSizeImpl } from "./personalization.js";
-import { renderDropdownImpl, bindDropdownImpl, type DropdownOption } from "../ui/dropdown.js";
+import { renderDropdownImpl, bindDropdownImpl, type DropdownOption, type DropdownVariant } from "../ui/dropdown.js";
 import { permissionModeGroup } from "../core/permission_mode.js";
 import { permissionPickerHtml, bindPermissionPicker } from "../ui/permission_picker.js";
 import { modelProviderDisplayNameImpl } from "../app-model-selector.js";
@@ -165,6 +169,7 @@ import { mountPluginSettingPages } from "../features/plugin_contributions.js";
 import {
   emptyCenter,
   emptyTitle,
+  loadingCenter,
   lucideIcon,
   settingsCard,
   settingsItemDivider,
@@ -175,6 +180,7 @@ import {
   subagentGlyph,
 } from "../ui/primitives.js";
 import { CONTRIBUTIONS_CHANGED } from "../core/plugin_events.js";
+import { isDataLoading, dataArrived } from "../core/data-load.js";
 import { renderPluginPanelImpl } from "./plugin-panels.js";
 import { renderProviderDialogImpl } from "./provider-dialog.js";
 import {
@@ -220,6 +226,7 @@ export const APP_VERSION = "0.5.1";
  */
 const SUB_AGENT_GLYPH = subagentGlyph();
 export type PanelId =
+  | "account"
   | "general"
   | "personalization"
   | "flow"
@@ -239,7 +246,7 @@ export type PanelId =
   | "agent"
   | "about"
   | "developer"
-  | "ember"
+  | "firmiana"
   | "assist";
 const DEV_MODE_STORAGE_KEY = "encre-dev-mode";
 const DEV_TAP_THRESHOLD = 7;
@@ -279,6 +286,23 @@ export type AssistKind = "terminal" | "editor" | "review" | "browser";
  * contains both a double quote and a backtick, which is exactly the kind of
  * literal that breaks when it is written inline inside a template string.
  */
+/** Options for {@link Settings._showFormDialog}: shared chrome rules plus an
+ *  optional close hook used by nested dialogs (e.g. workspace settings) to
+ *  clear their own handle when the shared guard closes the card. */
+interface SettingsFormDialogOptions extends PanelEditorOptions {
+  onClose?: () => void;
+}
+
+/** Handle returned by both dialog flavours, including the shared exit guard. */
+interface SettingsFormDialogHandle {
+  overlay: HTMLElement;
+  close: (repaint?: boolean) => void;
+  isDirty: () => boolean;
+  rebaseline: () => void;
+  requestClose: () => Promise<boolean>;
+  registerDirtyProbe: (probe: () => string) => void;
+}
+
 export const DEFAULT_TERM_WORD_SEPARATORS = "  ()[]{}\",`";
 export class Settings {
   private nav: HTMLElement;
@@ -311,7 +335,7 @@ export class Settings {
   // Render-dedup: state replaces the usageStats object on every push, so
   // reference equality is an exact "did the data change" test. Panel
   // switches re-enter _renderUsageSection constantly; this check lets a
-  // visit with unchanged data skip the loading shimmer entirely.
+  // visit with unchanged data skip the loading state entirely.
   private _lastUsageStatsRendered: UsageStatsData | null | undefined = undefined;
   private _lastUsageMutedRendered: string | null = null;
   private _lastUsageGroupByRendered: "model" | "channel" | null = null;
@@ -319,6 +343,7 @@ export class Settings {
   private _recordingShortcutId: string | null = null;
   private _captureHandler: ((ev: KeyboardEvent) => void) | null = null;
   private _recordingTimer: ReturnType<typeof setInterval> | null = null;
+  private _timePreviewTimer: ReturnType<typeof setInterval> | null = null;
   private _recordingDeadline: number | null = null;
 /**
    * The `.settings-card` inside an open shortcuts editor card
@@ -339,6 +364,7 @@ private _stopShortcutCountdown(): void {
   constructor() {
     this.nav = document.querySelector(".sidebar-settings-items")!;
     this.panels = {
+      account: document.getElementById("panel-account")!,
       general: document.getElementById("panel-general")!,
       personalization: document.getElementById("panel-personalization")!,
       flow: document.getElementById("panel-flow")!,
@@ -359,7 +385,7 @@ private _stopShortcutCountdown(): void {
       agent: document.getElementById("panel-agent")!,
       about: document.getElementById("panel-about")!,
       developer: document.getElementById("panel-developer")!,
-      ember: document.getElementById("panel-ember")!,
+      firmiana: document.getElementById("panel-firmiana")!,
     };
     this.searchInput = document.querySelector(".sidebar-settings-search-input") as HTMLInputElement;
     this.searchInput?.addEventListener("input", () => this.onSearchInput());
@@ -407,9 +433,9 @@ private _stopShortcutCountdown(): void {
    * reference rows.
    */
 
-  public openEmberMemoryDetail(path: string): void {
+  public openFirmianaMemoryDetail(path: string): void {
     this.open();
-    this.switchPanel("ember");
+    this.switchPanel("firmiana");
     this._openMemoryEditor(path);
   }
   private updateSidebarNav(): void {
@@ -495,14 +521,18 @@ private _stopShortcutCountdown(): void {
   }
   private renderDropdown(
     id: string, options: DropdownOption[], currentId: string, onChange: (val: string) => void,
+    variant?: DropdownVariant,
   ): string {
-    return renderDropdownImpl.call(this, id, options, currentId, onChange);
+    return renderDropdownImpl.call(this, id, options, currentId, onChange, undefined, variant);
   }
   private modeHint(modeKey: string): string {
     return modeHintImpl.call(this, modeKey);
   }
   private bindDropdown(id: string, onChange: (val: string) => void): void {
     bindDropdownImpl.call(this, id, onChange);
+  }
+  private renderAccount(): void {
+    renderAccountImpl.call(this);
   }
   private renderGeneral(): void {
     renderGeneralImpl.call(this);
@@ -523,6 +553,14 @@ private _stopShortcutCountdown(): void {
 
   private _openNetworkProxyEditor(): void {
     openNetworkProxyEditorImpl.call(this);
+  }
+  /**
+   * Device-permissions sub-page — the app-wide master switch and every
+   * category switch, hosted in the same inline panel editor as the proxy.
+   */
+
+  private _openDevicePermissionsEditor(): void {
+    openDevicePermissionsEditorImpl.call(this);
   }
   private renderShortcuts(): void {
     renderShortcutsImpl.call(this);
@@ -786,11 +824,13 @@ private _libMdText = "";
     "hooks",
     "gateway",
     "library",
-    "ember",
+    "firmiana",
     "assist",
     "workspace",
     "git",
     "worktrees",
+    "personalization",
+    "storage",
   ]);
 /**
    * Fingerprint captured when a panel editor mounts. Keyed by the editor
@@ -905,8 +945,8 @@ private _inlineEditorHost(): {
         case "agent":
           this.renderAgent();
           break;
-        case "ember":
-          this.renderEmberPanel();
+        case "firmiana":
+          this.renderFirmianaPanel();
           break;
         case "assist":
           this.renderAssistPanel();
@@ -939,7 +979,7 @@ private _inlineEditorHost(): {
       // The memory editor owns live singletons (graph control, detail loader)
       // outside the editor node —tear them down with the card so a stale
       // handle is never fed updates or blocks resubscription.
-      if (editor.dataset.panel === "ember") {
+      if (editor.dataset.panel === "firmiana") {
         this._memoryGraphCtl?.destroy();
         this._memoryGraphCtl = null;
         this._destroyMemoryDetailLoader();
@@ -989,12 +1029,7 @@ private _inlineEditorHost(): {
  * untouched: they all resolve their controls via `overlay.querySelector`.
  */
 
-  private _showFormDialog(title: string, bodyHtml: string, wide: boolean = false, opts?: PanelEditorOptions): {
-    overlay: HTMLElement;
-    close: (repaint?: boolean) => void;
-    isDirty: () => boolean;
-    rebaseline: () => void;
-  } {
+  private _showFormDialog(title: string, bodyHtml: string, wide: boolean = false, opts?: SettingsFormDialogOptions): SettingsFormDialogHandle {
     const host = this._inlineEditorHost();
     if (host) return this._showPanelEditor(host.id, host.el, title, bodyHtml, wide, opts);
     return this._showModalFormDialog(title, bodyHtml, wide, opts);
@@ -1005,12 +1040,7 @@ private _inlineEditorHost(): {
    * back arrow).
    */
 
-  private _showModalFormDialog(title: string, bodyHtml: string, wide: boolean = false, opts?: PanelEditorOptions): {
-    overlay: HTMLElement;
-    close: (repaint?: boolean) => void;
-    isDirty: () => boolean;
-    rebaseline: () => void;
-  } {
+  private _showModalFormDialog(title: string, bodyHtml: string, wide: boolean = false, opts?: SettingsFormDialogOptions): SettingsFormDialogHandle {
     const overlay = document.createElement("div");
     overlay.className = "toast-overlay";
     overlay.innerHTML = `      <div class="toast-dialog ${wide ? 'dialog-wide' : ''}">
@@ -1064,14 +1094,26 @@ private _inlineEditorHost(): {
     // A settings form that has to use the full-screen flavour still belongs to
     // the panel that opened it: the host shelves it while another panel is up,
     // instead of leaving it floating over the chat once settings closes.
-    registerSurface(overlay, {
-      scope: "panel", panelKey: this.currentPanel as string, onClose: () => overlay.remove(),
-    });
-    const close = () => {
+    let closed = false;
+    const dispose = () => {
+      if (closed) return;
+      closed = true;
       unregisterSurface(overlay);
       removeAnimated(overlay);
+      opts?.onClose?.();
     };
-    overlay.querySelector("#dialog-form-cancel")?.addEventListener("click", close);
+    const guard = createPanelEditorGuard(overlay, {
+      title,
+      prompt: opts?.footer !== "none",
+      onClose: dispose,
+    });
+    registerSurface(overlay, {
+      scope: "panel", panelKey: this.currentPanel as string, onClose: () => dispose(),
+    });
+    overlay.querySelector("#dialog-form-cancel")?.addEventListener("click", () => {
+      void guard.requestClose();
+    });
+    const close = () => dispose();
     // No "click outside to dismiss" -- the form has unsaved edits and the
     // user has to deliberately press Cancel to discard them.  Also avoids
     // accidental dismissal when the user clicks on dropdown menus that
@@ -1082,8 +1124,12 @@ private _inlineEditorHost(): {
       });
     }
     return {
-      overlay, close, isDirty: () => false, rebaseline: () => {
-      }
+      overlay,
+      close,
+      isDirty: guard.isDirty,
+      rebaseline: guard.rebaseline,
+      requestClose: guard.requestClose,
+      registerDirtyProbe: guard.registerDirtyProbe,
     };
   }
   /**
@@ -1107,13 +1153,8 @@ private _inlineEditorHost(): {
    */
 
   private _showPanelEditor(
-    panelId: string, panel: HTMLElement, title: string, bodyHtml: string, wide: boolean, opts?: PanelEditorOptions,
-  ): {
-    overlay: HTMLElement;
-    close: () => void;
-    isDirty: () => boolean;
-    rebaseline: () => void;
-  } {
+    panelId: string, panel: HTMLElement, title: string, bodyHtml: string, wide: boolean, opts?: SettingsFormDialogOptions,
+  ): SettingsFormDialogHandle {
     const host = this._editorHost() ?? panel;
     // One editor per panel: mounting a second replaces the first, so a panel
     // can never show two competing drafts.
@@ -1127,7 +1168,11 @@ private _inlineEditorHost(): {
       if (editor) this._disposePanelEditor(editor, repaint);
     };
     const handle = mountPanelEditor(host, {
-      title, bodyHtml, wide, chrome: opts, baselines: this._editorBaselines, onClose: () => dispose(true),
+      title, bodyHtml, wide, chrome: opts, baselines: this._editorBaselines,
+      onClose: () => {
+        opts?.onClose?.();
+        dispose(true);
+      },
     });
     editor = handle.editor;
     editor.dataset.panel = panelId;
@@ -1155,7 +1200,12 @@ private _inlineEditorHost(): {
     // would read to the user like the page spontaneously refreshed.
     const close = (repaint = true) => dispose(repaint);
     return {
-      overlay: editor, close, isDirty: handle.isDirty, rebaseline: handle.rebaseline
+      overlay: editor,
+      close,
+      isDirty: handle.isDirty,
+      rebaseline: handle.rebaseline,
+      requestClose: handle.requestClose,
+      registerDirtyProbe: handle.registerDirtyProbe,
     };
   }
   private _chooseImportMode(): Promise<"overwrite" | "replace" | "skip" | null> {
@@ -1177,7 +1227,19 @@ private _inlineEditorHost(): {
           </div>
           <div class="model-form-hint" id="import-mode-desc">${this.esc(t("settings.storageImportModeOverwriteDesc"))}</div>
         `, ` style="flex-direction:column;align-items:stretch"`)}`;
-      const { overlay } = this._showFormDialog(t("settings.storageImportTitle"), bodyHtml, false);
+      let resolved = false;
+      // `onClose` covers every exit path through the shared guard (Cancel /
+      // Back): only an unconfirmed caller still waiting resolves with `null`.
+      const { overlay, close } = this._showFormDialog(
+        t("settings.storageImportTitle"), bodyHtml, false, {
+          onClose: () => {
+            if (!resolved) {
+              resolved = true;
+              done(null);
+            }
+          },
+        },
+      );
       const modeDescriptions: Record<string, string> = {
         overwrite: t("settings.storageImportModeOverwriteDesc"),
         replace: t("settings.storageImportModeReplaceDesc"),
@@ -1191,7 +1253,10 @@ private _inlineEditorHost(): {
           desc.textContent = modeDescriptions[selected] || "";
       });
       const finish = (v: "overwrite" | "replace" | "skip" | null) => {
-        removeAnimated(overlay, () => done(v));
+        if (resolved) return;
+        resolved = true;
+        close(false);
+        done(v);
       };
       const okBtn = overlay.querySelector("#dialog-form-ok") as HTMLButtonElement;
       okBtn.addEventListener("click", async () => {
@@ -1205,7 +1270,8 @@ private _inlineEditorHost(): {
         }
         finish(selected);
       });
-      overlay.querySelector("#dialog-form-cancel")?.addEventListener("click", () => finish(null));
+      // Cancel is wired by the shared panel-editor guard (or the modal guard);
+      // its `onClose` above resolves this promise with `null` after confirming.
     });
   }
   private renderSkills(): void {
@@ -1249,9 +1315,11 @@ private _inlineEditorHost(): {
           </div>
         </div>`;
     }
-    const skillsContentHtml = skills.length === 0
-      ? emptyCenter(lucideIcon("wand-2") + emptyTitle(t("settings.noSkills")), 'data-settings-section-empty')
-      : settingsCard() + `        <div class="model-table">
+    const skillsContentHtml = isDataLoading("config", skills.length > 0)
+      ? loadingCenter("data-settings-section-empty")
+      : skills.length === 0
+        ? emptyCenter(lucideIcon("wand-2") + emptyTitle(t("settings.noSkills")), 'data-settings-section-empty')
+        : settingsCard() + `        <div class="model-table">
           <div class="model-table-header">
             <div class="model-table-cell model-cell-name">${t("settings.skillName")}</div>
             <div class="model-table-cell model-cell-provider">${t("settings.skillDescription")}</div>
@@ -1290,6 +1358,9 @@ private _inlineEditorHost(): {
     const cmds = [...st.customCommands].sort((a, b) => a.name.localeCompare(b.name, undefined, {
       sensitivity: "base", numeric: true
     }));
+    if (isDataLoading("config", cmds.length > 0)) {
+      return loadingCenter("data-settings-section-empty");
+    }
     if (cmds.length === 0) {
       return emptyCenter(
         lucideIcon("terminal") + emptyTitle(t("settings.noCommands")),
@@ -1505,38 +1576,10 @@ private _inlineEditorHost(): {
       });
     }
   }
-  private async installSkill(): Promise<void> {
-    if (!window.electronAPI) return;
-    try {
-      const paths = await window.electronAPI.pickFiles();
-      if (paths.length === 0) return;
-      for (const fp of paths) {
-        const name = fp.split(/[/\\]/).pop() ?? fp;
-        const isZip = name.toLowerCase().endsWith(".zip");
-        const isMd = name.toLowerCase().endsWith(".md");
-        if (!isMd && !isZip) {
-          showToast(t("settings.skillFileError"), "", "error", "Settings");
-          continue;
-        }
-        if (isZip) {
-          // For zip files, send the file path so the backend reads the binary zip
-          const skillName = name.replace(/\.zip$/i, "");
-          send({
-            type: "install_skill", name: skillName, content: "", file_path: fp
-          });
-        }
-        else {
-          const fileResult = await window.electronAPI.readFile(fp);
-          const skillName = name.replace(/\.md$/i, "");
-          send({
-            type: "install_skill", name: skillName, content: fileResult.content, file_path: ""
-          });
-        }
-      }
-    }
-    catch (e: any) {
-      showToast(t("settings.failedInstallSkill"), e.message || String(e), "error", "Settings");
-    }
+  /** Open the shared add-plugin editor for one settings panel (fixed type,
+   *  type dropdown hidden, method dropdown visible). */
+  private openPluginAdd(type: PluginAddType, panelKey: string, refresh: () => void): void {
+    openPluginAddEditor({ type, panelKey, onClosed: refresh });
   }
   private renderMcpList(): void {
     if (this._panelEditorActive("mcp")) return;
@@ -1585,9 +1628,11 @@ private _inlineEditorHost(): {
           </div>
           ${rowsHtml}
         </div>`;
-    const contentHtml = servers.length === 0
-      ? emptyCenter(mcpMarkHtml("lucide") + emptyTitle(t("settings.noMcpServers")))
-      : settingsCard() + tableHtml + "</div>";
+    const contentHtml = isDataLoading("config", servers.length > 0)
+      ? loadingCenter()
+      : servers.length === 0
+        ? emptyCenter(mcpMarkHtml("lucide") + emptyTitle(t("settings.noMcpServers")))
+        : settingsCard() + tableHtml + "</div>";
     this.panels.mcp.innerHTML = `      <div class="settings-section-title">
         ${mcpMarkHtml("lucide section-title-icon")} ${t("settings.mcpServers")}
         <button type="button" class="btn-icon flex-spacer" id="btn-goto-create-mcp" data-tooltip="${t("settings.addMcpServer")}">
@@ -1689,6 +1734,10 @@ private _serverConfigToJson(srv: MCPServerConfig): string {
     return Object.entries(map).map(([name, cfg]) => this._normalizeMcpServerConfig(name, cfg));
   } // ── MCP JSON Import Dialog ────────────────────────────────────────────
   private _renderMcpImportDialog(editIdx?: number): void {
+    if (editIdx === undefined) {
+      this.openPluginAdd("mcp", "mcp", () => this.renderMcpList());
+      return;
+    }
     const isEdit = editIdx !== undefined;
     const servers = getState().mcpServers || [];
     const existing = isEdit ? servers[editIdx!] : undefined;
@@ -1845,9 +1894,16 @@ private _serverConfigToJson(srv: MCPServerConfig): string {
         newServer.source = "user";
         current.push(newServer);
       }
-      send({
-        type: "update_mcp", mcp_servers: current
-      });
+      // Unified plugin pipeline: each MCP server is its own standard plugin
+      // package.  A rename removes the old package first so no orphan stays.
+      if (isEdit && existing && existing.name !== name) {
+        const oldPlugin = findPluginByProvide("mcp", existing.name);
+        if (oldPlugin)
+          send({ type: "plugin_uninstall", name: oldPlugin });
+      }
+      const serverPayload: Record<string, unknown> = { ...(newServer as unknown as Record<string, unknown>) };
+      delete serverPayload.name;
+      send({ type: "plugin_install_mcp", name, server: serverPayload });
       // Success: close the form and hand over to the connector-auth card —
       // the big container (icons + title + green check + config-success
       // message), not a floating check over the form.  The card closes
@@ -1858,7 +1914,6 @@ private _serverConfigToJson(srv: MCPServerConfig): string {
       openConnectorAuth({
         connectorName: "MCP",
         connectorIconHtml: mcpMarkHtml(), // Same app tile the adapter dialog shows on the right of the ">>>".
-        appIconHtml: `<img src="assets/Encre.svg" alt="" width="34" height="34" draggable="false" style="user-select:none" />`,
         permissions: [],
         startAtConfig: true,
         config: {
@@ -1878,125 +1933,64 @@ private _serverConfigToJson(srv: MCPServerConfig): string {
    * on its own: the rules subscription calls it without touching the card
    * shell.
    */
-private renderRules(): void {
+  private renderRules(): void {
     const host = this._rulesEditorHost && this._rulesEditorHost.isConnected ? this._rulesEditorHost : null;
     if (!host) return;
     const st = getState();
-    const rules = st.globalRules;
+    // Rules are plugin contributions only: show the rule documents contributed
+    // by installed, enabled and activated plugins. They are read-only here --
+    // adding, editing or deleting hand-written markdown rule files is gone.
+    const rules = (st.globalRules || []).filter(
+      (r) => !!r.name && pluginProvides("rules", r.name) && pluginProviderReady("rules", r.name),
+    );
     let rowsHtml = "";
     for (const r of rules) {
+      const plugin = r.plugin || "";
+      const hint = (r.description || "").replace(/\s+/g, " ").trim();
       rowsHtml += `        <div class="model-table-row" data-rule="${this._escapeHtml(r.name)}">
           <div class="model-table-cell model-cell-name">
-            <span class="model-name-text">${this._escapeHtml(r.name)}.md</span>
+            <span class="model-name-text">${this._escapeHtml(r.name)}</span>${hint ? ` <span class="mention-hint">${this._escapeHtml(hint)}</span>` : ""}
           </div>
+          <div class="model-table-cell model-cell-provider">${this._escapeHtml(plugin)}</div>
           <div class="model-table-cell model-cell-provider">
-            ${new Date(r.modified * 1000).toLocaleString()}
-          </div>
-          <div class="model-table-cell model-cell-actions">
-            <button class="btn-icon" data-action="edit-rule" data-name="${this._escapeHtml(r.name)}" data-tooltip="${t("settings.edit")}">
-              ${lucideIcon("pencil")}
-            </button>
-            ${iconButton({
-        attrs: {
-          "data-action": "delete-rule", "data-name": this._escapeHtml(r.name)
-        }, tooltip: t("settings.delete")
-      })}
+            ${formatTimestamp(r.modified * 1000) || (r.modified ? new Date(r.modified * 1000).toLocaleString() : "")}
           </div>
         </div>`;
     }
     const tableHtml = `        <div class="model-table">
           <div class="model-table-header">
             <div class="model-table-cell model-cell-name">${t("settings.ruleSource")}</div>
+            <div class="model-table-cell model-cell-provider">${t("settings.source")}</div>
             <div class="model-table-cell model-cell-provider">${t("settings.memoryTime")}</div>
-            <div class="model-table-cell model-cell-actions">${t("settings.actions")}</div>
           </div>
           ${rowsHtml}
         </div>`;
-    const contentHtml = rules.length === 0
-      ? emptyCenter(lucideIcon("list-checks") + emptyTitle(t("settings.noGlobalRules")), 'data-settings-section-empty')
-      : settingsCard() + tableHtml + "</div>";
+    const contentHtml = isDataLoading("globalRules", rules.length > 0)
+      ? loadingCenter("data-settings-section-empty")
+      : rules.length === 0
+        ? emptyCenter(lucideIcon("list-checks") + emptyTitle(t("settings.noGlobalRules")), 'data-settings-section-empty')
+        : settingsCard() + tableHtml + "</div>";
     host.innerHTML = `      <div class="settings-section-title">
         ${lucideIcon("list-checks", "lucide section-title-icon")} ${t("settings.globalRules")}
-        <button type="button" class="btn-icon flex-spacer" id="btn-add-global-rule" data-tooltip="${t("settings.addGlobalRule")}">
-          ${lucideIcon("plus")}
-        </button>
       </div>
       ${contentHtml}`;
-    // Bind edit
-    host.querySelectorAll("[data-action='edit-rule']").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const name = (btn as HTMLElement).getAttribute("data-name") || "";
-        send({
-          type: "get_global_rule_content", name
-        });
-      });
-    });
-    // Bind delete
-    host.querySelectorAll("[data-action='delete-rule']").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const name = (btn as HTMLElement).getAttribute("data-name") || "";
-        if (await Dialog.confirm(t("common.confirmDeleteTitle"), t("common.confirmDelete", {
-          name: `${name}.md`
-        }))) {
-          send({
-            type: "delete_global_rule", name
-          });
-        }
-      });
-    });
-    host.querySelector("#btn-add-global-rule")?.addEventListener("click", () => {
-      this._showRuleFormDialog("", "", false);
-    });
     if (typeof (window as any).lucide !== "undefined") {
       (window as any).lucide.createIcons({
         root: host
       });
-    } // The unified push already delivers global_rules_list on connect and
-    // after every rule save/delete —nothing to fetch here.
+    }
   }
   /**
-   * Open the global rules list as an inline editor card —the same shell the
-   * Assist panel and the Memory / Shortcuts rows use: footer dropped, the
-   * top-bar back arrow is the only exit, and the shell's dirty check stays
-   * quiet because every action in here (add / edit / delete) saves through
-   * the backend immediately.
+   * Open the plugin-contributed rules list as an inline read-only card --the
+   * same shell the Assist panel and the Memory rows use.
    */
-
   private _openRulesEditor(): void {
-    // Real-time editor: `footer: "none"` drops the save/cancel row and the
-    // unified arrow contract keeps the top-bar arrow revealed as the only
-    // exit —no per-open style flips needed.
     const { overlay } = this._showFormDialog(t("settings.globalRules"), `<div id="rules-editor-host"></div>`, true, {
       footer: "none"
     });
     this._rulesEditorHost = overlay.querySelector("#rules-editor-host") as HTMLElement | null;
     this.renderRules();
     this._keepPanelEditorClean(overlay);
-  }
-  private _showRuleFormDialog(name: string, content: string, isEdit: boolean): void {
-    const title = isEdit ? `Rules : ${this.esc(name)}` : "Rules";
-    const bodyHtml = `      ${modelFormRow(`${modelFormLabel("rule-form-name")}
-          <span class="model-form-required">*</span>${t("settings.ruleSource")}
-        </label>
-        <input type="text" id="rule-form-name" class="model-form-input" placeholder="rule-name" value="${this._escapeHtml(name)}" ${isEdit ? "readonly" : ""} />
-      `)}
-      ${modelFormRow(`${modelFormLabel("rule-form-content")}${t("settings.ruleContent")}</label>
-        <div class="input-wrapper input-wrapper--dialog">
-          <textarea id="rule-form-content" class="setting-rich-text setting-rich-text--lg" placeholder="${t("settings.ruleContent")}...">${this._escapeHtml(content)}</textarea>
-        </div>
-      `)}`;
-    const { overlay, close } = this._showFormDialog(title, bodyHtml, true);
-    const okBtn = overlay.querySelector("#dialog-form-ok") as HTMLButtonElement;
-    okBtn.textContent = isEdit ? t("settings.saveChanges") : t("settings.addGlobalRule");
-    okBtn.addEventListener("click", () => {
-      const inputName = (overlay.querySelector("#rule-form-name") as HTMLInputElement).value.trim();
-      const inputContent = (overlay.querySelector("#rule-form-content") as HTMLTextAreaElement).value.trim();
-      if (!inputName) return;
-      send({
-        type: "save_global_rule", name: inputName, content: inputContent
-      });
-      close();
-    });
   }
   private renderMcp(): void {
     this.renderMcpList();
@@ -2036,9 +2030,11 @@ private renderRules(): void {
         }, tooltip: t("settings.delete")
       })}              </div>            </div>`;
     }).join("")}        </div>`;
-    const contentHtml = agents.length === 0
-      ? emptyCenter(SUB_AGENT_GLYPH + emptyTitle(t("settings.noSubAgentsYet")))
-      : settingsCard() + tableContent + "</div>";
+    const contentHtml = isDataLoading("config", agents.length > 0)
+      ? loadingCenter()
+      : agents.length === 0
+        ? emptyCenter(SUB_AGENT_GLYPH + emptyTitle(t("settings.noSubAgentsYet")))
+        : settingsCard() + tableContent + "</div>";
     this.panels.agent.innerHTML = `      <div class="settings-section-title">
         ${SUB_AGENT_GLYPH} ${t("settings.agentManagement")}
         <button type="button" class="btn-icon flex-spacer" id="btn-create-agent" data-tooltip="${t("settings.addSubAgent")}">
@@ -2053,6 +2049,10 @@ private renderRules(): void {
     }
   }
   private _renderAgentCreateDialog(existing?: import("../core/types.js").SubAgentConfig): void {
+    if (!existing) {
+      this.openPluginAdd("agent", "agent", () => this.renderAgent());
+      return;
+    }
     const isEdit = !!existing;
     // Execution model + permission mode: the same dropdown pair the market's
     // "add plugin" agent form shows —enabled models only (ids are flat
@@ -2087,12 +2087,12 @@ private renderRules(): void {
         <div class="auto-model-perm-col">
           ${modelFormLabel("")}${t("input.permissionMode")}</label>
           <div class="model-form-dropdown-row">
-            ${permissionPickerHtml("agent-perm", permissionModeGroup(existing?.permission_mode || "default"))}
+            ${permissionPickerHtml("agent-perm", permissionModeGroup(existing?.permission_mode || "auto"))}
           </div>
         </div>
       </div>
       ${modelFormRow(`${modelFormLabel("")}<span class="model-form-required">*</span>${t("settings.systemPrompt")}</label>
-        <textarea id="agent-system-prompt" class="setting-rich-text" placeholder="${t("settings.subAgentSystemPromptPlaceholder")}">${this.esc(existing?.system_prompt || "")}</textarea>
+        <div class="input-wrapper input-wrapper--dialog"><textarea id="agent-system-prompt" class="setting-rich-text" placeholder="${t("settings.subAgentSystemPromptPlaceholder")}">${this.esc(existing?.system_prompt || "")}</textarea></div>
       `)}`;
     const title = isEdit ? t("agents.subAgentEdit", {
       name: this.esc(existing?.name || "")
@@ -2105,7 +2105,7 @@ private renderRules(): void {
     });
     // Permission mode: the shared picker every surface uses (same four modes,
     // icons, group normalisation and guarded "bypass" switch).
-    let selectedPermission = permissionModeGroup(existing?.permission_mode || "default");
+    let selectedPermission = permissionModeGroup(existing?.permission_mode || "auto");
     bindPermissionPicker(overlay, "agent-perm", selectedPermission, {
       onChange: (value) => {
         selectedPermission = permissionModeGroup(value);
@@ -2142,9 +2142,14 @@ private renderRules(): void {
       else {
         agents.push(newAgent);
       }
-      send({
-        type: "update_sub_agents", agents: agents
-      });
+      // Unified plugin pipeline: each sub-agent is its own standard plugin
+      // package.  A rename removes the old package first so no orphan stays.
+      if (isEdit && existing && existing.name !== name) {
+        const oldPlugin = findPluginByProvide("agents", existing.name);
+        if (oldPlugin)
+          send({ type: "plugin_uninstall", name: oldPlugin });
+      }
+      send({ type: "plugin_install_agent", agent: newAgent });
       close();
     });
     if (typeof (window as any).lucide !== "undefined") {
@@ -2168,12 +2173,8 @@ private _evolutionTreeCache: Record<string, any> | null = null;
    * the rows show the backend defaults.
    */
 private _evolutionConfig: Record<string, any> = {};
-  private renderEmberPanel(): void {
-    renderEmberPanelImpl.call(this);
-  }
-  /** Growth chart loader called from `renderEmberPanelImpl` through `this`. */
-  private _loadEvolutionGrowth(panel: HTMLElement): Promise<void> {
-    return _loadEvolutionGrowthImpl.call(this, panel);
+  private renderFirmianaPanel(): void {
+    renderFirmianaPanelImpl.call(this);
   }
   private renderHooks(): void {
     renderHooksPanelImpl.call(this);
@@ -2192,11 +2193,12 @@ private _evolutionConfig: Record<string, any> = {};
     return _loadEvolutionConfigImpl.call(this, panel);
   }
   /**
-   * Merge-write one evolution key through the admin endpoint.
+   * Merge-write one evolution key through the admin endpoint; resolves false
+   * when the backend refused the value (the previous value is restored).
    */
 
-  private _saveEvolutionConfig(key: string, value: unknown): void {
-    _saveEvolutionConfigImpl.call(this, key, value);
+  private _saveEvolutionConfig(key: string, value: unknown): Promise<boolean> {
+    return _saveEvolutionConfigImpl.call(this, key, value);
   }
   /**
    * The evolution-graph editor card: a living tree of the memory corpus's
@@ -2221,45 +2223,6 @@ private _evolutionConfig: Record<string, any> = {};
 
   private _renderEvolutionTrace(panel: HTMLElement, node: Record<string, any>): void {
     _renderEvolutionTraceImpl.call(this, panel, node);
-  }
-  /**
-   * The evolution-directives editor: the user's own words about how the
-   * agent should evolve (one guidance per line, plain markdown). Saved
-   * through ``/evolution/directives`` and injected verbatim into every
-   * model judgment that can shape the memory corpus (the arbitration
-   * funnel), so evolution follows the direction the user names.
-   */
-
-  private _openDirectivesEditor(): void {
-    const bodyHtml = `      ${modelFormRow(`${modelFormLabel("evo-directives-text")}${t("settings.evolutionDirectives")}</label>
-        <div class="input-wrapper input-wrapper--dialog">
-          <textarea id="evo-directives-text" class="setting-rich-text setting-rich-text--lg" placeholder="${t("settings.evolutionDirectivesPlaceholder")}"></textarea>
-        </div>
-      `)}`;
-    const { overlay, close } = this._showFormDialog(t("settings.evolutionDirectives"), bodyHtml, true);
-    const okBtn = overlay.querySelector("#dialog-form-ok") as HTMLButtonElement | null;
-    if (okBtn)
-      okBtn.textContent = t("common.save");
-    const textarea = overlay.querySelector("#evo-directives-text") as HTMLTextAreaElement | null;
-    void (async () => {
-      try {
-        const res = await window.electronAPI?.adminFetch("/evolution/directives");
-        if (res?.ok && res.body && textarea) {
-          const data = JSON.parse(res.body);
-          if (textarea.isConnected && typeof data?.text === "string")
-            textarea.value = data.text;
-        }
-      }
-      catch {
-        // Editor stays empty on a failed load; saving overwrites anyway.
-      }
-    })();
-    okBtn?.addEventListener("click", () => {
-      const text = textarea?.value ?? "";
-      const qs = `text=${encodeURIComponent(text)}`;
-      void window.electronAPI?.adminFetch(`/evolution/directives?${qs}`);
-      close();
-    });
   }
   /**
    * The memory editor card: the model-management container applied as-is to
@@ -2297,6 +2260,17 @@ private _evolutionConfig: Record<string, any> = {};
     const graphView = overlay.querySelector("#mem-graph-view") as HTMLElement;
     const detailView = overlay.querySelector("#mem-detail-view") as HTMLElement;
     const titleEl = overlay.querySelector(".panel-editor-title-text") as HTMLElement | null;
+    const currentShownGraph = () => {
+      const graph = getState().memoryGraph || {
+        nodes: [], edges: []
+      };
+      // Demo mode: mask node titles on a shallow copy (same as the panel view).
+      return isDemoMode() ? {
+        ...graph, nodes: graph.nodes.map((nd) => nd.title ? {
+          ...nd, title: demoItemName("Memory", nd.id || nd.title)
+        } : nd),
+      } : graph;
+    };
     let inDetail = false;
     const showGraphView = () => {
       this._destroyMemoryDetailLoader();
@@ -2306,6 +2280,9 @@ private _evolutionConfig: Record<string, any> = {};
       if (titleEl)
         titleEl.textContent = "Memory";
       inDetail = false;
+      // Updates received while the reader sub-page was open were skipped;
+      // apply the latest payload now that the canvas is visible again.
+      this._memoryGraphCtl?.update(currentShownGraph());
     };
     // The reader fills the body as a bare markdown surface with the branded
     // loader shown while the frame is in flight.  Content arrival is the
@@ -2340,25 +2317,35 @@ private _evolutionConfig: Record<string, any> = {};
     }, true);
     const host = overlay.querySelector("#memory-graph-host") as HTMLElement | null;
     if (host) {
-      const graph = getState().memoryGraph || {
-        nodes: [], edges: []
+      const mountGraph = () => {
+        const shownGraph = currentShownGraph();
+        this._memoryGraphCtl?.destroy();
+        this._memoryGraphCtl = createMemoryGraph(host, shownGraph, {
+          // Dragged node positions persist across card close/reopen.
+          storageKey: "encre.memoryGraphLayout", // Entity hubs are pure index nodes (no markdown behind them); only
+          // content-bearing node types open the detail sub-page.
+          onSelect: (node) => {
+            if (node.type === "entity") return;
+            showDetailView(`node:${node.id}`, node.title);
+          },
+        });
       };
-      // Demo mode: mask node titles on a shallow copy (same as the panel view).
-      const shownGraph = isDemoMode() ? {
-        ...graph, nodes: graph.nodes.map((nd) => nd.title ? {
-          ...nd, title: demoItemName("Memory", nd.id || nd.title)
-        } : nd),
-      } : graph;
-      this._memoryGraphCtl?.destroy();
-      this._memoryGraphCtl = createMemoryGraph(host, shownGraph, {
-        // Dragged node positions persist across card close/reopen.
-        storageKey: "encre.memoryGraphLayout", // Entity hubs are pure index nodes (no markdown behind them); only
-        // content-bearing node types open the detail sub-page.
-        onSelect: (node) => {
-          if (node.type === "entity") return;
-          showDetailView(`node:${node.id}`, node.title);
-        },
-      });
+      if (!getState().memoryGraph && isDataLoading("memoryGraph")) {
+        host.innerHTML = loadingCenter('style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center"');
+        const unsub = subscribe(() => {
+          if (!overlay.isConnected) {
+            unsub();
+            return;
+          }
+          if (!dataArrived("memoryGraph")) return;
+          unsub();
+          host.innerHTML = "";
+          mountGraph();
+        }, ["memoryGraph"]);
+      }
+      else {
+        mountGraph();
+      }
     }
     else {
       // Modal fallback (settings closed mid-hop): nothing to paint.
@@ -2369,13 +2356,13 @@ private _evolutionConfig: Record<string, any> = {};
       showDetailView(initialPath, initialTitle);
   }
   /**
-   * The memory reader as a sub-page card (Ember panel →node →reader).
+   * The memory reader as a sub-page card (Firmiana panel →node →reader).
    * One exit only: the top-bar back arrow. Content arrival is the id-based
    * memoryDetail subscription in events_bind.
    */
 
   private _openMemoryDetail(path: string, nodeTitle?: string): void {
-    // Sub-page reader over the Ember panel: the unified contract keeps the
+    // Sub-page reader over the Firmiana panel: the unified contract keeps the
     // back arrow on and drops the footer, since nothing here is saved.
     const { overlay } = this._showFormDialog(
       nodeTitle ? `Memory : ${nodeTitle}` : "Memory",
@@ -2409,7 +2396,7 @@ private _evolutionConfig: Record<string, any> = {};
     // Reserve breathing room so the loader is vertically centred inside the
     // auto-height dialog body, not glued to the title bar.
     contentEl.style.minHeight = "220px";
-    this._memoryDetailLoader = EALoader.mountCentered(contentEl, "96px");
+    this._memoryDetailLoader = EALoader.mountCentered(contentEl);
   }
   /**
    * Tears down the memory detail loader (observer + DOM), if any.
@@ -2608,7 +2595,7 @@ private _evolutionConfig: Record<string, any> = {};
    * surface (Terminal / Explorer / Review / Browser), copied from the storage
    * page —title + description on the left, a persistent top-right
    * `btn-icon` arrow on the right that opens the surface's editor card.
-   * The section header matches every other panel (usage, general, ember—:
+   * The section header matches every other panel (usage, general, firmiana—:
    * section title icon + label, and the gear button on the same row (same
    * spot as the model panel's) opens the home-board tile manager.
    */

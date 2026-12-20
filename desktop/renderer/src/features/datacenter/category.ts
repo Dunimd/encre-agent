@@ -33,9 +33,21 @@
 
 import { t } from "../i18n.js";
 import { renderCrumbs } from "../../ui/crumbs.js";
+import { subagentGlyph } from "../../ui/primitives.js";
 import { MODULES, categoryById } from "./registry.js";
 import type { DataProvider } from "./types.js";
 import { runRenderPhase } from "../../core/render_scheduler.js";
+
+/**
+ * A module row's icon slot: the shared sub-agent glyph for the `subagent`
+ * pseudo-name, otherwise the module's lucide icon. The glyph is the mark the
+ * sub-agent panel and the delegation tool strips already draw, so a delegated
+ * run looks the same everywhere it appears.
+ */
+function moduleIcon(icon: string): string {
+  if (icon === "subagent") return subagentGlyph();
+  return `<i data-lucide="${icon}" class="lucide si-home-icon"></i>`;
+}
 
 export interface CategoryPageOptions {
   provider: DataProvider;
@@ -80,7 +92,7 @@ export class CategoryPage {
         // data-center-specific; see `.dc-mod-row.si-home-card` in styles.css.
         return `
         <button type="button" class="dc-mod-row si-home-card" data-mod="${id}">
-          <span class="dc-mod-ico"><i data-lucide="${meta.icon}" class="lucide si-home-icon"></i></span>
+          <span class="dc-mod-ico">${moduleIcon(meta.icon)}</span>
           <span class="dc-mod-name si-home-label">${t(meta.labelKey)}</span>
           <i data-lucide="chevron-right" class="lucide si-home-arrow dc-cat-go"></i>
         </button>`;

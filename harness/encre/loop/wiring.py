@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -823,20 +824,13 @@ class _LoopWiringMixin:
             ``None`` when even that construction fails.
         """
         try:
-            from encre.improve.evolution.port import (
-                DefaultEvolutionPort,
-                EvolutionWriteGate,
-                ProbationLedger,
-                ToolExperienceStrategy,
-            )
-
-            port = DefaultEvolutionPort(
-                gate=EvolutionWriteGate(self.memory_layers),
-                ledger=ProbationLedger(),
+            port = _features.DefaultEvolutionPort(
+                gate=_features.EvolutionWriteGate(self.memory_layers),
+                ledger=_features.ProbationLedger(),
                 memory=self.memory_layers,
             )
             if getattr(self, "learner", None) is not None:
-                port.register(ToolExperienceStrategy(self.learner))
+                port.register(_features.ToolExperienceStrategy(self.learner))
             return port
         except Exception:
             logger.warning("[wiring] degraded evolution port unavailable", exc_info=True)
@@ -894,10 +888,8 @@ class _LoopWiringMixin:
         if engine is None:
             return
         try:
-            from encre.memdir.judgment import looks_like_correction
-
             text = str(prompt or "")
-            corrected = looks_like_correction(text)
+            corrected = _features.looks_like_correction(text)
             substantive = len("".join(ch for ch in text if ch.isalnum())) >= 4
             if not corrected and not substantive:
                 return
@@ -1073,30 +1065,26 @@ class _LoopWiringMixin:
         # same delegation engine as user-initiated delegation, with a
         # per-request ``AgentMode.IDLE`` override (isolated child loop).
         self.session.proactive_governor = engine.proactive
-        # The Ember governor is the ONE heartbeat of the self-evolution system:
+        # The Firmiana governor is the ONE heartbeat of the self-evolution system:
         # it owns the dream window, the commitment scan and the autonomy
         # self-runs from a single tick.  This loop only makes sure it rides a
         # running event loop (idempotent; retries on every bind).
         try:
-            from encre.improve.autonomy.governor import get_shared_autonomy_governor
-
-            get_shared_autonomy_governor(engine).ensure_started()
+            _features.get_shared_autonomy_governor(engine).ensure_started()
         except Exception:
-            logger.warning("[wiring] ember governor start failed", exc_info=True)
-        # Ember A-class trigger bus: mirrors autonomy self-run completions into
-        # a gated, evidence-typed progress report on the ``ember-main`` surface.
+            logger.warning("[wiring] firmiana governor start failed", exc_info=True)
+        # Firmiana A-class trigger bus: mirrors autonomy self-run completions into
+        # a gated, evidence-typed progress report on the ``firmiana-main`` surface.
         # The bus is a process singleton that listens on the shared engine's
         # surface mirror (``autonomy_run`` is a mirrored kind), so registering
         # it here -- idempotent across loops, see
         # :func:`~encre.improve.autonomy.bus.get_shared_proactive_report_bus` -- is enough.  It
         # rides the exact in-process listener path the evolution timeline uses;
-        # no new IPC, and the gateway's Ember listener does the broadcast.
+        # no new IPC, and the gateway's Firmiana listener does the broadcast.
         try:
-            from encre.improve.autonomy.bus import get_shared_proactive_report_bus
-
-            get_shared_proactive_report_bus(engine)
+            _features.get_shared_proactive_report_bus(engine)
         except Exception:
-            logger.debug("[wiring] ember trigger bus registration failed", exc_info=True)
+            logger.debug("[wiring] firmiana trigger bus registration failed", exc_info=True)
 
     def attach_skill_verifier(self, verifier: Any) -> None:
         """Bind a skill verification gate to procedural memory (Task 7.4).

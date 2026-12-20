@@ -60,13 +60,12 @@ export function showAdapterConfigDialogImpl(this: any, defId: string): void {
   // `authHandle` is assigned AFTER the call returns; the QR scan stage only
   // mounts on the go-to-configuration click (post-assignment), so the closure reads a
   // ready close handle.  Configured QR adapters show a readonly surface, no
-  // scan â€?they never touch `authHandle`.
+  // scan ï¿½?they never touch `authHandle`.
   let authHandle: ReturnType<typeof openConnectorAuth> | undefined;
 
   authHandle = openConnectorAuth({
     connectorName,
     connectorIconHtml: platformIconHtml(defId, 34),
-    appIconHtml: `<img src="assets/Encre.svg" alt="" width="34" height="34" draggable="false" style="user-select:none" />`,
     title: uiGate.auth?.title,
     desc: uiGate.auth?.desc ?? uiGate.desc ?? "",
     // The permission list belongs to the ENTRY preview only: configured
@@ -81,7 +80,7 @@ export function showAdapterConfigDialogImpl(this: any, defId: string): void {
 }
 
 /** Shared QR-scan area markup (first-config auth surface + re-edit dialog).
- *  Reuses the global `#dlg-weixin-qr-*` ids â€?only one connector surface is
+ *  Reuses the global `#dlg-weixin-qr-*` ids ï¿½?only one connector surface is
  *  open at a time, so the scan-result handler in events_bind stays valid. */
 export function qrAreaHtmlImpl(this: any, defId: string): string {
   // The brand mark is embedded INTO the QR server-side (PIL punch inside the
@@ -270,7 +269,7 @@ export function adapterConfigStageImpl(this: any, defId: string, getClose?: () =
 
   // Manual connector: credential rows + model selection, Cancel + Save.
   // Configured manual connectors additionally offer a danger Unbind action (clears
-  // every adapter_<id>_* key â€?the same reset the QR unbind does, generic).
+  // every adapter_<id>_* key ï¿½?the same reset the QR unbind does, generic).
   const manualConfigured = !!((getState().gatewayStatus?.adapters ?? []).find(a => a.name === defId)?.connected)
     || Object.keys(getState().settings as Record<string, unknown>)
       .some(k => k.startsWith(`adapter_${defId}_`) && !!(getState().settings as Record<string, unknown>)[k]);

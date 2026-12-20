@@ -63,10 +63,9 @@ class EncreContainerSandbox:
             cmd.append("--network=host")
         elif network_policy == NetworkPolicy.LIMITED:
             # Domain-level allow-listing is not expressible via ``docker run``
-            # flags; ``--add-host`` needs host:ip pairs and cannot filter
-            # outbound DNS.  LIMITED therefore degrades to the default bridge
-            # network here; domain enforcement lives in the policy layer.
-            cmd.append("--network=bridge")
+            # flags.  Fail closed with no network rather than silently
+            # granting the default bridge.
+            cmd.append("--network=none")
 
         cmd.extend(["--memory", self.config.resource.memory_limit])
         cmd.extend(["--cpus", str(self.config.resource.cpu_limit)])

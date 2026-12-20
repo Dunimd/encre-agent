@@ -27,7 +27,7 @@
  * drag / click to jump to a specific user turn while the model streams.
  */
 
-import { isEmberMode } from "./ember_profile.js";
+import { isFirmianaMode } from "./firmiana_profile.js";
 
 export class ChatScrollIndicator {
   private static readonly MAX_VISIBLE = 5;
@@ -89,9 +89,9 @@ export class ChatScrollIndicator {
   }
 
   update(turns?: number, userTexts?: string[]): void {
-    // Ember keeps a messenger thread clean: the right-edge scroll rail is a
+    // Firmiana keeps a messenger thread clean: the right-edge scroll rail is a
     // workbench affordance and stays out of the conversation.
-    if (isEmberMode()) {
+    if (isFirmianaMode()) {
       this.root.classList.add("hidden");
       return;
     }

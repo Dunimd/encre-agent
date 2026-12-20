@@ -54,4 +54,12 @@ function openInstalledPlugin(name: string): void {
   _store.openPlugin(name);
 }
 
+/** Open the add-plugin editor inside this panel (market Add hand-off). */
+function openAddPlugin(): void {
+  if (!_store) return;
+  _store.mount();
+  _store.openAddPanel();
+}
+
 (window as any).__encreOpenInstalledPlugin = openInstalledPlugin;
+(window as any).__encreOpenAddPlugin = openAddPlugin;

@@ -46,27 +46,26 @@ class TestEncreSSRFGuardCreation:
     def test_verify_guard_creation(self):
         """Validate that EncreSSRFGuard instantiates with correct default fields.
 
-        The test constructs a bare guard and asserts that _dns_cache is an empty
-        dict, _dns_cache_ttl equals 300.0, confirming the TTL bootstrap logic.
+        DNS state now lives in the Rust engine, so the guard exposes only the
+        instance whitelists; the blocklist mirrors are class-level tables.
         """
         from encre.ssrf import EncreSSRFGuard
         guard = EncreSSRFGuard()
         assert guard is not None
-        assert guard._dns_cache == {}
-        assert guard._dns_cache_ttl == 300.0
+        assert guard._whitelist_v4 == []
+        assert guard._whitelist_v6 == []
 
     def test_verify_default_blocked_v4_subnets(self):
         """Validate that the guard ships with non-empty IPv4 and IPv6 blocklists.
 
-        The test asserts both _blocked_v4 and _blocked_v6 contain entries, because
+        The test asserts both BLOCKED_V4 and BLOCKED_V6 contain entries, because
         the SSRF guard must deny all RFC 1918, RFC 4193, RFC 3927, RFC 5735,
         RFC 6598, and other reserved ranges by default -- no empty blocklist is
         acceptable for a security primitive.
         """
         from encre.ssrf import EncreSSRFGuard
-        guard = EncreSSRFGuard()
-        assert len(guard._blocked_v4) > 0
-        assert len(guard._blocked_v6) > 0
+        assert len(EncreSSRFGuard.BLOCKED_V4) > 0
+        assert len(EncreSSRFGuard.BLOCKED_V6) > 0
 
     def test_verify_default_whitelist_is_empty(self):
         """Validate that no whitelist entries exist on a fresh guard instance.
@@ -333,28 +332,23 @@ class TestDNSResolution:
     reuse the cached result within the TTL window.
     """
 
-    def test_verify_hostname_classification_populates_cache(self):
-        """Validate that is_blocked_hostname caches resolved IP addresses.
+    def test_verify_hostname_classification_is_stable(self):
+        """Validate that repeated classification returns the same verdict.
 
-        The test calls is_blocked_hostname on a public IP and asserts the cache
-        now contains that IP as a key, confirming that every classification
-        attempt is memoized to avoid repeated DNS resolution overhead.
+        The Rust engine owns the DNS cache, so the observable contract is
+        stable classification rather than a Python-side cache dictionary.
         """
         from encre.ssrf import EncreSSRFGuard
         guard = EncreSSRFGuard()
         assert guard.is_blocked_hostname("8.8.8.8") is False
-        assert "8.8.8.8" in guard._dns_cache
+        assert guard.is_blocked_hostname("8.8.8.8") is False
 
-    def test_verify_dns_cache_initially_empty(self):
-        """Validate that a fresh guard starts with an empty DNS cache.
-
-        The test asserts len(guard._dns_cache) == 0 because the cache must be
-        clean on construction; stale entries from a prior process or test run
-        must not leak into a new guard instance.
-        """
+    def test_verify_private_literal_is_blocked(self):
+        """Validate that private literals are rejected without DNS caching."""
         from encre.ssrf import EncreSSRFGuard
         guard = EncreSSRFGuard()
-        assert len(guard._dns_cache) == 0
+        assert guard.is_blocked_hostname("127.0.0.1") is True
+        assert guard.is_blocked_hostname("192.168.1.1") is True
 
 
 class TestClearDNSCache:
@@ -367,29 +361,18 @@ class TestClearDNSCache:
     so that stale cached decisions do not outlive their intended validity.
     """
 
-    def test_verify_clear_dns_cache_removes_all_entries(self):
-        """Validate that clear_dns_cache empties the cache completely.
-
-        The test populates the cache via a hostname lookup, asserts at least
-        one entry exists, calls clear_dns_cache, and then asserts the cache
-        is empty -- confirming the eviction path removes every stored entry.
-        """
+    def test_verify_clear_dns_cache_keeps_classification_correct(self):
+        """Validate that clear_dns_cache resets resolution state safely."""
         from encre.ssrf import EncreSSRFGuard
         guard = EncreSSRFGuard()
-        guard.is_blocked_hostname("8.8.8.8")
-        assert len(guard._dns_cache) >= 1
+        assert guard.is_blocked_hostname("8.8.8.8") is False
         guard.clear_dns_cache()
-        assert len(guard._dns_cache) == 0
+        assert guard.is_blocked_hostname("8.8.8.8") is False
 
     def test_verify_clear_dns_cache_is_idempotent(self):
-        """Validate that calling clear_dns_cache twice does not raise.
-
-        The test invokes clear_dns_cache consecutively on an empty cache and
-        asserts no exception is raised and the cache remains at length 0,
-        confirming the operation is safely idempotent for defensive coding.
-        """
+        """Validate that calling clear_dns_cache twice does not raise."""
         from encre.ssrf import EncreSSRFGuard
         guard = EncreSSRFGuard()
         guard.clear_dns_cache()
         guard.clear_dns_cache()
-        assert len(guard._dns_cache) == 0
+        assert guard.is_blocked_hostname("8.8.8.8") is False

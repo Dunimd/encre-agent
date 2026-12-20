@@ -37,7 +37,7 @@ import { openRoutedLink } from "../core/state.js";
 import { MarkdownPreviewView } from "../chat/markdown_preview.js";
 import { EALoader } from "./ealoader.js";
 import { mountDataCenter } from "./datacenter/index.js";
-import { mountNebula } from "./easter-egg.js";
+import { mountEasterEgg } from "./easter-egg.js";
 import { bindDropdownImpl, renderDropdownImpl, type DropdownOption } from "../ui/dropdown.js";
 
 /** Views routed here instead of to a URL. Must stay in sync with
@@ -204,15 +204,6 @@ export function mountSubappView(view: string, panel: HTMLElement): () => void {
   return mountLegalDoc(view, host);
 }
 
-function mountEasterEgg(host: HTMLElement): () => void {
-  host.style.overflow = "hidden";
-  host.style.background = "#000";
-  const stage = document.createElement("div");
-  stage.style.cssText = "position:relative;flex:1;min-height:0;height:100%;overflow:hidden";
-  host.appendChild(stage);
-  return mountNebula(stage);
-}
-
 function mountLicense(host: HTMLElement): () => void {
   const scroll = document.createElement("div");
   scroll.className = "child-view-content";
@@ -220,7 +211,7 @@ function mountLicense(host: HTMLElement): () => void {
   pre.className = "child-raw-text";
   scroll.appendChild(pre);
   host.appendChild(scroll);
-  EALoader.mountCentered(scroll, "96px");
+  EALoader.mountCentered(scroll);
   const api = window.electronAPI;
   if (api) {
     void api.getLicenseContent().then((content) => {
@@ -246,7 +237,7 @@ function mountLegalDoc(view: string, host: HTMLElement): () => void {
   const toolbar = wrap.querySelector<HTMLElement>(".child-doc-toolbar")!;
   const preview = new MarkdownPreviewView(bodyHost, "", { onOpenLink: openRoutedLink });
   const mdBody = bodyHost.querySelector<HTMLElement>(".markdown-preview-body")!;
-  EALoader.mountCentered(mdBody, "96px");
+  EALoader.mountCentered(mdBody);
 
   // Each document gets its own dropdown id: several legal tabs are open at the
   // same time in one window and the dropdown helpers address elements by id.
@@ -254,7 +245,7 @@ function mountLegalDoc(view: string, host: HTMLElement): () => void {
   const options: DropdownOption[] = Object.entries(DOC_REGION_LABEL_KEYS).map(([id, key]) => ({ id, label: t(key) }));
 
   const load = (region: string) => {
-    EALoader.mountCentered(mdBody, "96px");
+    EALoader.mountCentered(mdBody);
     const api = window.electronAPI;
     if (!api) return;
     void api.getDocumentContent(view, region).then((content) => {

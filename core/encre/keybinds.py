@@ -303,10 +303,10 @@ def default_keybinds() -> dict[str, Any]:
                 "description": "Settings - Assist panels",
             },
             {
-                "id": "settings_ember",
+                "id": "settings_firmiana",
                 "keys": ["ctrlcmd+shift+y"],
                 "category": "settings",
-                "description": "Settings - Ember",
+                "description": "Settings - Firmiana",
             },
             {
                 "id": "settings_usage",
@@ -545,12 +545,12 @@ def load_keybinds() -> dict[str, Any]:
             # still-live id survives this filter.
             entries = binds.get("keybinds", [])
             # Rename the settings destination without discarding the user's
-            # accelerator: Ember replaced the old memory-panel action id.
+            # accelerator: Firmiana replaced the old memory-panel action id.
             renamed = 0
             for entry in entries:
                 if isinstance(entry, dict) and entry.get("id") == "settings_memory":
-                    entry["id"] = "settings_ember"
-                    entry["description"] = "Settings - Ember"
+                    entry["id"] = "settings_firmiana"
+                    entry["description"] = "Settings - Firmiana"
                     renamed += 1
             default_ids = {b["id"] for b in default_keybinds()["keybinds"]}
             kept = [e for e in entries if isinstance(e, dict) and e.get("id") in default_ids]

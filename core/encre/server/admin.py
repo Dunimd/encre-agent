@@ -229,8 +229,8 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
 
     parsed = urlparse(path)
     base_path = parsed.path
-    # Empty values are meaningful for evolution model overrides ("follow the
-    # session model"); keep them only for that route's merge-write handling.
+    # Evolution model overrides must name an explicit model; blank values are
+    # still parsed so the config route can normalize them consistently.
     query = parse_qs(parsed.query, keep_blank_values=base_path == "/evolution/config")
 
     if base_path == "/health" or base_path == "/":
@@ -290,7 +290,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
                     }
                 )
                 continue
-            if info.agent_task is not None and not info.agent_task.done():
+            if manager.is_execution_live(info.session_id):
                 skipped.append(
                     {
                         "session_id": info.session_id,
@@ -384,37 +384,26 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
         config_keys = set(cfg)
         touched = False
         bool_keys = {
-            "dream_enabled",
             "env_app_scan",
             "env_file_scan",
             "autonomy_enabled",
-            "idle_consolidation",
-            "dream_tools_enabled",
-            "dream_tool_write",
-            "deep_exploration",
-            "proactive_report_enabled",
         }
         hour_keys = {
-            "dream_hour",
             "autonomy_quiet_start",
             "autonomy_quiet_end",
-            "proactive_report_quiet_start",
-            "proactive_report_quiet_end",
         }
         int_ranges = {
             "autonomy_daily_budget": (0, 48),
             "autonomy_max_turns": (1, 32),
-            "dream_tool_budget": (0, 200),
-            "deep_tool_budget": (0, 400),
-            "proactive_report_daily_budget": (0, 100),
+            "autonomy_tool_budget": (0, 200),
         }
         float_ranges = {
             "autonomy_idle_after": (60.0, 24 * 3600.0),
             "autonomy_tick": (30.0, 3600.0),
             "dream_min_interval_hours": (0.5, 168.0),
-            "proactive_report_min_gap_seconds": (0.0, 24 * 3600.0),
         }
-        str_keys = {"evolution_model", "evolution_longhaul_model"}
+        str_keys = {"evolution_model"}
+        enum_keys = {"autonomy_tool_mode": {"off", "readonly", "write"}}
         for key in config_keys:
             raw = query.get(key, [None])[0]
             if raw is None:
@@ -430,8 +419,12 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
                 elif key in float_ranges:
                     low, high = float_ranges[key]
                     value = max(low, min(high, float(str(raw).strip())))
+                elif key in enum_keys:
+                    value = str(raw).strip().lower()
+                    if value not in enum_keys[key]:
+                        return _json_response({"error": f"{key} has a bad value"}, 400)
                 elif key in str_keys:
-                    # A designated model name; an empty value clears the override.
+                    # A designated explicit model id; never a session fallback.
                     value = str(raw).strip()[:200]
                 else:
                     continue
@@ -477,39 +470,77 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"error": str(exc)}, 500)
 
     if base_path == "/evolution/tree":
-        # The evolution tree: every memory that actually evolved (supersede
-        # lineage, in-place revisions, confidence moves) as a flat parent-
-        # linked node list the settings surface renders as a forest.  The live
-        # store is preferred; an unreadable corpus degrades to an empty tree
-        # instead of a 500.
+        # The unified evolution graph payload: memory evolution nodes/edges,
+        # Firmiana's persisted work-log runs (each pointing at its session
+        # transcript) and the belief-flow growth buckets in one response.
         try:
-            from encre import evolution_tree
+            from encre import evolution_snapshot, evolution_tree
         except Exception as exc:
             logger.error("evolution tree unavailable: %s", exc)
             return _json_response({"error": "evolution tree store unavailable"}, 503)
         try:
-            return _json_response(evolution_tree(store=_live_store))
+            payload = evolution_tree(store=_live_store)
+            try:
+                from encre.paths import get_data_dir
+                from encre.improve.evolution.engine import get_shared_evolution_engine
+
+                engine = get_shared_evolution_engine()
+                governor = getattr(engine, "governor", None)
+                if governor is not None:
+                    status = governor.status()
+                    root = get_data_dir(ensure=False)
+                    runs: list[dict[str, Any]] = []
+                    for raw in reversed(list(status.get("runs", []) or [])):
+                        if not isinstance(raw, dict):
+                            continue
+                        item = dict(raw)
+                        sid = str(item.get("session_id") or "")
+                        if sid:
+                            item["has_session"] = (
+                                (root / "sub_agents" / sid).is_dir()
+                                or (root / "sessions" / sid).is_dir()
+                            )
+                        runs.append(item)
+                    try:
+                        from encre.server.datacenter import _find_session_dir
+
+                        main_dir = _find_session_dir(root, "firmiana-main")
+                        if main_dir is not None:
+                            turn_files = sorted(
+                                f for f in main_dir.glob("turn_*.json") if f.stem[5:].isdigit()
+                            )
+                            if turn_files:
+                                latest = max(f.stat().st_mtime for f in turn_files)
+                                runs.append(
+                                    {
+                                        "at": latest,
+                                        "kind": "conversation",
+                                        "reason": "",
+                                        "status": "completed",
+                                        "session_id": "firmiana-main",
+                                        "has_session": True,
+                                        "turns": len(turn_files),
+                                    }
+                                )
+                    except Exception as exc:
+                        logger.debug("firmiana conversation record unavailable: %s", exc)
+                    runs.sort(key=lambda item: float(item.get("at") or 0), reverse=True)
+                    payload["runs"] = runs
+                    payload["today"] = status.get("today")
+                    payload["autonomy_runs_today"] = status.get("autonomy_runs_today")
+            except Exception as exc:
+                logger.debug("evolution runs enrichment failed: %s", exc)
+                payload.setdefault("runs", [])
+            try:
+                snap = evolution_snapshot(store=_live_store, queue=_live_queue, persist=False)
+                payload["growth"] = snap.get("belief_flow")
+            except Exception as exc:
+                logger.debug("evolution growth enrichment failed: %s", exc)
+                payload.setdefault("growth", None)
+            return _json_response(payload)
         except Exception as exc:  # surface the failure plainly
             logger.error("evolution tree failed: %s", exc)
             return _json_response({"error": str(exc)}, 500)
-
-    if base_path == "/evolution/directives":
-        # The user's own evolution directives (plain markdown, one guidance
-        # per line).  GET returns the current text; a ``text`` query param
-        # merge-writes (an empty string clears) and echoes the stored value.
-        try:
-            from encre import load_evolution_directives, save_evolution_directives
-        except Exception as exc:
-            logger.error("evolution directives unavailable: %s", exc)
-            return _json_response({"error": "evolution directives store unavailable"}, 503)
-        try:
-            raw = query.get("text", [None])[0]
-            if raw is not None:
-                save_evolution_directives(str(raw))
-        except Exception as exc:
-            logger.error("evolution directives write failed: %s", exc)
-            return _json_response({"error": str(exc)}, 500)
-        return _json_response({"text": load_evolution_directives()})
 
     if base_path == "/git/status":
         workspace = query.get("workspace", [""])[0]

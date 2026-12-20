@@ -104,11 +104,52 @@ function fallbackRoot(): HTMLElement {
   return document.getElementById("app") || document.body;
 }
 
+/** True while `el` is rendered (not `.hidden`, not display:none). */
+function isViewShown(el: HTMLElement | null): el is HTMLElement {
+  if (!el || el.classList.contains("hidden")) return false;
+  return window.getComputedStyle(el).display !== "none";
+}
+
+/**
+ * The visible content-area root. Full-page sub-views (automation and the
+ * plugin market) are siblings of `#main-content` inside `#main-body` and sit
+ * above it, so scoped dialogs must paint into the active view instead of a
+ * hardcoded `#main-content` that may be covered or show a different page.
+ * During a settings-mode view switch the settings surface owns the content
+ * area even while the leaving sub-view is still fading out.
+ */
+export function activeContentRoot(): HTMLElement {
+  const app = document.getElementById("app");
+  const settingsMode = !!app && app.classList.contains("settings-mode");
+  if (!settingsMode) {
+    for (const id of ["automation-view", "market-view"]) {
+      const view = document.getElementById(id);
+      if (isViewShown(view) && !view.classList.contains("view-leaving")) return view;
+    }
+  }
+  const main = document.getElementById("main-content");
+  if (isViewShown(main)) return main;
+  // Child-window shells hide #main-content; the visible window body is the
+  // content surface there (a fixed window-level overlay stays visible).
+  return document.body;
+}
+
+/** True when `el` is one of the full content-area view roots (not a narrow
+ *  widget host or `document.body`). Used by Dialog to decide docking. */
+export function isContentSurfaceRoot(el: Element | null): boolean {
+  if (!el) return false;
+  return (
+    el === document.getElementById("main-content") ||
+    el === document.getElementById("automation-view") ||
+    el === document.getElementById("market-view")
+  );
+}
+
 /** The element a scope paints into: whole window for global surfaces, the
- *  content area for the two scoped-to-a-view kinds. */
+ *  active content view for the two scoped-to-a-view kinds. */
 export function surfaceRoot(scope: SurfaceScope): HTMLElement {
   if (scope === "app") return fallbackRoot();
-  return document.getElementById("main-content") || fallbackRoot();
+  return activeContentRoot();
 }
 
 /** The session new `session` surfaces bind to. */

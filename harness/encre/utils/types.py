@@ -47,6 +47,8 @@ constructing the dataclasses directly so call sites stay terse.
 from dataclasses import dataclass, field
 from typing import Any, Literal, Union
 
+from encre.events.retry import RetryObservation
+
 # ── String-literal enumerations ────────────────────────────────────────
 # Why Literal unions instead of Enum: these values are (de)serialised to/from
 # JSON across the agent<->backend<->UI boundary, so plain strings avoid any
@@ -176,7 +178,7 @@ AgentEvent = Union[
     "ToolProgress", "ToolResult",
     "PermissionRequest", "QuestionRequest",
     "EngineInstallRequest", "EngineInstallProgress",
-    "RetryNotice",
+    "RetryObservation",
     "Finish",
 ]
 
@@ -309,42 +311,6 @@ class CompactNotification:
     # Server id of the compaction watermark message (where the divider
     # belongs), so the live line lands at the real compaction position.
     anchor_id: str = ""
-
-
-@dataclass
-class RetryNotice:
-    """Announces that a failed model call is being retried, before the wait.
-
-    The single event every retry source funnels into, so the client has one
-    frame to render regardless of which layer decided to retry: the request
-    engine's transient-error backoff (429/5xx/connection), the loop's
-    transient-error retry, or a fallback-model switch.
-
-    Emitted *before* the delay is slept, which is the point: the user must see
-    why the turn is stalled while it is stalled. The notice is transient by
-    design -- it describes an attempt in flight, not history -- so the client
-    drops it as soon as the retried attempt produces output, and a turn that
-    exhausts its retries ends on the ordinary error line instead.
-
-    Attributes:
-        scope: Which layer is retrying -- ``"request"`` (transient HTTP error
-            inside one request), ``"network"`` (the loop re-issuing the call),
-            ``"model"`` (switching to the fallback model), or ``"unknown"``.
-        attempt: Which attempt is about to run (1-indexed).
-        max_attempts: Total attempts allowed, or 0 when unbounded.
-        delay_ms: How long the caller waits before the attempt (milliseconds).
-        message: Human-readable trigger, e.g. ``HTTP 429: rate limit``.
-        status_code: HTTP status that triggered the retry, or 0.
-        error_class: The retry engine's :class:`ErrorCode` value, or "".
-    """
-
-    scope: str = "request"
-    attempt: int = 1
-    max_attempts: int = 0
-    delay_ms: int = 0
-    message: str = ""
-    status_code: int = 0
-    error_class: str = ""
 
 
 @dataclass
@@ -481,7 +447,7 @@ class WorkflowCompletedEvent:
     total_duration: float = 0.0
 
 
-AgentEvent = TextDelta | ThinkingDelta | ToolCallStart | ToolCallDelta | ToolCallEnd | ToolProgress | ToolResult | PermissionRequest | QuestionRequest | Finish | Artifact | PlanUpdate | CompactStarting | CompactNotification | EditProposal | AssistantBoundary | WorkflowStartedEvent | WorkflowTaskEvent | WorkflowCompletedEvent | RetryNotice | SystemMessage | ModelSwitch
+AgentEvent = TextDelta | ThinkingDelta | ToolCallStart | ToolCallDelta | ToolCallEnd | ToolProgress | ToolResult | PermissionRequest | QuestionRequest | Finish | Artifact | PlanUpdate | CompactStarting | CompactNotification | EditProposal | AssistantBoundary | WorkflowStartedEvent | WorkflowTaskEvent | WorkflowCompletedEvent | RetryObservation | SystemMessage | ModelSwitch
 
 
 # ── Multimodal Content Blocks ──────────────────────────────────────
@@ -745,8 +711,8 @@ def create_backend_error(error: str, code: str = "unknown", category: str = "unk
 def create_retry_notice(scope: str = "request", attempt: int = 1,
                         max_attempts: int = 0, delay_ms: int = 0,
                         message: str = "", status_code: int = 0,
-                        error_class: str = "") -> RetryNotice:
-    return RetryNotice(scope=scope, attempt=attempt, max_attempts=max_attempts,
+                        error_class: str = "") -> RetryObservation:
+    return RetryObservation(scope=scope, attempt=attempt, max_attempts=max_attempts,
                        delay_ms=delay_ms, message=message, status_code=status_code,
                        error_class=error_class)
 

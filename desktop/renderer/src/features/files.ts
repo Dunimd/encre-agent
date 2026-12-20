@@ -32,7 +32,9 @@
 
 import { insertChipsAtCaret, wireChipClose, chipIconHtml } from "../ui/chip.js";
 import { terminalIconDataUri } from "../ui/icons.js";
-import { lucideIcon } from "../ui/primitives.js";
+import { dropHintHtml } from "../ui/primitives.js";
+import { finishDragVisual } from "../ui/drag.js";
+import { safeCreateIcons } from "../core/ui_boundary.js";
 import {
   SETI_DEFAULT_ICON,
   SETI_FILE_EXTS,
@@ -104,6 +106,30 @@ function readBatch<T, R>(items: T[], fn: (item: T) => Promise<R>, size: number):
 // mirrors VS Code exactly: exact file name first, then progressively longer
 // dotted suffixes (`file.tar.gz` → `tar.gz` → `gz` → generic file).  Only the
 // glyph colour differs per mode, so one data URI per glyph+colour is cached.
+//
+// The Microsoft 365 types (Word / Excel / PowerPoint / OneNote / Outlook /
+// Access / Visio / Project / Publisher) resolve through the same id lookup but
+// paint the official full-colour app tiles kept as plain SVG files in
+// `assets/file-icons/`: the Seti font has no PowerPoint glyph at all, so those
+// files used to fall back to the generic page and read as "unknown file".
+
+/** Folder holding the Microsoft 365 app tiles (plain SVG files). */
+const OFFICE_ICON_BASE = "assets/file-icons";
+
+/** Office icon id → asset file stem inside `OFFICE_ICON_BASE`. */
+const OFFICE_ICON_FILES: Record<string, string> = {
+  _office_word: "word",
+  _office_excel: "excel",
+  _office_powerpoint: "powerpoint",
+  _office_onenote: "onenote",
+  _office_outlook: "outlook",
+  _office_access: "access",
+  _office_visio: "visio",
+  _office_project: "project",
+  // Microsoft ships no Publisher app tile any more; the generic Office mark
+  // is the only modern artwork available for `.pub`.
+  _office_publisher: "office",
+};
 
 /** Basename of a path, tolerating both separators. */
 function baseNameOf(name: string): string {
@@ -161,10 +187,25 @@ function glyphUri(glyphKey: string, color: string): string {
   return uri;
 }
 
+/**
+ * Returns the Microsoft 365 app tile for one Office icon id, or "" when the id
+ * is not an Office type.  The tiles are real SVG files in
+ * `assets/file-icons/`, so nothing is rebuilt at runtime.
+ */
+function officeIconUri(iconId: string): string {
+  const stem = OFFICE_ICON_FILES[iconId];
+  return stem ? `${OFFICE_ICON_BASE}/${stem}.svg` : "";
+}
+
 /** Returns the Seti file icon (SVG data URI) for `name`. */
 export function getFileIcon(name: string): string {
   const light = lightSurface();
-  const icon = SETI_ICONS[setiIconId(name, light)] ?? SETI_ICONS[SETI_DEFAULT_ICON];
+  const id = setiIconId(name, light);
+  // Microsoft 365 types carry complete colour artwork rather than one
+  // recolourable outline; they are keyed by the very same icon id.
+  const office = officeIconUri(id);
+  if (office) return office;
+  const icon = SETI_ICONS[id] ?? SETI_ICONS[SETI_DEFAULT_ICON];
   if (!icon) return "";
   return glyphUri(icon.g, light ? icon.light : icon.dark);
 }
@@ -279,55 +320,38 @@ export class Files {
     return types.includes("Files");
   }
 
-  /** Lazily creates the window-wide drop hint shown while an OS drag hovers
-   *  the app.  Purely visual: `pointer-events: none` keeps the real drop
-   *  target (the composer, the explorer, …) receiving the event. */
-  private dropOverlay(): HTMLElement {
-    let el = document.getElementById("composer-drop-overlay");
-    if (el) return el;
-    el = document.createElement("div");
-    el.id = "composer-drop-overlay";
-    el.className = "composer-drop-overlay";
-    el.setAttribute("aria-hidden", "true");
-    el.innerHTML = `${lucideIcon("paperclip", "lucide composer-drop-icon")}<div class="composer-drop-text">${t("files.dropHint")}</div>`;
-    document.body.appendChild(el);
-    return el;
-  }
-
-  private showDropOverlay(show: boolean): void {
-    if (!show && !document.getElementById("composer-drop-overlay")) return;
-    this.dropOverlay().classList.toggle("visible", show);
-  }
-
-  /** In-box drop hint: the same icon + sentence, painted inside the composer
-   *  itself while the pointer hovers it, so the instruction appears exactly
-   *  where the files will land. */
+  /** In-box drop hint: painted inside the composer itself while the pointer
+   *  hovers it, so the instruction appears exactly where the files will land.
+   *  The composer is the ONLY file drop surface — nothing is shown or accepted
+   *  when an OS drag hovers the transcript/content area. */
   private composerHint(): HTMLElement {
     const box = this.composerBox();
     let el = box.querySelector<HTMLElement>(".composer-drop-inline");
     if (el) return el;
     el = document.createElement("div");
     el.className = "composer-drop-inline";
-    el.innerHTML = `${lucideIcon("paperclip", "lucide composer-drop-icon")}<span>${t("files.dropHint")}</span>`;
+    el.innerHTML = dropHintHtml({
+      variant: "files",
+      title: t("files.dropHint"),
+      subtitle: t("files.dropHintSub"),
+      extra: "ea-drop-hint--compact",
+    });
+    safeCreateIcons(el);
     box.appendChild(el);
     return el;
   }
 
   private onDragOver = (e: DragEvent): void => {
-    // An OS drag can land anywhere in the window; accept it globally so the
-    // drop always reaches the composer instead of being discarded by the
-    // whatever element happens to be under the pointer.
+    // Only the composer accepts file drops; the content area never reacts.
     if (this.isExternalFileDrag(e.dataTransfer)) {
       e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
       const inComposer = this.isComposerTarget(e.target);
+      if (e.dataTransfer) e.dataTransfer.dropEffect = inComposer ? "copy" : "none";
       if (inComposer) {
         this.composerHint();
         this.composerBox().classList.add("drop-target");
-        this.showDropOverlay(false);
       } else {
         this.composerBox().classList.remove("drop-target");
-        this.showDropOverlay(true);
       }
       return;
     }
@@ -340,7 +364,6 @@ export class Files {
 
   private onDragLeave = (e: DragEvent): void => {
     const related = e.relatedTarget as Node | null;
-    if (!related) this.showDropOverlay(false);
     if (related && this.isComposerTarget(related)) return;
     this.composerBox().classList.remove("drop-target");
   };
@@ -349,13 +372,16 @@ export class Files {
     const dt = e.dataTransfer;
     if (this.isExternalFileDrag(dt)) {
       e.preventDefault();
-      this.showDropOverlay(false);
       this.composerBox().classList.remove("drop-target");
+      // Only a drop on the composer attaches files; drops on the content
+      // area are swallowed (no navigation, no attachment).
+      if (!this.isComposerTarget(e.target)) return;
       if (dt && dt.files.length > 0) await this.readDroppedFiles(dt.files);
       return;
     }
     if (!this.isComposerTarget(e.target)) return;
     e.preventDefault();
+    finishDragVisual(null);
     this.composerBox().classList.remove("drop-target");
     if (!dt) return;
     // File-tree entries drag a plain absolute path; attach it directly

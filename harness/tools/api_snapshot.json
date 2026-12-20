@@ -62,7 +62,7 @@
     },
     "CommitmentWatcher": {
       "kind": "class",
-      "signature": "(store:POSITIONAL_OR_KEYWORD,scheduler:POSITIONAL_OR_KEYWORD,push_gateways:POSITIONAL_OR_KEYWORD=None,agent_config:POSITIONAL_OR_KEYWORD=None,check_interval_seconds:POSITIONAL_OR_KEYWORD=60.0)->None"
+      "signature": "(scheduler:POSITIONAL_OR_KEYWORD,push_gateways:POSITIONAL_OR_KEYWORD=None,agent_config:POSITIONAL_OR_KEYWORD=None)->None"
     },
     "CompactNotification": {
       "kind": "class",
@@ -71,6 +71,10 @@
     "DEFAULT_RETRY_CONFIG": {
       "kind": "data",
       "signature": ""
+    },
+    "DelegationGoalExecutor": {
+      "kind": "class",
+      "signature": "(delegation:POSITIONAL_OR_KEYWORD)->None"
     },
     "DisabledThinking": {
       "kind": "class",
@@ -98,7 +102,7 @@
     },
     "EncreConfig": {
       "kind": "class",
-      "signature": "(model:POSITIONAL_OR_KEYWORD='',host:POSITIONAL_OR_KEYWORD='localhost',port:POSITIONAL_OR_KEYWORD=8000,api_key:POSITIONAL_OR_KEYWORD='',base_url:POSITIONAL_OR_KEYWORD='',max_tokens:POSITIONAL_OR_KEYWORD=4096,max_turns:POSITIONAL_OR_KEYWORD=0,tool_result_max_chars:POSITIONAL_OR_KEYWORD=80000,permission_mode:POSITIONAL_OR_KEYWORD='bypass',slash_command_mode:POSITIONAL_OR_KEYWORD='',active_command:POSITIONAL_OR_KEYWORD=None,sandbox_enabled:POSITIONAL_OR_KEYWORD=True,workspace:POSITIONAL_OR_KEYWORD='',session_max_age_hours:POSITIONAL_OR_KEYWORD=24.0,thinking_config:POSITIONAL_OR_KEYWORD=None,backend_type:POSITIONAL_OR_KEYWORD='',backend_kwargs:POSITIONAL_OR_KEYWORD=<default>,enable_prompt_caching:POSITIONAL_OR_KEYWORD=True,enable_streaming_tool_execution:POSITIONAL_OR_KEYWORD=True,enable_multi_stage_compact:POSITIONAL_OR_KEYWORD=True,enable_unified_recovery:POSITIONAL_OR_KEYWORD=True,enable_context_collapse:POSITIONAL_OR_KEYWORD=True,enable_project_rules:POSITIONAL_OR_KEYWORD=True,enable_file_watcher:POSITIONAL_OR_KEYWORD=False,fallback_model:POSITIONAL_OR_KEYWORD='',fallback_base_url:POSITIONAL_OR_KEYWORD='',fallback_api_key:POSITIONAL_OR_KEYWORD='',fallback_backend_type:POSITIONAL_OR_KEYWORD='',classifier_model:POSITIONAL_OR_KEYWORD='',default_slot_tokens:POSITIONAL_OR_KEYWORD=0,thinking_prefill_enabled:POSITIONAL_OR_KEYWORD=False,token_budget:POSITIONAL_OR_KEYWORD=0,enable_global_rules:POSITIONAL_OR_KEYWORD=True,checkpoint_max_count:POSITIONAL_OR_KEYWORD=10,telemetry_enabled:POSITIONAL_OR_KEYWORD=True,log_level:POSITIONAL_OR_KEYWORD='INFO',active_model_index:POSITIONAL_OR_KEYWORD=0,providers:POSITIONAL_OR_KEYWORD=<default>,target_model_ids:POSITIONAL_OR_KEYWORD=<default>,workspace_pool_state:POSITIONAL_OR_KEYWORD='off',mcp_servers:POSITIONAL_OR_KEYWORD=<default>,enabled_skills:POSITIONAL_OR_KEYWORD=<default>,tool_pin:POSITIONAL_OR_KEYWORD=<default>,system_prompt:POSITIONAL_OR_KEYWORD='',default_specialty:POSITIONAL_OR_KEYWORD='general',language:POSITIONAL_OR_KEYWORD='en',language_preference:POSITIONAL_OR_KEYWORD='auto',sub_agent_language_preference:POSITIONAL_OR_KEYWORD='auto',default_link_behavior:POSITIONAL_OR_KEYWORD='ask',auto_expand:POSITIONAL_OR_KEYWORD=True,sub_agent_auto_open_view:POSITIONAL_OR_KEYWORD=True,automation_auto_open_view:POSITIONAL_OR_KEYWORD=False,assist_tiles:POSITIONAL_OR_KEYWORD='',goal_mode_max_turns:POSITIONAL_OR_KEYWORD=-1,spec_mode_max_turns:POSITIONAL_OR_KEYWORD=-1,task_complete_notify:POSITIONAL_OR_KEYWORD=True,shortcut_send_mode:POSITIONAL_OR_KEYWORD='enter',default_search_engine:POSITIONAL_OR_KEYWORD='bing',default_search_engine_url:POSITIONAL_OR_KEYWORD='https://www.bing.com/search?q={query}',startup_session_mode:POSITIONAL_OR_KEYWORD='normal',startup_session_behavior:POSITIONAL_OR_KEYWORD='new',terminal_font_size:POSITIONAL_OR_KEYWORD=13,terminal_cursor_blink:POSITIONAL_OR_KEYWORD=True,terminal_scrollback:POSITIONAL_OR_KEYWORD=10000,terminal_font_family:POSITIONAL_OR_KEYWORD='default',terminal_line_height:POSITIONAL_OR_KEYWORD=1.3,terminal_cursor_style:POSITIONAL_OR_KEYWORD='bar',terminal_cursor_inactive:POSITIONAL_OR_KEYWORD='outline',terminal_bold_bright:POSITIONAL_OR_KEYWORD=True,terminal_bell:POSITIONAL_OR_KEYWORD='visual',terminal_copy_on_select:POSITIONAL_OR_KEYWORD=False,terminal_right_click:POSITIONAL_OR_KEYWORD='menu',terminal_cols_mode:POSITIONAL_OR_KEYWORD='auto',terminal_shell:POSITIONAL_OR_KEYWORD='auto',terminal_start_dir:POSITIONAL_OR_KEYWORD='home',terminal_cursor_width:POSITIONAL_OR_KEYWORD=1,terminal_font_weight:POSITIONAL_OR_KEYWORD='normal',terminal_letter_spacing:POSITIONAL_OR_KEYWORD=0,terminal_min_contrast:POSITIONAL_OR_KEYWORD=1,terminal_convert_eol:POSITIONAL_OR_KEYWORD=False,terminal_word_separator:POSITIONAL_OR_KEYWORD='  ()[]{}\",\\'`',editor_font_size:POSITIONAL_OR_KEYWORD=13,editor_word_wrap:POSITIONAL_OR_KEYWORD=False,editor_minimap:POSITIONAL_OR_KEYWORD=False,editor_line_numbers:POSITIONAL_OR_KEYWORD=True,editor_tab_size:POSITIONAL_OR_KEYWORD=4,editor_detect_indentation:POSITIONAL_OR_KEYWORD=True,editor_render_whitespace:POSITIONAL_OR_KEYWORD='selection',editor_cursor_blink:POSITIONAL_OR_KEYWORD=True,editor_font_ligatures:POSITIONAL_OR_KEYWORD=False,editor_sticky_scroll:POSITIONAL_OR_KEYWORD=True,editor_auto_save:POSITIONAL_OR_KEYWORD=False,editor_tab_indent:POSITIONAL_OR_KEYWORD='indent',editor_use_spaces:POSITIONAL_OR_KEYWORD=True,editor_word_wrap_column:POSITIONAL_OR_KEYWORD=80,editor_folding:POSITIONAL_OR_KEYWORD=True,editor_glyph_margin:POSITIONAL_OR_KEYWORD=False,editor_format_on_paste:POSITIONAL_OR_KEYWORD=False,editor_rulers:POSITIONAL_OR_KEYWORD=True,editor_cursor_style:POSITIONAL_OR_KEYWORD='line',editor_cursor_blinking:POSITIONAL_OR_KEYWORD='smooth',review_split_view:POSITIONAL_OR_KEYWORD=False,review_collapse_unified:POSITIONAL_OR_KEYWORD=False,review_wrap:POSITIONAL_OR_KEYWORD=False,review_word_diff:POSITIONAL_OR_KEYWORD=False,review_hide_whitespace:POSITIONAL_OR_KEYWORD=False,review_full_file:POSITIONAL_OR_KEYWORD=True,review_default_filter:POSITIONAL_OR_KEYWORD='all',review_max_lines:POSITIONAL_OR_KEYWORD=4000,browser_homepage:POSITIONAL_OR_KEYWORD='search',browser_record_history:POSITIONAL_OR_KEYWORD=True,browser_do_not_track:POSITIONAL_OR_KEYWORD=False,browser_deny_site_permissions:POSITIONAL_OR_KEYWORD=False,browser_block_popups:POSITIONAL_OR_KEYWORD=False,browser_zoom_percent:POSITIONAL_OR_KEYWORD=75,browser_ask_before_download:POSITIONAL_OR_KEYWORD=True,browser_download_dir:POSITIONAL_OR_KEYWORD='default',browser_block_third_party_cookies:POSITIONAL_OR_KEYWORD=False,browser_fresh_session:POSITIONAL_OR_KEYWORD=False,browser_force_light_page:POSITIONAL_OR_KEYWORD=True,browser_identity:POSITIONAL_OR_KEYWORD='desktop',browser_history_limit:POSITIONAL_OR_KEYWORD=5000,theme:POSITIONAL_OR_KEYWORD='system',theme_skin:POSITIONAL_OR_KEYWORD='ink',esd_sidebar_launcher:POSITIONAL_OR_KEYWORD=True,browser_autosave_credentials:POSITIONAL_OR_KEYWORD=True,model_pool_fallback_enabled:POSITIONAL_OR_KEYWORD=False,model_pool_enabled:POSITIONAL_OR_KEYWORD=True,model_pool_cycle_order:POSITIONAL_OR_KEYWORD=<default>,model_pool_cooldown_ms:POSITIONAL_OR_KEYWORD=-1,model_pool_recycle_wait_ms:POSITIONAL_OR_KEYWORD=-1,model_pool_max_fallbacks:POSITIONAL_OR_KEYWORD=-1,agents:POSITIONAL_OR_KEYWORD=<default>,active_agent_index:POSITIONAL_OR_KEYWORD=-1,sub_agents:POSITIONAL_OR_KEYWORD=<default>,current_tool_policy:POSITIONAL_OR_KEYWORD='all',dangerous_command_patterns:POSITIONAL_OR_KEYWORD=<default>,adapter_configs:POSITIONAL_OR_KEYWORD=<default>,tracing_enabled:POSITIONAL_OR_KEYWORD=False,tracing_endpoint:POSITIONAL_OR_KEYWORD='',tracing_service_name:POSITIONAL_OR_KEYWORD='encre',telemetry_otlp_enabled:POSITIONAL_OR_KEYWORD=False,telemetry_otlp_endpoint:POSITIONAL_OR_KEYWORD='',telemetry_otlp_service_name:POSITIONAL_OR_KEYWORD='encre-harness',telemetry_otlp_export_interval_seconds:POSITIONAL_OR_KEYWORD=30,permission_settings:POSITIONAL_OR_KEYWORD=<default>,permissions:POSITIONAL_OR_KEYWORD=<default>,device_context_enabled:POSITIONAL_OR_KEYWORD=True,device_context_cache_ttl:POSITIONAL_OR_KEYWORD=86400,device_context_providers:POSITIONAL_OR_KEYWORD=<default>,network_proxy_mode:POSITIONAL_OR_KEYWORD='system',network_proxy_scheme:POSITIONAL_OR_KEYWORD='http',network_proxy_host:POSITIONAL_OR_KEYWORD='',network_proxy_port:POSITIONAL_OR_KEYWORD=0,network_proxy_username:POSITIONAL_OR_KEYWORD='',network_proxy_password:POSITIONAL_OR_KEYWORD='',network_proxy_bypass:POSITIONAL_OR_KEYWORD='')->None"
+      "signature": "(model:POSITIONAL_OR_KEYWORD='',host:POSITIONAL_OR_KEYWORD='localhost',port:POSITIONAL_OR_KEYWORD=8000,api_key:POSITIONAL_OR_KEYWORD='',base_url:POSITIONAL_OR_KEYWORD='',max_tokens:POSITIONAL_OR_KEYWORD=4096,max_turns:POSITIONAL_OR_KEYWORD=0,tool_result_max_chars:POSITIONAL_OR_KEYWORD=80000,permission_mode:POSITIONAL_OR_KEYWORD='auto',tool_timeout_seconds:POSITIONAL_OR_KEYWORD=300.0,trust_project_hooks:POSITIONAL_OR_KEYWORD=False,slash_command_mode:POSITIONAL_OR_KEYWORD='',active_command:POSITIONAL_OR_KEYWORD=None,sandbox_enabled:POSITIONAL_OR_KEYWORD=True,fetch_domain_policy:POSITIONAL_OR_KEYWORD=<default>,fetch_domain_default:POSITIONAL_OR_KEYWORD='allow',workspace:POSITIONAL_OR_KEYWORD='',session_max_age_hours:POSITIONAL_OR_KEYWORD=24.0,thinking_config:POSITIONAL_OR_KEYWORD=None,backend_type:POSITIONAL_OR_KEYWORD='',backend_kwargs:POSITIONAL_OR_KEYWORD=<default>,enable_prompt_caching:POSITIONAL_OR_KEYWORD=True,enable_streaming_tool_execution:POSITIONAL_OR_KEYWORD=True,enable_multi_stage_compact:POSITIONAL_OR_KEYWORD=True,enable_unified_recovery:POSITIONAL_OR_KEYWORD=True,enable_context_collapse:POSITIONAL_OR_KEYWORD=True,enable_project_rules:POSITIONAL_OR_KEYWORD=True,enable_file_watcher:POSITIONAL_OR_KEYWORD=False,fallback_model:POSITIONAL_OR_KEYWORD='',fallback_base_url:POSITIONAL_OR_KEYWORD='',fallback_api_key:POSITIONAL_OR_KEYWORD='',fallback_backend_type:POSITIONAL_OR_KEYWORD='',classifier_model:POSITIONAL_OR_KEYWORD='',default_slot_tokens:POSITIONAL_OR_KEYWORD=0,thinking_prefill_enabled:POSITIONAL_OR_KEYWORD=False,token_budget:POSITIONAL_OR_KEYWORD=0,enable_global_rules:POSITIONAL_OR_KEYWORD=True,checkpoint_max_count:POSITIONAL_OR_KEYWORD=10,telemetry_enabled:POSITIONAL_OR_KEYWORD=True,log_level:POSITIONAL_OR_KEYWORD='INFO',active_model_index:POSITIONAL_OR_KEYWORD=0,providers:POSITIONAL_OR_KEYWORD=<default>,target_model_ids:POSITIONAL_OR_KEYWORD=<default>,workspace_pool_state:POSITIONAL_OR_KEYWORD='off',mcp_servers:POSITIONAL_OR_KEYWORD=<default>,enabled_skills:POSITIONAL_OR_KEYWORD=<default>,tool_pin:POSITIONAL_OR_KEYWORD=<default>,system_prompt:POSITIONAL_OR_KEYWORD='',default_specialty:POSITIONAL_OR_KEYWORD='general',language:POSITIONAL_OR_KEYWORD='en',language_preference:POSITIONAL_OR_KEYWORD='auto',sub_agent_language_preference:POSITIONAL_OR_KEYWORD='auto',timezone:POSITIONAL_OR_KEYWORD='system',date_format:POSITIONAL_OR_KEYWORD='YYYY-MM-DD',time_format:POSITIONAL_OR_KEYWORD='24h',default_link_behavior:POSITIONAL_OR_KEYWORD='ask',auto_expand:POSITIONAL_OR_KEYWORD=True,tool_timeline_mode:POSITIONAL_OR_KEYWORD='standard',sub_agent_auto_open_view:POSITIONAL_OR_KEYWORD=True,automation_auto_open_view:POSITIONAL_OR_KEYWORD=False,assist_tiles:POSITIONAL_OR_KEYWORD='',goal_mode_max_turns:POSITIONAL_OR_KEYWORD=-1,spec_mode_max_turns:POSITIONAL_OR_KEYWORD=-1,task_complete_notify:POSITIONAL_OR_KEYWORD=True,prevent_sleep:POSITIONAL_OR_KEYWORD=False,branch_prefix:POSITIONAL_OR_KEYWORD='ea/',force_push:POSITIONAL_OR_KEYWORD=False,commit_message_instruction:POSITIONAL_OR_KEYWORD='',worktree_isolation:POSITIONAL_OR_KEYWORD=False,shortcut_send_mode:POSITIONAL_OR_KEYWORD='enter',default_search_engine:POSITIONAL_OR_KEYWORD='bing',default_search_engine_url:POSITIONAL_OR_KEYWORD='https://www.bing.com/search?q={query}',startup_session_mode:POSITIONAL_OR_KEYWORD='normal',startup_session_behavior:POSITIONAL_OR_KEYWORD='new',terminal_font_size:POSITIONAL_OR_KEYWORD=13,terminal_cursor_blink:POSITIONAL_OR_KEYWORD=True,terminal_scrollback:POSITIONAL_OR_KEYWORD=10000,terminal_font_family:POSITIONAL_OR_KEYWORD='default',terminal_line_height:POSITIONAL_OR_KEYWORD=1.3,terminal_cursor_style:POSITIONAL_OR_KEYWORD='bar',terminal_cursor_inactive:POSITIONAL_OR_KEYWORD='outline',terminal_bold_bright:POSITIONAL_OR_KEYWORD=True,terminal_bell:POSITIONAL_OR_KEYWORD='visual',terminal_copy_on_select:POSITIONAL_OR_KEYWORD=False,terminal_right_click:POSITIONAL_OR_KEYWORD='menu',terminal_cols_mode:POSITIONAL_OR_KEYWORD='auto',terminal_shell:POSITIONAL_OR_KEYWORD='auto',terminal_start_dir:POSITIONAL_OR_KEYWORD='home',terminal_cursor_width:POSITIONAL_OR_KEYWORD=1,terminal_font_weight:POSITIONAL_OR_KEYWORD='normal',terminal_letter_spacing:POSITIONAL_OR_KEYWORD=0,terminal_min_contrast:POSITIONAL_OR_KEYWORD=1,terminal_convert_eol:POSITIONAL_OR_KEYWORD=False,terminal_word_separator:POSITIONAL_OR_KEYWORD='  ()[]{}\",\\'`',editor_font_size:POSITIONAL_OR_KEYWORD=13,editor_word_wrap:POSITIONAL_OR_KEYWORD=False,editor_minimap:POSITIONAL_OR_KEYWORD=False,editor_line_numbers:POSITIONAL_OR_KEYWORD=True,editor_tab_size:POSITIONAL_OR_KEYWORD=4,editor_detect_indentation:POSITIONAL_OR_KEYWORD=True,editor_render_whitespace:POSITIONAL_OR_KEYWORD='selection',editor_cursor_blink:POSITIONAL_OR_KEYWORD=True,editor_font_ligatures:POSITIONAL_OR_KEYWORD=False,editor_sticky_scroll:POSITIONAL_OR_KEYWORD=True,editor_auto_save:POSITIONAL_OR_KEYWORD=False,editor_tab_indent:POSITIONAL_OR_KEYWORD='indent',editor_use_spaces:POSITIONAL_OR_KEYWORD=True,editor_word_wrap_column:POSITIONAL_OR_KEYWORD=80,editor_folding:POSITIONAL_OR_KEYWORD=True,editor_glyph_margin:POSITIONAL_OR_KEYWORD=False,editor_format_on_paste:POSITIONAL_OR_KEYWORD=False,editor_rulers:POSITIONAL_OR_KEYWORD=True,editor_cursor_style:POSITIONAL_OR_KEYWORD='line',editor_cursor_blinking:POSITIONAL_OR_KEYWORD='smooth',review_split_view:POSITIONAL_OR_KEYWORD=False,review_collapse_unified:POSITIONAL_OR_KEYWORD=False,review_wrap:POSITIONAL_OR_KEYWORD=False,review_word_diff:POSITIONAL_OR_KEYWORD=False,review_hide_whitespace:POSITIONAL_OR_KEYWORD=False,review_full_file:POSITIONAL_OR_KEYWORD=True,review_default_filter:POSITIONAL_OR_KEYWORD='all',review_max_lines:POSITIONAL_OR_KEYWORD=4000,browser_homepage:POSITIONAL_OR_KEYWORD='search',browser_record_history:POSITIONAL_OR_KEYWORD=True,browser_do_not_track:POSITIONAL_OR_KEYWORD=False,browser_deny_site_permissions:POSITIONAL_OR_KEYWORD=False,browser_block_popups:POSITIONAL_OR_KEYWORD=False,browser_zoom_percent:POSITIONAL_OR_KEYWORD=75,browser_ask_before_download:POSITIONAL_OR_KEYWORD=True,browser_download_dir:POSITIONAL_OR_KEYWORD='default',browser_block_third_party_cookies:POSITIONAL_OR_KEYWORD=False,browser_fresh_session:POSITIONAL_OR_KEYWORD=False,browser_force_light_page:POSITIONAL_OR_KEYWORD=True,browser_identity:POSITIONAL_OR_KEYWORD='desktop',browser_history_limit:POSITIONAL_OR_KEYWORD=5000,theme:POSITIONAL_OR_KEYWORD='system',theme_skin:POSITIONAL_OR_KEYWORD='ink',account_display_name:POSITIONAL_OR_KEYWORD='',esd_sidebar_launcher:POSITIONAL_OR_KEYWORD=True,browser_autosave_credentials:POSITIONAL_OR_KEYWORD=True,model_pool_fallback_enabled:POSITIONAL_OR_KEYWORD=True,model_pool_enabled:POSITIONAL_OR_KEYWORD=True,model_pool_cycle_order:POSITIONAL_OR_KEYWORD=<default>,model_pool_cooldown_ms:POSITIONAL_OR_KEYWORD=-1,model_pool_recycle_wait_ms:POSITIONAL_OR_KEYWORD=-1,model_pool_max_fallbacks:POSITIONAL_OR_KEYWORD=-1,agents:POSITIONAL_OR_KEYWORD=<default>,active_agent_index:POSITIONAL_OR_KEYWORD=-1,sub_agents:POSITIONAL_OR_KEYWORD=<default>,current_tool_policy:POSITIONAL_OR_KEYWORD='all',dangerous_command_patterns:POSITIONAL_OR_KEYWORD=<default>,adapter_configs:POSITIONAL_OR_KEYWORD=<default>,tracing_enabled:POSITIONAL_OR_KEYWORD=False,tracing_endpoint:POSITIONAL_OR_KEYWORD='',tracing_service_name:POSITIONAL_OR_KEYWORD='encre',telemetry_otlp_enabled:POSITIONAL_OR_KEYWORD=False,telemetry_otlp_endpoint:POSITIONAL_OR_KEYWORD='',telemetry_otlp_service_name:POSITIONAL_OR_KEYWORD='encre-harness',telemetry_otlp_export_interval_seconds:POSITIONAL_OR_KEYWORD=30,permission_settings:POSITIONAL_OR_KEYWORD=<default>,permissions:POSITIONAL_OR_KEYWORD=<default>,device_context_enabled:POSITIONAL_OR_KEYWORD=True,device_context_cache_ttl:POSITIONAL_OR_KEYWORD=86400,device_permissions:POSITIONAL_OR_KEYWORD=<default>,network_proxy_mode:POSITIONAL_OR_KEYWORD='system',network_proxy_scheme:POSITIONAL_OR_KEYWORD='http',network_proxy_host:POSITIONAL_OR_KEYWORD='',network_proxy_port:POSITIONAL_OR_KEYWORD=0,network_proxy_username:POSITIONAL_OR_KEYWORD='',network_proxy_password:POSITIONAL_OR_KEYWORD='',network_proxy_bypass:POSITIONAL_OR_KEYWORD='')->None"
     },
     "EncreEvolutionLearner": {
       "kind": "class",
@@ -114,7 +118,7 @@
     },
     "EncreGoalRunner": {
       "kind": "class",
-      "signature": "(config:POSITIONAL_OR_KEYWORD,tool_registry:POSITIONAL_OR_KEYWORD=None,hook_system:POSITIONAL_OR_KEYWORD=None,safety:POSITIONAL_OR_KEYWORD=None,memory_system:POSITIONAL_OR_KEYWORD=None,skill_registry:POSITIONAL_OR_KEYWORD=None,telemetry:POSITIONAL_OR_KEYWORD=None)->None"
+      "signature": "(config:POSITIONAL_OR_KEYWORD,executor:POSITIONAL_OR_KEYWORD=None)->None"
     },
     "EncreLibraryManager": {
       "kind": "class",
@@ -142,7 +146,7 @@
     },
     "EncreScheduler": {
       "kind": "class",
-      "signature": "(durable_path:POSITIONAL_OR_KEYWORD='',poll_interval_seconds:POSITIONAL_OR_KEYWORD=30.0)->None"
+      "signature": "(durable_path:POSITIONAL_OR_KEYWORD='',poll_interval_seconds:POSITIONAL_OR_KEYWORD=30.0,execution_kernel:POSITIONAL_OR_KEYWORD=None)->None"
     },
     "EncreSession": {
       "kind": "class",
@@ -208,6 +212,10 @@
       "kind": "class",
       "signature": "(values:VAR_POSITIONAL)"
     },
+    "GoalTurn": {
+      "kind": "class",
+      "signature": "(output:POSITIONAL_OR_KEYWORD='',evidence:POSITIONAL_OR_KEYWORD=<default>,error:POSITIONAL_OR_KEYWORD='')->None"
+    },
     "Hook": {
       "kind": "class",
       "signature": "(event_type:POSITIONAL_OR_KEYWORD,matcher:POSITIONAL_OR_KEYWORD,hook_type:POSITIONAL_OR_KEYWORD,command:POSITIONAL_OR_KEYWORD,timeout_ms:POSITIONAL_OR_KEYWORD,source_path:POSITIONAL_OR_KEYWORD)->None"
@@ -220,10 +228,6 @@
       "kind": "class",
       "signature": "(url:POSITIONAL_OR_KEYWORD='',b64_json:POSITIONAL_OR_KEYWORD='',revised_prompt:POSITIONAL_OR_KEYWORD='',mime_type:POSITIONAL_OR_KEYWORD='image/png',width:POSITIONAL_OR_KEYWORD=None,height:POSITIONAL_OR_KEYWORD=None,model:POSITIONAL_OR_KEYWORD='',metadata:POSITIONAL_OR_KEYWORD=<default>)->None"
     },
-    "LearningConsolidator": {
-      "kind": "class",
-      "signature": "(agent:POSITIONAL_OR_KEYWORD,interval:POSITIONAL_OR_KEYWORD=3600)->None"
-    },
     "LearningEngine": {
       "kind": "class",
       "signature": "(agent:POSITIONAL_OR_KEYWORD,verifier:KEYWORD_ONLY=None)->None"
@@ -234,7 +238,7 @@
     },
     "MemoryLayerStore": {
       "kind": "class",
-      "signature": "(root:POSITIONAL_OR_KEYWORD=None,consolidator:KEYWORD_ONLY=None,buffer_capacity:KEYWORD_ONLY=64,buffer_ttl:KEYWORD_ONLY=3600.0)->None"
+      "signature": "(root:POSITIONAL_OR_KEYWORD=None,consolidator:KEYWORD_ONLY=None,buffer_capacity:KEYWORD_ONLY=64,buffer_ttl:KEYWORD_ONLY=3600.0,project:KEYWORD_ONLY='')->None"
     },
     "MemoryPort": {
       "kind": "class",
@@ -242,7 +246,7 @@
     },
     "ModelConfig": {
       "kind": "class",
-      "signature": "(name:POSITIONAL_OR_KEYWORD='',model_id:POSITIONAL_OR_KEYWORD='',backend_type:POSITIONAL_OR_KEYWORD='',protocol:POSITIONAL_OR_KEYWORD='',api_key:POSITIONAL_OR_KEYWORD='',base_url:POSITIONAL_OR_KEYWORD='',max_tokens:POSITIONAL_OR_KEYWORD=4096,context_window:POSITIONAL_OR_KEYWORD=0,enabled:POSITIONAL_OR_KEYWORD=True,multimodal:POSITIONAL_OR_KEYWORD=False,multimodal_support:POSITIONAL_OR_KEYWORD='unknown',reasoning_levels:POSITIONAL_OR_KEYWORD=<default>,headers:POSITIONAL_OR_KEYWORD=<default>,capabilities:POSITIONAL_OR_KEYWORD=<default>,thinking_config:POSITIONAL_OR_KEYWORD=None,temperature:POSITIONAL_OR_KEYWORD=None,top_p:POSITIONAL_OR_KEYWORD=None,top_k:POSITIONAL_OR_KEYWORD=None,validated_key:POSITIONAL_OR_KEYWORD='')->None"
+      "signature": "(name:POSITIONAL_OR_KEYWORD='',model_id:POSITIONAL_OR_KEYWORD='',backend_type:POSITIONAL_OR_KEYWORD='',protocol:POSITIONAL_OR_KEYWORD='',api_key:POSITIONAL_OR_KEYWORD='',base_url:POSITIONAL_OR_KEYWORD='',max_tokens:POSITIONAL_OR_KEYWORD=4096,context_window:POSITIONAL_OR_KEYWORD=0,enabled:POSITIONAL_OR_KEYWORD=True,multimodal:POSITIONAL_OR_KEYWORD=False,multimodal_support:POSITIONAL_OR_KEYWORD='unknown',reasoning_levels:POSITIONAL_OR_KEYWORD=<default>,headers:POSITIONAL_OR_KEYWORD=<default>,provider_key:POSITIONAL_OR_KEYWORD='',capabilities:POSITIONAL_OR_KEYWORD=<default>,thinking_config:POSITIONAL_OR_KEYWORD=None,temperature:POSITIONAL_OR_KEYWORD=None,top_p:POSITIONAL_OR_KEYWORD=None,top_k:POSITIONAL_OR_KEYWORD=None,validated_key:POSITIONAL_OR_KEYWORD='')->None"
     },
     "ModelSwitch": {
       "kind": "class",
@@ -266,7 +270,7 @@
     },
     "PackageSpec": {
       "kind": "class",
-      "signature": "(kind:POSITIONAL_OR_KEYWORD,name:POSITIONAL_OR_KEYWORD,description:POSITIONAL_OR_KEYWORD,entries:POSITIONAL_OR_KEYWORD,files:POSITIONAL_OR_KEYWORD=<default>,source_dir:POSITIONAL_OR_KEYWORD=None,ident:POSITIONAL_OR_KEYWORD='',base_manifest:POSITIONAL_OR_KEYWORD=None,display_name:POSITIONAL_OR_KEYWORD='',author:POSITIONAL_OR_KEYWORD='user',source:POSITIONAL_OR_KEYWORD='user')->None"
+      "signature": "(kind:POSITIONAL_OR_KEYWORD,name:POSITIONAL_OR_KEYWORD,description:POSITIONAL_OR_KEYWORD='',entries:POSITIONAL_OR_KEYWORD=<default>,files:POSITIONAL_OR_KEYWORD=<default>,source_dir:POSITIONAL_OR_KEYWORD=None,ident:POSITIONAL_OR_KEYWORD='',display_name:POSITIONAL_OR_KEYWORD='',author:POSITIONAL_OR_KEYWORD='user',source:POSITIONAL_OR_KEYWORD='user',provides:POSITIONAL_OR_KEYWORD=<default>,root_payload:POSITIONAL_OR_KEYWORD=False)->None"
     },
     "PermissionDecision": {
       "kind": "data",
@@ -286,7 +290,7 @@
     },
     "PhaseContext": {
       "kind": "class",
-      "signature": "(loop:POSITIONAL_OR_KEYWORD,turn:POSITIONAL_OR_KEYWORD,sink:POSITIONAL_OR_KEYWORD=None)->None"
+      "signature": "(_loop:POSITIONAL_OR_KEYWORD,turn:POSITIONAL_OR_KEYWORD,sink:POSITIONAL_OR_KEYWORD=None)->None"
     },
     "PhaseResult": {
       "kind": "class",
@@ -302,7 +306,7 @@
     },
     "PluginHost": {
       "kind": "class",
-      "signature": "(tool_registry:KEYWORD_ONLY=None,hook_system:KEYWORD_ONLY=None,backend_registry:KEYWORD_ONLY=None,permission_registry:KEYWORD_ONLY=None,memory:KEYWORD_ONLY=None)->None"
+      "signature": "(tool_registry:KEYWORD_ONLY=None,hook_system:KEYWORD_ONLY=None,backend_registry:KEYWORD_ONLY=None,permission_registry:KEYWORD_ONLY=None,memory:KEYWORD_ONLY=None,service_registry:KEYWORD_ONLY=None)->None"
     },
     "PluginHotReloader": {
       "kind": "class",
@@ -346,7 +350,7 @@
     },
     "ScheduledJob": {
       "kind": "class",
-      "signature": "(id:POSITIONAL_OR_KEYWORD,name:POSITIONAL_OR_KEYWORD,prompt:POSITIONAL_OR_KEYWORD,schedule_type:POSITIONAL_OR_KEYWORD,cron:POSITIONAL_OR_KEYWORD=None,fire_at:POSITIONAL_OR_KEYWORD=None,state:POSITIONAL_OR_KEYWORD=<default>,created_at:POSITIONAL_OR_KEYWORD=<default>,last_fired:POSITIONAL_OR_KEYWORD=None,last_result:POSITIONAL_OR_KEYWORD=None,fail_count:POSITIONAL_OR_KEYWORD=0,max_failures:POSITIONAL_OR_KEYWORD=3,suspended:POSITIONAL_OR_KEYWORD=False,metadata:POSITIONAL_OR_KEYWORD=<default>,model_index:POSITIONAL_OR_KEYWORD=-1,session_id:POSITIONAL_OR_KEYWORD=None,executions:POSITIONAL_OR_KEYWORD=<default>,_agent_config:POSITIONAL_OR_KEYWORD=None,dag_definition:POSITIONAL_OR_KEYWORD='',push_gateways:POSITIONAL_OR_KEYWORD=<default>)->None"
+      "signature": "(id:POSITIONAL_OR_KEYWORD,name:POSITIONAL_OR_KEYWORD,prompt:POSITIONAL_OR_KEYWORD,schedule_type:POSITIONAL_OR_KEYWORD,cron:POSITIONAL_OR_KEYWORD=None,fire_at:POSITIONAL_OR_KEYWORD=None,state:POSITIONAL_OR_KEYWORD=<default>,created_at:POSITIONAL_OR_KEYWORD=<default>,last_fired:POSITIONAL_OR_KEYWORD=None,last_result:POSITIONAL_OR_KEYWORD=None,fail_count:POSITIONAL_OR_KEYWORD=0,max_failures:POSITIONAL_OR_KEYWORD=3,suspended:POSITIONAL_OR_KEYWORD=False,metadata:POSITIONAL_OR_KEYWORD=<default>,model_index:POSITIONAL_OR_KEYWORD=-1,session_id:POSITIONAL_OR_KEYWORD=None,_agent_config:POSITIONAL_OR_KEYWORD=None,dag_definition:POSITIONAL_OR_KEYWORD='',push_gateways:POSITIONAL_OR_KEYWORD=<default>)->None"
     },
     "Session": {
       "kind": "class",
@@ -362,7 +366,7 @@
     },
     "Skill": {
       "kind": "class",
-      "signature": "(name:POSITIONAL_OR_KEYWORD,description:POSITIONAL_OR_KEYWORD,get_prompt_for_command:POSITIONAL_OR_KEYWORD,aliases:POSITIONAL_OR_KEYWORD=<default>,when_to_use:POSITIONAL_OR_KEYWORD='',argument_hint:POSITIONAL_OR_KEYWORD='',allowed_tools:POSITIONAL_OR_KEYWORD=None,model:POSITIONAL_OR_KEYWORD=None,disable_model_invocation:POSITIONAL_OR_KEYWORD=False,user_invocable:POSITIONAL_OR_KEYWORD=True,context:POSITIONAL_OR_KEYWORD=<SkillContext.INLINE: 'inline'>,source:POSITIONAL_OR_KEYWORD=<SkillSource.BUNDLED: 'bundled'>,file_path:POSITIONAL_OR_KEYWORD='',body:POSITIONAL_OR_KEYWORD='',hidden:POSITIONAL_OR_KEYWORD=False,auto_activate:POSITIONAL_OR_KEYWORD=False,license:POSITIONAL_OR_KEYWORD='',compatibility:POSITIONAL_OR_KEYWORD='',metadata:POSITIONAL_OR_KEYWORD=<default>)->None"
+      "signature": "(name:POSITIONAL_OR_KEYWORD,description:POSITIONAL_OR_KEYWORD,get_prompt_for_command:POSITIONAL_OR_KEYWORD,aliases:POSITIONAL_OR_KEYWORD=<default>,when_to_use:POSITIONAL_OR_KEYWORD='',argument_hint:POSITIONAL_OR_KEYWORD='',allowed_tools:POSITIONAL_OR_KEYWORD=None,model:POSITIONAL_OR_KEYWORD=None,disable_model_invocation:POSITIONAL_OR_KEYWORD=False,user_invocable:POSITIONAL_OR_KEYWORD=True,context:POSITIONAL_OR_KEYWORD=<SkillContext.INLINE: 'inline'>,source:POSITIONAL_OR_KEYWORD=<SkillSource.BUNDLED: 'bundled'>,file_path:POSITIONAL_OR_KEYWORD='',body:POSITIONAL_OR_KEYWORD='',resources:POSITIONAL_OR_KEYWORD=<default>,hidden:POSITIONAL_OR_KEYWORD=False,auto_activate:POSITIONAL_OR_KEYWORD=False,license:POSITIONAL_OR_KEYWORD='',compatibility:POSITIONAL_OR_KEYWORD='',metadata:POSITIONAL_OR_KEYWORD=<default>)->None"
     },
     "SlashCommandDef": {
       "kind": "class",
@@ -612,9 +616,17 @@
       "kind": "function",
       "signature": "(session_id:POSITIONAL_OR_KEYWORD='')->Path"
     },
+    "get_shared_autonomy_governor": {
+      "kind": "function",
+      "signature": "(engine:POSITIONAL_OR_KEYWORD=None)->AutonomyGovernor"
+    },
     "get_shared_evolution_engine": {
       "kind": "function",
       "signature": "(evolution:POSITIONAL_OR_KEYWORD=None)->SelfEvolutionEngine"
+    },
+    "get_shared_proactive_report_bus": {
+      "kind": "function",
+      "signature": "(engine:POSITIONAL_OR_KEYWORD=None)->ProactiveReportBus"
     },
     "get_slash_command_defs": {
       "kind": "function",
@@ -648,10 +660,6 @@
       "kind": "function",
       "signature": "(text:POSITIONAL_OR_KEYWORD)->Iterator[str]"
     },
-    "list_available_sets": {
-      "kind": "function",
-      "signature": "()->list[str]"
-    },
     "list_workspaces": {
       "kind": "function",
       "signature": "()->list[dict[str, Any]]"
@@ -664,17 +672,13 @@
       "kind": "function",
       "signature": "()->dict[str, Any]"
     },
-    "load_evolution_directives": {
-      "kind": "function",
-      "signature": "()->str"
-    },
     "load_mode_hooks": {
       "kind": "function",
       "signature": "(scope:POSITIONAL_OR_KEYWORD)->list[dict[str, Any]]"
     },
     "load_project_hooks": {
       "kind": "function",
-      "signature": "(hook_system:POSITIONAL_OR_KEYWORD,workspace_path:POSITIONAL_OR_KEYWORD)->int"
+      "signature": "(hook_system:POSITIONAL_OR_KEYWORD,workspace_path:POSITIONAL_OR_KEYWORD,trusted:KEYWORD_ONLY=False)->int"
     },
     "load_user_commands": {
       "kind": "function",
@@ -759,10 +763,6 @@
     "save_evolution_config": {
       "kind": "function",
       "signature": "(cfg:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "save_evolution_directives": {
-      "kind": "function",
-      "signature": "(text:POSITIONAL_OR_KEYWORD)->None"
     },
     "session_snapshot_need": {
       "kind": "function",

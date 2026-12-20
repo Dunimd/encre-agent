@@ -213,8 +213,7 @@ _VERSION_TARGETS: dict[str, tuple[tuple[str, str], ...]] = {
         ("regex", r'(data\.get\("version", )"[^"]*"'),
     ),
     "harness/encre/plugins/types.py": (
-        ("regex", r'(?m)^(    min_ea_version: str = )"[^"]*"'),
-        ("regex", r'(min_ea_version=)"[^"]*"'),
+        ("regex", r'(engines\s*=\s*\{"encre":\s*">=)[^"]*"'),
     ),
     # CLI and plugin SDK versions.
     "cli/ea_plugin_cli/__init__.py": (

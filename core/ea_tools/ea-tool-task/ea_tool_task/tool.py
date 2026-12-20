@@ -27,17 +27,20 @@ from __future__ import annotations
 
 The task tool creates, lists, observes and stops agent delegations. It owns
 no task registry and no execution path; durable records and ownership come
-from :class:`encre.execution.kernel.ExecutionKernel`.
+from the execution kernel through the frozen plugin API.
 """
 
 import asyncio
 import json
 from typing import Any
 
-from encre.contracts.delegation import DelegationRequest
-from encre.execution import ExecutionStatus, get_execution_kernel
+from encre.pluginapi.runtime import get_session_id, resolve_loop
+from encre.pluginapi.system import (
+    DelegationRequest,
+    ExecutionStatus,
+    get_execution_kernel,
+)
 from encre.pluginapi.tools import build_tool
-from encre.tools.runtime import get_session_id, resolve_loop
 
 _TASK_SURFACE = "task"
 _DELEGATION_KIND = "delegation:agent"

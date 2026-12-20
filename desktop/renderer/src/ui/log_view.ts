@@ -46,6 +46,8 @@ import {
 import { hideAnimated } from "./animate.js";
 import { escapeAttr as esc } from "../core/text.js";
 import { emptyState as emptyStateHtml } from "./primitives.js";
+import { renderDropdownImpl, bindDropdownImpl, type DropdownOption } from "./dropdown.js";
+import { mountDateRange, type DateRange, type DateRangeHandle } from "./date_range.js";
 
 /** One parsed log line, as the main process returns it. */
 interface LogEntry {
@@ -67,32 +69,79 @@ export interface LogViewHandle {
   destroy(): void;
 }
 
-export function mountLogView(host: HTMLElement): LogViewHandle {
+/** Mount options. */
+export interface LogViewOptions {
+  /**
+   * Draw the filter toolbar above the table: a level dropdown, a source
+   * dropdown and the shared date range. The data center's run-log module
+   * turns it on -- the Settings logs page shows the raw file and keeps the
+   * table alone.
+   */
+  toolbar?: boolean;
+}
+
+/** The three dropdown ids the toolbar owns (one instance per mount). */
+const LEVEL_ID = "log-filter-level";
+const SOURCE_ID = "log-filter-source";
+const RANGE_ID = "log-filter-range";
+
+export function mountLogView(host: HTMLElement, opts: LogViewOptions = {}): LogViewHandle {
+  const toolbar = opts.toolbar === true;
   host.innerHTML = `
     <div class="log-view">
+      ${toolbar ? `<div class="log-toolbar">
+        <span class="log-toolbar-slot" id="${LEVEL_ID}-slot"></span>
+        <span class="log-toolbar-slot" id="${SOURCE_ID}-slot"></span>
+        <span class="log-toolbar-slot" id="${RANGE_ID}-slot"></span>
+      </div>` : ""}
       <div class="log-table">
-        <div class="log-table-header">
-          <div class="log-cell log-cell-ts">${t("settings.aboutLogTimestamp")}</div>
-          <div class="log-cell log-cell-lvl">${t("settings.aboutLogLevel")}</div>
-          <div class="log-cell log-cell-src">${t("settings.aboutLogSource")}</div>
-          <div class="log-cell log-cell-msg">${t("settings.aboutLogMessage")}</div>
+        <div class="log-table-body">
+          <div class="log-table-header">
+            <div class="log-cell log-cell-ts">${t("settings.aboutLogTimestamp")}</div>
+            <div class="log-cell log-cell-lvl">${t("settings.aboutLogLevel")}</div>
+            <div class="log-cell log-cell-src">${t("settings.aboutLogSource")}</div>
+            <div class="log-cell log-cell-msg">${t("settings.aboutLogMessage")}</div>
+          </div>
+          <div class="log-rows"></div>
         </div>
-        <div class="log-table-body"></div>
       </div>
     </div>
     <div class="context-menu hidden"></div>`;
   paintIcons(host);
 
-  const bodyEl = host.querySelector<HTMLElement>(".log-table-body");
+  const tableEl = host.querySelector<HTMLElement>(".log-table");
+  const scrollEl = host.querySelector<HTMLElement>(".log-table-body");
+  const bodyEl = host.querySelector<HTMLElement>(".log-rows");
   const ctxMenu = host.querySelector<HTMLElement>(".context-menu");
-  if (!bodyEl || !ctxMenu) return { destroy(): void {} };
+  if (!tableEl || !scrollEl || !bodyEl || !ctxMenu) return { destroy(): void {} };
   // Branded loading state while the first batch is read.
-  EALoader.mountCentered(bodyEl, "96px");
+  EALoader.mountCentered(bodyEl);
 
   let allEntries: LogEntry[] = [];
   let destroyed = false;
 
+  // ── Filters (toolbar only) ─────────────────────────────────────────
+  // The table is the raw batch; the toolbar narrows what is painted without
+  // touching what was loaded, so clearing a filter never costs a reload.
+  let levelFilter = "";
+  let sourceFilter = "";
+  let range: DateRange = { from: "", to: "" };
+  let optionKey = "";
+
+  /** The entries the table shows right now. */
+  const visible = (): LogEntry[] => allEntries.filter((e) => {
+    if (levelFilter && e.level !== levelFilter) return false;
+    if (sourceFilter && e.source !== sourceFilter) return false;
+    // Timestamps arrive as local `YYYY-MM-DD HH:MM:SS,mmm`, so the day key is
+    // the first ten characters -- no parsing, no timezone drift.
+    const day = e.timestamp.slice(0, 10);
+    if (range.from && day < range.from) return false;
+    if (range.to && day > range.to) return false;
+    return true;
+  });
+
   const emptyState = (): void => {
+    tableEl!.classList.add("is-empty");
     bodyEl!.innerHTML = emptyStateHtml("scroll-text", t("settings.aboutLogNoLogs"));
     paintIcons(bodyEl!);
   };
@@ -105,7 +154,17 @@ export function mountLogView(host: HTMLElement): LogViewHandle {
       emptyState();
       return;
     }
-    bodyEl!.innerHTML = allEntries.map((e) => {
+    const shown = visible();
+    if (shown.length === 0) {
+      // Lines were loaded, the filters hide them all: say so rather than
+      // claim the file is empty.
+      tableEl!.classList.add("is-empty");
+      bodyEl!.innerHTML = emptyStateHtml("filter", t("datacenter.statEmpty"));
+      paintIcons(bodyEl!);
+      return;
+    }
+    tableEl!.classList.remove("is-empty");
+    bodyEl!.innerHTML = shown.map((e) => {
       const levelClass = "log-lvl-" + e.level.toLowerCase();
       const ts = e.timestamp.replace(/,\d{3}$/, "");
       return `<div class="log-row">
@@ -117,13 +176,64 @@ export function mountLogView(host: HTMLElement): LogViewHandle {
     }).join("");
   };
 
+  /**
+   * Rebuild the toolbar from what has been loaded so far. The option sets only
+   * change when the file does, so the dropdowns are rebuilt only then -- an
+   * open dropdown must survive a background reload.
+   */
+  let dateRange: DateRangeHandle | null = null;
+  const syncToolbar = (): void => {
+    if (!toolbar) return;
+    const levels = [...new Set(allEntries.map((e) => e.level).filter(Boolean))].sort();
+    const sources = [...new Set(allEntries.map((e) => e.source).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const key = `${levels.join("|")}::${sources.join("|")}`;
+    if (key !== optionKey) {
+      optionKey = key;
+      const levelSlot = host.querySelector<HTMLElement>(`#${LEVEL_ID}-slot`);
+      const sourceSlot = host.querySelector<HTMLElement>(`#${SOURCE_ID}-slot`);
+      const levelOptions: DropdownOption[] = [
+        { id: "", label: t("datacenter.filterAll") },
+        ...levels.map((lv) => ({ id: lv, label: lv })),
+      ];
+      const sourceOptions: DropdownOption[] = [
+        { id: "", label: t("datacenter.filterAll") },
+        ...sources.map((s) => ({ id: s, label: s })),
+      ];
+      const onLevel = (val: string): void => {
+        levelFilter = val;
+        render();
+      };
+      const onSource = (val: string): void => {
+        sourceFilter = val;
+        render();
+      };
+      if (levelSlot) {
+        levelSlot.innerHTML = renderDropdownImpl(LEVEL_ID, levelOptions, levelFilter, onLevel);
+        bindDropdownImpl(LEVEL_ID, onLevel);
+        paintIcons(levelSlot);
+      }
+      if (sourceSlot) {
+        sourceSlot.innerHTML = renderDropdownImpl(SOURCE_ID, sourceOptions, sourceFilter, onSource);
+        bindDropdownImpl(SOURCE_ID, onSource);
+        paintIcons(sourceSlot);
+      }
+    }
+    const rangeSlot = host.querySelector<HTMLElement>(`#${RANGE_ID}-slot`);
+    if (rangeSlot && !dateRange) {
+      dateRange = mountDateRange(rangeSlot, RANGE_ID, (next) => {
+        range = next;
+        render();
+      });
+    }
+  };
+
   // ── Right-click: copy this row / copy everything ───────────────────
   const onCtx = (ev: MouseEvent): void => {
     if (destroyed) return;
     const row = (ev.target as HTMLElement).closest(".log-row");
     if (!row || !bodyEl!.contains(row)) return;
     const idx = Array.from(bodyEl!.querySelectorAll(".log-row")).indexOf(row);
-    const entry = allEntries[idx];
+    const entry = visible()[idx];
     if (!entry) return;
     const line = (e: LogEntry): string => `[${e.timestamp}] [${e.level}] ${e.source}: ${e.message}`;
     renderContextMenuItems(
@@ -138,7 +248,7 @@ export function mountLogView(host: HTMLElement): LogViewHandle {
           action: "copy-all",
           icon: "files",
           label: t("settings.aboutLogCopyAll"),
-          onClick: () => void navigator.clipboard.writeText(allEntries.map(line).join("\n")).catch(() => {}),
+          onClick: () => void navigator.clipboard.writeText(visible().map(line).join("\n")).catch(() => {}),
         },
         ...pluginMenuSpecs("logs"),
       ],
@@ -180,6 +290,7 @@ export function mountLogView(host: HTMLElement): LogViewHandle {
         allEntries.push(...result.entries);
         loadedCount += result.entries.length;
         total = result.total;
+        syncToolbar();
         render();
       }
     } catch {
@@ -191,10 +302,10 @@ export function mountLogView(host: HTMLElement): LogViewHandle {
   void loadMore();
 
   const onScroll = (): void => {
-    const scrollBottom = bodyEl!.scrollTop + bodyEl!.clientHeight;
-    if (scrollBottom >= bodyEl!.scrollHeight - 200) void loadMore();
+    const scrollBottom = scrollEl!.scrollTop + scrollEl!.clientHeight;
+    if (scrollBottom >= scrollEl!.scrollHeight - 200) void loadMore();
   };
-  bodyEl.addEventListener("scroll", onScroll);
+  scrollEl.addEventListener("scroll", onScroll);
 
   if (api?.getLogFileInfo) {
     let lastSize = -1;
@@ -217,6 +328,7 @@ export function mountLogView(host: HTMLElement): LogViewHandle {
           allEntries = result.entries;
           loadedCount = result.entries.length;
           total = result.total;
+          syncToolbar();
           render();
         }
         loading = false;
@@ -231,7 +343,8 @@ export function mountLogView(host: HTMLElement): LogViewHandle {
       destroyed = true;
       document.removeEventListener("contextmenu", onCtx);
       document.removeEventListener("click", onDocClick, false);
-      bodyEl.removeEventListener("scroll", onScroll);
+      scrollEl.removeEventListener("scroll", onScroll);
+      dateRange?.destroy();
       if (poll !== undefined) window.clearInterval(poll);
       host.textContent = "";
     },

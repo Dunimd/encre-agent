@@ -91,10 +91,22 @@ const GLASS_TARGETS: ReadonlyArray<{ selector: string; kind: GlassKind }> = [
   /* Small floating controls. */
   { selector: ".notification-toast", kind: "chrome" },
   { selector: ".selection-action-bar", kind: "chrome" },
+  /* Media overlay chrome — image and video share the same toolbar class.
+     These float over PAINTED media, which this sampler cannot read: an `<img>`
+     or `<video>` contributes no background colour to the stack, so the
+     published tint is the surface behind the media while the diffusion blurs
+     the real pixels. That is the intended material — sampling the media's own
+     average would repaint the toolbar with every photo. */
   { selector: ".media-viewer-toolbar", kind: "chrome" },
   { selector: ".media-volume-slider", kind: "chrome" },
   { selector: ".si-editor-head-actions", kind: "chrome" },
   { selector: ".encre-tooltip", kind: "chrome" },
+  /* Data-center cards. They are content surfaces rather than overlays, but an
+     opaque fill was what made them read as foreign boxes next to the rest of
+     the UI: listed here they take the same sampled tint and diffusion as every
+     other surface, and `--glass-tint` is only the first-frame fallback. */
+  { selector: ".dc-cat", kind: "chrome" },
+  { selector: ".dc-mod-row", kind: "chrome" },
 ];
 
 /**

@@ -77,7 +77,7 @@ class _GlobPlugin(EncrePlugin):
             danger_levels={"glob": "safe"},
         provides_skills=["tool-glob"],
         activation_events=[],
-        permissions=[],
+        permissions=["tools:register"],
     )
 
     def get_tools(self) -> list:

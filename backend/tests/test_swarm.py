@@ -290,8 +290,10 @@ class TestTaskPlanner:
     def test_verify_plan_with_llm_returns_prompt_with_goal_and_context_placeholders(self):
         """plan_with_llm returns a prompt template holding both placeholders."""
         prompt = self.planner.plan_with_llm("build a chat app", "using FastAPI")
-        assert "Goal: {goal}" in prompt
-        assert "Context: {context}" in prompt
+        assert "Goal: build a chat app" in prompt
+        assert "Context: using FastAPI" in prompt
+        # Literal JSON braces in the template must survive untouched.
+        assert '"tasks"' in prompt
 
     def test_verify_plan_from_json_deserializes_tasks_and_entry_exit_nodes(self):
         """plan_from_json rebuilds the declared topology, including entry and exit nodes."""

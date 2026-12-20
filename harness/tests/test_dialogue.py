@@ -15,7 +15,7 @@ class FakeBus:
     def __init__(self):
         self.events = []
 
-    def publish(self, kind, session_id="", payload=None, refs=None):
+    def publish(self, kind, session_id="", payload=None, refs=None):  # noqa: ARG002
         self.events.append((kind, dict(payload or {})))
 
 
@@ -94,7 +94,7 @@ def test_unlimited_sends_never_refused_by_count():
     register(d, "b1", "beta")
     delivered = 0
     for i in range(250):
-        receipt = d.send_direct("a1", "beta", "question", "msg %d" % i)
+        receipt = d.send_direct("a1", "beta", "question", f"msg {i}")
         if receipt["status"] == "delivered":
             delivered += 1
     assert delivered == 250
@@ -124,7 +124,7 @@ def test_drain_is_once_only():
 
 def test_mute_is_attention_cut_not_send_block():
     d = make_domain()
-    a = register(d, "a1", "alpha")
+    register(d, "a1", "alpha")
     b = register(d, "b1", "beta")
     mute = pick(build_peer_tools(b, d), "mute_peer")
     run(mute.execute(target="alpha"))

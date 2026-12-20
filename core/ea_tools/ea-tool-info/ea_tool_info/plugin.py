@@ -77,7 +77,7 @@ class _InfoPlugin(EncrePlugin):
             danger_levels={"info": "safe"},
         provides_skills=["tool-info"],
         activation_events=[],
-        permissions=[],
+        permissions=["tools:register"],
     )
 
     def get_tools(self) -> list:

@@ -72,9 +72,11 @@ def _build() -> tuple[ToolDiscovery, _FakeRegistry]:
     return ToolDiscovery(registry), registry
 
 
-def test_base_tools_is_exactly_19() -> None:
-    assert len(BASE_TOOLS) == 19
+def test_base_tools_is_exactly_21() -> None:
+    assert len(BASE_TOOLS) == 21
     assert "manage" in BASE_TOOLS and "file_read" in BASE_TOOLS
+    assert "goal_complete" not in BASE_TOOLS
+    assert "plugin_api" in BASE_TOOLS and "web_search" in BASE_TOOLS
 
 
 def test_default_surface_is_base_tools_only() -> None:

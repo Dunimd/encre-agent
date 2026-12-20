@@ -57,6 +57,9 @@ ignore = ["UP009", "RUF001", "RUF002", "RUF003"]
 # `from __future__`), pushing its imports below the banner — pre-existing
 # structure shared with the rest of the server surface.
 "core/encre/server/datacenter.py" = ["E402"]
+# Same protected header in the workspace store: the docstring follows
+# `from __future__`, so its imports sit below the banner.
+"core/encre/protocol/handlers/workspace_store.py" = ["E402"]
 
 [tool.mypy]
 python_version = "3.14"

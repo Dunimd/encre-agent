@@ -423,10 +423,11 @@ class GatewayRunner:
         warmup, after hot reloads, and on every status poll — whichever runs
         first after a plugin activation wins; later calls are no-ops.
         """
-        if self._plugin_host is None:
+        plugin_host = getattr(self, "_plugin_host", None)
+        if plugin_host is None:
             return
         try:
-            specs = list(self._plugin_host.gateway_adapters)
+            specs = list(plugin_host.gateway_adapters)
         except Exception as e:
             logger.warning("[gateway] plugin adapter sync failed: %s", e)
             return

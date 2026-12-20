@@ -88,7 +88,7 @@ class _EmailPlugin(EncrePlugin):
         provides_tools=['email'],
         provides_skills=["tool-email"],
         activation_events=[],
-        permissions=[],
+        permissions=["tools:register"],
     )
 
     def get_tools(self) -> list:

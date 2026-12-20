@@ -50,7 +50,9 @@ import contextlib
 import ipaddress
 import logging
 import mimetypes
+import os
 import ssl
+import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -70,10 +72,33 @@ from encre import collect_tool_meta as _collect_tool_meta
 from encre.provider_catalog import install_providers
 from encre import EncreScheduler
 from encre.server.admin import handle_admin
-from encre.server.session_manager import EMBER_SESSION_ID, ZOMBIE_SILENCE_SECONDS, SessionManager
+from encre.server.session_manager import FIRMIANA_SESSION_ID, ZOMBIE_SILENCE_SECONDS, SessionManager
 from encre.transport.ws import EncreWSHandler
 
 logger = logging.getLogger("encre.server")
+
+
+def _hide_child_consoles() -> None:
+    """Hide console windows for child processes spawned by the server."""
+    if os.name != "nt":
+        return
+    original = subprocess.Popen.__init__
+
+    def patched(self, args, **kwargs):
+        kwargs.setdefault("creationflags", 0x08000000)
+        kwargs.setdefault(
+            "startupinfo",
+            subprocess.STARTUPINFO(
+                dwFlags=subprocess.STARTF_USESHOWWINDOW,
+                wShowWindow=subprocess.SW_HIDE,
+            ),
+        )
+        return original(self, args, **kwargs)
+
+    subprocess.Popen.__init__ = patched  # type: ignore[method-assign]
+
+
+_hide_child_consoles()
 
 # Ensure product-layer provider adapters exist before the server starts
 # serving ``create_backend`` calls.  Idempotent.
@@ -241,7 +266,7 @@ class EncreServer:
         # credential files into the subtrees that own them (layout v4).
         with contextlib.suppress(Exception):
             migrate_connector_layout()
-        # Relocate sessions whose id was renamed (eok-main -> ember-main) into
+        # Relocate sessions whose id was renamed (eok-main -> firmiana-main) into
         # their canonical directory; self-guarding, so it costs one probe per
         # start when there is nothing to do.
         with contextlib.suppress(Exception):
@@ -278,7 +303,7 @@ class EncreServer:
         self._market_refresher: Any | None = None
         self._background_tasks: set[asyncio.Task[Any]] = set()
         # The loop :func:`start` runs on, captured so cross-thread producers
-        # (the Ember exit) can marshal a broadcast back onto it.
+        # (the Firmiana exit) can marshal a broadcast back onto it.
         self._loop: asyncio.AbstractEventLoop | None = None
         # Plugin name to package directory map, filled during warmup so that
         # ``/plugin-assets/<name>/<relpath>`` can serve the files an EA
@@ -324,23 +349,23 @@ class EncreServer:
         except Exception:
             logger.exception("Unhandled error in WebSocket handler")
 
-    def _on_ember_event(self, payload: dict[str, Any]) -> None:
-        """Push one proactive Ember message to every connected client *and* persist it.
+    def _on_firmiana_event(self, payload: dict[str, Any]) -> None:
+        """Push one proactive Firmiana message to every connected client *and* persist it.
 
-        This is the server-initiated Ember exit.  It forwards a fully-formed
-        ``ember_message`` payload (``session_id``/``text``/``kind`` plus optional
-        ``evidence``/``ts``, matching :func:`encre.server.protocol.encode_ember_message`)
+        This is the server-initiated Firmiana exit.  It forwards a fully-formed
+        ``firmiana_message`` payload (``session_id``/``text``/``kind`` plus optional
+        ``evidence``/``ts``, matching :func:`encre.server.protocol.encode_firmiana_message`)
         through the shared WebSocket broadcaster.  It touches no client request
         and no harness turn: a client that never sends a run still receives the
         frame.
 
-        Beyond the broadcast, the report is also appended to the ``ember-main``
+        Beyond the broadcast, the report is also appended to the ``firmiana-main``
         transcript as an ``assistant`` message and persisted, so the proactive
-        voice is part of the conversation history — reopening Ember replays it
+        voice is part of the conversation history — reopening Firmiana replays it
         rather than losing it.  ``add_message`` with role ``assistant`` is
         turn-safe: it CONTINUES the current real-user turn (or seeds the
         transcript before one exists) instead of opening a stray turn.  The
-        ``ember-main`` session is created on demand via
+        ``firmiana-main`` session is created on demand via
         :meth:`SessionManager.load_or_create_session` (it is not an
         ``autonomy-`` id, so it is a real, resumable conversation).
 
@@ -352,12 +377,12 @@ class EncreServer:
         no loop to push on, so the message is dropped.
 
         Args:
-            payload: The ``ember_message`` frame body.
+            payload: The ``firmiana_message`` frame body.
         """
 
         async def _push() -> None:
-            await self._ws_handler.broadcast_event("ember_message", payload)
-            await self._persist_ember_message(payload)
+            await self._ws_handler.broadcast_event("firmiana_message", payload)
+            await self._persist_firmiana_message(payload)
 
         server_loop = self._loop
         try:
@@ -369,8 +394,8 @@ class EncreServer:
         elif server_loop is not None:
             asyncio.run_coroutine_threadsafe(_push(), server_loop)
 
-    async def _persist_ember_message(self, payload: dict[str, Any]) -> None:
-        """Append one proactive Ember report to the ``ember-main`` transcript.
+    async def _persist_firmiana_message(self, payload: dict[str, Any]) -> None:
+        """Append one proactive Firmiana report to the ``firmiana-main`` transcript.
 
         Best-effort: a persistence failure must never break the broadcast that
         already went out, so every error is logged and swallowed.  The blocking
@@ -382,19 +407,19 @@ class EncreServer:
         if not text:
             return
         try:
-            info = await asyncio.to_thread(self._manager.load_or_create_session, EMBER_SESSION_ID)
+            info = await asyncio.to_thread(self._manager.load_or_create_session, FIRMIANA_SESSION_ID)
 
             def _append() -> None:
-                info.metadata["origin"] = "ember"
-                info.metadata["channel"] = "ember"
-                info.agent.session.metadata["origin"] = "ember"
-                info.agent.session.metadata["channel"] = "ember"
+                info.metadata["origin"] = "firmiana"
+                info.metadata["channel"] = "firmiana"
+                info.agent.session.metadata["origin"] = "firmiana"
+                info.agent.session.metadata["channel"] = "firmiana"
                 info.agent.session.add_message("assistant", text)
 
             await asyncio.to_thread(_append)
             await self._manager._save_session_async(info)
         except Exception:
-            logger.debug("[ember] failed to persist proactive message", exc_info=True)
+            logger.debug("[firmiana] failed to persist proactive message", exc_info=True)
 
     async def _handle_http(self, path: str, request_headers) -> tuple[int, str, dict[str, str]] | None:
         """Dispatch an admin HTTP path, including plugin contributions.
@@ -691,7 +716,7 @@ class EncreServer:
         if actual_port == 0 and self._ws_server.sockets:
             actual_port = self._ws_server.sockets[0].getsockname()[1]
 
-        # Capture the server loop so cross-thread producers (the Ember exit)
+        # Capture the server loop so cross-thread producers (the Firmiana exit)
         # can marshal broadcasts back onto it.
         self._loop = asyncio.get_running_loop()
 
@@ -725,6 +750,14 @@ class EncreServer:
 
         _lt = asyncio.ensure_future(_fire_plugin_startup_after_warmup())
         self._background_tasks.add(_lt)
+
+        # Keep the Firmiana session resident: autonomous self-runs execute
+        # through a live loop's delegation engine, so without any resident
+        # loop (desktop closed, headless server) the governor heartbeat had
+        # nothing to run on.  Loading it after warmup gives the governor a
+        # real execution host for as long as this server process is alive.
+        _ft = asyncio.ensure_future(self._ensure_firmiana_resident())
+        self._background_tasks.add(_ft)
 
         # Sync adapter configs (from saved settings) into EncreConfig so that
         # the frontend sees adapter_* keys in config_data immediately -- not
@@ -805,7 +838,7 @@ class EncreServer:
         except Exception as e:
             logger.warning("Failed to start automation scheduler: %s", e)
 
-        # Commitment wakeups: the Ember governor's single commitment scan
+        # Commitment wakeups: the Firmiana governor's single commitment scan
         # (harness side) announces each stage transition as a
         # ``commitment_due`` surface event; this watcher only converts one
         # announcement into a scheduler wake.  No scan loop of its own.
@@ -834,10 +867,10 @@ class EncreServer:
                 try:
                     self._commitment_watcher.on_commitment_due(payload)
                 except Exception:
-                    logger.warning("[ember] commitment wake dispatch failed", exc_info=True)
+                    logger.warning("[firmiana] commitment wake dispatch failed", exc_info=True)
 
             get_shared_evolution_engine().add_event_listener(_on_commitment_due)
-            logger.info("Commitment watcher wired to the Ember governor scan")
+            logger.info("Commitment watcher wired to the Firmiana governor scan")
         except Exception as e:
             logger.warning("Failed to wire commitment watcher: %s", e)
 
@@ -869,11 +902,11 @@ class EncreServer:
             server_loop = asyncio.get_running_loop()
 
             def _on_evolution_event(kind: str, event: Any) -> None:
-                # Ember messages ride the same surface-listener door but have
+                # Firmiana messages ride the same surface-listener door but have
                 # their own frame type and their own listener below; skip them
-                # here so an Ember report is never also mirrored as an
+                # here so an Firmiana report is never also mirrored as an
                 # ``evolution_event`` (one message, one surface).
-                if str(kind or "").startswith("ember_"):
+                if str(kind or "").startswith("firmiana_"):
                     return
                 payload = {
                     "kind": str(kind or ""),
@@ -900,27 +933,73 @@ class EncreServer:
         except Exception as e:
             logger.warning("Failed to register evolution event mirror: %s", e)
 
-        # Ember proactive-report surface: the harness-side Ember trigger bus emits
-        # ``ember_message`` surface events (a self-run finished, gated by EmberGate)
+        # Firmiana proactive-report surface: the harness-side Firmiana trigger bus emits
+        # ``firmiana_message`` surface events (a self-run finished, gated by FirmianaGate)
         # through the shared engine; this listener adapts the surface-listener
         # signature ``(kind, event)`` to the server-initiated exit
-        # ``_on_ember_event(payload)`` and hops to the server loop exactly like
+        # ``_on_firmiana_event(payload)`` and hops to the server loop exactly like
         # the evolution mirror above.  A client that never sends a run still
         # receives the frame.
         try:
             from encre import get_shared_evolution_engine as _get_engine
 
-            def _on_ember_surface(kind: str, event: Any) -> None:
-                if str(kind or "") != "ember_message":
+            def _on_firmiana_surface(kind: str, event: Any) -> None:
+                if str(kind or "") != "firmiana_message":
                     return
                 payload = getattr(event, "payload", None)
                 if isinstance(payload, dict):
-                    self._on_ember_event(payload)
+                    self._on_firmiana_event(payload)
 
-            _get_engine().add_event_listener(_on_ember_surface)
-            logger.info("Ember event mirror registered")
+            _get_engine().add_event_listener(_on_firmiana_surface)
+            logger.info("Firmiana event mirror registered")
         except Exception as e:
-            logger.warning("Failed to register Ember event mirror: %s", e)
+            logger.warning("Failed to register Firmiana event mirror: %s", e)
+
+        # Firmiana task creation: the governor calls back into the embedded
+        # automation scheduler so "create a task" becomes a real scheduled job
+        # instead of a chat-only promise.
+        try:
+            from encre import get_shared_evolution_engine as _get_task_engine
+
+            _task_engine = _get_task_engine()
+            _task_governor = getattr(_task_engine, "governor", None)
+            if _task_governor is not None and hasattr(_task_governor, "set_task_creator"):
+
+                def _firmiana_task_creator(
+                    *,
+                    title: str,
+                    prompt: str,
+                    cron: str = "",
+                    fire_at: float | None = None,
+                    metadata: dict[str, Any] | None = None,
+                ) -> dict[str, Any]:
+                    handler = self._ws_handler
+                    try:
+                        job_id = handler.create_automation_job(
+                            name=str(title),
+                            prompt=str(prompt),
+                            cron=str(cron or ""),
+                            fire_at=fire_at,
+                            metadata={"origin": "firmiana", **dict(metadata or {})},
+                        )
+                    except Exception as exc:
+                        return {"ok": False, "error": str(exc)}
+                    try:
+                        handler.broadcast_automation_update(None)
+                    except Exception:
+                        logger.debug("[firmiana] automation update broadcast failed", exc_info=True)
+                    return {
+                        "ok": True,
+                        "job_id": job_id,
+                        "title": str(title),
+                        "cron": str(cron or ""),
+                        "fire_at": fire_at,
+                    }
+
+                _task_governor.set_task_creator(_firmiana_task_creator)
+                logger.info("Firmiana task creator wired to automation scheduler")
+        except Exception as e:
+            logger.warning("Failed to wire Firmiana task creator: %s", e)
 
         ws_scheme = "wss" if self.tls else "ws"
         http_scheme = "https" if self.tls else "http"
@@ -934,6 +1013,25 @@ class EncreServer:
                 "but the TCP connection is plaintext. Enable tls=True for any "
                 "listener that is not strictly host-local."
             )
+
+    async def _ensure_firmiana_resident(self) -> None:
+        """Load the Firmiana session once plugins are warm.
+
+        The session's agent loop binds itself as an evolution runtime and owns
+        a delegation engine, which is the execution host the governor needs
+        for autonomous self-runs.  Waiting for plugin warmup avoids importing
+        plugin packages on the startup critical path; the session stays hidden
+        from normal session lists by its dedicated id.
+        """
+        with contextlib.suppress(Exception):
+            await self._plugin_warmup_task
+        try:
+            info = await asyncio.to_thread(
+                self._manager.load_or_create_session, FIRMIANA_SESSION_ID
+            )
+            logger.info("[firmiana] resident session ready: %s", info.session_id)
+        except Exception:
+            logger.warning("[firmiana] resident session load failed", exc_info=True)
 
     async def _start_adapters(self) -> None:
         """Apply the saved config and start adapter connections in the background.

@@ -86,7 +86,7 @@ class _NotebookPlugin(EncrePlugin):
             danger_levels={"notebook": "critical"},
         provides_skills=["tool-notebook"],
         activation_events=[],
-        permissions=[],
+        permissions=["tools:register"],
     )
 
     def get_tools(self) -> list:

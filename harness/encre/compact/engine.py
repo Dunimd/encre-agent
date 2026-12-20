@@ -165,9 +165,6 @@ PROTECTED_TOOLS = frozenset({
     "apply_patch",  # edits are irreplaceable
 })
 
-# Backward-compat: legacy single-set union
-COMPACTABLE_TOOLS = CLEARABLE_TOOLS | SUMMARIZABLE_TOOLS
-
 
 def compact_trigger_tokens(
     context_window: int,
@@ -268,7 +265,7 @@ class CompactEngine:
     def sanitize(
         self, messages: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
-        """Fix broken tool_call groups (backward compat with EncreCompactEngine).
+        """Fix broken tool_call groups left by context trimming.
 
         Strips orphaned tool results and incomplete assistant tool_call
         blocks that would cause 400 errors from backends.
@@ -903,9 +900,3 @@ class CompactEngine:
         Returns ``None`` if no archive exists for this session.
         """
         return self._pre_compact_cache.get(session_id)
-
-
-
-
-# Backward-compat alias
-EncreCompactEngine = CompactEngine

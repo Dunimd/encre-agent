@@ -1,19 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="Sub-agent">
   <style>
-    .sa { fill: #101014; }
-    @media (prefers-color-scheme: dark) { .sa { fill: #ededed; } }
+    .sa { stroke: #101014; }
+    @media (prefers-color-scheme: dark) { .sa { stroke: #ededed; } }
   </style>
-  <!-- Mirrors the frozen frame of the sub-agent glyph used in Settings:
-       3x3 grid, 4px cells, 1.5px gap, chevron through cells 2 / 4 / 8. -->
-  <g class="sa" opacity=".7">
-    <rect x="4.5" y="4.5" width="4" height="4" rx="1" opacity=".14"/>
-    <rect x="10" y="4.5" width="4" height="4" rx="1" opacity=".14"/>
-    <rect x="15.5" y="4.5" width="4" height="4" rx="1"/>
-    <rect x="4.5" y="10" width="4" height="4" rx="1" opacity=".14"/>
-    <rect x="10" y="10" width="4" height="4" rx="1"/>
-    <rect x="15.5" y="10" width="4" height="4" rx="1" opacity=".14"/>
-    <rect x="4.5" y="15.5" width="4" height="4" rx="1" opacity=".14"/>
-    <rect x="10" y="15.5" width="4" height="4" rx="1" opacity=".14"/>
-    <rect x="15.5" y="15.5" width="4" height="4" rx="1"/>
+  <!-- The app's shared sub-agent glyph: an open-corner square (top-right and
+       bottom-left corners left open), matching ui/primitives.ts SUBAGENT_GLYPH_SVG. -->
+  <g class="sa" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M15 3H5a2 2 0 0 0-2 2v10"/>
+    <path d="M9 21h10a2 2 0 0 0 2-2V9"/>
   </g>
 </svg>

@@ -144,7 +144,7 @@ class _GoogleChatConnectorPlugin(EncrePlugin):
     manifest = PluginManifest(
         name="ea-connector-google_chat",
         display_name="Google Chat",
-        icon="chat",
+        icon="messages-square",
         version="0.5.1",
         description="EA (Encre Agent) system-default connector: Google Chat.",
         author="Dunimd Team <dunimd@outlook.com>",

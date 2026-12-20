@@ -75,6 +75,7 @@ interface ElectronAPI {
   renamePath(targetPath: string, newName: string): Promise<{ success: boolean; error?: string; path?: string; name?: string }>;
   movePath(sourcePath: string, targetDir: string): Promise<{ success: boolean; error?: string; path?: string }>;
   revealPath(targetPath: string): Promise<{ success: boolean; error?: string }>;
+  openPath(targetPath: string): Promise<{ success: boolean; error?: string }>;
   readKeyfile(): Promise<ArrayBuffer>;
   readKeyWrapMaterial(): Promise<{ fingerprint: string; appSecret: string }>;
   adminFetch(urlPath: string): Promise<{ ok: boolean; status: number; body?: string; error?: string }>;
@@ -229,6 +230,9 @@ interface Window {
    *  no session has reported a locale yet, so the value is a default rather than
    *  observed user data. */
   encreInitialAppearance?: { locale: string; skin: string; localeKnown?: boolean; interfaceSize?: "medium" | "large" };
+  /** Operating-system identity injected by the preload handshake for the
+   *  local account surfaces (settings Account panel + encre-menu quick card). */
+  encreLocalAccountInfo?: { username: string; hostname: string; platform: string };
   lucide?: any;
   __initMediaCards?: (scope?: HTMLElement) => void;
   __initInfoCardMedia?: (elOrId: HTMLElement | string) => void;

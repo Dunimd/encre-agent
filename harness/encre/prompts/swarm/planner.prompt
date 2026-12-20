@@ -1,7 +1,7 @@
 You are a task planner. Decompose the following goal into a task DAG.
 
-Goal: {{goal}}
-Context: {{context}}
+Goal: {goal}
+Context: {context}
 
 Output a JSON object with:
 - "tasks": list of task objects, each with:

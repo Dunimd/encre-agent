@@ -169,15 +169,17 @@
   font-size: 13px;
 }
 
-/* Animated EA brand loader.  Renders the unified animated svg
-   (assets/Encre-load.svg, self-adapting via prefers-color-scheme) and
-   stretches it to 100% of its parent's content width, capped by the
-   caller via --ea-loader-max-w.  No hard-coded size: the svg's square
+/* Reusable EALoader.  Default (ring) mode renders the unified .ea-spinner
+   (design-system.css) dead-centre in whatever container it is dropped into;
+   the ring size is inherited from --ea-spinner-size (24px here).  Brand mode
+   (splash only) renders the brand svg (assets/Encre-load.svg or the static
+   light/dark logo) stretched to 100% of its parent's content width, capped
+   by the caller via --ea-loader-max-w.  No hard-coded size: the svg's square
    viewBox gives the height automatically.
 
    The loader is a flex child of #message-list, so flex:1 makes it
    fill the list's full height and the inner flex centering pins the
-   svg dead-center both horizontally and vertically. */
+   content dead-center both horizontally and vertically. */
 .ea-loader {
   flex: 1 1 auto;
   align-self: stretch;
@@ -188,14 +190,16 @@
   min-height: 0;
   box-sizing: border-box;
 }
+.ea-loader--spinner {
+  --ea-spinner-size: 24px;
+}
 .ea-loader > img {
   display: block;
   /* Adaptive width: in wide mounts the --ea-loader-max-w cap keeps the
      logo small; in narrow mounts `width:100%` used to balloon the logo to
      the full container width, so a *smaller* container rendered a
      *relatively larger* logo.  38% of the container width shrinks with the
-     mount while the cap still dominates in wide ones.  mountCentered pins
-     the img to 100% inline, so deterministic-size mounts are unaffected. */
+     mount while the cap still dominates in wide ones. */
   width: min(38%, var(--ea-loader-max-w, 180px));
   height: auto;
   margin: auto;
@@ -260,7 +264,9 @@
 /* Explorer action capsule (VSCode style) · fully floating: no pinned title
    bar at all.  The capsule is invisible at rest and fades in while the
    pointer is anywhere over the explorer panel.  Styled off the sidebar
-   tokens so light/dark themes follow automatically. */
+   tokens so light/dark themes follow automatically.  The fade itself is the
+   shared hover-reveal in `styles/220-motion.css`, the same one the media
+   viewer toolbar uses. */
 .si-editor-head-actions {
   position: absolute;
   top: 4px;
@@ -272,13 +278,12 @@
   padding: 3px;
   border-radius: var(--radius-sm);
   border: 1px solid color-mix(in srgb, var(--editor-sidebar-border) 80%, transparent);
-  opacity: 0;
   pointer-events: none;
   transform: translateY(calc(-1 * var(--motion-travel)));
-  transition: var(--transition-control);
 }
 .si-editor-wrap:hover .si-editor-head-actions {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
   transform: translateY(0);
 }
@@ -311,7 +316,6 @@
   max-width: 400px;
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--editor-sidebar-border);
   background: var(--editor-sidebar-bg);
   overflow: hidden;
   flex-shrink: 0;
@@ -545,16 +549,14 @@
   background: var(--editor-selection);
 }
 
-/* Explorer drag-and-drop feedback: the cursor carries a chip-shaped drag
-   image, so the source row keeps its normal look (no background flicker);
-   only the target folder gets a selected plate plus an accent outline. */
-.si-tree-entry.drag-over {
-  background: var(--item-selected-bg);
-  box-shadow: inset 0 0 0 1px var(--accent);
+/* Explorer drag-and-drop: shared ghost + shared drop plate; the row keeps
+   its own radius so the plate hugs the tree row. */
+.si-tree-entry.ea-drop-target {
+  border-radius: var(--radius-sm);
 }
-
-.si-editor-tree-body.drag-root {
-  background: transparent;
+.si-editor-tree-body.ea-drop-target {
+  background-color: color-mix(in srgb, var(--accent) 7%, transparent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent) !important;
 }
 
 /* Empty state */
@@ -953,7 +955,12 @@
   min-height: 0;
 }
 
-/* ── Office document viewer — Microsoft Office 365-style chrome ───── */
+/* ── Office document viewer — Fluent 2 / Office 2026 chrome ──────────
+   Three bands, exactly like the real apps: a neutral title bar, a ribbon with
+   a tab strip and labelled command groups, and the content area. The per-app
+   brand colour is an accent only (`--office-app`): it tints the active ribbon
+   tab and the one primary action. The full-width brand-coloured bar this
+   replaced read as a red (or blue, or green) slab across the top. */
 /* Mount point inside the session-inner sidebar tab panel. */
 .si-office-viewer {
   position: relative;
@@ -963,8 +970,8 @@
   background: var(--bg-primary);
 }
 
-/* App shell. `--office-app` is the per-app brand color (Word blue /
-   Excel green / PowerPoint orange); deep variants are used in dark mode. */
+/* App shell. `--office-app` is the per-app accent (Word blue / Excel green /
+   PowerPoint orange); deep variants are used in dark mode. */
 .si-office-app {
   position: relative;
   width: 100%;
@@ -978,32 +985,30 @@
 .si-office-app[data-app="word"] { --office-app: #2b579a; --office-app-deep: #1e3e63; }
 .si-office-app[data-app="excel"] { --office-app: #217346; --office-app-deep: #17482c; }
 .si-office-app[data-app="ppt"] { --office-app: #c43e1c; --office-app-deep: #812a12; }
-html[data-theme="dark"] .si-office-app[data-app="word"] { --office-app: #1e3e63; }
-html[data-theme="dark"] .si-office-app[data-app="excel"] { --office-app: #17482c; }
-html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #812a12; }
+html[data-theme="dark"] .si-office-app[data-app="word"] { --office-app: #4a86d8; }
+html[data-theme="dark"] .si-office-app[data-app="excel"] { --office-app: #2fa36b; }
+html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; }
 
-/* Top bar: app-colored header with glyph, file name and toolbar. */
-.si-office-topbar {
+/* Title bar: surface colour, hairline under it, file name in the middle and
+   the file actions on the right. */
+.si-office-titlebar {
   flex-shrink: 0;
   height: 40px;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 10px;
-  background: var(--office-app);
-  color: var(--control-on-accent);
+  padding: 0 10px 0 12px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
 }
+/* The glyph is the file's own icon (`features/files.ts`), painted as an
+   <img>, so it needs an explicit size like the tab strip's icons. */
 .si-office-appicon {
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-sm);
-  background: rgba(255, 255, 255, 0.22);
+  display: block;
 }
-.si-office-appicon svg { width: 15px; height: 15px; }
 .si-office-title {
   flex: 1;
   min-width: 0;
@@ -1013,12 +1018,38 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #812a12; 
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.si-office-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+.si-office-badge {
   flex-shrink: 0;
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 8px;
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  color: var(--text-tertiary);
 }
+
+/* Primary action: the one filled button, in the app colour. */
+.si-office-openbtn {
+  flex-shrink: 0;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--office-app);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.si-office-openbtn svg { width: 14px; height: 14px; }
+.si-office-openbtn:hover { filter: brightness(1.08); }
+.si-office-openbtn:disabled { opacity: 0.4; cursor: default; filter: none; }
+
+/* Icon button (title bar, find bar, pager, status bar). */
 .si-office-tbtn {
   width: 30px;
   height: 30px;
@@ -1027,16 +1058,96 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #812a12; 
   justify-content: center;
   border: none;
   background: transparent;
-  color: rgba(255, 255, 255, 0.92);
+  color: var(--text-secondary);
   border-radius: var(--radius-sm);
   cursor: pointer;
   padding: 0;
 }
 .si-office-tbtn svg { width: 16px; height: 16px; }
-.si-office-tbtn:hover { background: rgba(255, 255, 255, 0.18); color: var(--control-on-accent); }
-.si-office-tbtn.active { background: rgba(255, 255, 255, 0.26); }
+.si-office-tbtn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.si-office-tbtn.active { background: var(--bg-tertiary); color: var(--text-primary); }
 .si-office-tbtn:disabled { opacity: 0.35; cursor: default; background: transparent; }
 .si-office-tbtn[hidden] { display: none; }
+
+/* Ribbon: tab strip over one page of labelled command groups. */
+.si-office-ribbon {
+  flex-shrink: 0;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+}
+.si-office-rtabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 8px;
+}
+.si-office-rtab {
+  height: 32px;
+  padding: 0 12px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.si-office-rtab:hover { color: var(--text-primary); }
+.si-office-rtab.active {
+  color: var(--text-primary);
+  font-weight: 600;
+  border-bottom-color: var(--office-app);
+}
+.si-office-rpages { padding: 6px 8px 8px; }
+.si-office-rpage { display: none; }
+.si-office-rpage.active { display: flex; align-items: flex-start; gap: 2px; }
+.si-office-rgroup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 0 8px;
+  border-right: 1px solid var(--border);
+}
+.si-office-rgroup:last-child { border-right: none; }
+.si-office-rgroup[hidden] { display: none; }
+.si-office-rgroup-row { display: flex; gap: 4px; }
+.si-office-rgroup-label {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+/* Ribbon command: icon over label, the shape every Office ribbon uses. */
+.si-office-rbtn {
+  min-width: 56px;
+  max-width: 96px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.si-office-rbtn svg { width: 18px; height: 18px; }
+.si-office-rbtn-ic { display: flex; }
+.si-office-rbtn-lb {
+  font-size: 11px;
+  line-height: 1.2;
+  max-width: 100%;
+  /* Ribbon captions are localised and can be long ("导出当前工作表为 CSV",
+     "Export current sheet as CSV"): wrap onto a second line instead of
+     clipping them into an ellipsis. */
+  white-space: normal;
+  text-align: center;
+  overflow-wrap: break-word;
+}
+.si-office-rbtn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.si-office-rbtn.active { background: var(--bg-tertiary); color: var(--text-primary); }
+.si-office-rbtn:disabled { opacity: 0.4; cursor: default; background: transparent; }
+.si-office-rbtn[hidden] { display: none; }
 
 /* Body: optional outline rail + scrollable content. */
 .si-office-body {
@@ -1056,6 +1167,80 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #812a12; 
   background: var(--bg-secondary);
 }
 .si-office-app.outline-open .si-office-side { display: flex; }
+
+/* Live operation feed (bottom of the side rail): the agent's document /
+   spreadsheet / presentation tool calls and this viewer's own edit commands,
+   rendered the way the browser tab shows its tool calls. */
+.si-office-feed-rail {
+  flex: 1 1 auto;
+  min-height: 96px;
+  display: flex;
+  flex-direction: column;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  overflow-y: auto;
+}
+.si-office-feed-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  letter-spacing: .02em;
+}
+.si-office-feed-head svg { width: 12px; height: 12px; }
+.si-office-feed-list { display: flex; flex-direction: column; gap: 4px; }
+.si-office-feed-empty {
+  padding: 6px 4px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.si-office-feed-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+}
+.si-office-feed-dot {
+  width: 6px;
+  height: 6px;
+  margin-top: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-tertiary);
+}
+.si-office-feed-pending .si-office-feed-dot { background: var(--office-app); opacity: .6; }
+.si-office-feed-running .si-office-feed-dot {
+  background: var(--office-app);
+  animation: si-office-feed-pulse .9s ease-in-out infinite alternate;
+}
+.si-office-feed-done .si-office-feed-dot { background: #2fa36b; }
+.si-office-feed-error .si-office-feed-dot { background: #d03f2f; }
+@keyframes si-office-feed-pulse { from { opacity: .35; } to { opacity: 1; } }
+.si-office-feed-body { min-width: 0; flex: 1; }
+.si-office-feed-tool {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.si-office-feed-status { font-size: 10.5px; color: var(--text-tertiary); }
+.si-office-feed-msg {
+  margin-top: 2px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.si-office-feed-error .si-office-feed-msg { color: #d03f2f; }
 .si-office-outline-item {
   border: none;
   background: transparent;
@@ -1084,6 +1269,10 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #812a12; 
   min-width: 0;
   overflow: auto;
   background: var(--bg-secondary);
+  /* The PowerPoint viewer is absolutely positioned inside its content area;
+     without this it resolves against `.si-office-viewer` and paints the
+     slide rail over the title bar and ribbon. */
+  position: relative;
 }
 
 /* ── Office: Word (docx) paper ────────────────────────────────────── */
@@ -1270,6 +1459,18 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #812a12; 
   color: var(--text-secondary);
 }
 .si-office-zoomgrp .si-office-tbtn:hover { background: var(--bg-hover); color: var(--text-primary); }
+/* The slider is the exact-zoom control Word puts next to the buttons. */
+.si-office-zoomslider {
+  width: 92px;
+  height: 16px;
+  margin: 0 4px;
+  accent-color: var(--office-app);
+  cursor: pointer;
+}
+.si-office-zoomslider:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .si-office-zoomlabel {
   border: none;
   background: transparent;

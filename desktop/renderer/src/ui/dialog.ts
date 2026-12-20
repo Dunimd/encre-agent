@@ -23,12 +23,15 @@
 /**
  * Container-aware modal dialog system with priority queues.
  *
- * Every dialog declares the SCOPE it belongs to — `app` for global actions,
- * `session` for one conversation, `panel` for one settings panel — and the
- * scope decides both where it paints and what happens to it when the user
- * switches views (see core/scope.ts). `options.container` only overrides the
- * paint target for a dialog confined to a widget (a sidebar, a tab body); it
- * never carries ownership.
+ * Every dialog declares the SCOPE it belongs to — `app` for global actions
+ * (fixed overlay on <body>, whole window), `session` for one conversation and
+ * `panel` for one settings panel (docked into the active content view root —
+ * chat/settings, automation or market — so it covers only the page it belongs
+ * to). The scope decides both where it paints and what happens to it when the
+ * user switches views (see core/scope.ts). `options.container` naming a
+ * content root docks the same way; `container` + `inline: true` docks inside a
+ * widget (a sidebar, a tab body); any other bare container only owns the
+ * overlay's queue/lifecycle.
  *
  * Each mount element maintains its own independent priority queue, so dialogs
  * from different scopes can coexist (e.g. one global confirm and one session
@@ -47,9 +50,11 @@
 
 import { t } from "../features/i18n.js";
 import { removeAnimated } from "./animate.js";
+import { spinnerHtml } from "./primitives.js";
 import {
   defaultSurfaceScope,
   hasSurface,
+  isContentSurfaceRoot,
   registerSurface,
   surfaceRoot,
   unregisterSurface,
@@ -72,9 +77,14 @@ const PRIORITY_RANK: Record<DialogPriority, number> = {
 
 export interface DialogOptions {
   priority?: DialogPriority;
-  /** Explicit paint target. Leave unset: full-screen modals mount a fixed
-   *  overlay on <body>; inline dialogs mount on the scope's root. Pass it
-   *  only to confine a dialog inside a widget. */
+  /** Explicit paint target. Leave unset to mount by scope: app-scope dialogs
+   *  paint a fixed overlay on <body> over the whole window; session/panel
+   *  dialogs dock into the active content view root (chat/settings,
+   *  automation or market) so they only cover the page they belong to.
+   *  Passing one of those content roots as `container` also docks the dialog
+   *  there; `inline: true` docks inside a narrow widget host; any other bare
+   *  container only owns the overlay's queue/lifecycle and keeps a fixed
+   *  window-level paint. */
   container?: HTMLElement;
   inline?: boolean;
   /** Who this dialog belongs to. Defaults to the view the user is in: the
@@ -180,18 +190,29 @@ export class Dialog {
     container: HTMLElement;
     scope: SurfaceScope;
     restore: boolean;
+    docked: boolean;
   } {
     const scope = opts?.scope || defaultSurfaceScope();
-    // Full-screen modals paint a FIXED overlay on <body>, so the glass scrim
-    // covers the whole window — header, sidebar, dock, tab bar — everything
-    // except the platform window controls (the CSS mask leaves them out).
-    // Inline dialogs (confirmIn / promptIn) keep painting into their scope's
-    // root so they stay confined to the narrow container they serve.
-    const container = opts?.container || (opts?.inline ? surfaceRoot(scope) : document.body);
+    // Ownership decides the paint target:
+    //  - `app` dialogs are window-level: fixed overlay on <body>, covering
+    //    the whole app including header, sidebar and dock.
+    //  - `session` / `panel` dialogs belong to a page: they mount into the
+    //    active content view root (`#main-content` for chat/settings,
+    //    `#automation-view` / `#market-view` when those pages are open) and
+    //    paint `absolute`, so the scrim only covers that page while the app
+    //    chrome stays intact.
+    //  - an explicit `container` naming a content root docks the same way;
+    //    `inline: true` docks into a narrow widget host; any other bare
+    //    container keeps the legacy window-level fixed paint.
+    const container = opts?.container
+      || ((opts?.inline || scope !== "app") ? surfaceRoot(scope) : document.body);
     return {
       container,
       scope,
       restore: opts?.restore ?? false,
+      docked: opts?.container
+        ? (!!opts?.inline || isContentSurfaceRoot(opts.container))
+        : container !== document.body,
     };
   }
 
@@ -206,9 +227,9 @@ export class Dialog {
 
   // ── DOM helpers ─────────────────────────────────────────────────────
 
-  private static makeOverlay(): HTMLElement {
+  private static makeOverlay(docked = false): HTMLElement {
     const overlay = document.createElement("div");
-    overlay.className = "encre-dialog-overlay";
+    overlay.className = docked ? "encre-dialog-overlay encre-dialog-overlay--docked" : "encre-dialog-overlay";
     return overlay;
   }
 
@@ -408,9 +429,13 @@ export class Dialog {
    * Shows a confirm dialog; resolves `true` for the primary button,
    * `false` otherwise.
    *
-   * @param options.container - Widget container to mount the overlay in (must
-   *                            be a positioned element); defaults to the
-   *                            scope's root surface.
+   * @param options.container - Widget container for the dialog's overlay and
+   *                            queue. With `inline: true` the overlay docks
+   *                            inside it (must be a positioned element);
+   *                            without `inline` it stays a window-level fixed
+   *                            overlay owned by that container. Defaults to
+   *                            <body> for `app` scope and the content area
+   *                            (`#main-content`) for session / panel scope.
    * @param options.inline    - Use smaller card styling + click-outside-to-
    *                            dismiss (for narrow containers like sidebars).
    */
@@ -421,7 +446,7 @@ export class Dialog {
   ): Promise<boolean> {
     const mount = this.resolveMount(options);
     return this.enqueue<boolean>(mount, options?.priority ?? "normal", (resolve) => {
-      const overlay = this.makeOverlay();
+      const overlay = this.makeOverlay(mount.docked);
       const card = this.card(overlay);
       if (options?.inline) this.applyInline(overlay, card);
       this.titleEl(card, title);
@@ -478,7 +503,7 @@ export class Dialog {
   ): Promise<string | null> {
     const mount = this.resolveMount(options);
     return this.enqueue<string | null>(mount, options?.priority ?? "normal", (resolve) => {
-      const overlay = this.makeOverlay();
+      const overlay = this.makeOverlay(mount.docked);
       const card = this.card(overlay);
       if (options?.inline) this.applyInline(overlay, card);
       this.titleEl(card, title);
@@ -553,7 +578,7 @@ export class Dialog {
   ): Promise<string[] | null> {
     const mount = this.resolveMount(options);
     return this.enqueue<string[] | null>(mount, options?.priority ?? "normal", (resolve) => {
-      const overlay = this.makeOverlay();
+      const overlay = this.makeOverlay(mount.docked);
       const card = this.card(overlay);
       if (options?.inline) this.applyInline(overlay, card);
       this.titleEl(card, title);
@@ -624,7 +649,7 @@ export class Dialog {
   ): Promise<void> {
     const mount = this.resolveMount(options);
     return this.enqueue<void>(mount, options?.priority ?? "normal", (resolve) => {
-      const overlay = this.makeOverlay();
+      const overlay = this.makeOverlay(mount.docked);
       const card = this.card(overlay);
       if (options?.inline) this.applyInline(overlay, card);
       this.titleEl(card, title);
@@ -657,7 +682,7 @@ export class Dialog {
   ): Promise<boolean> {
     const mount = this.resolveMount(options);
     return this.enqueue<boolean>(mount, options?.priority ?? "normal", (resolve) => {
-      const overlay = this.makeOverlay();
+      const overlay = this.makeOverlay(mount.docked);
       const card = this.card(overlay);
       if (options?.inline) this.applyInline(overlay, card);
       this.titleEl(card, title);
@@ -709,7 +734,7 @@ export class Dialog {
       mount,
       options?.priority ?? "normal",
       (resolve) => {
-        const overlay = this.makeOverlay();
+        const overlay = this.makeOverlay(mount.docked);
         const card = this.card(overlay);
         if (options?.inline) this.applyInline(overlay, card);
         this.titleEl(card, title);
@@ -787,7 +812,9 @@ export class Dialog {
     }
 
     const overlay = document.createElement("div");
-    overlay.className = "encre-dialog-overlay";
+    overlay.className = mount.docked
+      ? "encre-dialog-overlay encre-dialog-overlay--docked"
+      : "encre-dialog-overlay";
     overlay.style.zIndex = String(++this.zCounter);
     this.progressOverlays.set(mount.container, overlay);
     overlay.onclick = (e) => {
@@ -805,10 +832,14 @@ export class Dialog {
 
     const track = document.createElement("div");
     track.className = "encre-dialog-progress-track";
-    if (options?.indeterminate) track.classList.add("is-indeterminate");
     const fill = document.createElement("div");
     fill.className = "encre-dialog-progress-fill";
-    track.appendChild(fill);
+    if (options?.indeterminate) {
+      track.classList.add("is-indeterminate");
+      track.innerHTML = spinnerHtml();
+    } else {
+      track.appendChild(fill);
+    }
     card.appendChild(track);
 
     const sub = document.createElement("div");
@@ -925,10 +956,6 @@ export class Dialog {
       },
     };
 
-    if (options?.indeterminate) {
-      track.classList.add("is-indeterminate");
-    }
-
     overlay.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && options?.cancellable !== false) {
         handle.cancel();
@@ -960,7 +987,7 @@ export class Dialog {
   ): Promise<void> {
     const mount = this.resolveMount(options);
     return this.enqueue<void>(mount, options?.priority ?? "normal", (resolve) => {
-      const overlay = this.makeOverlay();
+      const overlay = this.makeOverlay(mount.docked);
       const card = this.card(overlay);
       if (options?.inline) this.applyInline(overlay, card);
       this.titleEl(card, title);
@@ -1004,7 +1031,7 @@ export class Dialog {
   ): Promise<void> {
     const mount = this.resolveMount(options);
     return this.enqueue<void>(mount, options?.priority ?? "normal", (resolve) => {
-      const overlay = this.makeOverlay();
+      const overlay = this.makeOverlay(mount.docked);
       const card = this.card(overlay);
       if (options?.inline) this.applyInline(overlay, card);
       this.titleEl(card, title);

@@ -28,7 +28,8 @@
  * and the plugin SDK share this module.
  */
 
-import { getIntlLocale, getLocale, t } from "../features/i18n.js";
+import { t } from "../features/i18n.js";
+import { getState } from "./state.js";
 
 /** Timeline tool-result size. Empty for missing/invalid values. */
 export function fmtSize(bytes: number): string {
@@ -65,41 +66,311 @@ export function formatFileSize(bytes: number): string {
   return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
 }
 
+/** Supported date-format identifiers; must match backend encre.time_format. */
+export type DateFormatId = "YYYY-MM-DD" | "MM/DD/YYYY" | "DD/MM/YYYY" | "YYYY/MM/DD" | "DD.MM.YYYY";
+/** Supported clock-format identifiers. */
+export type TimeFormatId = "24h" | "12h";
+
+export const DATE_FORMAT_IDS: readonly DateFormatId[] = [
+  "YYYY-MM-DD",
+  "MM/DD/YYYY",
+  "DD/MM/YYYY",
+  "YYYY/MM/DD",
+  "DD.MM.YYYY",
+];
+export const TIME_FORMAT_IDS: readonly TimeFormatId[] = ["24h", "12h"];
+
+/** Timezone/date/time defaults applied when the UI language changes. */
+export interface LocaleTimeDefaults {
+  timezone: string;
+  dateFormat: DateFormatId;
+  timeFormat: TimeFormatId;
+}
+
+/**
+ * Best-fit timezone, date pattern and clock pattern for each supported UI
+ * language.  Changing the language in Settings applies this bundle so dates,
+ * times and timezone follow the selected language without extra steps.
+ */
+export const LOCALE_TIME_DEFAULTS: Record<string, LocaleTimeDefaults> = {
+  zh: { timezone: "Asia/Shanghai", dateFormat: "YYYY-MM-DD", timeFormat: "24h" },
+  "zh-Hant": { timezone: "Asia/Taipei", dateFormat: "YYYY/MM/DD", timeFormat: "12h" },
+  en: { timezone: "system", dateFormat: "MM/DD/YYYY", timeFormat: "12h" },
+  ja: { timezone: "Asia/Tokyo", dateFormat: "YYYY/MM/DD", timeFormat: "24h" },
+  ko: { timezone: "Asia/Seoul", dateFormat: "YYYY-MM-DD", timeFormat: "24h" },
+  de: { timezone: "Europe/Berlin", dateFormat: "DD.MM.YYYY", timeFormat: "24h" },
+  es: { timezone: "Europe/Madrid", dateFormat: "DD/MM/YYYY", timeFormat: "24h" },
+  pt: { timezone: "Europe/Lisbon", dateFormat: "DD/MM/YYYY", timeFormat: "24h" },
+  tr: { timezone: "Europe/Istanbul", dateFormat: "DD.MM.YYYY", timeFormat: "24h" },
+  ar: { timezone: "Asia/Riyadh", dateFormat: "DD/MM/YYYY", timeFormat: "12h" },
+  he: { timezone: "Asia/Jerusalem", dateFormat: "DD/MM/YYYY", timeFormat: "24h" },
+};
+
+/** Return the locale's time-display defaults, falling back to English. */
+export function getLocaleTimeDefaults(locale: string): LocaleTimeDefaults {
+  return LOCALE_TIME_DEFAULTS[locale] || LOCALE_TIME_DEFAULTS.en;
+}
+
+/** Persisted time-display preferences from the flat UI settings bag. */
+export interface TimeDisplaySettings {
+  timezone: string;
+  dateFormat: DateFormatId;
+  timeFormat: TimeFormatId;
+}
+
+/** Read timezone/date/time format preferences with safe defaults. */
+export function getTimeDisplaySettings(): TimeDisplaySettings {
+  let bag: Record<string, unknown> = {};
+  try {
+    bag = (getState()?.settings as Record<string, unknown>) || {};
+  } catch {
+    bag = {};
+  }
+  const rawTz = typeof bag.timezone === "string" ? bag.timezone.trim() : "";
+  const rawDate = typeof bag.date_format === "string" ? bag.date_format : "";
+  const rawTime = typeof bag.time_format === "string" ? bag.time_format : "";
+  return {
+    timezone: rawTz || "system",
+    dateFormat: (DATE_FORMAT_IDS as readonly string[]).includes(rawDate)
+      ? (rawDate as DateFormatId)
+      : "YYYY-MM-DD",
+    timeFormat: rawTime === "12h" ? "12h" : "24h",
+  };
+}
+
+interface ZonedParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+const zoneFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function zonedParts(ms: number, timezone: string): ZonedParts {
+  const d = new Date(ms);
+  if (!timezone || timezone === "system" || timezone === "auto" || timezone === "local") {
+    return {
+      year: d.getFullYear(),
+      month: d.getMonth() + 1,
+      day: d.getDate(),
+      hour: d.getHours(),
+      minute: d.getMinutes(),
+      second: d.getSeconds(),
+    };
+  }
+  let formatter = zoneFormatters.get(timezone);
+  if (!formatter) {
+    try {
+      formatter = new Intl.DateTimeFormat("en-US", {
+        timeZone: timezone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+      });
+    } catch {
+      formatter = undefined;
+    }
+    if (!formatter) {
+      return zonedParts(ms, "system");
+    }
+    zoneFormatters.set(timezone, formatter);
+  }
+  const out: Record<string, number> = {};
+  try {
+    for (const part of formatter.formatToParts(d)) {
+      if (part.type !== "literal") out[part.type] = Number(part.value);
+    }
+  } catch {
+    return zonedParts(ms, "system");
+  }
+  return {
+    year: out.year,
+    month: out.month,
+    day: out.day,
+    hour: out.hour === 24 ? 0 : out.hour,
+    minute: out.minute,
+    second: out.second,
+  };
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function formatDateParts(p: ZonedParts, dateFormat: DateFormatId): string {
+  const year = String(p.year).padStart(4, "0");
+  const month = pad2(p.month);
+  const day = pad2(p.day);
+  switch (dateFormat) {
+    case "MM/DD/YYYY":
+      return `${month}/${day}/${year}`;
+    case "DD/MM/YYYY":
+      return `${day}/${month}/${year}`;
+    case "YYYY/MM/DD":
+      return `${year}/${month}/${day}`;
+    case "DD.MM.YYYY":
+      return `${day}.${month}.${year}`;
+    default:
+      return `${year}-${month}-${day}`;
+  }
+}
+
+function formatTimeParts(p: ZonedParts, timeFormat: TimeFormatId, seconds = false): string {
+  const minute = pad2(p.minute);
+  if (timeFormat === "12h") {
+    const hour12 = p.hour % 12 || 12;
+    const suffix = p.hour < 12 ? "AM" : "PM";
+    const base = `${hour12}:${minute}${seconds ? `:${pad2(p.second)}` : ""}`;
+    return `${base} ${suffix}`;
+  }
+  return `${pad2(p.hour)}:${minute}${seconds ? `:${pad2(p.second)}` : ""}`;
+}
+
+/** Format a date in the configured timezone and date format. */
+export function formatConfiguredDate(ms: number, override?: Partial<TimeDisplaySettings>): string {
+  if (!Number.isFinite(ms)) return "";
+  const prefs = { ...getTimeDisplaySettings(), ...(override || {}) };
+  return formatDateParts(zonedParts(ms, prefs.timezone), prefs.dateFormat);
+}
+
+/** Format a clock time in the configured timezone and 12/24-hour format. */
+export function formatConfiguredTime(
+  ms: number,
+  options: { seconds?: boolean } & Partial<TimeDisplaySettings> = {},
+): string {
+  if (!Number.isFinite(ms)) return "";
+  const prefs = { ...getTimeDisplaySettings(), ...options };
+  return formatTimeParts(zonedParts(ms, prefs.timezone), prefs.timeFormat, !!options.seconds);
+}
+
+/** Format a calendar date (year/month/day numbers) in the configured format. */
+export function formatCalendarDate(
+  year: number,
+  month: number,
+  day: number,
+  override?: Partial<TimeDisplaySettings>,
+): string {
+  const prefs = { ...getTimeDisplaySettings(), ...(override || {}) };
+  return formatDateParts({ year, month, day, hour: 0, minute: 0, second: 0 }, prefs.dateFormat);
+}
+
+/** Format an abstract `YYYY-MM-DD` day key in the configured date format. */
+export function formatDayKey(dayKey: string, override?: Partial<TimeDisplaySettings>): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayKey);
+  if (!match) return dayKey;
+  return formatCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]), override);
+}
+
+/** Format a date+time in the configured timezone and formats. */
+export function formatConfiguredDateTime(
+  ms: number,
+  options: { seconds?: boolean; includeYear?: boolean } & Partial<TimeDisplaySettings> = {},
+): string {
+  if (!Number.isFinite(ms)) return "";
+  const prefs = { ...getTimeDisplaySettings(), ...options };
+  const parts = zonedParts(ms, prefs.timezone);
+  let date: string;
+  if (options.includeYear === false) {
+    const month = pad2(parts.month);
+    const day = pad2(parts.day);
+    if (prefs.dateFormat === "DD/MM/YYYY") date = `${day}/${month}`;
+    else if (prefs.dateFormat === "DD.MM.YYYY") date = `${day}.${month}`;
+    else date = `${month}/${day}`;
+  } else {
+    date = formatDateParts(parts, prefs.dateFormat);
+  }
+  return `${date} ${formatTimeParts(parts, prefs.timeFormat, !!options.seconds)}`;
+}
+
+/** Configured-timezone `YYYY-MM-DD` calendar key for day bucketing. */
+export function localDayKey(ms: number = Date.now(), timezone?: string): string {
+  const tz = timezone ?? getTimeDisplaySettings().timezone;
+  const p = zonedParts(ms, tz);
+  return `${String(p.year).padStart(4, "0")}-${pad2(p.month)}-${pad2(p.day)}`;
+}
+
+/** Configured-timezone `YYYY-MM` month key. */
+export function localMonthKey(ms: number = Date.now(), timezone?: string): string {
+  const tz = timezone ?? getTimeDisplaySettings().timezone;
+  const p = zonedParts(ms, tz);
+  return `${String(p.year).padStart(4, "0")}-${pad2(p.month)}`;
+}
+
+/** Configured-timezone calendar parts for UI math (year/month/day/hour). */
+export function localDateParts(ms: number, timezone?: string): ZonedParts {
+  const tz = timezone ?? getTimeDisplaySettings().timezone;
+  return zonedParts(ms, tz);
+}
+
+/** Configured-timezone hour of day (0-23). */
+export function localHour(ms: number = Date.now(), timezone?: string): number {
+  return zonedParts(ms, timezone ?? getTimeDisplaySettings().timezone).hour;
+}
+
+/** Timezone choices for the settings dropdown (`system` + IANA zones). */
+export function getAvailableTimezones(): string[] {
+  let zones: string[] = [];
+  try {
+    const intl: any = Intl as any;
+    if (typeof intl.supportedValuesOf === "function") {
+      zones = intl.supportedValuesOf("timeZone") as string[];
+    }
+  } catch {
+    zones = [];
+  }
+  if (!zones.length) {
+    zones = [
+      "UTC",
+      "Asia/Shanghai",
+      "Asia/Tokyo",
+      "Asia/Singapore",
+      "Europe/London",
+      "Europe/Paris",
+      "Europe/Berlin",
+      "America/New_York",
+      "America/Chicago",
+      "America/Denver",
+      "America/Los_Angeles",
+      "Australia/Sydney",
+    ];
+  }
+  return ["system", ...zones];
+}
+
 /** Localised date + time, or "" when the timestamp is unusable. */
-export function formatTimestamp(ms: number, locale?: string): string {
+export function formatTimestamp(ms: number, _locale?: string): string {
   if (!Number.isFinite(ms) || ms <= 0) return "";
   try {
-    return new Date(ms).toLocaleString(locale, {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    return formatConfiguredDateTime(ms);
   } catch {
     return new Date(ms).toLocaleString();
   }
 }
 
-/** Locale-aware short date + time; ISO when the environment has no locale. */
+/** Configured short date + time; ISO when formatting fails. */
 export function formatDateMs(ms: number): string {
+  if (!Number.isFinite(ms)) return "";
   try {
-    return new Intl.DateTimeFormat(getIntlLocale(), { dateStyle: "short", timeStyle: "short" }).format(new Date(ms));
+    return formatConfiguredDateTime(ms);
   } catch {
     return new Date(ms).toISOString();
   }
 }
 
-/** Short month/day label used by the automation history view. */
+/** Date label used by the automation history view. */
 export function formatDateShort(unixTs: number): string {
-  const d = new Date(unixTs * 1000);
-  const l = getLocale();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  if (l === "en") return `${mm}/${dd}`;
-  if (l === "zh") return `${Number(mm)}月${Number(dd)}日`;
-  if (l === "zh-Hant") return `${Number(mm)}月${Number(dd)}日`;
-  return d.toLocaleDateString(getIntlLocale(), { month: "2-digit", day: "2-digit" });
+  try {
+    return formatConfiguredDate(unixTs * 1000);
+  } catch {
+    return new Date(unixTs * 1000).toISOString();
+  }
 }
 
 /** Localized relative time for the notification centre. */
@@ -115,22 +386,10 @@ export function relativeTime(ts: number): string {
   return t("notifications.daysAgo", { n: days });
 }
 
-/** Intl.DateTimeFormat is expensive to construct; cache per (locale, options). */
-const dateFormatters = new Map<string, Intl.DateTimeFormat>();
-
-/**
- * Cached short date/time formatter. Drop-in for call sites that would
- * otherwise build `new Intl.DateTimeFormat(...)` on every row of a large list.
- */
+/** Cached-size short date/time formatter (configured timezone and formats). */
 export function formatLocaleDateTime(ms: number): string {
-  const locale = getIntlLocale();
-  let formatter = dateFormatters.get(locale);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" });
-    dateFormatters.set(locale, formatter);
-  }
   try {
-    return formatter.format(new Date(ms));
+    return formatConfiguredDateTime(ms);
   } catch {
     return new Date(ms).toISOString();
   }

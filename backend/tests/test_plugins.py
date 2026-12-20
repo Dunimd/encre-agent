@@ -65,7 +65,7 @@ class TestPluginManifest:
             homepage="https://example.com",
             source=PluginSource.PROJECT,
             dependencies=["dep1", "dep2"],
-            min_ea_version="0.2.0",
+            engines={"encre": ">=0.2.0"},
             tags=["database", "tools"],
             provides_tools=["db_query"],
             provides_skills=["db_skill"],

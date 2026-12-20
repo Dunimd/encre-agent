@@ -163,7 +163,6 @@ _MODEL_FIELDS = frozenset({
 _AGENT_FIELDS = frozenset({
     "agents",
     "active_agent_index",
-    "sub_agents",
     "system_prompt",
     "default_specialty",
     "enabled_skills",
@@ -180,6 +179,9 @@ UI_SETTING_KEYS = frozenset({
     "language",
     "language_preference",
     "sub_agent_language_preference",
+    "timezone",
+    "date_format",
+    "time_format",
     "goal_mode_max_turns",
     "spec_mode_max_turns",
     "task_complete_notify",
@@ -264,8 +266,10 @@ UI_SETTING_KEYS = frozenset({
     # Desktop renderer appearance + shell prefs (durable source of truth).
     "theme",
     "theme_skin",
+    "account_display_name",
     "esd_sidebar_launcher",
     "device_context_enabled",
+    "device_permissions",
     "network_proxy_mode",
     "network_proxy_scheme",
     "network_proxy_host",
@@ -281,13 +285,12 @@ UI_SETTING_KEYS = frozenset({
 #:
 #: :data:`UI_SETTING_KEYS` is the overlay-owned subset; the panel additionally
 #: reads typed fields that are persisted by another group
-#: (``device_context_providers`` is a runtime-group list).  The server ships
+#: (``fetch_domain_policy`` lives in the runtime group).  The server ships
 #: exactly this set to the desktop as the ``ui_settings`` bag inside
 #: ``config_data`` / ``config_patch``, so the renderer never keeps a second,
 #: hand-maintained copy of the list -- adding a setting here is enough for it
 #: to survive a restart.
 PANEL_SETTING_KEYS = UI_SETTING_KEYS | frozenset({
-    "device_context_providers",
     "fetch_domain_policy",
     "fetch_domain_default",
 })
@@ -306,12 +309,16 @@ _BORROWED_KEYS = frozenset({"permission_settings"})
 _UI_KEY_TYPES: dict[str, type] = {
     "auto_expand": bool,
     "tool_timeline_mode": str,
+    "timezone": str,
+    "date_format": str,
+    "time_format": str,
     "task_complete_notify": bool,
     "prevent_sleep": bool,
     "branch_prefix": str,
     "force_push": bool,
     "commit_message_instruction": str,
     "worktree_isolation": bool,
+    "account_display_name": str,
     "goal_mode_max_turns": int,
     "spec_mode_max_turns": int,
     "sub_agent_auto_open_view": bool,
@@ -368,6 +375,7 @@ _UI_KEY_TYPES: dict[str, type] = {
     "browser_force_light_page": bool,
     "browser_history_limit": int,
     "device_context_enabled": bool,
+    "device_permissions": dict,
     "network_proxy_port": int,
 }
 
@@ -466,6 +474,12 @@ def _coerce_ui(key: str, value: Any) -> Any:
         if isinstance(value, str):
             return value.strip().lower() in ("1", "true", "yes", "on")
         return bool(value)
+    if want is dict and isinstance(value, str):
+        try:
+            decoded = json.loads(value)
+        except (TypeError, ValueError):
+            return value
+        return decoded if isinstance(decoded, dict) else value
     try:
         return want(value)
     except (TypeError, ValueError):
@@ -524,6 +538,12 @@ def load_settings_file() -> dict[str, Any]:
     if not data:
         return {}
     data.pop(_SCHEMA_KEY, None)
+    if "device_context_providers" in data:
+        legacy = data.pop("device_context_providers")
+        if "device_permissions" not in data:
+            from encre.device.permissions import device_permissions_from_legacy
+
+            data["device_permissions"] = device_permissions_from_legacy(legacy)
     return {k: _coerce_ui(k, v) for k, v in data.items()}
 
 

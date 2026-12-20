@@ -15,19 +15,9 @@
    is orthogonal: it gates the chat's decorative loops only while a turn is
    producing output. ══ */
 
-:root.motion-lite .chat-status-bar .status-shimmer,
-:root.motion-lite .chat-view .timeline-notice-shimmer,
-:root.motion-lite .usage-shimmer-bar,
-:root.motion-lite .usage-metric-shimmer,
-:root.motion-lite .usage-chart-canvas-wrap .usage-chart-shimmer,
 :root.motion-lite .btn-stop.cancelling,
 :root.motion-lite .about-banner,
 :root.motion-lite .about-banner-glow {
-  animation: none;
-}
-
-:root.streaming .chat-status-bar .status-shimmer,
-:root.streaming .chat-view .timeline-notice-shimmer {
   animation: none;
 }
 
@@ -133,8 +123,7 @@
 .si-editor-wrap,
 .si-review-tree-file,
 .si-office-ppt-thumb,
-.si-office-ppt-nav button,
-[data-scroll-reveal]::-webkit-scrollbar-thumb {
+.si-office-ppt-nav button {
   transition: var(--transition-control);
 }
 

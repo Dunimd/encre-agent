@@ -273,8 +273,12 @@ def test_ingested_memory_reaches_the_recall_prompt(memory_dir):
         recall_engine=RecallEngine(store),
     )
 
-    # Before the ingestion trigger fires nothing is associated with the query.
-    assert builder.build_recall_prompt("gateway port 8080") == ""
+    # Before the ingestion trigger fires nothing is associated with the query;
+    # the block still renders the explicit "search before claiming" guidance.
+    empty = builder.build_recall_prompt("gateway port 8080")
+    assert "## Memory Check" in empty
+    assert "No stored memory matched this turn" in empty
+    assert "memory_search" in empty
 
     facade.refresh()
 
@@ -285,8 +289,10 @@ def test_ingested_memory_reaches_the_recall_prompt(memory_dir):
     assert "## Relevant Memories" in prompt
     assert f"[{MemoryType.FACT.value}]" in prompt
 
-    # An unrelated query recalls nothing, so the block is not rendered.
-    assert builder.build_recall_prompt("watercolour painting techniques") == ""
+    # An unrelated query recalls nothing, so only the guidance block remains.
+    unrelated = builder.build_recall_prompt("watercolour painting techniques")
+    assert "## Relevant Memories" not in unrelated
+    assert "No stored memory matched this turn" in unrelated
 
 
 def test_curated_entrypoint_memory_reaches_build_recall_prompt(memory_dir):

@@ -1,0 +1,13 @@
+---
+name: self_run_memory
+version: 2
+priority: 0
+condition: ~
+---
+
+Optional signals from the retention math (hints only, not a checklist): {{deficits}}.
+
+Fade candidates measured by the type-aware retention model (score below the review threshold; hints only -- you decide what, if anything, to do):
+{{fade_candidates}}
+
+The score is a measurement, not a verdict. Durable kinds (fact, preference, decision, lesson, entity, commitment) have long half-lives and are never faded just because they aged -- prefer memory_update or memory_link; fade only genuine noise (auto-generated session episodes, token-hub entities, auto-skill leftovers, redundant copies already folded into a canonical note) with memory_fade, which is reversible. Merge same-subject duplicates into one canonical note with memory_merge, never touch protected nodes, and leave everything else for the next review. If nothing is worth doing, reply briefly and stop.

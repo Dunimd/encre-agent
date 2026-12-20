@@ -286,7 +286,21 @@ class SemanticMemorySearch:
         from encre.memdir.layers import MemoryLayerStore
 
         try:
-            store = MemoryLayerStore(self._memory_dir)
+            store = None
+            try:
+                from encre.improve.evolution.engine import (
+                    get_shared_evolution_engine,
+                )
+
+                shared = get_shared_evolution_engine().memory_layers
+                if os.path.abspath(str(shared.root)) == os.path.abspath(
+                    str(self._memory_dir)
+                ):
+                    store = shared
+            except Exception:
+                store = None
+            if store is None:
+                store = MemoryLayerStore(self._memory_dir)
             store.ingest_memory_dir()
             files: dict[str, str] = {}
             for entry in store.visible_entries():

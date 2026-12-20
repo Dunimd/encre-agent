@@ -40,13 +40,28 @@ that path working:
 """
 
 import asyncio
+import os
 import sys
+from pathlib import Path
 import threading
 import time
 
 import pytest
 
 from encre.capabilities.process.terminal_manager import TerminalSessionManager
+
+
+def _sandbox_workspace() -> str:
+    """Small confinement root on the repo volume.
+
+    AppContainer grants an inheritable write ACE to the workspace on the
+    first spawn; using the repository root propagates that ACE across every
+    file in the tree (tens of seconds).  A dedicated empty directory keeps
+    the spawn fast while still exercising real OS confinement.
+    """
+    root = Path(__file__).resolve().parents[2] / "tmp" / f"sandbox-ws-terminal-{os.getpid()}"
+    root.mkdir(parents=True, exist_ok=True)
+    return str(root)
 
 
 def _silent_command(seconds: int) -> str:
@@ -91,6 +106,7 @@ async def test_stop_event_kills_silent_command_and_keeps_loop_responsive():
             _silent_command(30),
             timeout=60,
             stop_event=stop_event,
+            workspace=_sandbox_workspace(),
         )
     )
     try:

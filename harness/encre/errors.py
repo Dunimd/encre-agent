@@ -77,10 +77,13 @@ class ErrorCode(str, Enum):
     SERVER_ERROR = "server_error"
     SERVER_OVERLOADED = "server_overloaded"
 
-    # ── Model (3) ───────────────────────────────────────────────────
+    # ── Model (6) ───────────────────────────────────────────────────
     MODEL_NOT_FOUND = "model_not_found"
     MODEL_UNAVAILABLE = "model_unavailable"
     MODEL_THINKING_SIGNATURE = "model_thinking_signature"
+    MODEL_CONTENT_REFUSAL = "model_content_refusal"
+    MODEL_PROTOCOL_ERROR = "model_protocol_error"
+    MODEL_BUDGET_EXCEEDED = "model_budget_exceeded"
     INVALID_REQUEST = "invalid_request"
 
     # ── Tool (5) ────────────────────────────────────────────────────
@@ -180,6 +183,15 @@ ERROR_METADATA: dict[ErrorCode, ErrorMetadata] = {
     ErrorCode.MODEL_THINKING_SIGNATURE: ErrorMetadata(
         ErrorCategory.MODEL, True, "Extended thinking signature mismatch, retrying",
     ),
+    ErrorCode.MODEL_CONTENT_REFUSAL: ErrorMetadata(
+        ErrorCategory.MODEL, False, "Provider refused the request on content policy grounds",
+    ),
+    ErrorCode.MODEL_PROTOCOL_ERROR: ErrorMetadata(
+        ErrorCategory.MODEL, True, "Provider returned a malformed or truncated response",
+    ),
+    ErrorCode.MODEL_BUDGET_EXCEEDED: ErrorMetadata(
+        ErrorCategory.MODEL, False, "Model call budget exceeded",
+    ),
     ErrorCode.INVALID_REQUEST: ErrorMetadata(
         ErrorCategory.MODEL, False, "Provider rejected the request as invalid",
     ),
@@ -240,6 +252,36 @@ _CONTEXT_OVERFLOW_PATTERNS: tuple[str, ...] = (
     "payload too large",
 )
 
+#: Provider phrases that mean the request was refused on content-policy grounds.
+_CONTENT_REFUSAL_PATTERNS: tuple[str, ...] = (
+    "content policy",
+    "content_policy",
+    "content_filter",
+    "safety policy",
+    "safety system",
+    "content management policy",
+    "moderation",
+    "blocked by safety",
+    "request refused",
+    "usage policy",
+)
+
+#: Provider phrases that mean the wire payload was malformed or truncated.
+_PROTOCOL_ERROR_PATTERNS: tuple[str, ...] = (
+    "invalid json",
+    "malformed json",
+    "unexpected end of stream",
+    "unexpected eof",
+    "stream interrupted",
+    "protocol error",
+    "invalid response",
+    "unexpected response",
+    "no choices",
+    "invalid sse",
+    "missing choices",
+    "incomplete chunked",
+)
+
 #: Exception class names (HTTP client and stdlib) signalling a transport fault.
 _TIMEOUT_EXCEPTIONS: frozenset[str] = frozenset(
     {"TimeoutException", "ConnectTimeout", "ReadTimeout", "WriteTimeout", "PoolTimeout", "TimeoutError"}
@@ -290,6 +332,13 @@ def classify_error_code(
     """
     if finish_reason in ("max_tokens", "length"):
         return ErrorCode.MAX_OUTPUT_TOKENS
+    if finish_reason in (
+        "content_filter",
+        "safety",
+        "refusal",
+        "content_policy",
+    ):
+        return ErrorCode.MODEL_CONTENT_REFUSAL
 
     if status_code:
         if status_code == 429:
@@ -311,6 +360,10 @@ def classify_error_code(
             lower = error_text.lower()
             if any(p in lower for p in _CONTEXT_OVERFLOW_PATTERNS):
                 return ErrorCode.CONTEXT_OVERFLOW
+            if any(p in lower for p in _CONTENT_REFUSAL_PATTERNS):
+                return ErrorCode.MODEL_CONTENT_REFUSAL
+            if any(p in lower for p in _PROTOCOL_ERROR_PATTERNS):
+                return ErrorCode.MODEL_PROTOCOL_ERROR
             if "context" in lower or "length" in lower or "too long" in lower or "token" in lower:
                 return ErrorCode.CONTEXT_TOO_LONG
             return ErrorCode.INVALID_REQUEST
@@ -334,6 +387,14 @@ def classify_error_code(
     # Context overflow patterns
     if any(p in lower for p in _CONTEXT_OVERFLOW_PATTERNS):
         return ErrorCode.CONTEXT_OVERFLOW
+
+    # Content refusal patterns
+    if any(p in lower for p in _CONTENT_REFUSAL_PATTERNS):
+        return ErrorCode.MODEL_CONTENT_REFUSAL
+
+    # Provider stream/protocol faults
+    if any(p in lower for p in _PROTOCOL_ERROR_PATTERNS):
+        return ErrorCode.MODEL_PROTOCOL_ERROR
 
     # Network patterns
     if any(k in lower for k in ("timeout", "timed out")):
@@ -365,11 +426,20 @@ def classify_error_code(
 def classify_exception(exc: BaseException) -> ErrorCode:
     """Classify a raised exception into an ``ErrorCode``.
 
-    Inspects an attached HTTP response first (status code + body), then the
-    exception's type/ancestry for transport faults, and finally falls back to
-    message-text classification.  Deliberately dependency-free: it duck-types
-    the response object instead of importing an HTTP client.
+    Inspects an explicit ``error_code`` attribute first, then an attached
+    HTTP response (status code + body), then the exception's type/ancestry
+    for transport faults, and finally falls back to message-text
+    classification.  Deliberately dependency-free: it duck-types the
+    response object instead of importing an HTTP client.
     """
+    explicit = getattr(exc, "error_code", None)
+    if isinstance(explicit, ErrorCode):
+        return explicit
+    if isinstance(explicit, str):
+        try:
+            return ErrorCode(explicit)
+        except ValueError:
+            pass
     response = getattr(exc, "response", None)
     status = getattr(response, "status_code", None)
     if isinstance(status, int):

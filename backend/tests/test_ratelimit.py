@@ -94,7 +94,6 @@ class TestEncreRateLimiterConstruction:
         assert limiter.per_hour == 500
         assert limiter.per_day == 5000
         assert limiter.max_concurrent == 10
-        assert limiter._concurrent_count == 0
 
     def test_verify_ratelimit_construction_custom_values(self):
         """Custom quota values are stored verbatim on the matching attributes."""
@@ -109,12 +108,6 @@ class TestEncreRateLimiterConstruction:
         assert limiter.per_hour == 200
         assert limiter.per_day == 1000
         assert limiter.max_concurrent == 5
-
-    def test_verify_ratelimit_construction_initial_windows_empty(self):
-        """A new limiter starts with no sliding windows."""
-        from encre.ratelimit import EncreRateLimiter
-        limiter = EncreRateLimiter()
-        assert limiter._windows == {}
 
     def test_verify_ratelimit_construction_initial_active_tools_empty(self):
         """A new limiter starts with no tracked active tools."""
@@ -199,39 +192,35 @@ class TestEncreRateLimiterSlots:
 
     @pytest.mark.asyncio
     async def test_verify_ratelimit_slots_acquire_slot_below_limit(self):
-        """Acquiring a slot below capacity increments the concurrent count."""
+        """Acquiring a slot below capacity returns immediately."""
         from encre.ratelimit import EncreRateLimiter
         limiter = EncreRateLimiter(max_concurrent=10)
-        await limiter.acquire_slot()
-        assert limiter._concurrent_count == 1
+        await asyncio.wait_for(limiter.acquire_slot(), timeout=1.0)
 
     @pytest.mark.asyncio
     async def test_verify_ratelimit_slots_acquire_multiple_slots(self):
-        """Multiple acquires accumulate in the concurrent count."""
+        """Multiple acquires below capacity all return immediately."""
         from encre.ratelimit import EncreRateLimiter
         limiter = EncreRateLimiter(max_concurrent=5)
-        await limiter.acquire_slot()
-        await limiter.acquire_slot()
-        await limiter.acquire_slot()
-        assert limiter._concurrent_count == 3
+        for _ in range(3):
+            await asyncio.wait_for(limiter.acquire_slot(), timeout=1.0)
 
     @pytest.mark.asyncio
     async def test_verify_ratelimit_slots_release_slot(self):
-        """Releasing a slot decrements the concurrent count."""
+        """A released slot can be acquired again."""
         from encre.ratelimit import EncreRateLimiter
-        limiter = EncreRateLimiter()
+        limiter = EncreRateLimiter(max_concurrent=1)
         await limiter.acquire_slot()
-        assert limiter._concurrent_count == 1
         limiter.release_slot()
-        assert limiter._concurrent_count == 0
+        await asyncio.wait_for(limiter.acquire_slot(), timeout=1.0)
 
     def test_verify_ratelimit_slots_release_slot_never_goes_negative(self):
-        """Releasing without acquiring never drives the count below zero."""
+        """Releasing without acquiring is a no-op rather than an error."""
         from encre.ratelimit import EncreRateLimiter
         limiter = EncreRateLimiter()
         limiter.release_slot()
         limiter.release_slot()
-        assert limiter._concurrent_count == 0
+        assert limiter.active_tools == []
 
     @pytest.mark.asyncio
     async def test_verify_ratelimit_slots_acquire_slot_blocks_when_at_capacity(self):
@@ -239,7 +228,6 @@ class TestEncreRateLimiterSlots:
         from encre.ratelimit import EncreRateLimiter
         limiter = EncreRateLimiter(max_concurrent=1)
         await limiter.acquire_slot()
-        assert limiter._concurrent_count == 1
 
         # Try to take a second slot; it must block while capacity is full.
         # The block is detected by racing the acquire against a timeout.
@@ -250,12 +238,11 @@ class TestEncreRateLimiterSlots:
 
         task = asyncio.create_task(acquire())
         await asyncio.sleep(0.2)  # Give the blocked task time to spin
-        assert limiter._concurrent_count == 1  # Capacity is still saturated
+        assert not task.done()  # Capacity is still saturated
 
         # Releasing the held slot should unblock the pending task.
         limiter.release_slot()
         await asyncio.wait_for(task, timeout=2.0)
-        assert limiter._concurrent_count == 1
 
 
 class TestEncreRateLimiterBackoff:
@@ -313,22 +300,25 @@ class TestEncreRateLimiterReset:
     """
 
     def test_verify_ratelimit_reset_clears_windows(self):
-        """Reset clears every sliding window."""
+        """Reset clears every sliding window and restores full quota."""
         from encre.ratelimit import EncreRateLimiter
         limiter = EncreRateLimiter(per_minute=5)
-        for _ in range(3):
+        for _ in range(5):
             limiter.check("bash")
-        assert "bash" in limiter._windows
+        assert limiter.check("bash").allowed is False
         limiter.reset()
-        assert limiter._windows == {}
+        result = limiter.check("bash")
+        assert result.allowed is True
+        assert result.remaining > 0
 
-    def test_verify_ratelimit_reset_clears_concurrent_count(self):
-        """Reset zeroes the concurrent count."""
+    @pytest.mark.asyncio
+    async def test_verify_ratelimit_reset_clears_concurrent_count(self):
+        """Reset releases every held concurrency slot."""
         from encre.ratelimit import EncreRateLimiter
-        limiter = EncreRateLimiter()
-        limiter._concurrent_count = 5
+        limiter = EncreRateLimiter(max_concurrent=1)
+        await limiter.acquire_slot()
         limiter.reset()
-        assert limiter._concurrent_count == 0
+        await asyncio.wait_for(limiter.acquire_slot(), timeout=1.0)
 
     def test_verify_ratelimit_reset_active_tools_empty_after_reset(self):
         """Reset empties the active-tools list."""

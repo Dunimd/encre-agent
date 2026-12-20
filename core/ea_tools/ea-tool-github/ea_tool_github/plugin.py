@@ -76,7 +76,17 @@ class _GithubPlugin(EncrePlugin):
         provides_tools=['github'],
         provides_skills=["tool-github"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # Tokens are read from the environment and the REST calls go to the
+        # GitHub and GitLab API hosts.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "network": ["api.github.com", "gitlab.com"],
+            "environment": ["GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "GITLAB_PRIVATE_TOKEN"],
+        },
     )
 
     def get_tools(self) -> list:

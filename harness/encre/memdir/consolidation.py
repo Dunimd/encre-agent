@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
+# You may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -43,8 +44,8 @@ consolidation is *corpus-wide and slow*:
   candidates are appended to the report, so the evolution surface can draw
   growth over time.
 
-The consolidator is clock-driven by the Ember governor (default 03:00 local,
-configurable via ``evolution.json``'s ``dream_hour``) and is fully
+The consolidator is clock-driven by the Firmiana governor (default 03:00 local,
+configurable via ``evolution.json``'s ``autonomy_quiet_start``) and is fully
 exception-isolated: a failing pass is logged and retried the next window,
 never propagated.
 """
@@ -53,6 +54,7 @@ from __future__ import annotations
 
 import re
 import time
+from datetime import datetime, timedelta
 from typing import Any
 
 from encre.logging_config import get_logger
@@ -60,9 +62,13 @@ from encre.paths import get_data_dir
 from encre.storage.io import (
     read_json,
     read_jsonl,
-    read_text,
     write_json,
-    write_text,
+)
+from encre.time_format import (
+    local_day_key,
+    local_hour,
+    resolve_timezone,
+    to_configured_datetime,
 )
 
 logger = get_logger(__name__)
@@ -74,9 +80,8 @@ __all__ = [
     "evolution_snapshot",
     "evolution_tree",
     "load_evolution_config",
-    "load_evolution_directives",
+    "resolve_evolution_model",
     "save_evolution_config",
-    "save_evolution_directives",
 ]
 
 #: Gray-zone confidence band: below this a node is already considered
@@ -91,11 +96,10 @@ def _config_path() -> str:
     return str(get_data_dir() / "memory" / "evolution" / "evolution.json")
 
 
-#: Defaults for the shared evolution config.  ``dream_hour`` is midnight:
-#: the dream pass belongs to the quietest hour, not to an arbitrary 3 a.m.
+#: Defaults for the shared evolution config.  Autonomy, dream consolidation
+#: and proactive reports share one switch, one quiet window and one budget;
+#: ``autonomy_quiet_start`` is also the nightly dream floor.
 _EVOLUTION_DEFAULTS: dict[str, Any] = {
-    "dream_hour": 0,
-    "dream_enabled": True,
     "env_app_scan": False,
     "env_file_scan": False,
     # Proactive autonomy governor (hot-read by evolution/proactive.py).
@@ -106,32 +110,16 @@ _EVOLUTION_DEFAULTS: dict[str, Any] = {
     "autonomy_idle_after": 1800.0,
     "autonomy_max_turns": 8,
     "autonomy_tick": 600.0,
-    # Model overrides; empty follows the active conversation model.
+    # Explicit model override shared by memory arbitration, dream verdicts
+    # and long-haul autonomous runs.
     "evolution_model": "",
-    "evolution_longhaul_model": "",
-    # The dream's tool gate: nightly inspection reuses the live tool
-    # registry.  Read-only tools only, and the whole channel is an explicit
-    # opt-in -- observing the user's machine unattended must be a choice.
-    "dream_tools_enabled": False,
-    "dream_tool_write": False,
-    "dream_tool_budget": 12,
-    # The dream is not a nightly batch job: whenever the machine sits idle
-    # (no live user conversation) it may consolidate again -- the brain
-    # works whenever it is free, not once a day.  The nightly hour stays
-    # as the guaranteed floor.  ``idle_probe`` is injected by the owner
-    # (the evolution engine resolves it through live loop bindings).
-    "idle_consolidation": True,
+    # Dream/autonomy tool gate: "off" | "readonly" | "write"; destructive
+    # tools are always refused regardless of this mode.
+    "autonomy_tool_mode": "off",
+    "autonomy_tool_budget": 24,
+    # Consolidation runs whenever the machine is idle and the interval has
+    # elapsed, with the nightly floor at ``autonomy_quiet_start``.
     "dream_min_interval_hours": 6,
-    # Deep exploration: the dream may inspect the real workspace (recently
-    # modified project files), not only OS shortcuts.  Opt-in, read-only.
-    "deep_exploration": False,
-    "deep_tool_budget": 60,
-    # Proactive report gate (independent of the autonomy run budget).
-    "proactive_report_enabled": True,
-    "proactive_report_quiet_start": 22,
-    "proactive_report_quiet_end": 8,
-    "proactive_report_daily_budget": 12,
-    "proactive_report_min_gap_seconds": 900.0,
 }
 
 
@@ -140,7 +128,8 @@ def load_evolution_config() -> dict[str, Any]:
     try:
         data = read_json(_config_path())
         if isinstance(data, dict):
-            return {**_EVOLUTION_DEFAULTS, **data}
+            known = {key: value for key, value in data.items() if key in _EVOLUTION_DEFAULTS}
+            return {**_EVOLUTION_DEFAULTS, **known}
     except Exception:
         logger.debug("exception suppressed", exc_info=True)
     return dict(_EVOLUTION_DEFAULTS)
@@ -154,33 +143,28 @@ def save_evolution_config(cfg: dict[str, Any]) -> None:
         logger.warning("[memdir.consolidation] failed to persist config", exc_info=True)
 
 
-def _directives_path() -> str:
-    """Path of the user-authored evolution directives file (plain markdown)."""
-    return str(get_data_dir() / "memory" / "evolution" / "directives.md")
+def resolve_evolution_model(key: str = "evolution_model") -> str:
+    """Resolve an explicit evolution model override (never the session model).
 
-
-def load_evolution_directives() -> str:
-    """Load the user's evolution directives (missing/unreadable -> empty).
-
-    The directives are the user's own words about HOW the agent should
-    evolve (style, priorities, habits, what to remember harder).  They are
-    injected verbatim wherever the evolution machinery asks a model to make
-    a judgment, so the corpus grows along the direction the user names.
+    Reads *key* from the shared evolution config.  When it is empty or
+    missing, falls back to the first enabled model in the main configuration
+    so memory arbitration and long-haul autonomy never silently inherit the
+    active chat session's model.
     """
+    cfg = load_evolution_config() or {}
+    model = str(cfg.get(key) or "").strip()
+    if model:
+        return model
     try:
-        return read_text(_directives_path(), default="").strip()
-    except Exception:
-        logger.debug("exception suppressed", exc_info=True)
-        return ""
+        from encre.config import EncreConfig
 
-
-def save_evolution_directives(text: str) -> None:
-    """Persist the user's evolution directives (failure logged only)."""
-    clean = (text or "").strip()
-    try:
-        write_text(_directives_path(), clean + ("\n" if clean else ""))
+        models = EncreConfig.from_file().get_enabled_models()
+        if models:
+            first = models[0]
+            return str(getattr(first, "model_id", "") or getattr(first, "name", "") or "")
     except Exception:
-        logger.warning("[memdir.consolidation] failed to persist directives", exc_info=True)
+        logger.debug("[memdir.consolidation] default evolution model resolution failed", exc_info=True)
+    return ""
 
 
 class NightlyConsolidator:
@@ -252,45 +236,43 @@ class NightlyConsolidator:
         self._last_run_date: str = ""
 
     # ------------------------------------------------------------------
-    # Scheduling (clock-driven by the Ember governor -- no private thread)
+    # Scheduling (clock-driven by the Firmiana governor -- no private thread)
     # ------------------------------------------------------------------
 
     def maybe_run(self) -> bool:
         """Run one pass when the dream window is due; return whether it ran.
 
-        The single scheduling entry point, driven by the Ember governor's
+        The single scheduling entry point, driven by the Firmiana governor's
         heartbeat (there is no private timer thread any more).  Two trigger
         paths share one gating:
 
-        * **Nightly floor** -- once per local day at/after ``dream_hour``
-          (the original guarantee; a machine that never sits idle still
-          gets its nightly housekeeping).
+        * **Nightly floor** -- once per local day at/after the shared
+          ``autonomy_quiet_start`` hour (the original guarantee; a machine
+          that never sits idle still gets its nightly housekeeping).
         * **Idle drive** -- whenever the injected ``idle_probe`` says the
           machine is free and at least ``dream_min_interval_hours`` have
           passed since the last pass.
 
         The shared evolution config is hot-read every call, so a change
         saved from the desktop's self-evolution panel takes effect without
-        a restart.  A disabled consolidator never runs the pass.
+        a restart.  The single ``autonomy_enabled`` switch governs both
+        autonomous runs and dream consolidation.
         """
         try:
             cfg = load_evolution_config()
             try:
-                self._dream_hour = max(0, min(23, int(cfg.get("dream_hour", self._dream_hour))))
+                quiet_start = int(cfg.get("autonomy_quiet_start", self._dream_hour))
+                self._dream_hour = max(0, min(23, quiet_start))
             except (TypeError, ValueError):
                 pass
-            # The persisted switch is authoritative: the constructor flag only
-            # fills in when the key is missing.  Reading it BEFORE the enabled
-            # gate is what makes ``dream_enabled`` hot: switching the dream on
-            # in the settings panel works without restarting the engine.
-            self._enabled = bool(cfg.get("dream_enabled", self._enabled))
+            self._enabled = bool(cfg.get("autonomy_enabled", self._enabled))
             if not self._enabled:
                 return False
-            now = time.localtime()
-            today = time.strftime("%Y-%m-%d", now)
-            nightly_due = self._last_run_date != today and now.tm_hour >= self._dream_hour
+            today = local_day_key()
+            hour = local_hour()
+            nightly_due = self._last_run_date != today and hour >= self._dream_hour
             idle_due = False
-            if bool(cfg.get("idle_consolidation", True)) and callable(self._idle_probe):
+            if callable(self._idle_probe):
                 try:
                     min_interval = float(cfg.get("dream_min_interval_hours", 6) or 6)
                 except (TypeError, ValueError):
@@ -343,14 +325,24 @@ class NightlyConsolidator:
             A summary dict with the pass counts (also logged).
         """
         summary: dict[str, Any] = {"ts": time.time(), "archived": 0, "pruned": 0, "gray_zone": []}
-        # 1) Decay sweep: recompute freshness corpus-wide; stale long-term
-        #    entries are archived (invisible to recall, auditable on disk).
+        # 1) Decay sweep: recompute freshness corpus-wide only.  Fading is a
+        #    model action through memory_fade; background math must not hide
+        #    valuable memory automatically.
         try:
             sweep = getattr(self._store, "apply_decay", None)
             if callable(sweep):
-                result = sweep()
+                result = sweep(archive=False)
                 if isinstance(result, dict):
-                    summary["archived"] = int(result.get("archived", 0) or 0)
+                    archived = result.get("archived", 0)
+                    summary["archived"] = (
+                        len(archived) if isinstance(archived, list | tuple) else int(archived or 0)
+                    )
+                    # Fade candidates are measurements for Firmiana's review,
+                    # not actions: the dream never hides a long-term memory.
+                    summary["fade_candidate_count"] = int(
+                        result.get("fade_candidate_count", 0) or 0
+                    )
+                    summary["fade_candidates"] = list(result.get("fade_candidates", []) or [])
         except Exception:
             logger.warning("[memdir.consolidation] decay sweep failed", exc_info=True)
         # 2) Corpus-wide weak-link pruning through the curator's own pass --
@@ -361,10 +353,9 @@ class NightlyConsolidator:
                 summary["pruned"] = int(prune() or 0)
         except Exception:
             logger.warning("[memdir.consolidation] pruning failed", exc_info=True)
-        # 3) Gray-zone collection: math decides what deserves a model's
-        #    second look; the model's verdicts (when a later pass produces
-        #    them) return through the regular feedback/supersede path.
-        enqueued = 0
+        # 3) Gray-zone collection is report-only: math surfaces candidates as
+        #    audit hints; memory changes stay model-driven through memory_*
+        #    tools, never an automatic background queue/drain.
         try:
             gray: list[dict[str, Any]] = []
             for entry in self._store.long_term():
@@ -383,33 +374,9 @@ class NightlyConsolidator:
                     )
             gray.sort(key=lambda g: g["confidence"])
             summary["gray_zone"] = gray[:50]
-            # Producer door: every gray-zone node goes to the arbitration
-            # funnel for a model's second look (dedup and budget are the
-            # funnel's own concerns).  The report above stays the audit copy.
-            enqueued += self._enqueue_gray_zone(gray)
         except Exception:
             logger.warning("[memdir.consolidation] gray-zone scan failed", exc_info=True)
-        # 3.5) Hypothesis mining: the dream's brain.  Pure math picks the
-        #      patterns; the model names them -- through the same funnel the
-        #      gray zone uses, so admission stays auditable end to end.
-        try:
-            mine = getattr(self._distiller, "mine", None)
-            if callable(mine):
-                distilled = int(mine() or 0)
-                summary["distilled"] = distilled
-                enqueued += distilled
-        except Exception:
-            logger.warning("[memdir.consolidation] hypothesis mining failed", exc_info=True)
-        # 4) Drain the funnel once, inside the dream window, only when this
-        #    pass actually produced work for the model.
-        if enqueued:
-            drain = getattr(self._executor, "drain", None)
-            if callable(drain):
-                try:
-                    drain()
-                except Exception:
-                    logger.warning("[memdir.consolidation] funnel drain failed", exc_info=True)
-        # 5) Write the report -- the dream the morning surface can read.
+        # 4) Write the report -- the dream the morning surface can read.
         try:
             out = self._store.long_term()
             confs = [float(getattr(e, "confidence", 0.0) or 0.0) for e in out]
@@ -441,52 +408,6 @@ class NightlyConsolidator:
                 logger.warning("[memdir.consolidation] on_run callback failed", exc_info=True)
         return summary
 
-    def _enqueue_gray_zone(self, gray: list[dict[str, Any]]) -> int:
-        """Hand the dream's gray-zone nodes to the arbitration funnel.
-
-        Fully optional and exception-isolated: without a queue the report
-        alone remains, exactly the pre-funnel behaviour.
-
-        Args:
-            gray: The gray-zone summaries collected by this pass.
-
-        Returns:
-            How many tasks were actually enqueued.
-        """
-        queue = self._queue
-        if queue is None or not gray:
-            return 0
-        enqueue = getattr(queue, "enqueue", None)
-        if not callable(enqueue):
-            return 0
-        enqueued = 0
-        for node in gray:
-            try:
-                task = enqueue(
-                    "gray_review",
-                    {
-                        "entry_id": str(node.get("id", "") or ""),
-                        "content": str(node.get("content", "") or ""),
-                        "type": str(node.get("type", "") or ""),
-                        "confidence": float(node.get("confidence", 0.0) or 0.0),
-                        "access_count": int(node.get("access_count", 0) or 0),
-                    },
-                )
-                if task is not None:
-                    enqueued += 1
-            except Exception:
-                logger.debug(
-                    "[memdir.consolidation] gray-zone hand-off failed",
-                    exc_info=True,
-                )
-        if enqueued:
-            logger.info(
-                "[memdir.consolidation] enqueued {0} gray-zone task(s)",
-                enqueued,
-            )
-        return enqueued
-
-
 # ----------------------------------------------------------------------
 # Evolution surface data export (read-only, for the settings UI)
 # ----------------------------------------------------------------------
@@ -516,9 +437,11 @@ _BELIEF_FLOW_DAYS = 14
 
 
 def _local_midnight(ts: float) -> float:
-    """Local midnight of the calendar day containing ``ts``."""
-    lt = time.localtime(ts)
-    return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+    """Configured-timezone midnight of the calendar day containing ``ts``."""
+    zone = resolve_timezone()
+    dt = to_configured_datetime(ts, zone)
+    midnight = datetime(dt.year, dt.month, dt.day, tzinfo=zone)
+    return midnight.timestamp()
 
 
 def _belief_flow(entries: Any, days: int = _BELIEF_FLOW_DAYS) -> dict[str, Any]:
@@ -545,15 +468,13 @@ def _belief_flow(entries: Any, days: int = _BELIEF_FLOW_DAYS) -> dict[str, Any]:
         "confirmation_rate"}``.  The top-level counters are the window
         totals, so the chart and the summary always agree.
     """
-    midnight = _local_midnight(time.time())
-    local = time.localtime(midnight)
+    zone = resolve_timezone()
+    today = to_configured_datetime(time.time(), zone).date()
     buckets: list[dict[str, Any]] = []
     by_date: dict[str, dict[str, Any]] = {}
     for offset in range(days - 1, -1, -1):
-        start = time.mktime(
-            (local.tm_year, local.tm_mon, local.tm_mday - offset, 0, 0, 0, 0, 0, -1)
-        )
-        stamp = time.strftime("%Y-%m-%d", time.localtime(start))
+        day = today - timedelta(days=offset)
+        stamp = day.isoformat()
         bucket: dict[str, Any] = {
             "date": stamp,
             "strengthened": 0,
@@ -562,9 +483,9 @@ def _belief_flow(entries: Any, days: int = _BELIEF_FLOW_DAYS) -> dict[str, Any]:
         }
         buckets.append(bucket)
         by_date[stamp] = bucket
-    window_start = time.mktime(
-        (local.tm_year, local.tm_mon, local.tm_mday - (days - 1), 0, 0, 0, 0, 0, -1)
-    )
+    window_start = datetime.combine(
+        today - timedelta(days=days - 1), datetime.min.time(), tzinfo=zone
+    ).timestamp()
 
     if entries:
         for entry in entries:
@@ -581,7 +502,7 @@ def _belief_flow(entries: Any, days: int = _BELIEF_FLOW_DAYS) -> dict[str, Any]:
                         continue
                     if at < window_start or delta == 0.0:
                         continue
-                    bucket = by_date.get(time.strftime("%Y-%m-%d", time.localtime(at)))
+                    bucket = by_date.get(local_day_key(at, zone))
                     if bucket is None:
                         continue
                     bucket["strengthened" if delta > 0 else "weakened"] += 1
@@ -592,7 +513,7 @@ def _belief_flow(entries: Any, days: int = _BELIEF_FLOW_DAYS) -> dict[str, Any]:
             except (TypeError, ValueError):
                 last_access = 0.0
             if last_access >= window_start:
-                bucket = by_date.get(time.strftime("%Y-%m-%d", time.localtime(last_access)))
+                bucket = by_date.get(local_day_key(last_access, zone))
                 if bucket is not None:
                     bucket["recalled"] += 1
 
@@ -860,9 +781,9 @@ def evolution_tree(store: Any = None) -> dict[str, Any]:
     out: dict[str, Any] = {"ts": time.time(), "nodes": [], "edges": []}
     try:
         if store is None:
-            from encre.memdir.layers import MemoryLayerStore
+            from encre.improve.evolution.engine import get_shared_evolution_engine
 
-            store = MemoryLayerStore()
+            store = get_shared_evolution_engine().memory_layers
         entries = list(store.long_term())
     except Exception:
         logger.warning(

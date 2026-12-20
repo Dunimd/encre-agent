@@ -50,6 +50,7 @@ import type {
   PluginToolUiResult,
 } from "../core/types.js";
 import { pluginIconHtml } from "../ui/plugin_assets.js";
+import { subagentGlyph } from "../ui/primitives.js";
 
 // The wire shapes live in `core/types.js` next to every other server message;
 // re-exported here so chat-layer callers keep a single import point.
@@ -281,6 +282,9 @@ export function iconFor(name: string): string {
 export function toolIconHtml(name: string, extraClass?: string): string {
   const icon = iconFor(name);
   if (!icon) return "";
+  // Shared sub-agent mark: the same glyph the sub-agent panel uses, so a
+  // sub-agent tool never wears a different icon than the agents it launches.
+  if (icon === "subagent") return subagentGlyph();
   const slash = icon.indexOf("/");
   if (slash > 0) {
     return pluginIconHtml(icon.slice(slash + 1), icon.slice(0, slash), { extraClass });

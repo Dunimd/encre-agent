@@ -594,7 +594,7 @@ class TestGoalModeCompletion:
         assert loop._mode_mgr.drive is not None
 
     def test_auto_drive_signature_detects_identical_rounds(self):
-        from encre.loop.phases.recovery import _auto_drive_signature
+        from encre.loop.stability import drive_signature as _auto_drive_signature
 
         def msgs(cmd: str):
             return [

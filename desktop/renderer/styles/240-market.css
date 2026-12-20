@@ -62,11 +62,16 @@
    centre that — collapsing the hero to a mid-page cluster.  Forcing full
    width restores the exact block-layout behaviour (1000px column, hero title
    left / art right) without touching the centred empty/loader states. */
-.market-body > .market-hero,
 .market-body > .market-chips,
 .market-body > .market-grid,
 .market-body > .market-detail {
   width: 100%;
+}
+/* The hero bleeds edge to edge and hugs the top bar; `width:auto` with
+   negative side margins keeps the flex stretch while breaking out of the
+   body's 24px side padding. */
+.market-body > .market-hero {
+  width: auto;
 }
 .market-body > .si-empty-center {
   flex: 1 0 auto;
@@ -79,14 +84,6 @@
   flex: 1 0 auto;
   min-height: 0;
   height: auto;
-}
-/* The market's loading logo is intentionally GREY in both light and dark
-   themes (a muted loading indicator, not the brand mark).  The shared
-   Encre-load.svg tints itself #dcdcdc / #ededed per theme, so `brightness(0)`
-   first flattens the source to black, then `invert()` repaints it one uniform
-   grey — identical in every theme. */
-.market-body .market-loader-mount .ea-loader img {
-  filter: brightness(0) invert(0.55);
 }
 
 /* Curated-index provenance under the empty Discover state: the real version and
@@ -172,58 +169,85 @@
   opacity: 0.9;
 }
 
-/* Store front: the headline sits on the store's own paper, with the plugin
-   glyphs as decoration · the icons ARE the product, so they are the art. */
+/* Store front: a full-bleed themed band like Firmiana's scene — flush with the
+   top bar and both edges, no border or frame.  The surface takes the active
+   skin's accent (soft wash over the content paper) and melts into the list
+   below.  Its single backdrop picture is a shared mosaic of generic rounded
+   tiles (outline + filled only, no concrete plugin icons); the one
+   composition is used by all five shelves and repaints with ink / song /
+   indigo / zhu light and dark. */
 .market-hero {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  max-width: 1000px;
-  margin-inline: auto;
-  padding: 26px 4px 4px;
+  min-height: 148px;
+  margin: 0 -24px;
+  padding: 28px max(24px, calc(50% - 476px));
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 85% 110% at 90% 0%,
+      color-mix(in srgb, var(--accent-light) 60%, transparent) 0%,
+      color-mix(in srgb, var(--accent-light) 32%, transparent) 32%,
+      color-mix(in srgb, var(--accent-light) 10%, transparent) 62%,
+      transparent 82%),
+    var(--bg-primary);
+  color: var(--accent);
+}
+.market-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent 54%, var(--bg-primary) 100%);
+}
+.market-hero-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--accent);
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent 42%, #000 72%);
+  mask-image: linear-gradient(90deg, transparent 42%, #000 72%);
+}
+.market-hero-tile rect {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+}
+.market-hero-tile.is-line { opacity: 0.20; }
+.market-hero-tile.is-fill { opacity: 0.07; }
+.market-hero-tile.is-fill rect {
+  fill: currentColor;
+  stroke: none;
 }
 .market-hero-title {
+  position: relative;
+  z-index: 2;
   font-size: 26px;
   font-weight: 780;
   letter-spacing: -0.02em;
   color: var(--text-primary);
 }
 .market-hero-brand {
+  color: var(--market-brand);
   font-weight: 780;
 }
-.market-hero-art {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-top: 2px;
+/* Lift the shelf hue on dark surfaces so every brand word keeps contrast. */
+html[data-theme="dark"] .market-hero-brand {
+  color: color-mix(in srgb, var(--market-brand) 58%, #ffffff);
 }
-.market-hero-glyph {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-lg);
-  background: #ffffff;
-  border: 1px solid var(--border);
-  color: #101014;
-  box-shadow: var(--shadow-sm);
+
+@media (max-width: 640px) {
+  .market-hero {
+    min-height: 120px;
+    padding-block: 22px;
+  }
+  .market-hero-title { font-size: 21px; }
 }
-.market-hero-glyph .lucide,
-.market-hero-glyph img {
-  width: 18px;
-  height: 18px;
-  object-fit: contain;
-}
-.market-hero-glyph .market-emoji {
-  font-size: 17px;
-}
-.market-hero-glyph[data-i="0"] { transform: rotate(-7deg); }
-.market-hero-glyph[data-i="1"] { transform: translateY(6px) rotate(4deg); }
-.market-hero-glyph[data-i="2"] { transform: rotate(-3deg); }
-.market-hero-glyph[data-i="3"] { transform: translateY(8px) rotate(6deg); }
-.market-hero-glyph[data-i="4"] { transform: translateY(2px) rotate(-5deg); }
 
 /* Tag chips: the store's own filter row (All + the tags the index repeats).
    Outline when idle, a light fill when chosen · never a black pill, and the
@@ -289,7 +313,7 @@
   justify-content: center;
   gap: 8px;
   width: 100%;
-  min-height: 150px;
+  min-height: 224px;
   padding: 20px;
   border: 1.5px dashed var(--border);
   border-radius: var(--radius-lg);
@@ -297,19 +321,17 @@
   cursor: pointer;
   transition: var(--transition-control-base);
 }
-.market-add-dropzone:hover,
-.market-add-dropzone.dragover {
+.market-add-dropzone:hover {
   background: var(--bg-secondary);
   border-color: var(--border-light);
 }
-.market-add-dropzone .lucide {
-  width: 22px;
-  height: 22px;
-  color: var(--text-secondary);
+.market-add-dropzone.ea-drop-target {
+  background: color-mix(in srgb, var(--accent) 8%, transparent) !important;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border)) !important;
+  box-shadow: none !important;
 }
-.market-add-drop-hint {
-  font-size: 12.5px;
-  color: var(--text-secondary);
+.market-add-dropzone .ea-drop-hint-art {
+  margin-bottom: 2px;
 }
 .market-add-drop-file {
   font-size: 12.5px;
@@ -420,6 +442,13 @@
    height and only the "+" gives way. */
 .market-app .workflow-progress-bar {
   width: 80px;
+  margin: 0;
+}
+/* The same slot in the plugin page header.  The action column is a row with an
+   auto width, so the bar's `width: 100%` resolves against an indefinite
+   containing block and collapses to nothing — give it a real width. */
+.market-detail-actions .workflow-progress-bar {
+  width: 120px;
   margin: 0;
 }
 /* The waiting state is the looping bar's other home: centred under its line
@@ -724,6 +753,16 @@
   width: 16px;
   height: 16px;
 }
+/* The settings-page toggle sits in the same corner slot as the skill
+   launcher's ↗ arrow, so every capability row puts its control on the far
+   right edge instead of drifting with the label's width. */
+.market-offer-row .toggle-switch {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  margin: 0;
+}
 .market-offer-icon {
   display: flex;
   align-items: center;
@@ -734,7 +773,8 @@
   color: var(--text-secondary);
 }
 .market-offer-icon .lucide,
-.market-offer-icon img {
+.market-offer-icon img,
+.market-offer-icon .sa-agent-mark svg {
   width: 18px;
   height: 18px;
   object-fit: contain;

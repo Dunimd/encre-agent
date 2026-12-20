@@ -36,6 +36,7 @@ import type { ModuleRows, SessionTracePayload, SurveyPayload } from "../features
 export type ServerEvent =
   | TextDelta
   | ThinkingDelta
+  | DocumentEditResult
   | ToolCallStart
   | ToolCallDelta
   | ToolCallEnd
@@ -79,7 +80,6 @@ export type ServerEvent =
   | SkillInstalled
   | SkillInstallError
   | SkillUninstalled
-  | McpUpdated
   | AgentUpdated
   | AgentStateEvent
   | SearchResults
@@ -96,10 +96,11 @@ export type ServerEvent =
   | DataCenterSurveyEvent
   | DataCenterRowsEvent
   | DataCenterTraceEvent
-  | EmberStatusEvent
-  | EmberVetoEvent
+  | FirmianaStatusEvent
+  | FirmianaVetoEvent
+  | FirmianaAuthorizeEvent
+  | FirmianaWakeEvent
   | SessionRenamed
-  | SubAgentsUpdated
   | WorkspaceOpened
   | WorkspacesList
   | WorkspaceRemoved
@@ -109,13 +110,9 @@ export type ServerEvent =
   | MemoryGraph
   | MemoryDetailEvent
   | EvolutionEventFrame
-  | EmberMessageFrame
+  | FirmianaMessageFrame
   | GlobalRulesList
-  | ProjectRulesList
   | ModeHooksList
-  | GlobalRuleSaved
-  | GlobalRuleDeleted
-  | GlobalRuleContentEvent
   | ProfileMessage
   | GitignoreContentEvent
   | LibraryTreeEvent
@@ -262,7 +259,6 @@ export type SearchFilterKey =
   | "session"
   | "memory"
   | "global_rule"
-  | "project_rule"
   | "skill"
   | "workspace"
   | "workspace_file"
@@ -287,7 +283,6 @@ export function defaultSearchFilter(): SearchFilter {
     session: true,
     memory: true,
     global_rule: true,
-    project_rule: true,
     skill: true,
     workspace: true,
     workspace_file: true,
@@ -393,6 +388,19 @@ export interface FinishEvent {
   session_id?: string;
 }
 
+/** Reply to one `document_edit` command from the Office viewer.  `result` is
+ *  the plugin tool's own output (e.g. "Written 3 rows to ...", or an
+ *  "Error: ..." string when `ok` is false). */
+export interface DocumentEditResult {
+  type: "document_edit_result";
+  request_id: string;
+  ok: boolean;
+  tool: string;
+  action: string;
+  result: string;
+  error?: string;
+}
+
 export interface PongEvent {
   type: "pong";
 }
@@ -429,6 +437,15 @@ export interface SessionReady {
   /** Absolute count of user messages BEFORE this tail, so per-user-message
    *  storage keys (fr:<sid>:<idx>) keep their full-list numbering. */
   earlier_user_count?: number;
+  /** Persisted/recomputed context composition carried by every real open
+   *  (resume, startup auto-resume, workspace open, new session). Hydrates the
+   *  sidebar gauge and the context detail panel before the next turn. */
+  context_usage?: {
+    context_tokens?: number;
+    context_window?: number;
+    session_id?: string;
+    breakdown?: ContextUsageBreakdown | null;
+  } | null;
 }
 
 /**
@@ -632,6 +649,7 @@ export type ClientMessage =
   | ClientListAllSessions
   | ClientNewSession
   | ClientGetConfig
+  | ClientGetGatewayStatus
   | ClientUpdateProviders
   | ClientSetActiveModel
   | ClientDeleteModel
@@ -644,7 +662,6 @@ export type ClientMessage =
   | ClientGetSkillFile
   | ClientGetPluginReadme
   | ClientUpdateSkill
-  | ClientUpdateMCP
   | ClientUpdateAgent
   | ClientPluginConfigGet
   | ClientPluginConfigSet
@@ -659,11 +676,15 @@ export type ClientMessage =
   | ClientExportSessionsBatch
   | ClientExportData
   | ClientImportData
+  | ClientDocumentEdit
   | ClientDataCenterSurvey
   | ClientDataCenterModule
   | ClientDataCenterSession
-  | ClientEmberStatus
-  | ClientEmberVeto
+  | ClientFirmianaStatus
+  | ClientFirmianaVeto
+  | ClientFirmianaAuthorize
+  | ClientFirmianaWake
+  | ClientMessageFeedback
   | ClientRenameSession
   | ClientArchiveSession
   | ClientUnarchiveSession
@@ -676,20 +697,15 @@ export type ClientMessage =
   | ClientRenameWorkspace
   | ClientGetWorkspaceConfig
   | ClientSaveWorkspaceConfig
-  | ClientUpdateSubAgents
   | ClientGetMemoryList
   | ClientGetMemoryDetail
   | ClientListGlobalRules
-  | ClientListProjectRules
   | ClientListModeHooks
   | ClientSaveModeHook
   | ClientDeleteModeHook
   | ClientSaveWorkspaceHook
   | ClientDeleteWorkspaceHook
   | ClientUpdateWorkspaceHooks
-  | ClientSaveGlobalRule
-  | ClientDeleteGlobalRule
-  | ClientGetGlobalRuleContent
   | ClientGetProfile
   | ClientRespondPermission
   | ClientRespondTakeover
@@ -962,6 +978,10 @@ export interface ClientGetConfig {
   session_id?: string;
 }
 
+export interface ClientGetGatewayStatus {
+  type: "get_gateway_status";
+}
+
 export interface ClientGetSessionFilesDir {
   type: "get_session_files_dir";
   /** The session whose files directory the caller wants. */
@@ -1054,11 +1074,6 @@ export interface ClientGetSkillFile {
   type: "get_skill_file";
   name: string;
   path: string;
-}
-
-export interface ClientUpdateMCP {
-  type: "update_mcp";
-  mcp_servers: MCPServerConfig[];
 }
 
 export interface ClientPluginConfigGet {
@@ -1272,11 +1287,6 @@ export interface WorkspaceConfigResponse {
   type: "workspace_config";
   path: string;
   config: WorkspaceConfig;
-}
-
-export interface ClientUpdateSubAgents {
-  type: "update_sub_agents";
-  agents: SubAgentConfig[];
 }
 
 export interface ThinkingConfigData {
@@ -1675,11 +1685,6 @@ export interface SkillUninstalled {
   available_skills: SkillInfo[];
 }
 
-export interface McpUpdated {
-  type: "mcp_updated";
-  mcp_servers: MCPServerConfig[];
-}
-
 export interface RollbackLogEvent {
   type: "rollback_log";
   session_id: string;
@@ -1792,26 +1797,69 @@ export interface DataCenterTraceEvent {
   error: string;
 }
 
-/** Ask for the Ember self-evolution status snapshot. Answered once with
- *  `ember_status`. */
-export interface ClientEmberStatus {
-  type: "ember_status";
+/** Ask for the Firmiana self-evolution status snapshot. Answered once with
+ *  `firmiana_status`. */
+export interface ClientFirmianaStatus {
+  type: "firmiana_status";
 }
 
 /** Apply the user's veto over one self-evolution decision: `task_id`
  *  targets a pending/landed arbitration task, `entry_id` vetoes one memory
- *  node directly. Answered once with `ember_veto`. */
-export interface ClientEmberVeto {
-  type: "ember_veto";
+ *  node directly. Answered once with `firmiana_veto`. */
+export interface ClientFirmianaVeto {
+  type: "firmiana_veto";
   task_id?: string;
   entry_id?: string;
   reason?: string;
 }
 
-/** Read or change the Ember authorization package: `get` snapshots it,
-/** One pending arbitration decision from the `ember_status` snapshot; its
- *  `task_id` is the handle an `ember_veto` aims at. */
-export interface EmberPendingTask {
+/** Grant or revoke one Firmiana capability scope (user authorization). */
+export interface ClientFirmianaAuthorize {
+  type: "firmiana_authorize";
+  scope: string;
+  granted: boolean;
+  reason?: string;
+}
+
+/** Wake Firmiana: organize memory and queue a reflection pass. */
+export interface ClientFirmianaWake {
+  type: "firmiana_wake";
+  reason?: string;
+  source?: string;
+  session_id?: string;
+}
+
+/** One thumbs-up/down rating for an assistant turn, fed to self-evolution. */
+/** Ask the server to run one Office plugin tool (`document`, `spreadsheet`,
+ *  `presentation`) against a file on disk.  The viewer's editing commands are
+ *  thin clients of those three tools; the server answers with
+ *  `document_edit_result` echoing `request_id`. */
+export interface ClientDocumentEdit {
+  type: "document_edit";
+  request_id: string;
+  tool: "document" | "spreadsheet" | "presentation";
+  action: string;
+  file_path: string;
+  params?: Record<string, unknown>;
+  /** Optional prompt for the agent's live chat feed (the viewer's own edit
+   *  buttons are otherwise invisible in the transcript). */
+  session_id?: string;
+  prompt?: string;
+}
+
+export interface ClientMessageFeedback {
+  type: "message_feedback";
+  session_id: string;
+  message_id: string;
+  rating: "up" | "down";
+  prompt?: string;
+  content?: string;
+}
+
+/** Read or change the Firmiana authorization package: `get` snapshots it,
+/** One pending arbitration decision from the `firmiana_status` snapshot; its
+ *  `task_id` is the handle an `firmiana_veto` aims at. */
+export interface FirmianaPendingTask {
   task_id: string;
   kind: string;
   status: string;
@@ -1820,28 +1868,72 @@ export interface EmberPendingTask {
   subject: Record<string, unknown>;
 }
 
-/** Reply to `ember_status`: the self-evolution snapshot (engine liveness,
- *  Ember governor heartbeat and work log, queued duties, pending arbitration
+/** Reply to `firmiana_status`: the self-evolution snapshot (engine liveness,
+ *  Firmiana governor heartbeat and work log, queued duties, pending arbitration
  *  tasks), or `null` status + non-empty `error` when the engine is not
  *  running. */
-export interface EmberStatusEvent {
-  type: "ember_status";
+export interface FirmianaScopeState {
+  scope: string;
+  granted: boolean;
+  description: string;
+}
+
+export interface FirmianaAuthoritySnapshot {
+  scopes?: FirmianaScopeState[];
+  grants?: Record<string, boolean>;
+  audit?: Record<string, unknown>[];
+}
+
+export interface FirmianaStatusEvent {
+  type: "firmiana_status";
   status: {
     engine?: Record<string, unknown>;
     governor?: {
       running?: boolean;
       live_loops?: number;
       tick_seconds?: number | null;
-      runs?: EmberRunRecord[];
+      today?: string;
+      autonomy_runs_today?: number;
+      runs?: FirmianaRunRecord[];
     } & Record<string, unknown>;
-    pending_tasks?: EmberPendingTask[];
+    authority?: FirmianaAuthoritySnapshot;
+    pending_tasks?: FirmianaPendingTask[];
     control_requests?: Record<string, unknown>[];
   } | null;
   error: string;
 }
 
-/** One row of the Ember work log (what a self-run actually did). */
-export interface EmberRunRecord {
+export interface FirmianaAuthorizeEvent {
+  type: "firmiana_authorize";
+  result: {
+    ok?: boolean;
+    scope?: string;
+    granted?: boolean;
+    grants?: Record<string, boolean>;
+    scopes?: FirmianaScopeState[];
+    audit?: Record<string, unknown>[];
+  } | null;
+  error: string;
+}
+
+export interface FirmianaWakeEvent {
+  type: "firmiana_wake";
+  result: {
+    ok?: boolean;
+    woke?: boolean;
+    reason?: string;
+    source?: string;
+    memory?: Record<string, unknown>;
+    curated?: Record<string, unknown>;
+    queued?: Record<string, unknown>;
+    at?: number;
+    error?: string;
+  } | null;
+  error: string;
+}
+
+/** One row of the Firmiana work log (what a self-run actually did). */
+export interface FirmianaRunRecord {
   at?: number;
   kind?: string;
   reason?: string;
@@ -1852,10 +1944,10 @@ export interface EmberRunRecord {
   arbitration?: Record<string, number>;
 }
 
-/** Reply to `ember_veto`: the veto outcome (ok/stage/restored/archived/
+/** Reply to `firmiana_veto`: the veto outcome (ok/stage/restored/archived/
  *  detail), or `null` result + non-empty `error` on rejection. */
-export interface EmberVetoEvent {
-  type: "ember_veto";
+export interface FirmianaVetoEvent {
+  type: "firmiana_veto";
   result: { ok?: boolean; stage?: string; restored?: string[]; archived?: string[]; detail?: string } | null;
   error: string;
 }
@@ -1869,11 +1961,6 @@ export interface SessionRenamed {
 export interface AgentUpdated {
   type: "agent_updated";
   config: Record<string, unknown>;
-}
-
-export interface SubAgentsUpdated {
-  type: "sub_agents_updated";
-  sub_agents: SubAgentConfig[];
 }
 
 export interface WorkspaceClosed {
@@ -1939,10 +2026,6 @@ export interface ClientListGlobalRules {
   type: "list_global_rules";
 }
 
-export interface ClientListProjectRules {
-  type: "list_project_rules";
-}
-
 export interface ClientListModeHooks {
   type: "list_mode_hooks";
   scope?: string;
@@ -1982,22 +2065,6 @@ export interface ClientUpdateWorkspaceHooks {
   remove?: boolean;
 }
 
-export interface ClientSaveGlobalRule {
-  type: "save_global_rule";
-  name: string;
-  content: string;
-}
-
-export interface ClientDeleteGlobalRule {
-  type: "delete_global_rule";
-  name: string;
-}
-
-export interface ClientGetGlobalRuleContent {
-  type: "get_global_rule_content";
-  name: string;
-}
-
 export interface ClientGetProfile {
   type: "get_profile";
 }
@@ -2023,7 +2090,7 @@ export interface EvolutionEventFrame {
 }
 
 /** Bounded in-state log of recent evolution events (drives the live
- *  refresh of the evolution graph editor while it is open). */
+ *  refresh of the work log editor while it is open). */
 export interface EvolutionEventRecord {
   kind: string;
   session_id: string;
@@ -2031,17 +2098,17 @@ export interface EvolutionEventRecord {
   ts: number;
 }
 
-// ── Ember proactive surface ───────────────────────────────────────────────────
+// ── Firmiana proactive surface ───────────────────────────────────────────────────
 
-/** One proactive Ember message pushed by the backend from a background Ember
+/** One proactive Firmiana message pushed by the backend from a background Firmiana
  *  session.  Flat JSON payload.  The frame is rendered exactly like an
  *  ordinary assistant message for its own conversation; ``session_id`` is that
  *  conversation, so the usual session-scope rules apply unchanged. */
-export interface EmberMessageFrame {
-  type: "ember_message";
+export interface FirmianaMessageFrame {
+  type: "firmiana_message";
   session_id: string;
   text: string;
-  /** task_progress | memory_followup | environment_event | system */
+  /** uncertainty_check | memory_followup | conversation | system */
   kind: string;
   evidence?: Record<string, any> | null;
   ts?: number;
@@ -2057,18 +2124,9 @@ export interface GlobalRuleEntry {
   path: string;
   size: number;
   modified: number;
-}
-
-export interface ProjectRulesList {
-  type: "project_rules_list";
-  rules: ProjectRuleEntry[];
-}
-
-export interface ProjectRuleEntry {
-  name: string;
-  path: string;
-  priority: number;
-  modified: number;
+  /** Plugin package that contributes this rule (rules are plugin-only). */
+  plugin?: string;
+  description?: string;
 }
 
 /** Hook scopes the settings page can manage.  ``idle`` is internal and
@@ -2127,22 +2185,6 @@ export interface ModeHookWorkspace {
   current?: boolean;
   /** False when the row is the open project and has no stored bucket yet. */
   exists?: boolean;
-}
-
-export interface GlobalRuleSaved {
-  type: "global_rule_saved";
-  name: string;
-}
-export interface GlobalRuleDeleted {
-  type: "global_rule_deleted";
-  name: string;
-}
-
-export interface GlobalRuleContentEvent {
-  type: "global_rule_content";
-  name: string;
-  content: string;
-  error?: string;
 }
 
 export interface ProfileData {
@@ -2439,9 +2481,11 @@ export interface Message {
   tokenUsage?: { input_tokens: number; output_tokens: number; total_tokens: number };
   _index?: number;
   serverId?: string;  // server-side message ID (for retry matching)
+  /** Local thumbs rating the user clicked for this assistant turn. */
+  feedback?: "up" | "down";
   parentId?: string;
   /** Optimistic bubble the renderer already painted for a prompt that is still
-   *  waiting in the backend queue (Ember shows a message the moment it is sent).
+   *  waiting in the backend queue (Firmiana shows a message the moment it is sent).
    *  `queued_run_started` adopts that bubble instead of adding a duplicate. */
   pendingEcho?: boolean;
 }
@@ -2611,12 +2655,10 @@ export interface AppState {
    *  arbitration verdicts, new candidates). */
   evolutionEvents: EvolutionEventRecord[];
   globalRules: GlobalRuleEntry[];
-  projectRules: ProjectRuleEntry[];
   /** Unified, mode-scoped hook store as last received from the backend. */
   modeHooks: Record<string, ModeHookEntry[]>;
   /** Work-mode buckets: one row per configured workspace. */
   modeHooksWorkspaces: ModeHookWorkspace[];
-  viewingGlobalRule: { name: string; content: string; error?: string } | null;
   profile: ProfileData | null;
   inputMode: string;
   pendingPermission: string | null;
@@ -3366,10 +3408,8 @@ export function createEmptyState(): AppState {
     memoryDetail: null,
     evolutionEvents: [],
     globalRules: [],
-    projectRules: [],
     modeHooks: {},
     modeHooksWorkspaces: [],
-    viewingGlobalRule: null,
     profile: null,
     inputMode: "",
     pendingPermission: null,

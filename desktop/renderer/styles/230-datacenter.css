@@ -30,10 +30,9 @@
   gap: 9px;
 }
 
-/* The four category tiles are the same card as the sidebar home page
-   (`.si-home-card`); only the row layout, the coloured icon chip and the
-   trailing arrow are data-center-specific. Everything else · background,
-   border, radius, hover colour, transition · inherits from `.si-home-card`. */
+/* The four category tiles are the shared card frame (`.si-card` grammar ·
+   `--radius-md`, one hairline border) with the data center's row layout: icon
+   chip, name, trailing arrow. */
 .dc-cat.si-home-card {
   flex-direction: row;
   align-items: center;
@@ -44,9 +43,30 @@
   text-align: start;
 }
 
+/* Tiles and module rows are ONE surface: the glass material. `ui/glass.ts`
+   lists both classes as glass targets, so the fill and the diffusion are
+   sampled there and never restated here — `--glass-tint` is only the
+   pre-sample fallback that keeps the first frame from flashing the sidebar
+   card's opaque `--bg-primary`. */
+.dc-cat.si-home-card,
+.dc-mod-row.si-home-card {
+  background: var(--glass-tint);
+}
+
 .dc-cat:focus-visible {
   outline: none;
   border-color: var(--text-secondary);
+}
+
+/* Hover is a rim, not a wash: `[data-glass]` owns `background-color` with
+   `!important`, so a hover fill would be swallowed by the material. The rim
+   plus the revealed arrow is the state language every glass surface uses, and
+   the tile must show it when the *chart* is hovered too — `home.ts` toggles
+   `is-hover` from the slice callbacks. */
+.dc-cat:hover,
+.dc-cat.is-hover,
+.dc-mod-row:hover {
+  border-color: var(--accent);
 }
 
 /* Icon chip carries the category hue that also colours the matching donut
@@ -75,12 +95,14 @@
   color: var(--dc-cat-color, var(--text-secondary));
 }
 
-.dc-cat-txt {
+/* The tile is its name only -- the module count and the byte figure were
+   dropped, so the label takes the whole remaining width. */
+.dc-cat-name {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* `.si-home-card` hides its arrow by default; the row layout needs it. */
@@ -149,8 +171,9 @@
   stroke-linejoin: round;
 }
 
-/* Centre label stays empty until something is hovered -- the page must not
-   show a total. */
+/* The centre carries exactly one figure: the size of the category under the
+   pointer, or the install-wide total when nothing is hovered. Never a label
+   line and never a file count. */
 .dc-pie-center {
   position: absolute;
   inset: 0;
@@ -158,26 +181,9 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
   pointer-events: none;
   text-align: center;
   padding: 0 76px;
-}
-
-.dc-pc-name {
-  font-size: 12px;
-  color: var(--text-muted);
-  line-height: 1.3;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dc-pc-name:empty,
-.dc-pc-num:empty,
-.dc-pc-unit:empty {
-  display: none;
 }
 
 .dc-pc-num {
@@ -186,12 +192,6 @@
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
-}
-
-.dc-pc-unit {
-  font-size: 11.5px;
-  color: var(--text-tertiary);
-  font-family: var(--font-mono);
 }
 
 /* --- category page (drill-in) ---------------------------------------- */
@@ -259,11 +259,10 @@
   gap: 9px;
 }
 
-/* Module rows reuse the sidebar home card (`.si-home-card`) so the
-   category page looks like the home page above it · same background,
-   border, radius, hover colour, transition. Only the row layout and the
-   trailing arrow visibility are data-center-specific. The row shows
-   icon + name only; no stats, no path strings. */
+/* Module rows are the same glass surface as the four category tiles above them
+   (see the `.dc-cat.si-home-card, .dc-mod-row.si-home-card` rule): shared card
+   frame, sampled material, icon + name only. Only the row layout and the
+   trailing arrow visibility are data-center-specific. */
 .dc-mod-row.si-home-card {
   flex-direction: row;
   align-items: center;
@@ -510,10 +509,10 @@
 
 /* Duration strip, DeepSeek-style, doubling as a range selector: a gutter
    label per row (Assistant purple / Tool amber) plus rows of discrete blocks
-   packed in stream order -- one content ends, the next follows, so the
-   blocks always fill the full strip; each block's width is its own
-   duration's share. Drag across to filter; click empty strip to clear
-   the range; click a block to select that event. */
+   packed in stream order -- one content ends, the next follows, so the blocks
+   tile the full strip; each block's width is its own duration's share and a
+   measured gap keeps neighbours apart. Drag across to filter; click
+   empty strip to clear the range; click a block to select that event. */
 .dc-trace-strip {
   flex-shrink: 0;
   padding: 10px 16px 8px;
@@ -565,14 +564,10 @@
   position: absolute;
   top: 0;
   height: 14px;
-  min-width: 4px;
+  /* Floor for an instant event: a 0-duration block still reads as a dot. */
+  min-width: 3px;
   padding: 0;
   border: none;
-  border-right: 2px solid transparent;
-  /* The transparent right border carves a small gap between adjacent
-     blocks (background stays out of the border area), so packed segments
-     read as separate bars instead of one fused strip. */
-  background-clip: padding-box;
   border-radius: var(--radius-2xs);
   background: var(--bg-hover);
   cursor: pointer;
@@ -1250,3 +1245,75 @@ button.dc-trace-kv:hover .lucide-sm {
   overflow-y: auto;
 }
 
+
+/* ── Embedded trace (Work Log dialog) ─────────────────────────────────── */
+.dc-trace-page--embedded .dc-trace-strip {
+  padding: 0 0 8px;
+}
+
+.dc-trace-page--embedded .dc-strip-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 6px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.dc-trace-page--embedded .dc-strip-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.dc-trace-page--embedded .dc-strip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+}
+
+.dc-trace-page--embedded .dc-strip-dot--system { background: rgba(148, 158, 172, 0.85); }
+.dc-trace-page--embedded .dc-strip-dot--assistant { background: rgba(16, 150, 118, 0.85); }
+.dc-trace-page--embedded .dc-strip-dot--user { background: rgba(55, 138, 221, 0.85); }
+.dc-trace-page--embedded .dc-strip-dot--tool { background: rgba(139, 92, 246, 0.85); }
+
+.dc-trace-page--embedded .dc-strip-row {
+  height: 8px;
+  margin-bottom: 6px;
+  border-radius: 3px;
+  background: var(--bg-secondary);
+}
+
+.dc-trace-page--embedded .dc-strip-row:last-child {
+  margin-bottom: 0;
+}
+
+.dc-trace-page--embedded .dc-strip-seg {
+  height: 8px;
+  min-width: 3px;
+  border-radius: 2px;
+}
+
+.dc-trace-page--embedded .dc-strip-range {
+  top: -2px;
+  height: 12px;
+}
+
+.dc-trace-page--embedded .dc-trace-body {
+  position: relative;
+  padding: 0;
+  gap: 0;
+}
+
+.dc-trace-page--embedded .dc-trace-main {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: auto;
+  max-width: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+}

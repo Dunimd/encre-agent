@@ -274,9 +274,12 @@ def test_high_similarity_candidate_merges_instead_of_duplicating(store):
 
     assert merged.id == kept.id
     # Still one logical record -- held in the buffer until it is confirmed or
-    # independently re-observed.  The longer restatement is adopted.
+    # independently re-observed.  Write-time dedupe counts the sighting but
+    # never rewrites the incumbent statement: semantic folding belongs to
+    # Firmiana's memory_merge / memory_update, not to token-overlap math.
     assert len(store.buffer()) == 1
-    assert store.buffer()[0].content == variant
+    assert store.buffer()[0].content == base
+    assert store.buffer()[0].decay.observations == 2
     assert store.long_term() == []
 
 
@@ -300,13 +303,16 @@ def test_one_off_candidates_are_evicted_by_capacity(tmp_path, monkeypatch):
 
     assert summary["promoted"] == []
     assert summary["long_term"] == 0
-    assert len(summary["evicted"]) == 1
-    assert len(store.buffer()) == 2
+    # Memory is never deleted: overflow fades the least important candidate.
+    assert len(summary["faded"]) == 1
+    assert summary["buffer"] == 2
+    assert len(store.buffer()) == 3
+    assert len([e for e in store.buffer() if not e.decay.archived]) == 2
     assert store.long_term() == []
 
     store.reload()
     assert store.long_term() == []
-    assert len(store.buffer()) == 2
+    assert len([e for e in store.buffer() if not e.decay.archived]) == 2
 
 
 def test_one_off_candidate_expires_by_ttl(tmp_path, monkeypatch):
@@ -318,8 +324,8 @@ def test_one_off_candidate_expires_by_ttl(tmp_path, monkeypatch):
     summary = store.consolidate(now=time.time() + 10.0)
 
     assert summary["promoted"] == []
-    assert len(summary["evicted"]) == 1
-    assert store.buffer() == []
+    assert len(summary["faded"]) == 1
+    assert [e for e in store.buffer() if not e.decay.archived] == []
     assert store.long_term() == []
 
 

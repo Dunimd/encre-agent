@@ -56,6 +56,7 @@ from encre.backends.base import BaseBackend
 from encre.config import EncreConfig
 from encre.contracts.delegation import DelegationRequest, DelegationStatus
 from encre.logging_config import get_logger
+from encre.model_gateway import ModelGateway
 from encre.modes.mode_profiles import AgentMode
 from encre.prompts.loader import PromptLoader
 from encre.utils.text import extract_json_object
@@ -461,19 +462,12 @@ class EncreGoalRunner:
             {"role": "user", "content": eval_prompt},
         ]
 
+        full_response: str = ""
         try:
-            full_response: str = ""
-            async for event in evaluator.chat(
-                messages=messages,
+            full_response = await ModelGateway(evaluator).complete(
+                messages,
                 max_tokens=1024,
-                temperature=0.0,
-                enable_caching=False,
-            ):
-                from encre.utils.types import BackendText
-                if isinstance(event, BackendText):
-                    full_response += event.text
-                elif hasattr(event, "error"):
-                    break
+            )
 
             # Parse JSON from response
             parsed = extract_json_object(full_response)

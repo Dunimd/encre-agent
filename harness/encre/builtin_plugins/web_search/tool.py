@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -85,9 +86,8 @@ web_search_tool = build_tool(
     name="web_search",
     description=(
         "Search the web for up-to-date information. Returns title, URL, and "
-        "inline page content by default. Requires ENCRE_EXA_API_KEY in the "
-        "environment. Use web_fetch to read a specific URL; use web_search "
-        "when you need to discover information."
+        "inline page content by default. Use web_fetch to read a specific URL; "
+        "use web_search when you need to discover information."
     ),
     input_schema={
         "type": "object",

@@ -108,7 +108,19 @@ class _TestRunnerPlugin(EncrePlugin):
             danger_levels={"test_run": "high"},
         provides_skills=["tool-test_run"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # Workspace detection reads manifests, the JUnit report is written to
+        # disk, and the framework runner runs through a fixed program set:
+        # ``python -m pytest``, ``npx``/``npm`` for jest, ``cargo test``.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "file_read": ["**"],
+            "file_write": ["**"],
+            "process_spawn": ["python", "npx", "npm", "cargo"],
+        },
     )
 
     def get_tools(self) -> list:

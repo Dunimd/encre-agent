@@ -55,6 +55,7 @@ import pathlib
 from dataclasses import dataclass, field
 from typing import Any
 
+from encre.tools.base import EncreTool
 from encre.tools.mcp import (
     HttpTransport,
     MCPClient,
@@ -63,7 +64,6 @@ from encre.tools.mcp import (
     MCPTransport,
     MCPTransportError,
     StdioTransport,
-    _MCPDiscoveredTool,
 )
 from encre.tools.registry import ToolRegistry
 
@@ -242,9 +242,10 @@ class MCPManager:
 
         transport = spec.build_transport()
         client = MCPClient(transport)
+        connect_timeout = max(5.0, min(float(spec.timeout or 60.0), 30.0))
         try:
-            await client.initialize()
-        except (MCPProtocolError, MCPTransportError, MCPError) as exc:
+            await asyncio.wait_for(client.initialize(), timeout=connect_timeout)
+        except (MCPProtocolError, MCPTransportError, MCPError, TimeoutError) as exc:
             with contextlib.suppress(Exception):
                 await client.close()
             raise RuntimeError(
@@ -254,7 +255,7 @@ class MCPManager:
         rec = _ServerRecord(spec=spec, client=client, transport=transport)
         # Register discovered tools into the registry
         try:
-            tools = await client.list_tools()
+            tools = await asyncio.wait_for(client.list_tools(), timeout=connect_timeout)
         except Exception as exc:
             with contextlib.suppress(Exception):
                 await client.close()
@@ -434,12 +435,43 @@ class MCPManager:
 # ──────────────────────────────────────────────────────────────────────
 
 
-class _ManagedClientProxy:
-    """Looks enough like a ``EncreMCPTool`` for ``_MCPDiscoveredTool`` to call.
+class _MCPDiscoveredTool(EncreTool):
+    """A single MCP-discovered tool wrapped as an ``EncreTool``."""
 
-    The base ``_MCPDiscoveredTool`` calls ``mcp_tool.call_tool`` and asks for
-    concurrency-safety. We expose only what's needed and route through a
-    shared ``MCPClient`` instance.
+    def __init__(
+        self,
+        mcp_tool: Any,
+        tool_name: str,
+        schema: dict[str, Any],
+        registered_name: str,
+    ) -> None:
+        super().__init__()
+        self._mcp_tool = mcp_tool
+        self._tool_name = tool_name
+        self._registered_name = registered_name
+        self.name = registered_name  # type: ignore[misc]
+        self.description = schema.get("description", f"MCP tool: {tool_name}")  # type: ignore[misc]
+        self.input_schema = schema.get(
+            "inputSchema", {"type": "object", "properties": {}}
+        )  # type: ignore[misc]
+
+    async def execute(self, **kwargs: Any) -> str:
+        """Proxy execution to the shared MCP client proxy."""
+        schema_props = self.input_schema.get("properties", {})
+        filtered_args = {k: v for k, v in kwargs.items() if k in schema_props}
+        return await self._mcp_tool.call_tool(self._tool_name, filtered_args)
+
+    def is_concurrency_safe(self, input_data: dict[str, Any]) -> bool:
+        """Whether this discovered tool may run concurrently."""
+        return self._mcp_tool.is_concurrency_safe(input_data)
+
+
+class _ManagedClientProxy:
+    """Shared client proxy used by ``_MCPDiscoveredTool``.
+
+    ``_MCPDiscoveredTool`` calls ``call_tool`` and asks for concurrency
+    safety. We expose only what's needed and route through a shared
+    ``MCPClient`` instance.
     """
 
     def __init__(self, client: MCPClient) -> None:

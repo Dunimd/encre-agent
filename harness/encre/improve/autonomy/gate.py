@@ -20,11 +20,11 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""The Ember restraint gate: "may this proactive message go out *now*?"
+"""The Firmiana restraint gate: "may this proactive message go out *now*?"
 
-Ember is the agent's own voice on the ``ember-main`` surface -- it speaks when a
+Firmiana is the agent's own voice on the ``firmiana-main`` surface -- it speaks when a
 background/self-run task reaches a milestone worth reporting, not on a timer
-and not to fill silence.  This gate is the single restraint point every Ember
+and not to fill silence.  This gate is the single restraint point every Firmiana
 message passes before it is pushed, so "the agent felt like talking" can
 never degenerate into noise.
 
@@ -33,48 +33,42 @@ It is deliberately **separate** from
 answers "should the agent *self-run* right now, and on what duty?", while
 this gate answers "may one already-produced *report* be spoken?".  The two
 never share mutable planning state -- the autonomy self-run depends on the
-governor's plan/budget and must not be perturbed by Ember.  What Ember *does*
+governor's plan/budget and must not be perturbed by Firmiana.  What Firmiana *does*
 reuse is the governor's **primitives** and the same shared evolution config,
 so the restraint math stays one vocabulary:
 
 * ``RollingBudget`` -- the sliding daily-cap counter (reused unchanged).
 * ``_in_quiet_hours`` -- the local-clock quiet-hours test (reused unchanged).
 * :func:`encre.memdir.consolidation.load_evolution_config` -- the shared
-  config every ``proactive_report_*`` knob is hot-read from.
+  config the gate hot-reads; reports follow the same autonomy switch, quiet
+  window and daily budget as the rest of Firmiana's background work.
 
 Config (hot-read, conservative defaults; all optional)::
 
-    proactive_report_enabled: true            # master switch
-    proactive_report_quiet_start: 22          # local hour Ember goes silent (exclusive start)
-    proactive_report_quiet_end: 8             # local hour Ember may speak again
-    proactive_report_daily_budget: 12         # max Ember messages per rolling day
-    proactive_report_min_gap_seconds: 900     # min seconds between two Ember messages
+    autonomy_enabled: true          # shared master switch
+    autonomy_quiet_start: 0         # local hour Firmiana goes silent (exclusive start)
+    autonomy_quiet_end: 7           # local hour Firmiana may speak again
+    autonomy_daily_budget: 6        # shared daily cap (autonomy runs and messages)
 
-The quiet window (22-8) is Ember's own and is deliberately **offset** from the
-dream's 0-7 window so a late-night consolidation and an Ember report never
-compete for the user's attention in the same hour.
+The minimum gap between two Firmiana messages is an internal restraint
+constant (15 minutes); it is not a user-facing knob.
 
-Class-dependent restraint -- the one place this gate is *not* uniform:
-
-* **A-class (``task_progress``)** -- the kind a background self-run used to
-  announce when it finished.  It **skips the idle gate** entirely and only
-  passes ``enabled`` + ``quiet`` + ``budget`` + ``min_gap``.  The channel is
-  retired from the Ember voice (a finished autonomous task is work the user
-  asked for, so the bus no longer raises it), but the exemption stays: the
-  gate is kind-agnostic and a completion result, when some surface does speak
-  it, must never be swallowed by the idle gate.
-* **B/C-class (memory / environment)** -- these are *unrequested*
-  observations (``uncertainty_check``, ``memory_followup``), so they
-  additionally pass a ``user_idle`` gate (the governor's idle clock) before
-  speaking: the ``kind`` branch in :meth:`ProactiveReportGate.allow`.
+Class-dependent restraint is gone: every report this gate protects is an
+*unrequested* observation (``uncertainty_check``, ``memory_followup``), so all
+of them pass the same ``user_idle`` gate (the governor's idle clock) before
+speaking.  A result the user is actively waiting on is a normal conversation
+reply, not a proactive report.
 """
 
 from __future__ import annotations
 
 import time
-from typing import Any
 
-from encre.improve.evolution.proactive import RollingBudget, _in_quiet_hours
+from encre.improve.evolution.proactive import (
+    RollingBudget,
+    _hot_config,
+    _in_quiet_hours,
+)
 from encre.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -85,47 +79,30 @@ __all__ = ["ProactiveReportGate"]
 # Tunables (defaults; hot-read overrides come from the shared evolution config)
 # ---------------------------------------------------------------------------
 
-#: Master switch (config key).  Default on: the gate below is quiet by
+#: Shared master switch (config key).  Default on: the gate below is quiet by
 #: construction (quiet hours + budget + min-gap), so "on" is restrained.
-_REPORT_ENABLED_KEY = "proactive_report_enabled"
+_REPORT_ENABLED_KEY = "autonomy_enabled"
 _REPORT_ENABLED_DEFAULT = True
 
-#: Ember's own quiet window (local clock).  Offset from the dream's 0-7 window.
-_REPORT_QUIET_START_KEY = "proactive_report_quiet_start"
-_REPORT_QUIET_START_DEFAULT = 22
-_REPORT_QUIET_END_KEY = "proactive_report_quiet_end"
-_REPORT_QUIET_END_DEFAULT = 8
+#: Shared quiet window (local clock) with autonomy runs and dream consolidation.
+_REPORT_QUIET_START_KEY = "autonomy_quiet_start"
+_REPORT_QUIET_START_DEFAULT = 0
+_REPORT_QUIET_END_KEY = "autonomy_quiet_end"
+_REPORT_QUIET_END_DEFAULT = 7
 
-#: Rolling-window message budget: at most this many Ember messages per day.
-_REPORT_DAILY_BUDGET_KEY = "proactive_report_daily_budget"
-_REPORT_DAILY_BUDGET_DEFAULT = 12
+#: Shared daily budget setting: reports cap at the same daily value as runs.
+_REPORT_DAILY_BUDGET_KEY = "autonomy_daily_budget"
+_REPORT_DAILY_BUDGET_DEFAULT = 6
 
-#: Minimum seconds between two Ember messages (any class).
-_REPORT_MIN_GAP_KEY = "proactive_report_min_gap_seconds"
+#: Minimum seconds between two Firmiana messages (internal restraint).
 _REPORT_MIN_GAP_DEFAULT = 900.0
-
-#: The A-class message kind that skips the idle gate (see module docstring).
-#: Every other kind is idle-gated.
-_IDLE_EXEMPT_KINDS = frozenset({"task_progress"})
-
-
-def _hot_config() -> dict[str, Any]:
-    """Hot-read the shared evolution config (missing -> empty dict)."""
-    try:
-        from encre.memdir.consolidation import load_evolution_config
-
-        cfg = load_evolution_config()
-        return cfg if isinstance(cfg, dict) else {}
-    except Exception:
-        logger.debug("exception suppressed", exc_info=True)
-        return {}
 
 
 class ProactiveReportGate:
-    """Decides whether one Ember message may be spoken now; never speaks itself.
+    """Decides whether one Firmiana message may be spoken now; never speaks itself.
 
     Pure restraint math over timestamps and the shared config -- no I/O, no
-    asyncio, no model call.  One instance per process (owned by the Ember
+    asyncio, no model call.  One instance per process (owned by the Firmiana
     trigger bus), so the daily budget and the min-gap clock are process-wide
     and two sessions can never double-speak.
 
@@ -183,14 +160,7 @@ class ProactiveReportGate:
 
     @staticmethod
     def _min_gap_seconds() -> float:
-        try:
-            return max(
-                0.0,
-                float(_hot_config().get(_REPORT_MIN_GAP_KEY, _REPORT_MIN_GAP_DEFAULT)),
-            )
-        except Exception:
-            logger.debug("exception suppressed", exc_info=True)
-            return float(_REPORT_MIN_GAP_DEFAULT)
+        return float(_REPORT_MIN_GAP_DEFAULT)
 
     # -- restraint ----------------------------------------------------------
 
@@ -198,11 +168,13 @@ class ProactiveReportGate:
         """True when one ``kind`` message may be spoken at ``now``.
 
         Order matters and is cheap-first: master switch, then quiet hours,
-        then the daily budget, then the min-gap floor, then (for non-exempt
-        kinds) the idle gate.  Every step is best-effort -- an unreadable
-        config degrades to the conservative default, never to "always on".
+        then the daily budget, then the min-gap floor, then the idle gate.
+        Every step is best-effort -- an unreadable config degrades to the
+        conservative default, never to "always on".  ``kind`` is kept for
+        audit/diagnostics; every report kind is restrained the same way.
         """
         ts = float(now if now is not None else time.time())
+        _ = kind  # kept for callers/audit; every kind is restrained identically
         if not self._enabled():
             return False
         quiet_start, quiet_end = self._quiet_bounds()
@@ -212,12 +184,9 @@ class ProactiveReportGate:
             return False
         if (ts - self._last_emit_at) < self._min_gap_seconds():
             return False
-        # Class-dependent restraint: A-class (task_progress) is a result the
-        # user may be waiting on, so it skips the idle gate.  Unrequested
-        # B/C-class reports require the user to be idle.
-        if str(kind or "") not in _IDLE_EXEMPT_KINDS:
-            if not self._user_idle():
-                return False
+        # Unrequested reports require the user to be idle.
+        if not self._user_idle():
+            return False
         return True
 
     def record(self, *, now: float | None = None) -> None:
@@ -228,10 +197,8 @@ class ProactiveReportGate:
 
     def _user_idle(self) -> bool:
         """Reuse the governor's idle clock (shared definition of "user away").
-
-        Only consulted for non-exempt kinds.  Reading the shared governor's
         ``user_idle()`` keeps one definition of idleness across autonomy and
-        Ember; if the governor is unavailable we stay silent (conservative).
+        Firmiana; if the governor is unavailable we stay silent (conservative).
         """
         try:
             from encre.improve.evolution.engine import get_shared_evolution_engine

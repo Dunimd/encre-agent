@@ -389,7 +389,7 @@ class TestProjectHookFiles:
             encoding="utf-8",
         )
         system = EncreHookSystem()
-        loaded = load_project_hooks(system, str(tmp_path))
+        loaded = load_project_hooks(system, str(tmp_path), trusted=True)
         assert loaded == 1
         assert system.list_handlers()[0]["command"] == "echo hi"
 

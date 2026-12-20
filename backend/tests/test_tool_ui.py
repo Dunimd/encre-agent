@@ -42,7 +42,8 @@ from encre.plugins.tool_meta import (
     collect_tool_meta,
     tool_meta_by_name,
 )
-from encre.tools.builtin import register_builtin_tools
+from encre.builtin_plugins import iter_builtin_plugins
+from encre.tools.builtin import register_control_tools
 from encre.tools.registry import ToolRegistry
 from encre.tools.tool_ui import (
     BUILTIN_TOOL_UI,
@@ -51,6 +52,7 @@ from encre.tools.tool_ui import (
     RESULT_FILE_COUNT,
     RESULT_JSON,
     RESULT_MATCH_COUNT,
+    RESULT_PATH,
     RESULT_TEXT,
     RESULT_URL,
     all_ui_entries,
@@ -64,8 +66,19 @@ CARDS = {"strip", "item", "file", "agent", "question", "info", "hidden"}
 BODIES = {"pre", "terminal", "diff", "web-results", "web-fetched"}
 RESULTS = {
     RESULT_TEXT, RESULT_JSON, RESULT_FILE, RESULT_MATCH_COUNT,
-    RESULT_FILE_COUNT, RESULT_DISCOVER, RESULT_URL,
+    RESULT_FILE_COUNT, RESULT_DISCOVER, RESULT_URL, RESULT_PATH,
 }
+
+
+def _register_builtin_tools(registry) -> None:
+    """Register loop control tools plus every built-in plugin tool."""
+    register_control_tools(registry)
+    existing = set(registry.list_tools())
+    for plugin in iter_builtin_plugins():
+        for tool in plugin.get_tools():
+            if tool.name and tool.name not in existing:
+                registry.register(tool)
+                existing.add(tool.name)
 
 
 def _table(tools=(), plugin_entries=()):
@@ -137,8 +150,8 @@ def test_hidden_tools_also_carry_the_hidden_card():
     assert hidden == {n for n, e in table.items() if e["meta"]["card"] == "hidden"}
     # The family the renderer used to hide by name, plus the core tools that
     # declare themselves hidden next to their implementation.
-    assert {"todo", "find_tool", "lsp", "task", "task_", "memory", "memory_", "cron_",
-            "submit_review"} <= hidden
+    assert {"todo", "task", "cron", "device", "lsp", "memory", "memory_",
+            "memory_profile", "submit_review"} <= hidden
 
 
 def test_file_mutation_tools_keep_their_hardcoded_shapes():
@@ -186,9 +199,9 @@ def test_tool_instance_ui_wins_over_catalog():
     such as apply_patch keep the SOURCE_CATALOG tag.
     """
     registry = ToolRegistry()
-    register_builtin_tools(registry)
+    _register_builtin_tools(registry)
     table = _table(tools=registry.all())
-    for name in ("bash", "file_read", "file_write", "file_edit", "web_search", "web_fetch"):
+    for name in ("bash", "file_read", "file_write", "file_edit", "web_search"):
         assert table[name]["source"] == SOURCE_TOOL
     assert table["bash"]["meta"]["body"] == "terminal"
     assert table["bash"]["meta"]["icon"] == "terminal"
@@ -203,7 +216,7 @@ def test_plugin_wins_field_by_field_over_catalog_and_builtin():
     leaves untouched (body, card, keys) are inherited from the builtin declaration.
     """
     registry = ToolRegistry()
-    register_builtin_tools(registry)
+    _register_builtin_tools(registry)
     table = _table(
         tools=registry.all(),
         plugin_entries=[
@@ -282,13 +295,13 @@ def test_hidden_forces_the_hidden_card():
 def test_prefix_families_are_marked():
     """Assert exactly the expected tool-name prefixes are flagged as families."""
     prefixes = {name for name, ui in BUILTIN_TOOL_UI.items() if ui.prefix}
-    assert prefixes == {"cron_", "mcp__", "memory_", "task_"}
+    assert prefixes == {"mcp__", "memory_"}
 
 
 def test_tool_meta_by_name_is_a_convenience_view():
     """Assert tool_meta_by_name returns the same keys and payloads as the merged table."""
     registry = ToolRegistry()
-    register_builtin_tools(registry)
+    _register_builtin_tools(registry)
     keyed = tool_meta_by_name(tools=registry.all())
     listed = _table(tools=registry.all())
     assert set(keyed) == set(listed)

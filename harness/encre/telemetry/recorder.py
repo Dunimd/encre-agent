@@ -48,6 +48,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from encre.events.retry import RetryObservation
 from encre.kernel.services import get_store
 from encre.logging_config import get_logger
 from encre.policy_version import policy_versions_stamped
@@ -134,16 +135,6 @@ class TurnRecord:
     token_usage: dict[str, int] = field(default_factory=dict)
     model: str = ""
     channel: str = ""
-    timestamp: float = field(default_factory=time.time)
-
-
-@dataclass
-class RetryRecord:
-    """Record of a backend retry event."""
-    attempt: int
-    error_type: str  # "http_status", "exception"
-    error_detail: str
-    delay_s: float
     timestamp: float = field(default_factory=time.time)
 
 
@@ -306,7 +297,7 @@ class EncreTelemetry:
         self.tool_calls: list[ToolCallRecord] = []
         self.permission_decisions: list[PermissionDecisionRecord] = []
         self.turns: list[TurnRecord] = []
-        self.retries: list[RetryRecord] = []
+        self.retries: list[RetryObservation] = []
         self.total_redactions: int = 0  # secret redaction replacements
         self._session_started_at: float = time.time()
         self._output_dir: str = ""
@@ -597,7 +588,7 @@ class EncreTelemetry:
         """Record a backend retry event."""
         if not self.enabled:
             return
-        record = RetryRecord(
+        record = RetryObservation(
             attempt=attempt,
             error_type=error_type,
             error_detail=error_detail,
@@ -688,17 +679,22 @@ class EncreTelemetry:
         entry = {"event": "session_summary", "session_id": self.session_id, "parent_session_id": self.parent_session_id or None, **summary}
         logger.debug(json.dumps(entry, ensure_ascii=False))
         self._write_jsonl(entry)
-        # Best-effort final push of the buffered OTLP log records.
+        # Best-effort final push of the buffered OTLP log records plus the
+        # session-summary metrics payload through the same config-driven
+        # exporter.  When no exporter is configured, fall back to the
+        # env-only path (ENCRE_OTEL_ENDPOINT); both are fire-and-forget.
         if self._otlp is not None:
             with contextlib.suppress(Exception):
                 self._otlp.flush()
-        # Opt-in OTLP export (ENCRE_OTEL_ENDPOINT): fire-and-forget, never
-        # blocks or crashes the loop.
-        try:
-            from encre.telemetry.otlp import export_session_summary
-            export_session_summary(summary, self.session_id)
-        except Exception:
-            logger.debug("exception suppressed", exc_info=True)
+            with contextlib.suppress(Exception):
+                self._otlp.export_summary(summary, self.session_id)
+        else:
+            try:
+                from encre.telemetry.otlp import export_session_summary
+
+                export_session_summary(summary, self.session_id)
+            except Exception:
+                logger.debug("exception suppressed", exc_info=True)
         return summary
 
     def reset(self) -> None:

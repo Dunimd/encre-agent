@@ -848,7 +848,7 @@
   top: calc(100% - 4px);
   inset-inline-end: 8px;
   width: 260px;
-  max-height: 320px;
+  max-height: var(--dd-max-h, var(--dd-cap-h));
   overflow-y: auto;
   background: var(--glass-tint);
   border: 1px solid var(--border-control);
@@ -1056,7 +1056,7 @@
   top: calc(100% - 4px);
   inset-inline-end: 8px;
   width: 300px;
-  max-height: 340px;
+  max-height: var(--dd-max-h, var(--dd-cap-h));
   overflow-y: auto;
   background: var(--glass-tint);
   border: 1px solid var(--border-control);
@@ -1122,16 +1122,13 @@
   transition: width var(--transition-slow);
 }
 
-/* Unknown size / just started: the strip sweeps instead of filling
-   (the bar-version of Chrome's animated download ring). */
-.browser-dl-bar-fill.indeterminate {
-  width: 40% !important;
-  animation: browserDlSweep var(--loop-progress) var(--easing-standard) infinite;
-}
-
-@keyframes browserDlSweep {
-  0% { margin-inline-start: -40%; }
-  100% { margin-inline-start: 100%; }
+/* Unknown size / just started: the unified loading ring stands in for the
+   progress fill (see browser.ts). */
+.browser-dl-spinner {
+  display: flex;
+  align-items: center;
+  margin-top: 4px;
+  --ea-spinner-size: 12px;
 }
 
 /* Active-transfer badge on the toolbar download button (always visible even
@@ -1158,16 +1155,17 @@
   position: relative;
 }
 
-/* File-type tile: keeps the fallback square but shows the real glyph. The tile
-   must be its own positioning context so the inline SVG centers inside it
-   (the previous absolute-positioned lucide glyph escaped the box — the "empty
-   square" the user saw). */
+/* File-type tile: keeps the fallback square but shows the real icon. The tile
+   must be its own positioning context so the icon centers inside it (the
+   previous absolute-positioned glyph escaped the box — the "empty square" the
+   user saw). The icon is the shared `getFileIcon` data URI, so the download
+   list paints exactly what the file tree paints. */
 .browser-dl-tile {
   position: relative;
   color: var(--text-secondary);
 }
 
-.browser-dl-tile svg {
+.browser-dl-tile img {
   width: 14px;
   height: 14px;
   position: absolute;
@@ -1178,17 +1176,6 @@
 .browser-dl-tile.fallback::after {
   display: none;
 }
-
-/* File-type colour accents (the glyph is stroke=currentColor). */
-.browser-dl-tile-img   { color: #22a06b; }
-.browser-dl-tile-zip   { color: #d97706; }
-.browser-dl-tile-audio { color: var(--info); }
-.browser-dl-tile-video { color: #e11d48; }
-.browser-dl-tile-pdf   { color: #e5484d; }
-.browser-dl-tile-doc   { color: var(--info); }
-.browser-dl-tile-sheet { color: #16a34a; }
-.browser-dl-tile-slide { color: #ea580c; }
-.browser-dl-tile-code  { color: #64748b; }
 
 .browser-bookmarks-empty {
   padding: 14px 10px;

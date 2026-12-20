@@ -43,14 +43,29 @@
  */
 
 import { t } from "../i18n.js";
-import { emptyState, lucideIcon } from "../../ui/primitives.js";
+import { emptyState, loadingCenter, lucideIcon } from "../../ui/primitives.js";
 import { renderCrumbs } from "../../ui/crumbs.js";
 import { bindDropdownImpl, renderDropdownImpl, type DropdownOption } from "../../ui/dropdown.js";
 import { mountLogView, type LogViewHandle } from "../../ui/log_view.js";
 import { buildList, buildPager, escapeAttr, escapeHtml } from "./list.js";
-import { buildSessionList, channelLabel } from "./sessions.js";
+import { buildSessionList, channelLabel, type SessionListOptions } from "./sessions.js";
 import { MODULES, categoryById } from "./registry.js";
 import type { ColumnDef, DataProvider, ModuleRows, Row } from "./types.js";
+
+/**
+ * The automation panel's own wording for an execution state (`COMPLETED` /
+ * `FAILED` / `CANCELLED` / `RUNNING` / `PENDING`). The data center shows the
+ * record's state in the same words the panel does, and passes an unknown state
+ * through unchanged rather than inventing a label.
+ */
+function executionStateLabel(state: string): string {
+  if (state === "COMPLETED") return t("automation.stateSuccess");
+  if (state === "FAILED") return t("automation.stateFailed");
+  if (state === "CANCELLED" || state === "CANCELED") return t("automation.stateCancelled");
+  if (state === "RUNNING") return t("automation.stateRunning");
+  if (state === "PENDING") return t("automation.statePending");
+  return state;
+}
 
 export interface ModulePageOptions {
   provider: DataProvider;
@@ -104,6 +119,11 @@ export class ModulePage {
    *  set, the page shows that workspace's conversations as its second
    *  level; the first level is the workspace list itself. */
   private wsDrill: Row | null = null;
+  /** The record owner currently drilled into (sub-agent records and
+   *  automation history). Those two modules open on the owners -- the agent
+   *  that delegated a run, the automation task that fired -- and only that
+   *  owner's records form the second level, exactly like a workspace does. */
+  private ownerDrill: { id: string; name: string } | null = null;
 
   constructor(parent: HTMLElement, opts: ModulePageOptions) {
     this.opts = opts;
@@ -143,18 +163,46 @@ export class ModulePage {
       });
     }
 
+    // The two record modules drill once, the workspaces way: the first level
+    // lists the owners (the agent that delegated a run / the automation task
+    // that fired) with how many records each holds, and a click opens that
+    // owner's own records. Nothing deeper -- a run is a row, not a page.
+    if (opts.moduleId === "subagents" || opts.moduleId === "autohistory") {
+      this.root.addEventListener("click", (e) => {
+        const row = (e.target as HTMLElement).closest(".dc-sess-row") as HTMLElement | null;
+        const id = row?.dataset.sid;
+        if (!id) return;
+        if (this.ownerDrill) {
+          // A record row opens the conversation it ran: a sub-agent run and an
+          // automation firing both carry a session id, and the trace page
+          // already resolves both stores -- so a record is inspectable instead
+          // of being a dead row.
+          this.opts.onOpenSession?.(id);
+          return;
+        }
+        const group = this.ownerGroups().find((g) => String(g.id ?? "") === id);
+        if (group) this.enterOwner(group);
+      });
+    }
+
     // The run log is a live file the main process already parses and polls;
     // there is no record reader for it and there never needs to be one.
     if (opts.moduleId === "runlog") {
-      this.logView = mountLogView(this.slot());
+      this.logView = mountLogView(this.slot(), { toolbar: true });
       return;
     }
 
-    void this.opts.provider.fetchRows(opts.moduleId).then((data) => {
-      this.data = data;
-      this.renderFilter();
-      this.renderBody();
-    });
+    void this.opts.provider.fetchRows(opts.moduleId)
+      .then((data) => {
+        this.data = data;
+        this.renderFilter();
+        this.renderBody();
+      })
+      .catch(() => {
+        this.data = { rows: [], total: 0, truncated: false };
+        this.renderFilter();
+        this.renderBody();
+      });
   }
 
   /** Release the page's listeners, timer and DOM. */
@@ -195,26 +243,30 @@ export class ModulePage {
         ${bar}
       </div>
       <div class="dc-page-body">
-        <div class="dc-mod-content"></div>
+        <div class="dc-mod-content">${isLog ? "" : loadingCenter()}</div>
       </div>`;
 
     this.renderTrail();
 
   }
 
-  /** The breadcrumb trail. Three levels for a plain module; the workspaces
-   *  module gains a fourth (the drilled-into workspace) whose parent level
-   *  walks back to the workspace list. */
+  /** The breadcrumb trail. Three levels for a plain module; a drilled module
+   *  gains a fourth (the workspace / the record owner) whose parent level
+   *  walks back to its list. */
   private crumbTrail(): { label: string; onActivate?: () => void }[] {
     const cat = categoryById(this.opts.categoryId);
     const meta = this.meta;
+    const drilled = Boolean(this.wsDrill || this.ownerDrill);
     const trail = [
       { label: t("settings.dataCenter"), onActivate: () => this.opts.onRoot() },
       { label: cat ? t(cat.nameKey) : "", onActivate: () => this.opts.onBack() },
-      { label: meta ? t(meta.labelKey) : "", onActivate: this.wsDrill ? () => this.exitWorkspace() : undefined },
+      { label: meta ? t(meta.labelKey) : "", onActivate: drilled ? () => this.exitDrill() : undefined },
     ];
     if (this.wsDrill) {
       trail.push({ label: String(this.wsDrill.name ?? ""), onActivate: undefined });
+    }
+    if (this.ownerDrill) {
+      trail.push({ label: this.ownerDrill.name, onActivate: undefined });
     }
     return trail;
   }
@@ -230,7 +282,17 @@ export class ModulePage {
     this.wsDrill = ws;
     this.renderTrail();
     const slot = this.slot();
-    const sessions = await this.opts.provider.fetchRows("sessions");
+    slot.innerHTML = loadingCenter();
+    let sessions: ModuleRows;
+    try {
+      sessions = await this.opts.provider.fetchRows("sessions");
+    } catch {
+      if (!this.wsDrill || this.wsDrill !== ws) return;
+      this.wsDrill = null;
+      this.renderTrail();
+      this.renderBody();
+      return;
+    }
     // The drill-in can be exited while the fetch is in flight; only paint
     // if this workspace is still the one on screen.
     if (!this.wsDrill || this.wsDrill !== ws) return;
@@ -241,7 +303,7 @@ export class ModulePage {
       this.refreshIcons();
       return;
     }
-    slot.innerHTML = buildSessionList(mine, "message-square");
+    slot.innerHTML = buildSessionList(mine, { icon: "message-square", chips: false });
     this.refreshIcons();
   }
 
@@ -250,6 +312,58 @@ export class ModulePage {
     this.wsDrill = null;
     this.renderTrail();
     this.renderBody();
+  }
+
+  /** Back from a record owner to the owner list. */
+  private exitDrill(): void {
+    this.ownerDrill = null;
+    this.page = 1;
+    this.renderTrail();
+    this.renderBody();
+  }
+
+  /** Grouping key for a record row: its owner, or the shared "unknown"
+   *  bucket. Runs written before the delegating agent was stamped into the
+   *  session metadata carry no owner -- they are grouped as unknown, never
+   *  attributed to a guessed agent. */
+  private ownerGroupKey(row: Row): string {
+    return String(row.owner ?? "") || "__unowned";
+  }
+
+  /** The owner list: one row per agent / task, newest activity first. The
+   *  count is how many records that owner holds -- the same figure the
+   *  workspace list shows for conversations. */
+  private ownerGroups(): Row[] {
+    const groups = new Map<string, Row>();
+    for (const row of this.filtered()) {
+      const key = this.ownerGroupKey(row);
+      const updated = Number(row.updated ?? row.time ?? 0);
+      const existing = groups.get(key);
+      if (existing) {
+        existing.messages = Number(existing.messages ?? 0) + 1;
+        existing.updated = Math.max(Number(existing.updated ?? 0), updated);
+        continue;
+      }
+      const owner = String(row.owner ?? "");
+      groups.set(key, {
+        id: key,
+        name: String(row.owner_name ?? "") || (owner ? owner : t("datacenter.ownerUnknown")),
+        messages: 1,
+        updated,
+      });
+    }
+    return [...groups.values()].sort((a, b) => Number(b.updated ?? 0) - Number(a.updated ?? 0));
+  }
+
+  /** Open one owner's records. The rows are already in memory, so this is a
+   *  repaint -- no second fetch, and the list can never disagree with the
+   *  count that opened it. */
+  private enterOwner(group: Row): void {
+    this.ownerDrill = { id: String(group.id ?? ""), name: String(group.name ?? "") };
+    this.page = 1;
+    this.renderTrail();
+    this.renderBody();
+    this.root.querySelector(".dc-page-body")?.scrollTo({ top: 0 });
   }
 
   /**
@@ -312,13 +426,60 @@ export class ModulePage {
       this.paintEmpty();
       return;
     }
+    // Sub-agent records and automation history open on their owners -- the
+    // agent that delegated a run, the automation task that fired -- and a
+    // click opens that owner's own records. The same two-level shape as
+    // workspaces: a list of owners first, then what they hold.
+    if (this.opts.moduleId === "subagents" || this.opts.moduleId === "autohistory") {
+      if (!this.ownerDrill) {
+        const groups = this.ownerGroups();
+        if (!groups.length) {
+          this.paintEmpty();
+          return;
+        }
+        this.renderPaged(groups, (rs) => buildSessionList(rs, {
+          icon: meta.icon,
+          chips: false,
+          countKey: "datacenter.ownerRecords",
+        }));
+        return;
+      }
+      const mine = rows.filter((r) => this.ownerGroupKey(r) === this.ownerDrill!.id);
+      if (!mine.length) {
+        this.paintEmpty();
+        return;
+      }
+      if (this.opts.moduleId === "subagents") {
+        this.renderPaged(mine, (rs) => buildSessionList(rs, { icon: "subagent", chips: false }));
+      } else {
+        // A firing is a conversation-sized thing, not a table row: it draws
+        // the same single-line list (state badge, result, time) and opens the
+        // session it actually ran. The result text is the row's subject --
+        // the breadcrumb already names the task.
+        this.renderPaged(mine, (rs) => buildSessionList(
+          rs.map((r) => ({
+            ...r,
+            name: String(r.result || r.state || ""),
+            state: executionStateLabel(String(r.state ?? "")),
+          })),
+          { icon: "clock", badgeKey: "state", idKey: "session_id", count: false },
+        ));
+      }
+      return;
+    }
+
     // Conversations and workspaces are both records-with-identity, not
     // key/value rows: both render the same single-line list (`sessions.ts`),
-    // workspaces with a folder glyph. Only the channel filter stays from the
-    // generic table path.
+    // workspaces wearing the app's workspace glyph (`monitor`, the mark the
+    // workspace manager draws). A workspace row names no identity and no
+    // timestamp -- its breadcrumb already says the scope, and the one figure
+    // that matters is how many messages that workspace holds. Only the channel
+    // filter stays from the generic table path.
     if (this.opts.moduleId === "sessions" || this.opts.moduleId === "workspaces") {
-      const icon = this.opts.moduleId === "workspaces" ? "folder" : "message-square";
-      this.renderPaged(rows, (rs) => buildSessionList(rs, icon));
+      const opts: SessionListOptions = this.opts.moduleId === "workspaces"
+        ? { icon: "monitor", chips: false, time: false }
+        : { icon: "message-square" };
+      this.renderPaged(rows, (rs) => buildSessionList(rs, opts));
       return;
     }
     this.renderPaged(rows, (rs) => this.tableHtml(rs));

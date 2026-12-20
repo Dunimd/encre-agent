@@ -76,7 +76,16 @@ class _JsonToolPlugin(EncrePlugin):
         provides_tools=['json_tool'],
         provides_skills=["tool-json_tool"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # Format and minify rewrite the file in place, the query actions read it.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "file_read": ["**"],
+            "file_write": ["**"],
+        },
     )
 
     def get_tools(self) -> list:

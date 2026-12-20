@@ -44,6 +44,7 @@ Design rules:
 * The schema is broad. Vendors only declare what they actually document.
 """
 
+import re
 from typing import Any
 
 from encre import ProfileAdapter, ProviderProfile
@@ -52,7 +53,10 @@ __all__ = [
     "PROFILES",
     "PROVIDERS",
     "catalog_payload",
+    "get_label",
     "install_providers",
+    "known_provider_labels",
+    "provider_label",
 ]
 
 
@@ -816,10 +820,10 @@ def install_providers() -> None:
     for profile in PROFILES:
         register_backend_adapter(ProfileAdapter(profile))
 
-    from encre.provider_bedrock import BedrockBackend
-    from encre.provider_copilot import GitHubCopilotBackend
-    from encre.provider_local import LocalBackend
-    from encre.provider_ollama import OllamaBackend
+    from encre.backends.provider_bedrock import BedrockBackend
+    from encre.backends.provider_copilot import GitHubCopilotBackend
+    from encre.backends.provider_local import LocalBackend
+    from encre.backends.provider_ollama import OllamaBackend
 
     register_backend_adapter(
         SimpleBackendAdapter("ollama", OllamaBackend, protocol="openai-chat")
@@ -836,3 +840,78 @@ def install_providers() -> None:
         SimpleBackendAdapter("bedrock", BedrockBackend, protocol="anthropic")
     )
     _installed = True
+
+
+# ---------------------------------------------------------------------------
+# Human-readable provider labels
+
+# Tokens that should stay uppercase rather than title-cased.
+_ACRONYMS = {
+    "ai",
+    "api",
+    "gpt",
+    "glm",
+    "llm",
+    "mcp",
+    "oss",
+    "ui",
+    "url",
+}
+
+# A token that is numeric or a version-shaped blob (``4``, ``4o``, ``3.5``,
+# ``v1``) is preserved verbatim rather than title-cased.
+_VERSION_RE = re.compile(r"^v?\d[\d.]*[a-z]{0,3}$")
+
+_LABELS: dict[str, str] = {
+    str(entry.get("id") or "").strip().lower(): str(entry.get("label") or "").strip()
+    for entry in PROVIDERS
+    if isinstance(entry, dict) and entry.get("id") and entry.get("label")
+}
+
+
+def known_provider_labels() -> dict[str, str]:
+    """Return a copy of the catalog-backed ``id -> label`` mapping."""
+    return dict(_LABELS)
+
+
+def _pretty_slug(slug: str) -> str:
+    """Title-case an unknown provider/model slug so it renders nicely."""
+    tokens = re.split(r"[-_/]+", slug.strip())
+    rendered: list[str] = []
+    for token in tokens:
+        if not token:
+            continue
+        lower = token.lower()
+        if lower in _ACRONYMS:
+            rendered.append(token.upper())
+        elif _VERSION_RE.match(token):
+            rendered.append(token)
+        else:
+            rendered.append(token[:1].upper() + token[1:])
+    return " ".join(rendered) or slug.strip()
+
+
+def get_label(provider: Any) -> str:
+    """Resolve the display label for a provider slug.
+
+    Args:
+        provider: A provider id such as ``"deepseek"``.  ``None`` or an empty
+            value yields ``""``.
+
+    Returns:
+        The catalog label when known, otherwise a Title-Cased fallback.
+    """
+    if provider is None:
+        return ""
+    key = str(provider).strip()
+    if not key:
+        return ""
+    label = _LABELS.get(key.lower())
+    if label:
+        return label
+    return _pretty_slug(key)
+
+
+def provider_label(provider: Any) -> str:
+    """Alias for :func:`get_label` for call sites that read better this way."""
+    return get_label(provider)

@@ -47,18 +47,15 @@ agent creation never triggers a double-discovery.
 
 import asyncio
 import contextlib
-import json
 import os
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any
-
-import yaml
 
 if TYPE_CHECKING:
     from encre.goal import EncreGoalLoop
     from encre.swarm.session import EncreSwarmSession
 
-from encre.config import EncreConfig, SubAgentConfig
+from encre.config import EncreConfig
 from encre.contracts.evolution import EvolutionSignal, EvolutionSignalKind
 from encre.hooks.file_loader import load_project_hooks
 from encre.hooks.system import EncreHookSystem
@@ -69,12 +66,6 @@ from encre.improve.feedback.learner import EncreFeedbackLearner
 # (``encre.kernel.services``) so the loop never has to import this surface
 # module.  The historical private names are kept as aliases for callers that
 # still import them from ``encre.agent``.
-from encre.kernel.services import (
-    PROJECT_SKILLS_CANDIDATE_DIRS as _PROJECT_SKILLS_CANDIDATE_DIRS,
-)
-from encre.kernel.services import (
-    PROJECT_SUB_AGENT_CANDIDATE_DIRS as _PROJECT_SUB_AGENT_CANDIDATE_DIRS,
-)
 from encre.kernel.services import create_persona
 from encre.kernel.services import ensure_plugins_discovered
 from encre.kernel.services import (
@@ -95,7 +86,7 @@ from encre.recovery import RecoveryEngine
 from encre.safety import EncreSafetyEngine
 from encre.session import EncreSession
 from encre.skills.bundled import create_bundled_skills
-from encre.skills.registry import EncreSkillRegistry, parse_yaml_frontmatter
+from encre.skills.registry import EncreSkillRegistry
 from encre.slash_commands import (
     EncreCommandRegistry,
     load_project_commands,
@@ -107,38 +98,22 @@ from encre.utils.types import AgentEvent, TextDelta, ToolCallStart, ToolProgress
 
 logger = get_logger(__name__)
 
-# Process-wide flags that track which discovery / load steps have already run.
-# The registries they protect live in ``encre.kernel.services``; these flags
-# only describe this module's own loaders.
-# Upper bound for one MCP server's connect+discovery handshake.  Runs before
-# the first model request of a session, so an unresponsive server must fail
-# fast instead of silently blocking the turn.
-_MCP_CONNECT_TIMEOUT = 20.0
-
-# Labels of MCP servers that already timed out in this process.  A server that
-# cannot answer the handshake once will not answer it for the next session
-# either, and re-paying the full timeout on every new conversation reads as a
-# frozen agent.  Skipping them keeps the cost one-off.
-_MCP_UNREACHABLE_SERVERS: set[str] = set()
-
+# Process-wide state for the harness-internal built-in skills and the
+# plugin-owned skills mirrored onto the shared skill registry.  User-facing
+# skills are plugin contributions only: the old user/project/EA-package disk
+# scanners are gone, so the shared registry is reconciled from activated
+# plugins (``sync_shared_plugin_skills``) instead.
 _BUNDLED_SKILLS_LOADED = False
-_USER_SKILLS_LOADED_DIRS: set[str] = set()
-_PROJECT_SKILLS_LOADED_DIRS: set[str] = set()
-_PROJECT_SUB_AGENT_LOADED_DIRS: set[str] = set()
+_SHARED_PLUGIN_SKILLS: dict[str, Any] = {}
 
 
 def _ensure_bundled_skills_loaded(registry: EncreSkillRegistry) -> None:
-    """Populate *registry* with the built-in skills shipped with the harness.
+    """Register the harness-internal built-in skills on *registry*.
 
-    Bundled skills come from three places: the declarative
-    :func:`create_bundled_skills` factory, a local ``skills/builtin`` directory
-    that documents the six inlined primitive tools (file_read/file_write/
-    file_edit/bash/web_search/web_fetch — they live next to this module
-    because the tools themselves are inlined into the harness rather than in
-    a standalone EA package), and the ``skills/`` directory of every installed
-    EA package.  The load is idempotent: the module-level flag short-circuits
-    repeat calls, and the ``list_all()`` check re-runs the loaders if the
-    registry was somehow emptied between calls.
+    Only programmatic skills (``create_bundled_skills``) and the static
+    ``skills/builtin`` guides for the mandatory built-in tools live here.
+    User, project and EA-package skill directories are intentionally not
+    scanned: every user-facing skill is owned by an activated plugin.
     """
     global _BUNDLED_SKILLS_LOADED
     if _BUNDLED_SKILLS_LOADED and registry.list_all():
@@ -152,198 +127,33 @@ def _ensure_bundled_skills_loaded(registry: EncreSkillRegistry) -> None:
             registry.load_from_dir(_builtin_skills_dir, source=SkillSource.BUNDLED)
         except Exception as e:  # pragma: no cover - defensive
             logger.warning(f"Failed to load builtin tool skills: {e}")
-
-    # Load skills bundled inside EA packages (ea_tool_* / ea_skill_*).  Resolves
-    # via the directory scan so it works both in editable installs and inside
-    # PyInstaller frozen bundles (where packages live under _internal/).
-    _ensure_ea_package_skills_loaded(registry)
     _BUNDLED_SKILLS_LOADED = True
 
 
-def _ensure_ea_package_skills_loaded(registry: EncreSkillRegistry) -> None:
-    """Register skills shipped in each EA package's ``skills/`` directory.
+def sync_shared_plugin_skills() -> None:
+    """Reconcile the shared skill registry with activated plugins' skills.
 
-    Packages are located by the automatic directory scan in
-    :mod:`encre.plugins.ea_scan` — dropping a new package into ``ea_tools/``
-    is enough, no hardcoded module list.  Individual package failures are
-    swallowed and logged so one bad package cannot take down every other
-    bundled skill in the same process.
+    Skills are plugin contributions: the registry keeps exactly the skills
+    returned by ``PluginRegistry.get_all_skills()`` for currently activated
+    plugins.  Deactivated/uninstalled plugins' skills and any legacy
+    hand-written entries are withdrawn instead of lingering in the catalogue.
     """
-    from encre.plugins.ea_scan import bundled_deployed_names, iter_ea_packages
-    from encre.skills.types import SkillSource
-
-    # Single source of truth for "shipped with the build": the deploy
-    # ledger.  Tier fields are advisory — market wheels, hand-installed zips
-    # and unified-pipeline packages may omit or misstate them — so anything
-    # NOT in the ledger is user material and loads as MANAGED, which the
-    # skill catalogue lists.  Bundled packages keep their caller's source
-    # and stay invisible, as before.  MANAGED also outranks USER by design:
-    # a package the user installed intentionally shadows a same-named
-    # hand-written skill.
-    bundled = bundled_deployed_names()
-    for pkg in iter_ea_packages():
-        if pkg.skills_dir is None:
-            continue
-        pkg_source = SkillSource.BUNDLED if pkg.pkg_dir.name in bundled else SkillSource.MANAGED
-        try:
-            registry.load_from_dir(str(pkg.skills_dir), source=pkg_source)
-        except Exception as e:  # pragma: no cover - defensive
-            logger.warning(f"Failed to load EA package skills from {pkg.name}: {e}")
-
-
-def _ensure_user_skills_loaded(registry: EncreSkillRegistry, skills_dir: str) -> None:
-    """Load user-level skills from *skills_dir*, at most once per directory.
-
-    User skills live in the per-user data directory (typically
-    ``<data_dir>/skills``) and are scoped :class:`SkillSource.USER`.  The
-    ``_USER_SKILLS_LOADED_DIRS`` set is keyed by the *absolute* directory
-    string so a second agent created with the same path does not re-scan the
-    disk; a fresh path (different user profile) gets its own load.
-    """
-    global _USER_SKILLS_LOADED_DIRS
-    if skills_dir in _USER_SKILLS_LOADED_DIRS:
-        return
-    from encre.skills.types import SkillSource
-
-    registry.load_from_dir(skills_dir, source=SkillSource.USER)
-    _USER_SKILLS_LOADED_DIRS.add(skills_dir)
-
-
-def _ensure_project_skills_loaded(registry: EncreSkillRegistry, workspace_path: str) -> None:
-    """Load project-level skills from the active workspace.
-
-    Scans well-known directories (``.encre/skills`` and ``.claude/skills``)
-    and reuses :meth:`EncreSkillRegistry.load_from_dir` with
-    :class:`SkillSource.PROJECT` so the standard priority/override logic
-    in the registry decides which copy of a same-named skill wins.  An
-    empty *workspace_path* is treated as "no workspace" and short-circuits
-    the whole scan, which keeps the agent usable from a bare ``python -c``
-    invocation outside a project tree.
-    """
-    global _PROJECT_SKILLS_LOADED_DIRS
-    if not workspace_path:
-        return
-    from encre.skills.types import SkillSource
-
-    for rel in _PROJECT_SKILLS_CANDIDATE_DIRS:
-        full = os.path.join(workspace_path, rel)
-        if full in _PROJECT_SKILLS_LOADED_DIRS:
-            continue
-        if not os.path.isdir(full):
-            continue
-        try:
-            registry.load_from_dir(full, source=SkillSource.PROJECT)
-            _PROJECT_SKILLS_LOADED_DIRS.add(full)
-        except Exception as e:  # pragma: no cover - defensive
-            logger.warning("Failed to load project skills from %s: %s", full, e)
-
-
-def _load_sub_agent_file(path: str) -> SubAgentConfig | None:
-    """Parse a single project-level sub-agent definition file.
-
-    Supports ``.json``, ``.yaml``/``.yml`` and ``.md`` (YAML frontmatter +
-    body as ``system_prompt``).  For Markdown the frontmatter carries the
-    metadata (name, description, tool_policy) and the body becomes the
-    system prompt, matching the convention used by Claude Code agents.
-    Returns ``None`` when the file is missing a valid ``name`` so the caller
-    can skip silently — a malformed file should not prevent the rest of the
-    directory from loading.
-    """
+    registry = _get_shared_skill_registry_raw()
+    for name, skill in list(_SHARED_PLUGIN_SKILLS.items()):
+        if registry.lookup(name) is skill:
+            registry.unregister(name)
+    _SHARED_PLUGIN_SKILLS.clear()
+    plugin_registry = _get_shared_plugin_registry_raw()
     try:
-        with open(path, encoding="utf-8") as f:
-            content = f.read()
-    except (OSError, UnicodeDecodeError) as e:
-        logger.debug("Could not read project sub-agent file %s: %s", path, e)
-        return None
-
-    data: dict[str, Any] = {}
-    body = ""
-    lower = path.lower()
-    if lower.endswith(".json"):
-        try:
-            data = json.loads(content)
-        except json.JSONDecodeError as e:
-            logger.warning("Failed to parse project sub-agent JSON %s: %s", path, e)
-            return None
-    elif lower.endswith(".yaml") or lower.endswith(".yml"):
-        try:
-            data = yaml.safe_load(content) or {}
-        except yaml.YAMLError as e:
-            logger.warning("Failed to parse project sub-agent YAML %s: %s", path, e)
-            return None
-    elif lower.endswith(".md"):
-        metadata, body = parse_yaml_frontmatter(content)
-        data = metadata
-    else:
-        return None
-
-    if not isinstance(data, dict):
-        return None
-
-    name = str(data.get("name", "")).strip().lower().replace("_", "-")
-    if not name:
-        return None
-
-    system_prompt = str(data.get("system_prompt") or data.get("prompt") or "").strip()
-    if not system_prompt and body:
-        system_prompt = body.strip()
-    description = str(data.get("description", "")).strip()
-    tool_policy = str(data.get("tool_policy") or data.get("policy") or "all").strip()
-    hidden = bool(data.get("hidden", False))
-
-    return SubAgentConfig(
-        name=name,
-        description=description,
-        system_prompt=system_prompt,
-        hidden=hidden,
-        tool_policy=tool_policy,
-    )
-
-
-def _ensure_project_sub_agents_loaded(agent: EncreAgent, workspace_path: str) -> None:
-    """Load project-level sub-agents from the active workspace.
-
-    Scans well-known directories (``.encre/agents``, ``.claude/agents`` and
-    ``.codex/agents``) and merges valid definitions into
-    ``agent.config.sub_agents``.  Project-level entries override builtins or
-    global-config entries with the same name, matching the
-    project-overrides-global convention: the caller's own files always win
-    over the shipped defaults.  Files are read in sorted order so the result
-    is deterministic across machines and test runs.
-    """
-    global _PROJECT_SUB_AGENT_LOADED_DIRS
-    if not workspace_path:
-        return
-
-    for rel in _PROJECT_SUB_AGENT_CANDIDATE_DIRS:
-        full = os.path.join(workspace_path, rel)
-        if full in _PROJECT_SUB_AGENT_LOADED_DIRS:
-            continue
-        if not os.path.isdir(full):
-            continue
-        _PROJECT_SUB_AGENT_LOADED_DIRS.add(full)
-        try:
-            loaded: list[SubAgentConfig] = []
-            seen: set[str] = set()
-            for entry in sorted(os.listdir(full)):
-                if entry.startswith("."):
-                    continue
-                file_path = os.path.join(full, entry)
-                if not os.path.isfile(file_path):
-                    continue
-                sub_agent = _load_sub_agent_file(file_path)
-                if sub_agent is None or sub_agent.name in seen:
-                    continue
-                loaded.append(sub_agent)
-                seen.add(sub_agent.name)
-
-            # Project entries override existing same-name agents.
-            agent.config.sub_agents = [
-                sa for sa in getattr(agent.config, "sub_agents", []) if sa.name not in seen
-            ]
-            agent.config.sub_agents.extend(loaded)
-        except Exception as e:  # pragma: no cover - defensive
-            logger.warning("Failed to load project sub-agents from %s: %s", full, e)
+        skills = plugin_registry.get_all_skills()
+    except Exception:
+        logger.debug("Failed to read plugin skills", exc_info=True)
+        skills = []
+    for skill in skills:
+        registry.register(skill)
+        skill_name = getattr(skill, "name", "")
+        if skill_name and registry.lookup(skill_name) is skill:
+            _SHARED_PLUGIN_SKILLS[skill_name] = skill
 
 
 class _PluginBackendAdapter:
@@ -372,19 +182,15 @@ class _PluginBackendAdapter:
 
 
 def _get_shared_skill_registry() -> EncreSkillRegistry:
-    """Return the process-wide skill registry, fully populated.
+    """Return the process-wide skill registry, populated from active plugins.
 
-    The registry object itself is owned by :mod:`encre.kernel.services` (the
-    kernel must be able to reach it without importing this surface module);
-    this function adds the agent-surface loaders on top.  User skills are
-    re-added on every call because they depend on :func:`get_data_dir`, which
-    can change between calls when the data directory is relocated at runtime.
+    Internal built-in skills (hidden tool guides + programmatic skills) are
+    registered once; every user-facing skill is mirrored from the activated
+    plugins via :func:`sync_shared_plugin_skills`.
     """
     registry = _get_shared_skill_registry_raw()
     _ensure_bundled_skills_loaded(registry)
-    from encre.config import get_data_dir
-
-    _ensure_user_skills_loaded(registry, str(get_data_dir() / "skills"))
+    sync_shared_plugin_skills()
     return registry
 
 
@@ -454,14 +260,22 @@ class EncreAgent:
         # appended only when the user has not already defined a same-named
         # agent, so user config always wins over the shipped defaults.
         from encre.agents.builtin import get_builtin_sub_agents
+        from encre.config import SubAgentConfig as _SubAgentConfig
 
+        normalized_sub_agents = []
+        for sa in self.config.sub_agents or []:
+            if isinstance(sa, dict):
+                try:
+                    sa = _SubAgentConfig.from_dict(sa)
+                except Exception:
+                    continue
+            if sa is not None:
+                normalized_sub_agents.append(sa)
+        self.config.sub_agents = normalized_sub_agents
         existing_names = {sa.name for sa in self.config.sub_agents}
         for builtin in get_builtin_sub_agents():
             if builtin.name not in existing_names:
                 self.config.sub_agents.append(builtin)
-        # Load project-level sub-agents for the active workspace. Project
-        # entries override builtins/global-config entries with the same name.
-        _ensure_project_sub_agents_loaded(self, self.config.workspace)
         self.telemetry = EncreTelemetry(
             enabled=self.config.telemetry_enabled,
             otlp_config=self.config,
@@ -486,10 +300,6 @@ class EncreAgent:
         self.skill_registry = skill_registry or (
             _get_shared_skill_registry_raw() if defer_plugins else _get_shared_skill_registry()
         )
-        # Load project-level skills for the active workspace.  This is a
-        # no-op when no workspace is configured or when neither
-        # .encre/skills nor .claude/skills exists in the workspace root.
-        _ensure_project_skills_loaded(self.skill_registry, self.config.workspace)
         # Slash commands follow the same project-discovery pattern as
         # skills: builtin commands stay registered, project-level
         # ``.encre/commands`` and ``.claude/commands`` files are layered
@@ -511,7 +321,11 @@ class EncreAgent:
         # sees the same one.
         if self.config.workspace:
             try:
-                load_project_hooks(self.hook_system, self.config.workspace)
+                load_project_hooks(
+                    self.hook_system,
+                    self.config.workspace,
+                    trusted=bool(getattr(self.config, "trust_project_hooks", False)),
+                )
             except Exception as e:  # pragma: no cover - defensive
                 logger.warning("Failed to load project hooks: %s", e)
         try:
@@ -554,6 +368,8 @@ class EncreAgent:
             # through the seam instead of reaching back into the surface.
             agent_factory=EncreAgent,
         )
+        with contextlib.suppress(Exception):
+            self.loop._rules_loader.set_plugin_registry(self.plugin_registry)
         self._wire_tools()
         self._plugin_host = PluginHost(
             tool_registry=self.tool_registry,
@@ -568,7 +384,7 @@ class EncreAgent:
         # configured MCP server is expensive and depends on the plugin
         # contributions being in place, so it is deferred until the first
         # turn rather than at construction time.
-        self._mcp_tools: list[Any] = []
+        self._mcp_manager: Any = None
         self._mcp_initialized = False
         # Skill-learning engine: crystallises repeated tool patterns into
         # auto-generated skills on the main agent path (started lazily on
@@ -677,7 +493,7 @@ class EncreAgent:
             )
             governor.ensure_started()
         except Exception:
-            logger.debug("[agent] ember governor start failed", exc_info=True)
+            logger.debug("[agent] firmiana governor start failed", exc_info=True)
         # Lazy-init MCP connections on first run
         if not self._mcp_initialized:
             await self._init_mcp()
@@ -846,15 +662,11 @@ class EncreAgent:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": f"Conversation excerpt:\n{excerpt}"},
         ]
-        from encre.utils.types import BackendFinish, BackendText
+        from encre.model_gateway import ModelGateway
 
         full_text = ""
         try:
-            async for event in learner.chat(messages=messages, max_tokens=400, stream=False):
-                if isinstance(event, BackendText):
-                    full_text += event.text
-                elif isinstance(event, BackendFinish):
-                    break
+            full_text = await ModelGateway(learner).complete(messages, max_tokens=400)
         except Exception:
             logger.warning("[agent] deep-learn model call failed", exc_info=True)
             return
@@ -1073,9 +885,23 @@ class EncreAgent:
             if getattr(t, "name", "") not in builtin_tool_names
         )
 
-        # Inject plugin skills
+        # Inject plugin skills.  Reconciled like tools/hooks: skills this pass
+        # registered last time are removed first so a deactivated/uninstalled
+        # plugin's skills stop showing up in the catalogue and the model's
+        # skill list instead of lingering in the registry.  Only skills the
+        # plugin pass actually owns are tracked (a higher-priority user skill
+        # with the same name is never unregistered by the next reload).
+        previous = getattr(self, "_plugin_skills", {}) or {}
+        for skill_name, skill_obj in previous.items():
+            if self.skill_registry.lookup(skill_name) is skill_obj:
+                self.skill_registry.unregister(skill_name)
+        active_plugin_skills: dict[str, Any] = {}
         for skill in self.plugin_registry.get_all_skills():
             self.skill_registry.register(skill)
+            skill_name = getattr(skill, "name", "")
+            if skill_name and self.skill_registry.lookup(skill_name) is skill:
+                active_plugin_skills[skill_name] = skill
+        self._plugin_skills = active_plugin_skills
 
         # Inject plugin hooks.  Descriptors carry the handler plus
         # registration metadata (priority / timeout / source).  Each
@@ -1191,7 +1017,19 @@ class EncreAgent:
         plugin set has not changed on disk — only the activation flags.
         """
         self._plugins_loaded = True
-        return self.load_plugins(discover=False)
+        count = self.load_plugins(discover=False)
+        # Plugin-owned rules / skills changed: drop the cached rule documents
+        # and the memoised system prompt so the next turn rebuilds them.
+        loop = getattr(self, "loop", None)
+        if loop is not None:
+            loader = getattr(loop, "_rules_loader", None)
+            clear = getattr(loader, "clear_cache", None)
+            if callable(clear):
+                clear()
+            if hasattr(loop, "_sys_prompt_cache"):
+                loop._sys_prompt_cache = None
+                loop._sys_prompt_cache_key = None
+        return count
 
     def _on_plugins_changed(self) -> None:
         """Resync live contributions after a registry plugin-set change.
@@ -1295,105 +1133,62 @@ class EncreAgent:
         configured URL allowlist (SSRF defense).  Servers with no command
         and no URL are silently skipped.
         """
-        from encre.tools.mcp import EncreMCPTool
+        from encre.tools.mcp_manager import MCPManager, MCPServerSpec
 
-        # Allowlist of configured MCP HTTP URLs a model may connect to via
-        # execute(server_url=...); anything else is refused (SSRF defense).
-        configured_urls = [
-            str(server.get("url") or server.get("server_url", "")).rstrip("/")
-            for server in self.config.mcp_servers
-        ]
-        configured_urls = [u for u in configured_urls if u]
-
-        for server in self.config.mcp_servers:
-            # Support both old (enabled) and new (disabled) field names
-            enabled_old = server.get("enabled", True)
-            disabled_new = server.get("disabled", False)
-            if isinstance(enabled_old, bool):
-                if not enabled_old:
-                    continue
-            elif disabled_new:
+        specs: list[MCPServerSpec] = []
+        for index, server in enumerate(self.config.mcp_servers):
+            if not isinstance(server, dict):
                 continue
-
-            # Support both old (transport) and new (type) field names
-            transport = server.get("type") or server.get("transport", "stdio")
-            command = server.get("command", "")
-            args = server.get("args", [])
-            # Support both old (server_url) and new (url) field names
-            server_url = server.get("url") or server.get("server_url", "")
-            env = server.get("env")
-            cwd = server.get("cwd")
-            # Support both old (http_timeout) and new (timeout) field names
-            http_timeout = server.get("timeout") or server.get("http_timeout", 60.0)
-
-            # Skip if no command for stdio or no URL for http
+            enabled_old = server.get("enabled", True)
+            if isinstance(enabled_old, bool) and not enabled_old:
+                continue
+            if server.get("disabled"):
+                continue
+            transport = str(server.get("type") or server.get("transport", "stdio")).lower()
+            command = str(server.get("command", "") or "")
+            args = [str(a) for a in (server.get("args") or [])]
+            server_url = str(server.get("url") or server.get("server_url", "") or "")
             if transport == "http":
                 if not server_url:
                     continue
+                command = ""
+                args = []
             elif not command:
                 continue
-
-            # Build full command as a list to preserve argument boundaries
-            # (avoids fragile string re-tokenisation, especially on Windows
-            # where the shell would otherwise re-split quoted arguments).
-            full_command = [command, *(str(a) for a in args)] if args else [command]
-
-            label = str(server.get("name") or command or server_url or "mcp")
-            if label in _MCP_UNREACHABLE_SERVERS:
-                logger.debug("[mcp] skipping %s (timed out earlier in this process)", label)
-                continue
+            raw = dict(server)
+            raw.update(
+                {
+                    "command": command,
+                    "args": args,
+                    "url": server_url if transport == "http" else "",
+                    "timeout": float(server.get("timeout") or server.get("http_timeout") or 60.0),
+                }
+            )
+            label = str(server.get("name") or command or server_url or f"mcp{index}")
             try:
-                mcp_tool = EncreMCPTool(
-                    command=full_command if transport == "stdio" else "",
-                    server_url=server_url if transport == "http" else "",
-                    env=env if env else None,
-                    cwd=cwd or None,
-                    http_timeout=float(http_timeout) if http_timeout else 60.0,
-                    allowed_server_urls=configured_urls,
-                )
-                # The connect+discovery handshake is bounded per server.  A
-                # server that spawns but never answers ``initialize`` used to
-                # stall the whole turn before the first model request: the run
-                # produced no frame, no error and no timeout, so the UI sat on
-                # its placeholder forever.  Timing out here degrades that one
-                # server to "no tools" instead of freezing the session.
-                logger.info("[mcp] connecting %s (timeout=%.0fs)", label, _MCP_CONNECT_TIMEOUT)
-                await asyncio.wait_for(
-                    mcp_tool.register_with(self.tool_registry, prefix="mcp__"),
-                    timeout=_MCP_CONNECT_TIMEOUT,
-                )
-                self._mcp_tools.append(mcp_tool)
-                logger.info("[mcp] connected %s", label)
-            except TimeoutError:
-                _MCP_UNREACHABLE_SERVERS.add(label)
-                logger.error(
-                    "[mcp] connect timed out after %.0fs: %s (server skipped)",
-                    _MCP_CONNECT_TIMEOUT,
-                    label,
-                )
-                with contextlib.suppress(Exception):
-                    await asyncio.wait_for(mcp_tool._disconnect(), timeout=5.0)
-            except Exception:
-                import logging
+                specs.append(MCPServerSpec.from_dict(label, raw))
+            except Exception as exc:
+                logger.warning("[mcp] skipping invalid server %s: %s", label, exc)
 
-                logging.getLogger("encre.agent").exception(
-                    "Failed to connect MCP server: %s", server.get("name", command)
-                )
+        manager = MCPManager(self.tool_registry)
+        self._mcp_manager = manager
+        results = await manager.start_all(specs)
+        for name, status in results.items():
+            if status == "ok":
+                logger.info("[mcp] connected %s", name)
+            elif status.startswith("error"):
+                logger.warning("[mcp] %s: %s", name, status)
 
     async def _disconnect_mcp(self) -> None:
         """Disconnect all MCP servers and remove their tools from the registry."""
-        # Remove discovered MCP tool entries from the registry.  The key
-        # prefix ``mcp__`` is the stable contract used by
-        # ``register_with(prefix="mcp__")`` above.
+        manager = self._mcp_manager
+        self._mcp_manager = None
+        if manager is not None:
+            with contextlib.suppress(Exception):
+                await manager.stop_all()
         mcp_keys = [k for k in self.tool_registry.list_tools() if k.startswith("mcp__")]
         for key in mcp_keys:
             self.tool_registry._tools.pop(key, None)
-
-        # Disconnect MCP clients
-        for mcp in self._mcp_tools:
-            with contextlib.suppress(Exception):
-                await mcp._disconnect()
-        self._mcp_tools.clear()
 
     async def reconnect_mcp(self) -> None:
         """Disconnect old MCP connections and reconnect with current config.

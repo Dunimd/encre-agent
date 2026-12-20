@@ -7,8 +7,8 @@ and `_translate_key` / `_CDP_KEYS` (friendly key name -> CDP key id).
 from __future__ import annotations
 
 from encre.computer._browser_input import (
-    BrowserInputMixin,
     _CDP_KEYS,
+    BrowserInputMixin,
     _translate_key,
 )
 

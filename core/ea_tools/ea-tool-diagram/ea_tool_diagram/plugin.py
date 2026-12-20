@@ -88,7 +88,19 @@ class _DiagramPlugin(EncrePlugin):
         provides_tools=['diagram'],
         provides_skills=["tool-diagram"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # Sources are written next to the output, ``dot``/``mmdc``/``plantuml``
+        # are spawned for the local renderers, and the remote fallbacks post to
+        # ``mermaid.ink`` and ``plantuml.com``.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "network": ["mermaid.ink", "plantuml.com"],
+            "file_write": ["**"],
+            "process_spawn": ["dot", "mmdc", "plantuml"],
+        },
     )
 
     def get_tools(self) -> list:

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -859,7 +860,12 @@ class EncreConfig:
     max_tokens: int = 4096
     max_turns: int = 0
     tool_result_max_chars: int = 80000
-    permission_mode: PermissionMode = "bypass"
+    permission_mode: PermissionMode = "auto"
+    # Per-tool execution deadline in seconds; 0 disables the deadline.
+    tool_timeout_seconds: float = 300.0
+    # Project-local hook files execute arbitrary commands.  They stay inert
+    # until the operator explicitly opts in for a workspace.
+    trust_project_hooks: bool = False
     slash_command_mode: str = ""
     # Active slash *command* (distinct from a mode).  A command is a
     # sticky one-shot-style prompt injection: once activated it stays in
@@ -958,6 +964,15 @@ class EncreConfig:
     # sub-agents reply in the same language the main agent replies in);
     # an explicit code (e.g. "en") pins the sub-agent to that language.
     sub_agent_language_preference: str = "auto"
+    # Time display preferences consumed by both the desktop renderer and the
+    # backend display helpers (encre.time_format).  ``timezone`` is an IANA
+    # zone name or the sentinel ``"system"`` (follow the OS timezone);
+    # ``date_format`` is one of the numeric patterns offered in the settings
+    # UI; ``time_format`` is ``"24h"`` or ``"12h"``.  Persisted in the ui
+    # overlay like every other presentation preference.
+    timezone: str = "system"
+    date_format: str = "YYYY-MM-DD"
+    time_format: str = "24h"
     default_link_behavior: str = "ask"
     auto_expand: bool = True
     # Display density of the desktop's assistant execution timeline:
@@ -1143,6 +1158,12 @@ class EncreConfig:
     # fields are the durable source of truth.
     theme: str = "system"
     theme_skin: str = "ink"
+    # Local account display name shown in the Account settings page and the
+    # encre-menu quick card. Empty = use the operating system account name
+    # (resolved by the Electron main process, never persisted here). The local
+    # account is a real on-device identity; future remote-service binding will
+    # attach to this model, so the override lives in the durable UI overlay.
+    account_display_name: str = ""
     # ESD sidebar launcher tile visibility (Settings > General). Default on.
     esd_sidebar_launcher: bool = True
     # Browser credential auto-save bridge to the main process. Default on.
@@ -1220,12 +1241,13 @@ class EncreConfig:
     device_context_enabled: bool = True
     # Cache TTL (seconds) for collected device context before re-probing.
     device_context_cache_ttl: int = 86400
-    # Per-provider opt-in whitelist (see device/context/manager.py): a
-    # non-empty list narrows the catalog to exactly those providers, an
-    # empty list means "no restriction", i.e. every provider stays on.
-    # Provider names: platform_info, hardware_info, gpu_info, display_info,
-    # network_info, location_info, sensor_info, battery_info.
-    device_context_providers: list[str] = field(default_factory=list)
+    # Per-category permission map for the app-wide Device Permissions control
+    # (see encre.device.permissions).  Categories: system, hardware, gpu,
+    # display, network, location, sensors, battery, input.  Missing entries
+    # default to allowed; the master ``device_context_enabled`` switch still
+    # gates every category.  Replaces the retired provider whitelist
+    # ``device_context_providers`` (legacy values are migrated on load).
+    device_permissions: dict[str, bool] = field(default_factory=dict)
     # Network proxy (settings panel -> General -> Network).  Routing knobs
     # consumed by ``encre.proxy_env.apply_network_proxy``: the mode is
     # mirrored onto the standard proxy environment variables at startup and
@@ -1635,11 +1657,23 @@ class EncreConfig:
                 for a in kwargs["agents"]
             ]
 
-        if "sub_agents" in kwargs and isinstance(kwargs["sub_agents"], list):
-            kwargs["sub_agents"] = [
-                SubAgentConfig.from_dict(s) if isinstance(s, dict) else s
-                for s in kwargs["sub_agents"]
+        if "agents" in kwargs and isinstance(kwargs["agents"], list):
+            kwargs["agents"] = [
+                AgentConfig.from_dict(a) if isinstance(a, dict) else a
+                for a in kwargs["agents"]
             ]
+
+        if "sub_agents" in kwargs and isinstance(kwargs["sub_agents"], list):
+            converted_sub_agents: list[Any] = []
+            for sa in kwargs["sub_agents"]:
+                if isinstance(sa, dict):
+                    try:
+                        converted_sub_agents.append(SubAgentConfig.from_dict(sa))
+                    except Exception:
+                        continue
+                elif sa is not None:
+                    converted_sub_agents.append(sa)
+            kwargs["sub_agents"] = converted_sub_agents
 
         if "permissions" in kwargs and isinstance(kwargs["permissions"], dict):
             kwargs["permissions"] = PermissionsConfig.from_dict(kwargs["permissions"])
@@ -1689,8 +1723,9 @@ class EncreConfig:
             result["models"] = [m.to_dict(encrypt_api_keys=encrypt_api_keys) if isinstance(m, ModelConfig) else m for m in flat_models]
         if self.agents:
             result["agents"] = [a.to_dict() if isinstance(a, AgentConfig) else a for a in self.agents]
-        if self.sub_agents:
-            result["sub_agents"] = [s.to_dict() if isinstance(s, SubAgentConfig) else s for s in self.sub_agents]
+        # ``sub_agents`` is runtime state (hidden built-in role templates plus
+        # agents contributed by activated plugins).  Legacy hand-written
+        # sub-agents are no longer read from or written to config files.
 
         # Flatten adapter_configs -> flat adapter_* keys for frontend compatibility
         for adapter_id, fields in self.adapter_configs.items():

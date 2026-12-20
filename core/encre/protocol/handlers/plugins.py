@@ -21,23 +21,19 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin lifecycle handlers: install and uninstall.
+"""Plugin lifecycle handlers: install, uninstall, enable and disable.
 
 Every install path lands under ``<data_dir>/plugins/``, the root the
-``encre.plugins.ea_scan`` directory scanner reads, in one of two shapes: a
-declarative package (``encre-plugin.json`` plus static files) or a
-self-contained EA Python package (``pyproject.toml`` + importable module
-exposing a ``create_plugin`` factory).  Three install routes feed them:
+``encre.plugins.ea_scan`` directory scanner reads, as a standard EA Python
+plugin package (``pyproject.toml`` + an importable ``ea_*`` module exposing a
+``create_plugin`` factory + its static payload).  Two install routes feed it:
 
 * manual configuration (sub-agent / MCP server) is converted by
-  :mod:`encre.plugins.packaging` into a declarative package;
-* a manifest-format zip (``encre-plugin.json`` plus static files) is rewritten
-  as a declarative package by :func:`_convert_legacy_package`; a zip that also
-  ships ``plugin.py`` must be built as a standard EA package with the
-  ``encre-plugin`` CLI;
-* a standard package ships as-is (a ``.whl`` wheel, unpacked by
-  :func:`_install_wheel_package`, or a zip of an existing package, handled by
-  :func:`_install_ea_package_zip`).
+  :mod:`encre.plugins.packaging` into a standard Python package;
+* uploaded archives (a wheel, a standard EA Python package zip, a plain skill
+  zip holding ``SKILL.md``, or a legacy ``encre-plugin.json`` zip) are
+  installed or converted by
+  :func:`encre.plugins.packaging.install_uploaded_package`.
 
 Standard packages are tier ``user``, so discovery registers them PENDING and
 the install click itself confirms activation (the only point where plugin code
@@ -55,13 +51,8 @@ exactly like directory-scanned plugins.
 from __future__ import annotations
 
 import asyncio
-import base64
-import hashlib
-import io
-import json
 import logging
 import shutil
-import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -78,9 +69,22 @@ from encre.server.protocol import (
 
 logger = logging.getLogger("encre.transport.ws")
 
-# Size guards: an installed plugin package must stay well below these limits.
-_MAX_ZIP_BYTES = 32 * 1024 * 1024
-_MAX_UNPACKED_BYTES = 128 * 1024 * 1024
+
+def _log_resync_failure(task: asyncio.Future[Any]) -> None:
+    """Surface a background resync failure instead of losing it on the task.
+
+    :meth:`PluginHandlers._resync_agent_plugins` already swallows its own
+    errors, so this only catches a cancellation or an unexpected escape; the
+    callback exists so such an exception is never left unretrieved.
+
+    Args:
+        task: The background resync task that just finished.
+    """
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.warning("[plugin_handlers] background agent resync failed: %s", exc)
 
 
 def _user_plugins_dir() -> Path:
@@ -89,11 +93,9 @@ def _user_plugins_dir() -> Path:
     Returns:
         The ``<data_dir>/plugins`` directory, created on demand.
     """
-    from encre import get_data_dir
+    from encre.plugins.packaging import plugins_root
 
-    d = get_data_dir() / "plugins"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    return plugins_root()
 
 
 def _plugin_project_dirs() -> list[Path]:
@@ -242,343 +244,6 @@ def _read_catalog_readme(name: str) -> str:
         return ""
 
 
-# -- Standard plugin package (EA Python package) conversion -------------
-
-#: Directory and project prefixes the ``ea_scan`` scanner recognizes.
-_EA_PKG_PREFIXES = ("ea-tool-", "ea-skill-", "ea-plugin-", "ea-connector-")
-
-
-def _ea_names(safe: str) -> tuple[str, str]:
-    """Normalize a package suffix into ``(project_name, module_name)``.
-
-    The standard plugin package is an EA Python package: the directory /
-    ``pyproject`` project name must carry an ``ea-`` prefix the scanner
-    recognizes, and the importable module is the same name underscored
-    (``ea_scan`` resolves modules only inside the ``ea_`` namespace).
-    """
-    proj = safe.strip().strip(".-")
-    if not proj.startswith(_EA_PKG_PREFIXES):
-        proj = f"ea-plugin-{proj}"
-    return proj, proj.replace("-", "_")
-
-
-def _unpack_zip_into(zf: zipfile.ZipFile, dest: Path, strip_top: bool) -> None:
-    """Extract every regular file of *zf* into *dest* (zip-slip guarded).
-
-    ``strip_top`` removes one common top-level folder (zips made from a
-    directory) so package metadata lands directly inside *dest*.
-    """
-    names = [n.replace("\\", "/") for n in zf.namelist() if n.strip()]
-    top: str | None = None
-    if strip_top:
-        tops = {n.split("/")[0] for n in names}
-        if len(tops) == 1:
-            top = next(iter(tops))
-    for member in zf.infolist():
-        if member.is_dir():
-            continue
-        rel = member.filename.replace("\\", "/")
-        if top and rel.startswith(top + "/"):
-            rel = rel[len(top) + 1:]
-        if not rel or rel.endswith("/"):
-            continue
-        out = (dest / rel).resolve()
-        if not str(out).startswith(str(dest.resolve())):
-            raise ValueError("package contains an unsafe path")
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(zf.read(member))
-
-
-def _toml_scalar(value: Any) -> str:
-    """Escape *value* as a TOML basic string.
-
-    JSON string literals are valid TOML basic strings, so ``json.dumps`` gives
-    the escaping needed for a ``[project]`` value.
-
-    Args:
-        value: The value to render.
-
-    Returns:
-        The TOML-escaped string literal.
-    """
-    return json.dumps(str(value), ensure_ascii=False)
-
-
-def _gen_wheel_pyproject(project: str, factory_target: str, version: str) -> str:
-    """Render the ``pyproject.toml`` re-rendered beside an unpacked wheel.
-
-    Wheels do not carry one, but the directory scanner reads identity and
-    the factory mapping exclusively from ``pyproject.toml`` -- so the
-    wheel's own single ``ea.plugins`` entry point is transcribed verbatim.
-
-    Args:
-        project: The sanitised project name.
-        factory_target: The wheel's ``module:factory`` entry point target.
-        version: Package version.
-
-    Returns:
-        The rendered ``pyproject.toml`` text.
-    """
-    module = factory_target.split(":", 1)[0].split(".", 1)[0]
-    return "\n".join([
-        "[build-system]",
-        'requires = ["setuptools>=68", "wheel"]',
-        'build-backend = "setuptools.build_meta"',
-        "",
-        "[project]",
-        f"name = {_toml_scalar(project)}",
-        f"version = {_toml_scalar(version)}",
-        'description = ""',
-        'requires-python = ">=3.11"',
-        "",
-        '[project.entry-points."ea.plugins"]',
-        f"{module} = {_toml_scalar(factory_target)}",
-        "",
-        "[tool.ea]",
-        'tier = "user"',
-        'kind = "wheel"',
-    ]) + "\n"
-
-
-def _staging_dir(name: str) -> Path:
-    """Return a fresh staging directory under the plugin root.
-
-    Args:
-        name: The staging label used as the directory name.
-
-    Returns:
-        The created staging directory path.
-    """
-    staging = _user_plugins_dir() / f".{name}.staging"
-    if staging.exists():
-        shutil.rmtree(str(staging), ignore_errors=True)
-    staging.mkdir(parents=True)
-    return staging
-
-
-def _promote_staging(staging: Path, target: Path) -> Path:
-    """Atomically move a finished staging tree onto *target* (replacing it).
-
-    Args:
-        staging: The staging directory holding the finished package.
-        target: The final destination directory.
-
-    Returns:
-        The target path.
-    """
-    if target.exists():
-        shutil.rmtree(str(target), ignore_errors=True)
-    staging.rename(target)
-    return target
-
-
-def _install_wheel_package(zf: zipfile.ZipFile, filename: str) -> tuple[Path, str, str]:
-    """Install a standard plugin wheel by unpacking it as an EA package.
-
-    Mirrors the market installer's pip-free track: the wheel's
-    ``entry_points.txt`` must carry exactly one ``ea.plugins`` entry in
-    ``module:factory`` form, the payload is unpacked into a staging
-    directory, a ``pyproject.toml`` is re-rendered beside the code (the
-    scanner's metadata source), and the tree lands under
-    ``<data>/plugins/<project>``.
-
-    Args:
-        zf: The opened wheel archive.
-        filename: The original upload filename, used to derive the
-            distribution name when the wheel's METADATA is absent.
-
-    Returns:
-        ``(package_dir, plugin_name, version)``.
-
-    Raises:
-        ValueError: not a plugin wheel, unsafe paths, or a name outside
-            the reserved ``ea-`` namespaces.
-    """
-    import configparser
-
-    ep_member = next(
-        (n for n in zf.namelist() if n.endswith("entry_points.txt") and ".dist-info" in n), None)
-    if ep_member is None:
-        raise ValueError("wheel carries no entry_points.txt")
-    cp = configparser.ConfigParser()
-    cp.read_string(zf.read(ep_member).decode("utf-8"))
-    if not cp.has_section("ea.plugins") or len(cp.options("ea.plugins")) != 1:
-        raise ValueError("wheel is not a single standard Encre Agent plugin package")
-    factory_target = cp.get("ea.plugins", cp.options("ea.plugins")[0]).strip()
-    if ":" not in factory_target:
-        raise ValueError("plugin entry point target is not 'module:factory'")
-
-    dist_name = ""
-    dist_version = ""
-    meta_member = next(
-        (n for n in zf.namelist() if n.endswith("METADATA") and ".dist-info" in n), None)
-    if meta_member is not None:
-        for line in zf.read(meta_member).decode("utf-8", "replace").splitlines():
-            if line.startswith("Name:") and not dist_name:
-                dist_name = line.split(":", 1)[1].strip()
-            elif line.startswith("Version:") and not dist_version:
-                dist_version = line.split(":", 1)[1].strip()
-            if dist_name and dist_version:
-                break
-    if not dist_name:
-        dist_name = Path(filename or "plugin").stem.split("-")[0]
-    from encre.protocol.handlers.base import safe_pkg_name
-
-    project, _module = _ea_names(safe_pkg_name(dist_name))
-    if not project.startswith(_EA_PKG_PREFIXES):
-        raise ValueError(f"'{dist_name}' is not a standard Encre Agent plugin package")
-
-    staging = _staging_dir(project)
-    try:
-        for member in zf.infolist():
-            if member.is_dir():
-                continue
-            out = (staging / member.filename.replace("\\", "/")).resolve()
-            if not str(out).startswith(str(staging.resolve())):
-                raise ValueError("wheel contains an unsafe path")
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(zf.read(member))
-        (staging / "pyproject.toml").write_text(
-            _gen_wheel_pyproject(project, factory_target, dist_version), encoding="utf-8")
-        target = _promote_staging(staging, _user_plugins_dir() / project)
-    finally:
-        if staging.exists():
-            shutil.rmtree(str(staging), ignore_errors=True)
-    logger.info("[plugin_install] unpacked standard wheel '%s' into %s", project, target)
-    return target, project, dist_version or "0.0.0"
-
-
-def _install_ea_package_zip(zf: zipfile.ZipFile) -> tuple[Path, str, str]:
-    """Install a zip that already IS a standard EA Python package.
-
-    The archive must carry ``pyproject.toml`` (at its root, or inside one
-    common top folder).  Identity comes from the parsed ``[project]``
-    table; a name outside the reserved ``ea-`` namespaces is rejected
-    because the directory scanner would never see the package.
-
-    Args:
-        zf: The opened zip archive.
-
-    Returns:
-        ``(package_dir, plugin_name, version)``.
-    """
-    import tomllib
-
-    names = [n.replace("\\", "/") for n in zf.namelist() if n.strip()]
-    strip_top = not any(n == "pyproject.toml" for n in names)
-    staging = _staging_dir("ea-zip")
-    try:
-        _unpack_zip_into(zf, staging, strip_top)
-        pyproject = staging / "pyproject.toml"
-        if not pyproject.is_file():
-            raise ValueError("package carries no pyproject.toml")
-        data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-        project_data = data.get("project") if isinstance(data.get("project"), dict) else {}
-        raw_name = str((project_data or {}).get("name") or "").strip()
-        if not raw_name or "/" in raw_name or "\\" in raw_name or ".." in raw_name:
-            raise ValueError("package pyproject.toml carries no valid project name")
-        if not raw_name.startswith(_EA_PKG_PREFIXES):
-            raise ValueError(
-                f"standard plugin package name must carry an ea- prefix (got '{raw_name}')")
-        version = str((project_data or {}).get("version") or "0.0.0")
-        eps = (project_data or {}).get("entry-points")
-        eps = eps.get("ea.plugins") if isinstance(eps, dict) else None
-        factory = next(iter(eps.values()), "") if isinstance(eps, dict) and eps else ""
-        module = str(factory).split(":", 1)[0].split(".", 1)[0] if factory else raw_name.replace("-", "_")
-        if not (staging / module).is_dir() and not (staging / f"{module}.py").is_file():
-            raise ValueError(f"package module '{module}' not found in the archive")
-        target = _promote_staging(staging, _user_plugins_dir() / raw_name)
-    finally:
-        if staging.exists():
-            shutil.rmtree(str(staging), ignore_errors=True)
-    logger.info("[plugin_install] installed standard package '%s' into %s", raw_name, target)
-    return target, raw_name, version
-
-
-def _convert_legacy_package(zf: zipfile.ZipFile) -> tuple[Path, str, str]:
-    """Install a manifest-format zip as a declarative plugin package.
-
-    A manifest-only package (``encre-plugin.json`` plus static files) is
-    normalised and written through the unified pipeline
-    (:meth:`PackageSpec.from_manifest` + ``write_package``) under the user
-    plugin root.  A zip that also ships ``plugin.py`` carries executable code:
-    it is rejected here and must be built as a standard EA package with the
-    ``encre-plugin`` CLI.
-
-    Args:
-        zf: The opened zip archive.
-
-    Returns:
-        ``(package_dir, plugin_name, version)``.
-    """
-    from encre import PackageSpec, write_package
-
-    names = [n.replace("\\", "/") for n in zf.namelist() if n.strip()]
-    if any(n == "plugin.py" or n.endswith("/plugin.py") for n in names):
-        raise ValueError(
-            "package ships executable plugin.py code; build it as a standard "
-            "EA package with the 'encre-plugin' CLI and upload that instead")
-    strip_top = not any(n in ("encre-plugin.json", "plugin.py") for n in names)
-    staging = _staging_dir("ea-convert")
-    try:
-        _unpack_zip_into(zf, staging, strip_top)
-        manifest_path = staging / "encre-plugin.json"
-        if not manifest_path.is_file():
-            raise ValueError("package carries no encre-plugin.json")
-        loaded = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-        if not isinstance(loaded, dict):
-            raise ValueError("encre-plugin.json must be a JSON object")
-        spec = PackageSpec.from_manifest(loaded, staging)
-        target = write_package(spec)
-    finally:
-        if staging.exists():
-            shutil.rmtree(str(staging), ignore_errors=True)
-    version = str(spec.manifest().get("version", ""))
-    logger.info(
-        "[plugin_install] installed declarative package '%s' into %s",
-        spec.plugin_name, target)
-    return target, spec.plugin_name, version
-
-
-def _install_uploaded_package(data_b64: str, filename: str) -> tuple[Path, str, str, str]:
-    """Decode, validate and unpack one uploaded plugin archive off-loop."""
-    if not data_b64:
-        raise ValueError("empty package payload")
-    raw = base64.b64decode(data_b64, validate=False)
-    if len(raw) > _MAX_ZIP_BYTES:
-        raise ValueError("package exceeds the 32 MiB limit")
-    if not zipfile.is_zipfile(io.BytesIO(raw)):
-        raise ValueError("package is not a zip archive")
-
-    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-        names = [n.replace("\\", "/") for n in zf.namelist() if n.strip()]
-        total = sum(zi.file_size for zi in zf.infolist())
-        if total > _MAX_UNPACKED_BYTES:
-            raise ValueError("unpacked size exceeds the 128 MiB limit")
-        tops = {n.split("/")[0] for n in names}
-        single_top = next(iter(tops)) if len(tops) == 1 else None
-        is_wheel = filename.lower().endswith(".whl") or any(".dist-info/" in n for n in names)
-        has_pyproject = any(n == "pyproject.toml" for n in names) or (
-            single_top is not None and f"{single_top}/pyproject.toml" in names)
-        has_legacy = any(
-            n in ("encre-plugin.json", "plugin.py")
-            or n.endswith("/encre-plugin.json") or n.endswith("/plugin.py")
-            for n in names)
-        if is_wheel:
-            target, plugin_name, version = _install_wheel_package(zf, filename)
-        elif has_pyproject:
-            target, plugin_name, version = _install_ea_package_zip(zf)
-        elif has_legacy:
-            target, plugin_name, version = _convert_legacy_package(zf)
-        else:
-            preview = ", ".join(sorted(tops)[:5]) or "(empty)"
-            raise ValueError(
-                "package is neither a standard plugin package "
-                "(pyproject.toml) nor a legacy package "
-                f"(encre-plugin.json / plugin.py); top-level entries: {preview}")
-        return target, plugin_name, version, hashlib.sha256(raw).hexdigest()
-
-
 class PluginHandlers:
     """Plugin install/uninstall handlers.
 
@@ -592,22 +257,22 @@ class PluginHandlers:
     async def _h_plugin_install(self, ws: Any, msg: ClientPluginInstall) -> None:
         """Install an uploaded archive as a plugin package.
 
-        Three upload shapes are recognised and all land under
+        Four upload shapes are recognised and all land under
         ``<data_dir>/plugins/`` (the root the ``encre.plugins.ea_scan``
-        directory scanner reads) as either a declarative package or a
-        standard EA Python package:
+        directory scanner reads) as standard EA Python packages:
 
         * a ``.whl`` wheel (or any zip carrying ``.dist-info``) whose
-          ``entry_points.txt`` declares exactly one ``ea.plugins`` entry
-          is unpacked as-is (:func:`_install_wheel_package`);
+          ``entry_points.txt`` declares exactly one ``ea.plugins`` entry;
         * a zip that already IS a standard package (root
-          ``pyproject.toml``) is validated and installed as-is
-          (:func:`_install_ea_package_zip`);
-        * a manifest-format ``encre-plugin.json`` package (static files only)
-          is rewritten as a declarative package by
-          :func:`_convert_legacy_package`; a package that also ships
-          ``plugin.py`` is rejected and must be built with the
-          ``encre-plugin`` CLI.
+          ``pyproject.toml`` + an ``ea.plugins`` entry point);
+        * a plain skill zip holding a ``SKILL.md`` tree, converted into a
+          generated standard package;
+        * a legacy declarative ``encre-plugin.json`` zip, converted into a
+          generated standard package carrying its skills / MCP servers /
+          sub-agents.
+
+        Archive parsing and installation live in the base layer
+        :func:`encre.plugins.packaging.install_uploaded_package`.
 
         After the package lands, the shared registry re-discovers it
         (tier ``user`` → PENDING), the install click records the ledger
@@ -636,8 +301,21 @@ class PluginHandlers:
 
         registry = shared_plugin_registry_raw()
         try:
+            from encre.plugins.packaging import install_uploaded_package
+
             target, plugin_name, version, digest = await asyncio.to_thread(
-                _install_uploaded_package, msg.data_b64, msg.filename or "")
+                install_uploaded_package, msg.data_b64, msg.filename or "")
+            # A re-upload of the same plugin identity replaces the package on
+            # disk; drop the stale registration first so discovery re-reads
+            # the new package instead of skipping it as already registered.
+            if (
+                registry.get_manifest(plugin_name) is not None
+                or registry.get(plugin_name) is not None
+            ):
+                try:
+                    registry.unregister(plugin_name)
+                except Exception:
+                    logger.debug("[plugin_install] stale unregister failed", exc_info=True)
             await registry.adiscover_all()
             # Record the authoritative installed.json ledger entry: version
             # tracking plus the persisted enabled flag (survives restarts).
@@ -656,7 +334,7 @@ class PluginHandlers:
                 reason = registry.list_failed().get(plugin_name, "activation failed")
                 raise ValueError(f"plugin '{plugin_name}' failed to activate: {reason}")
             logger.info("[plugin_install] installed '%s' from upload", plugin_name)
-            await self._resync_agent_plugins(mcp_changed=True)
+            self._schedule_agent_resync(mcp_changed=True)
             await self.broadcast_plugin_changed(registry.snapshot_states())
             await self.broadcast_plugin_ui_sync()
             await self._send(ws, "plugin_installed", name=plugin_name)
@@ -733,7 +411,7 @@ class PluginHandlers:
                 registry.record_uninstalled(name)
                 reason = registry.list_failed().get(name, "activation failed")
                 raise ValueError(f"plugin '{name}' failed to activate: {reason}")
-            await self._resync_agent_plugins(mcp_changed=True)
+            self._schedule_agent_resync(mcp_changed=True)
             await self.broadcast_plugin_changed(registry.snapshot_states())
             await self.broadcast_plugin_ui_sync()
             await self._send(ws, "market_installed", name=name)
@@ -831,6 +509,7 @@ class PluginHandlers:
                 logger.info("[plugin_uninstall] removed directory %s", plugin_dir)
             elif not removed_registry:
                 raise ValueError(f"plugin '{name}' is not installed")
+            self._schedule_agent_resync(mcp_changed=True)
             await self.broadcast_plugin_changed(registry.snapshot_states())
             await self.broadcast_plugin_ui_sync()
             await self._send(ws, "plugin_uninstalled", name=name)
@@ -876,6 +555,46 @@ class PluginHandlers:
 
     # -- Enable / disable (persisted in installed.json) ---------------------
 
+    def _schedule_agent_resync(self, mcp_changed: bool = False) -> None:
+        """Reconcile the live agent with the registry without blocking the reply.
+
+        ``reload_plugins`` re-imports every package and ``reconnect_mcp``
+        performs a network handshake, so awaiting them before the
+        acknowledgement left the client sitting on its progress bar for
+        seconds after an enable/disable/uninstall.  The registry already holds
+        the new state, so the reply and the lifecycle broadcast go out first
+        and the agent catches up in the background.
+
+        Rapid events (enable then disable within a second) coalesce into one
+        drain pass instead of racing two concurrent reloads against the
+        agent's tool list.
+
+        Args:
+            mcp_changed: Whether the plugin change may have altered the set of
+                MCP servers, requiring a reconnect.
+        """
+        self._resync_pending = True
+        self._resync_mcp_changed = getattr(self, "_resync_mcp_changed", False) or mcp_changed
+        running = getattr(self, "_resync_task", None)
+        if running is not None and not running.done():
+            # A drain is already in flight; it re-checks the flag after each
+            # pass, so the newest change is applied without a second reload.
+            return
+        self._resync_task = asyncio.ensure_future(self._drain_agent_resync())
+        self._resync_task.add_done_callback(_log_resync_failure)
+
+    async def _drain_agent_resync(self) -> None:
+        """Apply ``_resync_agent_plugins`` until no lifecycle change is pending.
+
+        ``_resync_agent_plugins`` swallows its own failures, so the loop always
+        reaches the point where the pending flag is clear.
+        """
+        while getattr(self, "_resync_pending", False):
+            self._resync_pending = False
+            mcp_changed = getattr(self, "_resync_mcp_changed", False)
+            self._resync_mcp_changed = False
+            await self._resync_agent_plugins(mcp_changed=mcp_changed)
+
     async def _resync_agent_plugins(self, mcp_changed: bool = False) -> None:
         """Push the current plugin activation set into the live agent.
 
@@ -920,7 +639,7 @@ class PluginHandlers:
                 raise ValueError("missing plugin name")
             if not registry.set_plugin_enabled(name, True):
                 raise ValueError(f"plugin '{name}' is not installed")
-            await self._resync_agent_plugins(mcp_changed=True)
+            self._schedule_agent_resync(mcp_changed=True)
             await self.broadcast_plugin_changed(registry.snapshot_states())
             await self.broadcast_plugin_ui_sync()
             await self._send(ws, "plugin_enabled", name=name)
@@ -949,7 +668,7 @@ class PluginHandlers:
                 raise ValueError("missing plugin name")
             if not registry.set_plugin_enabled(name, False):
                 raise ValueError(f"plugin '{name}' is not installed")
-            await self._resync_agent_plugins(mcp_changed=True)
+            self._schedule_agent_resync(mcp_changed=True)
             await self.broadcast_plugin_changed(registry.snapshot_states())
             await self.broadcast_plugin_ui_sync()
             await self._send(ws, "plugin_disabled", name=name)
@@ -963,10 +682,10 @@ class PluginHandlers:
         """Install an MCP server *as a plugin* through the unified pipeline.
 
         The manual route: the server configuration is converted by
-        :func:`encre.plugins.packaging.mcp_spec` into a declarative plugin
-        package whose manifest records ``contributes.mcp_servers`` so the
-        loader injects it into ``config.mcp_servers`` (and drops it again when
-        the plugin is disabled or uninstalled).  ``install_package`` performs
+        :func:`encre.plugins.packaging.mcp_spec` into a standard EA Python
+        plugin package whose manifest records ``provides_mcp`` so the loader
+        injects it into ``config.mcp_servers`` (and drops it again when the
+        plugin is disabled or uninstalled).  ``install_package`` performs
         write → discover → ledger → activation.  Replies
         ``plugin_installed_mcp`` or ``plugin_install_mcp_error``.
 
@@ -990,7 +709,7 @@ class PluginHandlers:
             result = install_package(registry, spec)
             if not result.ok:
                 raise ValueError(result.reason or f"plugin '{spec.plugin_name}' install failed")
-            await self._resync_agent_plugins(mcp_changed=True)
+            self._schedule_agent_resync(mcp_changed=True)
             await self.broadcast_plugin_changed(registry.snapshot_states())
             await self.broadcast_plugin_ui_sync()
             await self._send(ws, "plugin_installed_mcp", name=name)
@@ -1002,8 +721,8 @@ class PluginHandlers:
         """Install a sub-agent *as a plugin* through the unified pipeline.
 
         The manual route: the sub-agent definition is converted by
-        :func:`encre.plugins.packaging.agent_spec` into a declarative plugin
-        package whose manifest records ``contributes.agents`` so the loader
+        :func:`encre.plugins.packaging.agent_spec` into a standard EA Python
+        plugin package whose manifest records ``provides_agent`` so the loader
         appends it to ``config.sub_agents``, alongside the main agent and
         never altering its identity.  ``install_package`` performs
         write → discover → ledger → activation.  Replies
@@ -1028,7 +747,7 @@ class PluginHandlers:
             result = install_package(registry, spec)
             if not result.ok:
                 raise ValueError(result.reason or f"plugin '{spec.plugin_name}' install failed")
-            await self._resync_agent_plugins(mcp_changed=False)
+            self._schedule_agent_resync(mcp_changed=False)
             await self.broadcast_plugin_changed(registry.snapshot_states())
             await self.broadcast_plugin_ui_sync()
             await self._send(ws, "plugin_installed_agent", name=name)

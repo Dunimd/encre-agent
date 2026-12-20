@@ -194,8 +194,8 @@ class EncreTaskPlanner:
         """
         if backend is None:
             return None
+        from encre.model_gateway import ModelGateway
         from encre.utils.backend_clone import thinking_off_clone
-        from encre.utils.types import BackendFinish, BackendText
 
         scorer = thinking_off_clone(backend)
         if scorer is None:
@@ -203,14 +203,10 @@ class EncreTaskPlanner:
         prompt = self.plan_with_llm(goal, context)
         full_text = ""
         try:
-            async for event in scorer.chat(
-                messages=[{"role": "user", "content": prompt}],
-                max_tokens=2000, stream=False,
-            ):
-                if isinstance(event, BackendText):
-                    full_text += event.text
-                elif isinstance(event, BackendFinish):
-                    break
+            full_text = await ModelGateway(scorer).complete(
+                [{"role": "user", "content": prompt}],
+                max_tokens=2000,
+            )
         except Exception:
             logger.warning("[swarm] planning call failed", exc_info=True)
             return None
@@ -262,7 +258,9 @@ class EncreTaskPlanner:
         """
         if plan_prompt is None:
             plan_prompt = _DEFAULT_PLAN_PROMPT
-        return plan_prompt.format(goal=goal, context=context)
+        # The prompt embeds a literal JSON example, so ``str.format`` would
+        # treat its braces as fields.  Substitute only the two placeholders.
+        return plan_prompt.replace("{goal}", goal).replace("{context}", context)
 
     @staticmethod
     def plan_from_json(goal: str, json_str: str) -> TaskTree:

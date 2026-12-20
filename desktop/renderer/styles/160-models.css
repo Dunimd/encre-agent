@@ -286,6 +286,28 @@
   flex-shrink: 0;
 }
 
+/* A `.model-table` fills its `.settings-card` frame edge to edge (rows run
+   full width with no card padding).  The table clips its bands to the card's
+   inner radius, so the header band (`--bg-secondary`) and the last row's
+   hover surface can never paint square corners over the frame.
+   The frame itself uses the exact same uniform 1px `.settings-card` border as
+   every other card — no per-corner cap, no thicker stroke — so all four sides
+   and corners stay one consistent line.  This single rule covers every
+   settings-card table (model providers, Worktrees, skills, commands, MCP
+   servers, hooks, workspaces, data-center lists, automation). */
+.settings-card > .model-table {
+  border-radius: calc(var(--radius-md) - 1px);
+  overflow: hidden;
+}
+.settings-card > .model-table > .model-table-header:first-child {
+  border-top-left-radius: calc(var(--radius-md) - 1px);
+  border-top-right-radius: calc(var(--radius-md) - 1px);
+}
+.settings-card > .model-table > .model-table-row:last-child {
+  border-bottom-left-radius: calc(var(--radius-md) - 1px);
+  border-bottom-right-radius: calc(var(--radius-md) - 1px);
+}
+
 .model-table {
   display: flex;
   flex-direction: column;
@@ -961,14 +983,6 @@ input.model-form-input--reveal {
   width: 13px;
   height: 13px;
   display: block;
-}
-#prov-model-list:has(.prov-model-drag:active) .prov-model-row {
-  opacity: 0.55;
-  transition: var(--transition-control);
-}
-.prov-model-row.drop-target {
-  opacity: 1;
-  background: var(--bg-hover);
 }
 .prov-model-enable {
   flex-shrink: 0;

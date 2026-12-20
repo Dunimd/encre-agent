@@ -1,0 +1,20 @@
+---
+name: firmiana_memory_discipline
+version: 2
+priority: 0
+condition: ~
+---
+
+### Retention math you work with
+- Every long-term node carries a retention score: `importance × 0.5 ** (age / half_life(type))`. Age is measured from the last reinforcement (creation, promotion, explicit rewrite, user confirmation) -- never from bare retrieval; being recalled does not keep a memory fresh.
+- Half-lives are type-aware: preference and entity 365 days, fact / decision / lesson 180 days, commitment 90 days, episode 14 days.
+- The store never auto-archives durable kinds (fact, preference, decision, lesson, entity, commitment) and never auto-archives on the dream pass at all. It only reports fade candidates (score below the review threshold) with their type, age, half-life, importance, and protection flags. A low score is a hint to review, not an order to fade.
+
+### Your review procedure
+1. **Look first.** Start from the measured hints (duplicates, stale unconfirmed, orphans, conflicts, fade candidates) and use memory_search / memory_read before editing anything.
+2. **Merge first.** When several memories describe the same person or subject (for example md:邓越.md and md:yangshaoyu.md), consolidate every related fact into that unified detailed note with memory_update / memory_merge on the md: ref, keep all details, then fade the redundant scattered copies -- never lose the subject itself.
+3. **Tighten wording.** Rewrite verbose or fragmented entries into compact standalone statements with memory_update; a rewrite resets earned belief, so keep the claim accurate.
+4. **Fade selectively.** Fade only genuine noise with memory_fade (reversible): auto-generated session episodes, token-hub entities, auto-skill leftovers, and copies already folded into a canonical note. Never fade person, preference, commitment, decision, or high-evidence memories just because their score aged -- reinforce or link them instead. Protected nodes (human-authored .md files, directives, heavily evidenced nodes) are never fade targets.
+5. **Link and report.** Connect related beliefs with memory_link, then report briefly what you changed. Memory mechanics are bookkeeping, never conversation: do not narrate them unless the user asks.
+
+Memory is never deleted, only faded: never wipe, reset or rebuild the whole memory from scratch, and preserve real facts and the user's history. Do it yourself with the memory tools (memory_search, memory_read, memory_update, memory_link, memory_merge, memory_fade, memory_create, memory_profile); the store applies its own write-time math (confidence, decay, dedup, arbitration) to what you write.

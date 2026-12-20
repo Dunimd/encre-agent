@@ -54,10 +54,15 @@ pub const BLOCKED_V4: &[&str] = &[
 ];
 
 /// IPv6 ranges that are never reachable as a public destination.
+///
+/// Every entry MUST be written in CIDR form: ``parse_v6_cidr`` splits on
+/// ``/`` and a bare address (``"::1"``) is silently dropped from the table,
+/// which previously let the IPv6 loopback and unspecified addresses through.
 pub const BLOCKED_V6: &[&str] = &[
     "fc00::/7",
     "fe80::/10",
-    "::1",
+    "::1/128",
+    "::/128",
     "::ffff:0:0/96",
     "2001:db8::/32",
     "ff00::/8",
@@ -112,9 +117,17 @@ fn cache_lock() -> MutexGuard<'static, HashMap<String, CacheEntry>> {
     cache().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Parse an IPv4 CIDR (or a bare address, treated as ``/32``).
+///
+/// A bare address is accepted deliberately: silently dropping it once hid
+/// ``"::1"`` from the blocklist, so an unparseable entry must never again
+/// widen the allow surface without anyone noticing.
 fn parse_v4_cidr(spec: &str) -> Option<(u32, u8)> {
-    let (net, len) = spec.split_once('/')?;
-    let len: u8 = len.trim().parse().ok()?;
+    let spec = spec.trim();
+    let (net, len) = match spec.split_once('/') {
+        Some((net, len)) => (net, len.trim().parse::<u8>().ok()?),
+        None => (spec, 32u8),
+    };
     if len > 32 {
         return None;
     }
@@ -122,9 +135,13 @@ fn parse_v4_cidr(spec: &str) -> Option<(u32, u8)> {
     Some((u32::from(net), len))
 }
 
+/// Parse an IPv6 CIDR (or a bare address, treated as ``/128``).
 fn parse_v6_cidr(spec: &str) -> Option<(u128, u8)> {
-    let (net, len) = spec.split_once('/')?;
-    let len: u8 = len.trim().parse().ok()?;
+    let spec = spec.trim();
+    let (net, len) = match spec.split_once('/') {
+        Some((net, len)) => (net, len.trim().parse::<u8>().ok()?),
+        None => (spec, 128u8),
+    };
     if len > 128 {
         return None;
     }
@@ -182,10 +199,32 @@ fn blocked_v6(addr: Ipv6Addr, allow: &[String]) -> bool {
     v6_table().iter().any(|&(net, len)| v6_in(net, len, raw))
 }
 
+/// Extract the IPv4 address an IPv6 address embeds, if any.
+///
+/// Covers the three encodings that can tunnel to an internal v4 destination:
+/// v4-mapped (``::ffff:a.b.c.d``), IPv4-compatible (``::a.b.c.d``) and 6to4
+/// (``2002:aabb:ccdd::``), plus NAT64 (``64:ff9b::/96``).
+fn embedded_v4(v6: &Ipv6Addr) -> Option<Ipv4Addr> {
+    if let Some(v4) = v6.to_ipv4_mapped() {
+        return Some(v4);
+    }
+    let o = v6.octets();
+    if o[..12] == [0u8; 12] {
+        return Some(Ipv4Addr::new(o[12], o[13], o[14], o[15]));
+    }
+    if o[0] == 0x20 && o[1] == 0x02 {
+        return Some(Ipv4Addr::new(o[2], o[3], o[4], o[5]));
+    }
+    if o[..12] == [0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0] {
+        return Some(Ipv4Addr::new(o[12], o[13], o[14], o[15]));
+    }
+    None
+}
+
 fn blocked_addr(addr: IpAddr, allow_v4: &[String], allow_v6: &[String]) -> bool {
     match addr {
         IpAddr::V4(v4) => blocked_v4(v4, allow_v4),
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+        IpAddr::V6(v6) => match embedded_v4(&v6) {
             Some(v4) => blocked_v4(v4, allow_v4),
             None => blocked_v6(v6, allow_v6),
         },

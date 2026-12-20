@@ -129,7 +129,7 @@ class LearningEngine:
         """
         if self._verifier is None:
             self._verifier = SkillVerifier(self._agent)
-            # The Ember governor's verify duties execute through this gate;
+            # The Firmiana governor's verify duties execute through this gate;
             # register it once so a control-plane request can re-verify.
             try:
                 from encre.improve.autonomy.governor import get_shared_autonomy_governor

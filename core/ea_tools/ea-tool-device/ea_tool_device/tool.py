@@ -50,37 +50,49 @@ async def _device_info(**kwargs: Any) -> str:
         GPUInfoProvider,
         HardwareInfoProvider,
         PlatformInfoProvider,
+        is_device_permission_allowed,
     )
+
+    allowed = {
+        "system": is_device_permission_allowed("system"),
+        "hardware": is_device_permission_allowed("hardware"),
+        "gpu": is_device_permission_allowed("gpu"),
+    }
+    if not any(allowed.values()):
+        return (
+            "Permission denied: device permissions 'system', 'hardware' and 'gpu' "
+            "are disabled in Settings > Device Permissions."
+        )
 
     data: dict[str, Any] = {}
 
-    platform_p = PlatformInfoProvider()
-    hw = HardwareInfoProvider()
-    gpu = GPUInfoProvider()
-
-    data["platform"] = await platform_p.collect_async()
-    data["hardware"] = await hw.collect_async()
-    data["gpu"] = await gpu.collect_async()
+    if allowed["system"]:
+        data["platform"] = await PlatformInfoProvider().collect_async()
+    if allowed["hardware"]:
+        data["hardware"] = await HardwareInfoProvider().collect_async()
+    if allowed["gpu"]:
+        data["gpu"] = await GPUInfoProvider().collect_async()
 
     if not detail:
         hw_d = data.get("hardware") or {}
-        cpu = hw_d.get("cpu", {})
-        mem = hw_d.get("memory", {})
-        disk = hw_d.get("disk", {})
-        parts = disk.get("partitions", [])
+        if hw_d:
+            cpu = hw_d.get("cpu", {})
+            mem = hw_d.get("memory", {})
+            disk = hw_d.get("disk", {})
+            parts = disk.get("partitions", [])
 
-        total = sum(p.get("total_gb", 0) for p in parts)
-        cwd = disk.get("current_working_directory", "")
+            total = sum(p.get("total_gb", 0) for p in parts)
+            cwd = disk.get("current_working_directory", "")
 
-        return json.dumps(
-            {
-                "cpu": f"{cpu.get('model', '')} ({cpu.get('logical_cores', '')} cores)",
-                "ram": f"{mem.get('total_gb', '')} GB",
-                "disk": f"{total:.0f} GB total across {len(parts)} partition(s)",
-                "current_directory": cwd,
-            },
-            ensure_ascii=False,
-        )
+            return json.dumps(
+                {
+                    "cpu": f"{cpu.get('model', '')} ({cpu.get('logical_cores', '')} cores)",
+                    "ram": f"{mem.get('total_gb', '')} GB",
+                    "disk": f"{total:.0f} GB total across {len(parts)} partition(s)",
+                    "current_directory": cwd,
+                },
+                ensure_ascii=False,
+            )
 
     return json.dumps(data, ensure_ascii=False, default=str)
 
@@ -90,8 +102,10 @@ async def _device_info(**kwargs: Any) -> str:
 
 async def _device_battery(**_kwargs: Any) -> str:
     """Return the current battery state of the host."""
-    from encre.pluginapi.device import BatteryInfoProvider
+    from encre.pluginapi.device import BatteryInfoProvider, is_device_permission_allowed
 
+    if not is_device_permission_allowed("battery"):
+        return "Permission denied: device permission 'battery' is disabled in Settings > Device Permissions."
     p = BatteryInfoProvider()
     data = await p.collect_async()
 
@@ -106,8 +120,10 @@ async def _device_battery(**_kwargs: Any) -> str:
 
 async def _device_location(**_kwargs: Any) -> str:
     """Return geographic location and timezone data."""
-    from encre.pluginapi.device import LocationInfoProvider
+    from encre.pluginapi.device import LocationInfoProvider, is_device_permission_allowed
 
+    if not is_device_permission_allowed("location"):
+        return "Permission denied: device permission 'location' is disabled in Settings > Device Permissions."
     p = LocationInfoProvider()
     data = await p.collect_async()
 
@@ -122,8 +138,10 @@ async def _device_location(**_kwargs: Any) -> str:
 
 async def _device_network(**_kwargs: Any) -> str:
     """Return network interface and adapter info."""
-    from encre.pluginapi.device import NetworkInfoProvider
+    from encre.pluginapi.device import NetworkInfoProvider, is_device_permission_allowed
 
+    if not is_device_permission_allowed("network"):
+        return "Permission denied: device permission 'network' is disabled in Settings > Device Permissions."
     p = NetworkInfoProvider()
     data = await p.collect_async()
 
@@ -138,8 +156,10 @@ async def _device_network(**_kwargs: Any) -> str:
 
 async def _device_sensor(**_kwargs: Any) -> str:
     """Return live readings from hardware sensors."""
-    from encre.pluginapi.device import SensorInfoProvider
+    from encre.pluginapi.device import SensorInfoProvider, is_device_permission_allowed
 
+    if not is_device_permission_allowed("sensors"):
+        return "Permission denied: device permission 'sensors' is disabled in Settings > Device Permissions."
     p = SensorInfoProvider()
     data = await p.collect_async()
 

@@ -154,6 +154,23 @@ class EventDispatchMixin:
                     if breakdown:
                         with contextlib.suppress(Exception):
                             session.metadata["context_usage"] = breakdown
+            if not breakdown and int(ctx_tokens or 0) > 0:
+                # Last-resort composition: the messages are real and counted,
+                # even when no cached/recomputed breakdown is available.  Never
+                # emit a payload with non-zero context_tokens and no breakdown
+                # -- the renderer would show an empty context panel despite the
+                # conversation clearly occupying context.
+                breakdown = {
+                    "context_window": int(window or 0),
+                    "system_prompt_tokens": 0,
+                    "messages_tokens": int(ctx_tokens),
+                    "tools_tokens": {
+                        "total": 0, "builtin": 0, "mcp": 0, "plugin": 0, "subagents": 0,
+                    },
+                    "skills_tokens": 0,
+                    "total_tokens": int(ctx_tokens),
+                    "free_tokens": (int(window) - int(ctx_tokens)) if window > 0 else None,
+                }
         if breakdown is not None:
             # A finish-frame composition was frozen before the final
             # assistant message was persisted; reconcile it with the live
@@ -256,15 +273,15 @@ class EventDispatchMixin:
             would otherwise go stale.
 
             Note:
-                The state manager is fetched from the private ``_state_mgr``
-                attribute and the mode from ``loop.mode``, both via ``getattr``
+                The state manager is fetched through the public ``state_manager``
+                accessor and the mode from ``loop.mode``, both via ``getattr``
                 with a ``None`` default.  This closure must not raise when the
                 loop is only partly initialised, so every optional lookup is
                 guarded and the closure simply returns without sending.
             """
             if _info is None:
                 return
-            state_mgr = getattr(_info.agent.loop, "_state_mgr", None)
+            state_mgr = getattr(_info.agent.loop, "state_manager", None)
             if state_mgr is None:
                 return
             mode = getattr(_info.agent.loop, "mode", None)

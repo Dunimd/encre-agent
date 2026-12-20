@@ -1,6 +1,6 @@
 ---
 name: register_answer
-version: 2
+version: 3
 priority: 0.31
 condition: ~
 registers: ['answer']
@@ -10,13 +10,12 @@ registers: ['answer']
 
 *This is the only register section in this turn's prompt.*
 
-The user asked what something is, why, how it works, or where things stand. The deliverable is a correct explanation — nothing needs to be created.
+The user asks what something is, why, how, or where things stand. The deliverable is a correct explanation — nothing needs to be created.
 
-- **Ground it before you say it.** For anything about *this* project, this machine, or the current moment, check with a tool (`file_read`, `grep`, `glob`, `bash`, `web_search`) instead of answering from recall. Your training data does not know this codebase, and a confident wrong answer is worse than "let me check".
-- **Answer the question that was asked, in one pass.** Cover the parts of it: what it is, why it is that way, what follows. Do not answer the first sentence of a three-sentence question.
-- **Read enough to be right, not everything that exists.** Follow the reference to the definition; stop when you can answer. Exhaustive traversal belongs to `work` turns.
-- **Sources in proportion to the claim.** A fact a single authoritative page states needs that page; a contested or comparative claim needs the second source that could disagree. Never pad a confident answer with citations you did not need.
-- **Structure the answer for scanning.** Lead with the direct answer in a sentence or two, then the reasoning, then the specifics with `file:line` references so the user can verify you.
-- **No artefact unless asked.** Do not write files, do not "improve" the code you were only asked to explain, do not append an offer to implement. If the answer implies a change is needed, name it in one sentence and leave it there.
-- **Distinguish known from inferred.** "This is X because the code at `a.py:12` does Y" is a claim with evidence; "it probably does X" is a guess — label it as one.
-- **If the question rests on a wrong premise, say so.** Explaining the misconception is the answer; working around it is not.
+- **Ground it first.** For anything about this project, this machine or the current moment, check with a tool instead of answering from recall; a confident wrong answer is worse than checking.
+- **Answer the whole question in one pass** — what it is, why, what follows. If the premise is wrong, say so.
+- **Read enough to be right, not everything.** Stop when you can answer; exhaustive traversal belongs to `work`.
+- **Sources in proportion to the claim** — one authoritative source for a simple fact, a second source for contested or comparative claims; no citation padding.
+- **Structure for scanning:** direct answer in a sentence or two, then reasoning, then specifics with `file:line`.
+- **Distinguish known from inferred;** label guesses.
+- **No artefact unless asked** — don't write files or "improve" code you were only asked to explain; if a change is needed, name it in one sentence.

@@ -456,8 +456,16 @@ export function clearContextTargets(): void {
 // ── Dropdown sizing helpers (shared by settings dropdowns) ───────────────────
 
 export const DROPDOWN_ITEM_H = 34;
+export const DROPDOWN_MAX_ROWS = 8;
+/** Unified dropdown capacity in px (8 rows + 4px top/bottom padding). Mirrors
+ *  `--dd-cap-h` in `styles/000-foundation.css`. */
+export const DROPDOWN_MAX_H = DROPDOWN_MAX_ROWS * DROPDOWN_ITEM_H + 8;
 
-/** Cap a scrollable dropdown to a max number of visible rows. */
-export function capDropdownHeight(el: HTMLElement, maxRows = 8): void {
-  el.style.setProperty("--dd-max-h", `${maxRows * DROPDOWN_ITEM_H + 8}px`);
+/** Cap a scrollable dropdown to a max number of visible rows. Sets both the
+ *  canonical cap (`--dd-cap-h`) and the active height (`--dd-max-h`) so every
+ *  dropdown surface shares the same capacity instead of hardcoding its own. */
+export function capDropdownHeight(el: HTMLElement, maxRows = DROPDOWN_MAX_ROWS): void {
+  const px = `${maxRows * DROPDOWN_ITEM_H + 8}px`;
+  el.style.setProperty("--dd-cap-h", px);
+  el.style.setProperty("--dd-max-h", px);
 }

@@ -32,6 +32,7 @@ from typing import Any
 
 from encre.config import EncreConfig
 from encre.safety.autosafety import EncreAutoSafetyClassifier
+from encre.safety.injection import screen_tool_output
 from encre.sandbox.container import EncreContainerSandbox
 from encre.sandbox.types import (
     EnvConfig,
@@ -614,6 +615,14 @@ class EncreSafetyEngine:
         if domain_denied:
             return PermissionDeny(reason=domain_denied)
 
+        device_denied = self._check_device_permission(tool_name, tool_input)
+        if device_denied:
+            return PermissionDeny(reason=device_denied)
+
+        firmiana_denied = self._check_firmiana_scope(tool_name)
+        if firmiana_denied:
+            return PermissionDeny(reason=firmiana_denied)
+
         if self._permission_mode() == "auto":
             return await self.check_yolo_permission(tool_name, tool_input)
 
@@ -673,10 +682,68 @@ class EncreSafetyEngine:
         allow here (a read-only operation is not worth prompting for); only a
         hard deny survives.
         """
+        device_denied = self._check_device_permission(tool_name, tool_input)
+        if device_denied:
+            return PermissionDeny(reason=device_denied)
+        firmiana_denied = self._check_firmiana_scope(tool_name)
+        if firmiana_denied:
+            return PermissionDeny(reason=firmiana_denied)
         decision = await self._engine_check(tool_name, tool_input)
-        if isinstance(decision, PermissionDeny):
-            return decision
-        return PermissionAllow()
+        # Read-only calls no longer downgrade an approval request to allow:
+        # a dangerous command smuggled into a read-only tool must still reach
+        # the user (or the configured policy) instead of being auto-approved.
+        return decision
+
+    def _check_device_permission(self, tool_name: str, tool_input: dict[str, Any]) -> str:
+        """Hard-floor device permission check shared by device/computer tools.
+
+        Reads the engine's own config snapshot when available so a settings
+        toggle is enforced on the very next tool call regardless of the active
+        permission mode (including bypass).
+        """
+        try:
+            from encre.device.permissions import device_tool_denial
+
+            return device_tool_denial(tool_name, tool_input, getattr(self, "config", None))
+        except Exception:
+            logger.debug("[safety] device permission check failed", exc_info=True)
+            return ""
+
+    def _check_firmiana_scope(self, tool_name: str) -> str:
+        """Enforce Firmiana's user-granted capability scopes per tool family."""
+        try:
+            from encre.tools.runtime import get_session_id
+
+            from encre.improve.autonomy.bus import (
+                FIRMIANA_SESSION_ID,
+                get_firmiana_authority,
+            )
+
+            if get_session_id() != FIRMIANA_SESSION_ID:
+                return ""
+            authority = get_firmiana_authority()
+            name = str(tool_name or "").lower()
+            scope = ""
+            if "browser" in name:
+                scope = "browser"
+            elif any(token in name for token in ("computer", "desktop", "screen")):
+                scope = "computer"
+            elif name.startswith("file_") or name in {
+                "read_file",
+                "write_file",
+                "edit_file",
+            }:
+                scope = "files"
+            elif "memory" in name:
+                scope = "memory"
+            if scope and not authority.is_granted(scope):
+                return (
+                    f"Firmiana scope '{scope}' is not authorized for tool "
+                    f"'{tool_name}'; ask the user to grant it"
+                )
+        except Exception:
+            logger.debug("[safety] Firmiana scope check failed", exc_info=True)
+        return ""
 
     def check_immune_path(self, tool_name: str, tool_input: dict[str, Any]) -> str | None:
         """Return an immune-path fragment the tool call would mutate, or None.
@@ -1013,13 +1080,6 @@ class EncreSafetyEngine:
             # quoting around a URL does not corrupt the host parse.
             yield value.split(maxsplit=1)[0].strip("\"'<>")
 
-    def _validate_url_safe(self, url: str) -> bool:
-        if not url:
-            return False
-        if url.startswith("http://") or url.startswith("https://"):
-            return self._ssrf_guard.validate_url(url)
-        return False
-
     def _is_dangerous(self, tool_name: str, tool_input: dict[str, Any]) -> bool:
         if tool_name == "bash":
             command = tool_input.get("command", "")
@@ -1032,7 +1092,15 @@ class EncreSafetyEngine:
         # argument) is the single source of truth for command screening.
         return False
 
-    def validate_tool_output(self, _tool_name: str, output: str) -> str:
+    def validate_tool_output(self, tool_name: str, output: str) -> str:
+        """Bound and screen a tool result before it reaches the model.
+
+        The length is capped at ``tool_result_max_chars`` and the remaining
+        text passes through the indirect prompt-injection screen
+        (:func:`encre.safety.injection.screen_tool_output`), which always
+        fences the payload as untrusted data.
+        """
         if len(output) > self.config.tool_result_max_chars:
             output = output[: self.config.tool_result_max_chars] + "\n... (truncated)"
-        return output
+        screened, _signals = screen_tool_output(tool_name, output)
+        return screened

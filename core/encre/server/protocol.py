@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from encre.crypto import decrypt, encrypt
+from encre.improve.autonomy.bus import FIRMIANA_SESSION_ID
 
 """Typed wire model for the Encre client protocol.
 
@@ -213,6 +214,7 @@ ClientMessageType = Literal[
     "list_sessions",
     "new_session",
     "get_config",
+    "get_gateway_status",
     "update_providers",
     "set_active_model",
     "delete_model",
@@ -224,7 +226,6 @@ ClientMessageType = Literal[
     "get_skill_detail",
     "get_skill_file",
     "get_plugin_readme",
-    "update_mcp",
     "update_agent",
     "plugin_config_get",
     "plugin_config_set",
@@ -245,13 +246,9 @@ ClientMessageType = Literal[
     "agent_update",
     "agent_list",
     "agent_set_active",
-    "update_sub_agents",
     "get_memory_list",
     "get_memory_detail",
     "get_global_rules",
-    "get_global_rule_content",
-    "save_global_rule",
-    "delete_global_rule",
     "get_profile",
     "get_gitignore",
     "set_gitignore",
@@ -260,6 +257,7 @@ ClientMessageType = Literal[
     "terminal_resize",
     "terminal_kill",
     "terminal_list_shells",
+    "document_edit",
     "retry",
     "switch_branch",
     "rollback",
@@ -283,8 +281,10 @@ ClientMessageType = Literal[
     "datacenter_survey",
     "datacenter_module",
     "datacenter_session",
-    "ember_status",
-    "ember_veto",
+    "firmiana_status",
+    "firmiana_veto",
+    "firmiana_authorize",
+    "firmiana_wake",
 ]
 
 
@@ -753,48 +753,128 @@ class ClientDataCenterSession:
 
 
 @dataclass
-class ClientEmberStatus:
-    """Request the Ember self-evolution status snapshot.
+class ClientFirmianaStatus:
+    """Request the Firmiana self-evolution status snapshot.
 
-    The desktop Ember card's data source: engine liveness, the Ember governor's
-    heartbeat, the user's authorization package, the queued Ember duties and
+    The desktop Firmiana card's data source: engine liveness, the Firmiana governor's
+    heartbeat, the user's authorization package, the queued control requests and
     the arbitration tasks still pending -- each pending task carries the
-    ``task_id`` a :class:`ClientEmberVeto` aims at.  Answered once with an
-    ``ember_status`` frame.
+    ``task_id`` a :class:`ClientFirmianaVeto` aims at.  Answered once with an
+    ``firmiana_status`` frame.
     """
 
-    type: str = "ember_status"
+    type: str = "firmiana_status"
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> ClientEmberStatus:
-        """Build a :class:`ClientEmberStatus` from a decoded wire frame."""
-        return cls(type="ember_status")
+    def from_dict(cls, d: dict[str, Any]) -> ClientFirmianaStatus:
+        """Build a :class:`ClientFirmianaStatus` from a decoded wire frame."""
+        return cls(type="firmiana_status")
 
 
 @dataclass
-class ClientEmberVeto:
+class ClientFirmianaVeto:
     """Apply the user's veto over one self-evolution decision.
 
     ``task_id`` targets a pending/landed arbitration task (preferred, from
-    the ``ember_status`` pending list); ``entry_id`` vetoes one memory node
+    the ``firmiana_status`` pending list); ``entry_id`` vetoes one memory node
     directly when no task id is known.  The veto is a real graph operation
     executed by the shared evolution engine -- never a chat message.
-    Answered once with an ``ember_veto`` frame.
+    Answered once with an ``firmiana_veto`` frame.
     """
 
-    type: str = "ember_veto"
+    type: str = "firmiana_veto"
     task_id: str = ""
     entry_id: str = ""
     reason: str = ""
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> ClientEmberVeto:
-        """Build a :class:`ClientEmberVeto` from a decoded wire frame."""
+    def from_dict(cls, d: dict[str, Any]) -> ClientFirmianaVeto:
+        """Build a :class:`ClientFirmianaVeto` from a decoded wire frame."""
         return cls(
-            type="ember_veto",
+            type="firmiana_veto",
             task_id=str(d.get("task_id", "")),
             entry_id=str(d.get("entry_id", "")),
             reason=str(d.get("reason", "")),
+        )
+
+
+@dataclass
+class ClientFirmianaAuthorize:
+    """Grant or revoke one Firmiana capability scope.
+
+    Authorization always originates from the user: ``scope`` is one of
+    ``memory``, ``evolution``, ``files``, ``browser``, ``computer``,
+    ``system``.  Answered once with a ``firmiana_authorize`` frame carrying
+    the updated grant ledger.
+    """
+
+    type: str = "firmiana_authorize"
+    scope: str = ""
+    granted: bool = False
+    reason: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientFirmianaAuthorize:
+        """Build a :class:`ClientFirmianaAuthorize` from a decoded wire frame."""
+        return cls(
+            type="firmiana_authorize",
+            scope=str(d.get("scope", "")).strip(),
+            granted=bool(d.get("granted", False)),
+            reason=str(d.get("reason", "")),
+        )
+
+
+@dataclass
+class ClientFirmianaWake:
+    """Wake Firmiana: organize memory and queue a reflection pass.
+
+    Requires the user-granted ``memory`` scope.  Answered once with a
+    ``firmiana_wake`` frame describing what maintenance was queued.
+    """
+
+    type: str = "firmiana_wake"
+    reason: str = ""
+    source: str = "wake_word"
+    session_id: str = FIRMIANA_SESSION_ID
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientFirmianaWake:
+        """Build a :class:`ClientFirmianaWake` from a decoded wire frame."""
+        return cls(
+            type="firmiana_wake",
+            reason=str(d.get("reason", "")),
+            source=str(d.get("source", "wake_word") or "wake_word"),
+            session_id=str(d.get("session_id", FIRMIANA_SESSION_ID) or FIRMIANA_SESSION_ID),
+        )
+
+
+@dataclass
+class ClientMessageFeedback:
+    """Record a thumbs-up/down rating for one assistant turn.
+
+    One click carries the rated message id plus optional request/reply text
+    as fallback context.  The server persists the record in the evolution
+    feedback ledger and hands it to the self-evolution judge; the single
+    response is a ``message_feedback`` frame confirming the record.
+    """
+
+    type: str = "message_feedback"
+    session_id: str = ""
+    message_id: str = ""
+    rating: str = ""
+    prompt: str = ""
+    content: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientMessageFeedback:
+        """Build a :class:`ClientMessageFeedback` from a decoded wire frame."""
+        return cls(
+            type="message_feedback",
+            session_id=str(d.get("session_id", "") or ""),
+            message_id=str(d.get("message_id", "") or ""),
+            rating=str(d.get("rating", "") or "").strip().lower(),
+            prompt=str(d.get("prompt", "") or "")[:8000],
+            content=str(d.get("content", "") or "")[:8000],
         )
 
 
@@ -1139,6 +1219,23 @@ class ClientGetConfig:
 
 
 @dataclass
+class ClientGetGatewayStatus:
+    """Ask for the current connector/gateway status snapshot.
+
+    Sent when the connector settings panel opens so the panel never depends on
+    catching an earlier broadcast (socket reconnect, panel opened late, or a
+    plugin hot-reload that completed while another panel was visible).
+    """
+
+    type: str = "get_gateway_status"
+
+    @classmethod
+    def from_dict(cls, _d: dict[str, Any]) -> ClientGetGatewayStatus:
+        """Build a :class:`ClientGetGatewayStatus` from a decoded wire frame."""
+        return cls(type="get_gateway_status")
+
+
+@dataclass
 class ClientGetSessionFilesDir:
     """Ask for ONE session's files directory, nothing else.
 
@@ -1169,7 +1266,7 @@ class ClientUpdateProviders:
     """
 
     type: str = "update_providers"
-    # Complete provider list (canonical replacement, the same semantics as update_mcp):
+    # Complete provider list (canonical replacement):
     # one entry = {backend_type, api_key, base_url, models: [{model_id, ...}]}.
     providers: list[dict[str, Any]] = field(default_factory=list)
     active_model_index: int = 0
@@ -1543,29 +1640,6 @@ class ClientPluginInstallAgent:
         return cls(
             type="plugin_install_agent",
             agent=agent if isinstance(agent, dict) else {},
-        )
-
-
-@dataclass
-class ClientUpdateMCP:
-    """Replace the MCP server configuration in full.
-
-    ``mcp_servers`` is a canonical replacement rather than a diff, so a client
-    can always send the full table it has in memory.  Both shapes are accepted
-    so the server understands what any renderer sends: a list of server
-    entries or a map keyed by server name.
-    """
-
-    type: str = "update_mcp"
-    # Accepts either a list of server entries or a map keyed by server name.
-    mcp_servers: Any = field(default_factory=list)
-
-    @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> ClientUpdateMCP:
-        """Build a :class:`ClientUpdateMCP` from a decoded wire frame."""
-        return cls(
-            type="update_mcp",
-            mcp_servers=d.get("mcp_servers", []),
         )
 
 
@@ -2038,22 +2112,6 @@ class ClientAgentSetActive:
 
 
 @dataclass
-class ClientUpdateSubAgents:
-    """Replace the sub-agent set the active agent can use."""
-
-    type: str = "update_sub_agents"
-    sub_agents: list[dict[str, Any]] = field(default_factory=list)
-
-    @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> ClientUpdateSubAgents:
-        """Build a :class:`ClientUpdateSubAgents` from a decoded wire frame."""
-        return cls(
-            type="update_sub_agents",
-            sub_agents=d.get("agents", d.get("sub_agents", [])),
-        )
-
-
-@dataclass
 class ClientOpenWorkspace:
     """Make a directory the active workspace for this connection.
 
@@ -2421,6 +2479,48 @@ class ClientLibrarySaveContent:
 
 
 @dataclass
+class ClientDocumentEdit:
+    """Run one Office plugin tool call on a document on disk.
+
+    The desktop Office viewer's editing commands (Word "append text",
+    "append table", Excel "write sheet", PowerPoint "add slide") are not a
+    second editor implementation: they forward to the same plugin tools the
+    agent uses -- ``document`` (ea-tool-document), ``spreadsheet``
+    (ea-tool-spreadsheet) and ``presentation`` (ea-tool-presentation).
+
+    ``tool`` is the tool name, ``action`` its ``action`` argument,
+    ``file_path`` the target file on disk and ``params`` the remaining
+    arguments verbatim (``text``, ``data``, ``title``, ...).  The handler
+    replies with a ``document_edit_result`` frame carrying the same
+    ``request_id``, ``ok`` and the tool's own result string.
+    """
+
+    type: str = "document_edit"
+    request_id: str = ""
+    tool: str = ""
+    action: str = ""
+    file_path: str = ""
+    params: dict[str, Any] = field(default_factory=dict)
+    prompt: str = ""
+    session_id: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientDocumentEdit:
+        """Build a :class:`ClientDocumentEdit` from a decoded wire frame."""
+        params = d.get("params")
+        return cls(
+            type="document_edit",
+            request_id=str(d.get("request_id", "") or ""),
+            tool=str(d.get("tool", "") or ""),
+            action=str(d.get("action", "") or ""),
+            file_path=str(d.get("file_path", "") or ""),
+            params=dict(params) if isinstance(params, dict) else {},
+            prompt=str(d.get("prompt", "") or ""),
+            session_id=str(d.get("session_id", "") or ""),
+        )
+
+
+@dataclass
 class ClientGetMemoryList:
     """Fetch the memory tree for the session.
 
@@ -2484,18 +2584,6 @@ class ClientListGlobalRules:
     def from_dict(cls, _d: dict[str, Any]) -> ClientListGlobalRules:
         """Build a :class:`ClientListGlobalRules` from a decoded wire frame."""
         return cls(type="list_global_rules")
-
-
-@dataclass
-class ClientListProjectRules:
-    """Fetch the rules scoped to the active workspace."""
-
-    type: str = "list_project_rules"
-
-    @classmethod
-    def from_dict(cls, _d: dict[str, Any]) -> ClientListProjectRules:
-        """Build a :class:`ClientListProjectRules` from a decoded wire frame."""
-        return cls(type="list_project_rules")
 
 
 @dataclass
@@ -2622,56 +2710,6 @@ class ClientUpdateWorkspaceHooks:
             workspace=str(d.get("workspace") or ""),
             enabled=enabled,
             remove=bool(d.get("remove")),
-        )
-
-
-@dataclass
-class ClientSaveGlobalRule:
-    """Create or overwrite a global rule by its name."""
-
-    type: str = "save_global_rule"
-    name: str = ""
-    content: str = ""
-
-    @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> ClientSaveGlobalRule:
-        """Build a :class:`ClientSaveGlobalRule` from a decoded wire frame."""
-        return cls(
-            type="save_global_rule",
-            name=d.get("name", ""),
-            content=d.get("content", ""),
-        )
-
-
-@dataclass
-class ClientDeleteGlobalRule:
-    """Remove a global rule by name."""
-
-    type: str = "delete_global_rule"
-    name: str = ""
-
-    @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> ClientDeleteGlobalRule:
-        """Build a :class:`ClientDeleteGlobalRule` from a decoded wire frame."""
-        return cls(
-            type="delete_global_rule",
-            name=d.get("name", ""),
-        )
-
-
-@dataclass
-class ClientGetGlobalRuleContent:
-    """Read a global rule's body so it can be edited."""
-
-    type: str = "get_global_rule_content"
-    name: str = ""
-
-    @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> ClientGetGlobalRuleContent:
-        """Build a :class:`ClientGetGlobalRuleContent` from a decoded wire frame."""
-        return cls(
-            type="get_global_rule_content",
-            name=d.get("name", ""),
         )
 
 
@@ -3073,6 +3111,7 @@ ClientMessage = (
     | ClientListAllSessions
     | ClientNewSession
     | ClientGetConfig
+    | ClientGetGatewayStatus
     | ClientGetSessionFilesDir
     | ClientUpdateProviders
     | ClientSetActiveModel
@@ -3088,7 +3127,6 @@ ClientMessage = (
     | ClientPluginInstallAgent
     | ClientUninstallSkill
     | ClientUpdateSkill
-    | ClientUpdateMCP
     | ClientUpdateAgent
     | ClientSearch
     | ClientRollbackLog
@@ -3105,7 +3143,6 @@ ClientMessage = (
     | ClientAgentUpdate
     | ClientAgentList
     | ClientAgentSetActive
-    | ClientUpdateSubAgents
     | ClientOpenWorkspace
     | ClientListWorkspaces
     | ClientRemoveWorkspace
@@ -3119,16 +3156,12 @@ ClientMessage = (
     | ClientGetMemoryList
     | ClientGetMemoryDetail
     | ClientListGlobalRules
-    | ClientListProjectRules
     | ClientListModeHooks
     | ClientSaveModeHook
     | ClientDeleteModeHook
     | ClientSaveWorkspaceHook
     | ClientDeleteWorkspaceHook
     | ClientUpdateWorkspaceHooks
-    | ClientSaveGlobalRule
-    | ClientDeleteGlobalRule
-    | ClientGetGlobalRuleContent
     | ClientGetProfile
     | ClientTerminalSpawn
     | ClientTerminalWrite
@@ -3156,6 +3189,7 @@ ClientMessage = (
     | ClientSetCdpUrl
     | ClientExportData
     | ClientImportData
+    | ClientDocumentEdit
 )
 
 
@@ -3181,6 +3215,7 @@ _CLIENT_MESSAGE_PARSERS: dict[str, type] = {
     "list_all_sessions": ClientListAllSessions,
     "new_session": ClientNewSession,
     "get_config": ClientGetConfig,
+    "get_gateway_status": ClientGetGatewayStatus,
     "get_session_files_dir": ClientGetSessionFilesDir,
     "wechat_scan": ClientWechatScan,
     "update_providers": ClientUpdateProviders,
@@ -3201,7 +3236,6 @@ _CLIENT_MESSAGE_PARSERS: dict[str, type] = {
     "market_install": ClientMarketInstall,
     "uninstall_skill": ClientUninstallSkill,
     "update_skill": ClientUpdateSkill,
-    "update_mcp": ClientUpdateMCP,
     "update_agent": ClientUpdateAgent,
     "plugin_config_get": ClientPluginConfigGet,
     "plugin_config_set": ClientPluginConfigSet,
@@ -3224,7 +3258,6 @@ _CLIENT_MESSAGE_PARSERS: dict[str, type] = {
     "agent_update": ClientAgentUpdate,
     "agent_list": ClientAgentList,
     "agent_set_active": ClientAgentSetActive,
-    "update_sub_agents": ClientUpdateSubAgents,
     "open_workspace": ClientOpenWorkspace,
     "list_workspaces": ClientListWorkspaces,
     "remove_workspace": ClientRemoveWorkspace,
@@ -3248,22 +3281,19 @@ _CLIENT_MESSAGE_PARSERS: dict[str, type] = {
     "get_memory_detail": ClientGetMemoryDetail,
     "get_memory_graph": ClientGetMemoryGraph,
     "list_global_rules": ClientListGlobalRules,
-    "list_project_rules": ClientListProjectRules,
     "list_mode_hooks": ClientListModeHooks,
     "save_mode_hook": ClientSaveModeHook,
     "delete_mode_hook": ClientDeleteModeHook,
     "save_workspace_hook": ClientSaveWorkspaceHook,
     "delete_workspace_hook": ClientDeleteWorkspaceHook,
     "update_workspace_hooks": ClientUpdateWorkspaceHooks,
-    "save_global_rule": ClientSaveGlobalRule,
-    "delete_global_rule": ClientDeleteGlobalRule,
-    "get_global_rule_content": ClientGetGlobalRuleContent,
     "get_profile": ClientGetProfile,
     "terminal_spawn": ClientTerminalSpawn,
     "terminal_write": ClientTerminalWrite,
     "terminal_resize": ClientTerminalResize,
     "terminal_kill": ClientTerminalKill,
     "terminal_list_shells": ClientTerminalListShells,
+    "document_edit": ClientDocumentEdit,
     "retry": ClientRetry,
     "switch_branch": ClientSwitchBranch,
     "rollback": ClientRollbackBranch,
@@ -3289,8 +3319,11 @@ _CLIENT_MESSAGE_PARSERS: dict[str, type] = {
     "datacenter_survey": ClientDataCenterSurvey,
     "datacenter_module": ClientDataCenterModule,
     "datacenter_session": ClientDataCenterSession,
-    "ember_status": ClientEmberStatus,
-    "ember_veto": ClientEmberVeto,
+    "firmiana_status": ClientFirmianaStatus,
+    "firmiana_veto": ClientFirmianaVeto,
+    "firmiana_authorize": ClientFirmianaAuthorize,
+    "firmiana_wake": ClientFirmianaWake,
+    "message_feedback": ClientMessageFeedback,
 }
 
 
@@ -3377,7 +3410,6 @@ ServerMessageType = Literal[
     "skill_installed",
     "skill_install_error",
     "skill_uninstalled",
-    "mcp_updated",
     "agent_updated",
     "search_results",
     "compact",
@@ -3398,16 +3430,11 @@ ServerMessageType = Literal[
     "memory_graph",
     "memory_detail",
     "evolution_event",
-    "ember_message",
+    "firmiana_message",
     "global_rules_list",
-    "project_rules_list",
-    "global_rule_saved",
-    "global_rule_deleted",
-    "global_rule_content",
     "profile_data",
     "agents_list",
     "agents_updated",
-    "sub_agents_updated",
     "gitignore_content",
     "library_tree",
     "library_content",
@@ -3418,6 +3445,7 @@ ServerMessageType = Literal[
     "terminal_data",
     "terminal_shells",
     "terminal_spawned",
+    "document_edit_result",
     "branch_switched",
     "branch_rolled_back",
     "branch_updated",
@@ -3437,8 +3465,10 @@ ServerMessageType = Literal[
     "datacenter_survey",
     "datacenter_rows",
     "datacenter_trace",
-    "ember_status",
-    "ember_veto",
+    "firmiana_status",
+    "firmiana_veto",
+    "firmiana_authorize",
+    "firmiana_wake",
 ]
 
 
@@ -3753,7 +3783,7 @@ def encode_telemetry(data: dict[str, Any]) -> str:
     return encode_server_message("telemetry", data=data)
 
 
-def encode_ember_message(
+def encode_firmiana_message(
     *,
     session_id: str,
     text: str,
@@ -3761,24 +3791,24 @@ def encode_ember_message(
     evidence: dict[str, Any] | None = None,
     ts: str | None = None,
 ) -> str:
-    """Push one proactive Ember message to the client.
+    """Push one proactive Firmiana message to the client.
 
-    Unlike the request/response frames, ``ember_message`` is a server-initiated
+    Unlike the request/response frames, ``firmiana_message`` is a server-initiated
     notification: the agent emits it outside any client request to surface
     progress, follow-ups, or environment changes the user did not explicitly
     ask about.
 
     Args:
-        session_id: The Ember session the message belongs to.
+        session_id: The Firmiana session the message belongs to.
         text: The message body shown to the user.
-        kind: Trigger-source category (``task_progress``,
-            ``memory_followup``, ``environment_event``, or ``system``).
+        kind: Trigger-source category (``uncertainty_check``,
+            ``memory_followup``, ``conversation``, or ``system``).
         evidence: Optional structured data backing the message; omitted when
             ``None`` so the frame stays lean.
         ts: Optional timestamp; omitted when ``None``.
 
     Returns:
-        The encoded ``ember_message`` frame.
+        The encoded ``firmiana_message`` frame.
     """
     payload: dict[str, Any] = {
         "session_id": session_id,
@@ -3789,29 +3819,39 @@ def encode_ember_message(
         payload["evidence"] = evidence
     if ts is not None:
         payload["ts"] = ts
-    return encode_server_message("ember_message", **payload)
+    return encode_server_message("firmiana_message", **payload)
 
 
-def encode_ember_status(status: dict[str, Any], error: str = "") -> str:
-    """Answer an ``ember_status`` request with the self-evolution snapshot.
+def encode_firmiana_status(status: dict[str, Any], error: str = "") -> str:
+    """Answer an ``firmiana_status`` request with the self-evolution snapshot.
 
-    ``status`` carries the engine liveness, the Ember governor heartbeat, the
-    authorization package, the queued Ember duties and the pending arbitration
-    tasks (each with the ``task_id`` an ``ember_veto`` targets).  ``error`` is
+    ``status`` carries the engine liveness, the Firmiana governor heartbeat, the
+    authorization package, the queued control requests and the pending arbitration
+    tasks (each with the ``task_id`` an ``firmiana_veto`` targets).  ``error`` is
     non-empty when the snapshot failed, in which case ``status`` is ``None``.
     """
-    return encode_server_message("ember_status", status=status, error=error)
+    return encode_server_message("firmiana_status", status=status, error=error)
 
 
-def encode_ember_veto(result: dict[str, Any], error: str = "") -> str:
-    """Answer an ``ember_veto`` request with the veto outcome.
+def encode_firmiana_veto(result: dict[str, Any], error: str = "") -> str:
+    """Answer an ``firmiana_veto`` request with the veto outcome.
 
     ``result`` mirrors :meth:`SelfEvolutionEngine.submit_veto` -- ``ok``,
     ``stage``, ``restored``, ``archived``, ``detail`` -- so the desktop can
     render exactly what the veto did to the graph.  ``error`` is non-empty
     when the veto could not be applied at all.
     """
-    return encode_server_message("ember_veto", result=result, error=error)
+    return encode_server_message("firmiana_veto", result=result, error=error)
+
+
+def encode_firmiana_authorize(result: dict[str, Any], error: str = "") -> str:
+    """Answer a ``firmiana_authorize`` request with the updated grant ledger."""
+    return encode_server_message("firmiana_authorize", result=result, error=error)
+
+
+def encode_firmiana_wake(result: dict[str, Any], error: str = "") -> str:
+    """Answer a ``firmiana_wake`` request with the maintenance report."""
+    return encode_server_message("firmiana_wake", result=result, error=error)
 
 
 def encode_plan_update(plan_items: list[dict[str, Any]]) -> str:
@@ -3978,11 +4018,6 @@ def encode_skill_uninstalled(name: str, available_skills: list[dict[str, Any]]) 
         The encoded ``skill_uninstalled`` frame.
     """
     return encode_server_message("skill_uninstalled", name=name, available_skills=available_skills)
-
-
-def encode_mcp_updated(mcp_servers: list[dict[str, Any]]) -> str:
-    """Broadcast the refreshed MCP configuration to every client."""
-    return encode_server_message("mcp_updated", mcp_servers=mcp_servers)
 
 
 def encode_agent_updated(config: dict[str, Any]) -> str:
@@ -4186,11 +4221,6 @@ def encode_agents_updated(agents: list[dict[str, Any]], active_index: int) -> st
     index would point at the wrong agent.
     """
     return encode_server_message("agents_updated", agents=agents, active_index=active_index)
-
-
-def encode_sub_agents_updated(sub_agents: list[dict[str, Any]]) -> str:
-    """Broadcast the updated sub-agent set to every connection."""
-    return encode_server_message("sub_agents_updated", sub_agents=sub_agents)
 
 
 def encode_artifacts_update(artifacts: list[dict[str, Any]]) -> str:

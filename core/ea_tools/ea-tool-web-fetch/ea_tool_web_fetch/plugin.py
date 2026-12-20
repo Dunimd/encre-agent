@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -51,7 +52,7 @@ class _WebFetchPlugin(EncrePlugin):
         provides_tools=["web_fetch"],
         provides_skills=["tool-web_fetch"],
         activation_events=[],
-        permissions=["network"],
+        permissions=["tools:register"],
     )
 
     def get_tools(self) -> list:

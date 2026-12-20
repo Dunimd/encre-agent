@@ -37,7 +37,7 @@ import {
 } from "./model-selection.js";
 import { t, initLocale, setLocale, getLocale, getIntlLocale, clearLocaleCache, onLocaleChange, LOCALES, type Locale } from "../features/i18n.js";
 import { generalSectionsHtml, bindGeneralSections } from "../features/plugin_contributions.js";
-import { settingsCard, lucideIcon, settingsItemDivider, settingsItemInfo, settingsItemRow, settingsItemControl, modelFormRow, modelFormLabel, modelFormHelpButton } from "../ui/primitives.js";
+import { settingsCard, lucideIcon, settingsItemDivider, settingsItemInfo, settingsItemRow, settingsItemControl, modelFormRow, modelFormLabel, modelFormHelpButton, spinnerHtml } from "../ui/primitives.js";
 import { applyServerCommands } from "../ui/slash-commands.js";
 import { normalizeToolTimelineMode } from "../chat/timeline.js";
 import { platformIconHtml, searchEngineIconSrc } from "../ui/icons.js";
@@ -50,11 +50,41 @@ import { searchSettingsNavItems, SEARCH_FILTER_META, SETTINGS_NAV_ITEMS } from "
 import { setSearchFilter } from "../core/state.js";
 import { isDemoMode } from "../features/demo_mode.js";
 import type { DropdownOption } from "../ui/dropdown.js";
+import { getAvailableTimezones, getTimeDisplaySettings, getLocaleTimeDefaults, formatConfiguredTime } from "../core/format.js";
 
 export function modeHintImpl(this: any, modeKey: string): string {
   return `<span class="mode-hint-icon" data-tooltip="${this.esc(t(modeKey))}">
     ${lucideIcon("circle-alert")}
   </span>`;
+}
+
+const DEVICE_PERMISSION_CATEGORIES = [
+  "system",
+  "hardware",
+  "gpu",
+  "display",
+  "network",
+  "location",
+  "sensors",
+  "battery",
+  "input",
+] as const;
+
+function readDevicePermissions(settings: Record<string, any>): Record<string, boolean> {
+  let raw: any = settings.device_permissions;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      raw = {};
+    }
+  }
+  const out: Record<string, boolean> = {};
+  for (const cat of DEVICE_PERMISSION_CATEGORIES) {
+    const v = raw && typeof raw === "object" ? raw[cat] : undefined;
+    out[cat] = v === undefined ? true : typeof v === "string" ? isEnabled(v) : Boolean(v);
+  }
+  return out;
 }
 
 export function renderGeneralImpl(this: any): void {
@@ -64,7 +94,6 @@ export function renderGeneralImpl(this: any): void {
   if (this._panelEditorActive("general")) return;
   const st = getState();
   const s = st.settings;
-  const deviceEnabled = s.device_context_enabled === undefined || isEnabled(s.device_context_enabled);
 
   const currentLang = getLocale();
   this.updateSidebarNav();
@@ -72,6 +101,7 @@ export function renderGeneralImpl(this: any): void {
   const currentSendMode = (s.shortcut_send_mode as string) || "enter";
   const currentStartupMode = (s.startup_session_mode as string) || "normal";
   const currentStartupBehavior = (s.startup_session_behavior as string) || "new";
+  const currentTimePrefs = getTimeDisplaySettings();
 
   const langOptions: DropdownOption[] = LOCALES.map((c) => ({ id: c, label: t(`language.${c}`) }));
   // Demo mode pins the UI to English; keep the language control visibly locked.
@@ -109,6 +139,23 @@ export function renderGeneralImpl(this: any): void {
     { id: "new", label: t("settings.startupNew") },
     { id: "last", label: t("settings.startupLast") },
   ];
+
+  const timezoneOptions: DropdownOption[] = getAvailableTimezones().map((zone) => ({
+    id: zone,
+    label: zone === "system" ? t("settings.timezoneSystem") : zone,
+  }));
+  const dateFormatOptions: DropdownOption[] = [
+    { id: "YYYY-MM-DD", label: t("settings.dateFormatYmd") },
+    { id: "MM/DD/YYYY", label: t("settings.dateFormatMdy") },
+    { id: "DD/MM/YYYY", label: t("settings.dateFormatDmy") },
+    { id: "YYYY/MM/DD", label: t("settings.dateFormatYmdSlash") },
+    { id: "DD.MM.YYYY", label: t("settings.dateFormatDmyDot") },
+  ];
+  const timeFormatOptionsFor = (ms: number, timezone: string): DropdownOption[] => [
+    { id: "24h", label: `${t("settings.timeFormat24h")} (${formatConfiguredTime(ms, { timeFormat: "24h", timezone })})` },
+    { id: "12h", label: `${t("settings.timeFormat12h")} (${formatConfiguredTime(ms, { timeFormat: "12h", timezone })})` },
+  ];
+  const timeFormatOptions: DropdownOption[] = timeFormatOptionsFor(Date.now(), currentTimePrefs.timezone);
 
   this.panels.general.innerHTML = `
     <div class="settings-section-title">${lucideIcon("settings", "lucide section-title-icon")} ${t("settings.basicSettings")}</div>
@@ -161,28 +208,18 @@ export function renderGeneralImpl(this: any): void {
         </div>`)}
     </div>
 
-    <!-- Device permissions — a single master switch, same shape as the
-         automation auto-open row: ON collects every provider, OFF collects
-         nothing.  No per-provider list is shown. -->
-    <div class="settings-section-title">${lucideIcon("shield-half", "lucide section-title-icon")} ${t("settings.devicePermissions")}</div>
+    <div class="settings-section-title">${lucideIcon("clock", "lucide section-title-icon")} ${t("settings.timeDisplay")}</div>
     ${settingsCard()}
-      ${settingsItemRow(settingsItemInfo(t("settings.deviceContextEnabled"), t("settings.deviceContextEnabledDesc")), `${settingsItemControl()}
-          <label class="toggle-switch">
-            <input type="checkbox" id="device-context-enabled" ${deviceEnabled ? "checked" : ""} />
-            <span class="toggle-slider"></span>
-          </label>
+      ${settingsItemRow(settingsItemInfo(t("settings.timezone"), t("settings.timezoneDesc")), `${settingsItemControl()}
+          ${this.renderDropdown("dd-timezone", timezoneOptions, currentTimePrefs.timezone, (v) => { this.saveSetting("timezone", v); this.renderGeneral(); })}
         </div>`)}
-    </div>
-
-    <!-- Agent safety: domain fetch policy.  Enforcement lives in the
-         harness permission layer (EncreSafetyEngine), not here; this panel
-         only edits the persisted config value.  Low-risk auto-approval is
-         NOT configured here -- it is built into permission mode "auto"
-         (check_yolo_permission + EncreAutoSafetyClassifier). -->
-    <div class="settings-section-title">${lucideIcon("shield-check", "lucide section-title-icon")} ${t("settings.fetchDomainPolicy")}</div>
-    ${settingsCard()}
-      ${settingsItemRow(settingsItemInfo(t("settings.fetchDomainPolicy"), t("settings.fetchDomainPolicyDesc")), `${settingsItemControl()}
-          <input type="text" id="fetch-domain-policy" class="settings-input" value="${this.esc(typeof s.fetch_domain_policy === "string" ? s.fetch_domain_policy : "")}" placeholder="*.example.com:deny, good.com:allow" />
+      ${settingsItemDivider()}
+      ${settingsItemRow(settingsItemInfo(t("settings.dateFormat"), t("settings.dateFormatDesc")), `${settingsItemControl()}
+          ${this.renderDropdown("dd-date-format", dateFormatOptions, currentTimePrefs.dateFormat, (v) => { this.saveSetting("date_format", v); this.renderGeneral(); })}
+        </div>`)}
+      ${settingsItemDivider()}
+      ${settingsItemRow(settingsItemInfo(t("settings.timeFormat"), t("settings.timeFormatDesc")), `${settingsItemControl()}
+          ${this.renderDropdown("dd-time-format", timeFormatOptions, currentTimePrefs.timeFormat, (v) => { this.saveSetting("time_format", v); this.renderGeneral(); })}
         </div>`)}
     </div>
 
@@ -204,6 +241,30 @@ export function renderGeneralImpl(this: any): void {
         </div>`)}
     </div>
 
+    <!-- Device permissions: app-wide authority, edited in the same
+         inline sub-page pattern as the network proxy.  The sub-page
+         holds the master switch and every category toggle. -->
+    <div class="settings-section-title">${lucideIcon("shield-half", "lucide section-title-icon")} ${t("settings.devicePermissions")}</div>
+    ${settingsCard()}
+      ${settingsItemRow(settingsItemInfo(t("settings.deviceContextEnabled"), t("settings.deviceContextEnabledDesc")), `${settingsItemControl()}
+          <button class="btn-icon" id="open-device-permissions" data-tooltip="${t("settings.configure")}">
+            ${lucideIcon("arrow-up-right")}
+          </button>
+        </div>`)}
+    </div>
+
+    <!-- Agent safety: domain fetch policy.  Enforcement lives in the
+         harness permission layer (EncreSafetyEngine), not here; this panel
+         only edits the persisted config value.  Low-risk auto-approval is
+         NOT configured here -- it is built into permission mode "auto"
+         (check_yolo_permission + EncreAutoSafetyClassifier). -->
+    <div class="settings-section-title">${lucideIcon("shield-check", "lucide section-title-icon")} ${t("settings.fetchDomainPolicy")}</div>
+    ${settingsCard()}
+      ${settingsItemRow(settingsItemInfo(t("settings.fetchDomainPolicy"), t("settings.fetchDomainPolicyDesc")), `${settingsItemControl("", " settings-item-control--wide")}
+          <input type="text" id="fetch-domain-policy" class="settings-text-input" value="${this.esc(typeof s.fetch_domain_policy === "string" ? s.fetch_domain_policy : "")}" placeholder="*.example.com:deny, good.com:allow" />
+        </div>`)}
+    </div>
+
     <!-- Network section: proxy mode for every outbound backend request -->
     <div class="settings-section-title">${lucideIcon("globe", "lucide section-title-icon")} ${t("settings.networkSection")}</div>
     ${settingsCard()}
@@ -221,9 +282,45 @@ export function renderGeneralImpl(this: any): void {
   this.bindDropdown("dd-startup", (v) => { this.saveSetting("startup_session_mode", v); this.renderGeneral(); });
   this.bindDropdown("dd-startup-behavior", (v) => { this.saveSetting("startup_session_behavior", v); this.renderGeneral(); });
   this.bindDropdown("dd-link", (v) => { this.saveSetting("default_link_behavior", v); this.renderGeneral(); });
+  this.bindDropdown("dd-timezone", (v) => { this.saveSetting("timezone", v); this.renderGeneral(); });
+  this.bindDropdown("dd-date-format", (v) => { this.saveSetting("date_format", v); this.renderGeneral(); });
+  this.bindDropdown("dd-time-format", (v) => { this.saveSetting("time_format", v); this.renderGeneral(); });
+
+  // Keep the 24h / 12h examples in sync with the actual clock while the
+  // General panel is open, using the configured timezone.
+  if (this._timePreviewTimer) {
+    clearInterval(this._timePreviewTimer);
+    this._timePreviewTimer = null;
+  }
+  const refreshTimeFormatPreviews = () => {
+    const wrap = document.getElementById("dd-time-format-wrap");
+    const settingsOpen = document.getElementById("app")?.classList.contains("settings-mode");
+    if (!wrap || !settingsOpen || this.currentPanel !== "general") {
+      if (this._timePreviewTimer) {
+        clearInterval(this._timePreviewTimer);
+        this._timePreviewTimer = null;
+      }
+      return;
+    }
+    const prefs = getTimeDisplaySettings();
+    const options = timeFormatOptionsFor(Date.now(), prefs.timezone);
+    for (const opt of options) {
+      const item = wrap.querySelector<HTMLElement>(`.settings-dropdown-item[data-value="${opt.id}"]`);
+      if (!item) continue;
+      item.setAttribute("data-label", opt.label);
+      const label = item.querySelector<HTMLElement>(".settings-dropdown-item-label");
+      if (label) label.textContent = opt.label;
+    }
+    const current = options.find((o) => o.id === prefs.timeFormat) || options[0];
+    const triggerLabel = wrap.querySelector<HTMLElement>("#dd-time-format-trigger .settings-dropdown-item-label");
+    if (triggerLabel && current) triggerLabel.textContent = current.label;
+  };
+  this._timePreviewTimer = setInterval(refreshTimeFormatPreviews, 1000);
 
   // Network proxy sub-page (inline panel editor, same as the assist cards).
   this.panels.general.querySelector("#open-network-proxy")?.addEventListener("click", () => this._openNetworkProxyEditor());
+  // Device permissions sub-page (same inline panel editor pattern).
+  this.panels.general.querySelector("#open-device-permissions")?.addEventListener("click", () => this._openDevicePermissionsEditor());
 
   // Plugin-contributed rows inside the General page (toggle/select/text).
   bindGeneralSections(this.panels.general, this);
@@ -252,24 +349,10 @@ export function renderGeneralImpl(this: any): void {
     this.saveSetting("esd_sidebar_launcher", checked ? "true" : "false");
   });
 
-  // ── Device permissions (single master switch) ────────────────────────
-  // ON = collect every provider (backend whitelist reset to []), OFF =
-  // collect nothing.  The provider whitelist is never narrowed from this
-  // UI, so a stored list is reset to [] on either transition.
-  const deviceMaster = document.getElementById("device-context-enabled") as HTMLInputElement | null;
-  deviceMaster?.addEventListener("change", () => {
-    const enabled = deviceMaster.checked;
-    // `saveSetting` stringifies its value, which would turn the whitelist
-    // into a string and silently fail the backend's list check — send the
-    // real array directly and mirror both keys into local state.
-    setSettings({ ...getState().settings, device_context_enabled: enabled ? "true" : "false", device_context_providers: [] });
-    send({ type: "configure", config: { device_context_enabled: enabled ? "true" : "false", device_context_providers: [] } });
-  });
-
   // ── Domain fetch policy ───────────────────────────────────────────────
   // The backend's generic configure handler sets any key present on
   // EncreConfig; the value is persisted and enforced by the permission
-  // layer, never by this panel. The policy textarea is parsed into a
+  // layer, never by this panel. The policy field is parsed into a
   // pattern -> verdict mapping before sending (no string sent to the server).
   const domainPolicy = document.getElementById("fetch-domain-policy") as HTMLInputElement | null;
   domainPolicy?.addEventListener("change", () => {
@@ -505,7 +588,7 @@ export function shortcutsRowsHtmlImpl(this: any): string {
           <div class="settings-item-title">${this.esc(desc)}</div>
         </div>
         ${settingsItemControl()}
-          <button class="shortcut-key-btn${isRecording ? " recording" + recUrgent : ""}" data-id="${item.id}">${isRecording ? recRemain : this.esc(displayKeys)}</button>
+          <button class="shortcut-key-btn${isRecording ? " recording" + recUrgent : ""}" data-id="${item.id}">${isRecording ? `${spinnerHtml()}${recRemain}` : this.esc(displayKeys)}</button>
         </div>
       </div>`;
     }
@@ -725,16 +808,22 @@ export function bindShortcutsCardImpl(this: any, card: HTMLElement): void {
 }
 
 export function saveSettingImpl(this: any, key: string, value: string): void {
-  const current = { ...getState().settings, [key]: value };
-  setSettings(current);
+  const patch: Record<string, string> = { [key]: value };
   if (key === "language") {
     const locale = value as Locale;
     if ((LOCALES as readonly string[]).includes(locale)) {
+      // A language switch also adopts that language's best-fit date format,
+      // clock format and timezone so the whole time UI stays consistent.
+      const defaults = getLocaleTimeDefaults(locale);
+      patch.timezone = defaults.timezone;
+      patch.date_format = defaults.dateFormat;
+      patch.time_format = defaults.timeFormat;
       setLocale(locale);
       this.updateSidebarNav();
     }
   }
-  send({ type: "configure", config: { [key]: value } });
+  setSettings({ ...getState().settings, ...patch });
+  send({ type: "configure", config: patch });
 }
 
 export function saveThemeImpl(this: any, value: string): void {
@@ -768,6 +857,79 @@ export function saveSkinImpl(this: any, value: string): void {
     // Tray bridge unavailable (e.g. non-Electron host): tray keeps last skin.
   }
   this.renderPersonalization();
+}
+
+/**
+ * Device-permissions sub-page — the app-wide master switch plus one switch
+ * per device category, opened from General like the network-proxy editor.
+ *
+ * Every change applies immediately (there is no draft): the backend enforces
+ * the values in provider collection, the plugin resource API, the `device` /
+ * `computer` tools and the safety engine, and the desktop browser mirrors the
+ * location / display / input / system categories through browser-options.
+ * The master switch only gates the categories; their values are preserved so
+ * turning it back on restores the previous selection.
+ */
+export function openDevicePermissionsEditorImpl(this: any): void {
+  const s = getState().settings;
+  const masterEnabled = s.device_context_enabled === undefined || isEnabled(s.device_context_enabled);
+  const perms = readDevicePermissions(s);
+
+  const bodyHtml = `
+    ${settingsCard()}
+      ${settingsItemRow(settingsItemInfo(t("settings.deviceContextEnabled"), t("settings.deviceContextEnabledDesc")), `${settingsItemControl()}
+          <label class="toggle-switch">
+            <input type="checkbox" id="device-context-enabled" ${masterEnabled ? "checked" : ""} />
+            <span class="toggle-slider"></span>
+          </label>
+        </div>`)}
+      ${DEVICE_PERMISSION_CATEGORIES.map((cat) => `${settingsItemDivider()}
+      ${settingsItemRow(settingsItemInfo(t(`settings.deviceCategory_${cat}`), t(`settings.deviceCategoryDesc_${cat}`)), `${settingsItemControl()}
+          <label class="toggle-switch">
+            <input type="checkbox" class="device-permission-toggle" data-category="${cat}" ${masterEnabled && perms[cat] ? "checked" : ""} ${masterEnabled ? "" : "disabled"} />
+            <span class="toggle-slider"></span>
+          </label>
+        </div>`)}`).join("")}
+    </div>`;
+
+  // No footer: every switch is real-time, exactly like the non-manual proxy
+  // modes.  The back arrow is the single exit and never asks to discard.
+  const { overlay } = this._showFormDialog(t("settings.devicePermissions"), bodyHtml, true, {
+    back: true,
+    footer: "none",
+  });
+  const masterInput = overlay.querySelector<HTMLInputElement>("#device-context-enabled");
+  const categoryInputs = Array.from(overlay.querySelectorAll<HTMLInputElement>(".device-permission-toggle"));
+
+  const syncCategoryAvailability = (): void => {
+    const enabled = !!masterInput?.checked;
+    for (const input of categoryInputs) input.disabled = !enabled;
+  };
+
+  masterInput?.addEventListener("change", () => {
+    const enabled = masterInput.checked;
+    const nextPerms = readDevicePermissions(getState().settings);
+    const config = {
+      device_context_enabled: enabled ? "true" : "false",
+      device_permissions: nextPerms,
+    };
+    setSettings({ ...getState().settings, ...config });
+    send({ type: "configure", config });
+    syncCategoryAvailability();
+  });
+
+  for (const input of categoryInputs) {
+    input.addEventListener("change", () => {
+      const category = input.dataset.category || "";
+      if (!category) return;
+      const nextPerms = readDevicePermissions(getState().settings);
+      nextPerms[category] = input.checked;
+      setSettings({ ...getState().settings, device_permissions: nextPerms });
+      send({ type: "configure", config: { device_permissions: nextPerms } });
+    });
+  }
+
+  syncCategoryAvailability();
 }
 
 /** System network-proxy sub-page — an inline panel card (inline-editor host,

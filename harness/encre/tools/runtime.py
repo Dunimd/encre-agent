@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
+# You may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -426,6 +427,12 @@ def _enforce_tool_policy(tool_name: str, tool_input: dict[str, Any] | None = Non
         )
     if not isinstance(policy, str) or policy == "all":
         return None
+    if policy == "memory":
+        # The Firmiana ``memory`` scope grants the memory tools only: a memory
+        # review may organize memory, but never touch files, shell or tasks.
+        if str(tool_name).startswith("memory_"):
+            return None
+        return f"Tool {tool_name} is forbidden in memory sub-agent policy."
     tool_obj = loop.tool_registry.get(tool_name) if hasattr(loop, "tool_registry") else None
     if tool_obj is not None:
         args = tool_input or {}

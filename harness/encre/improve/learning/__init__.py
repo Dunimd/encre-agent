@@ -37,7 +37,7 @@ experience. It is composed of three collaborating components:
   trigger, the steps, and metadata) and registers it with the skill store.
 
 Memory consolidation belongs to :class:`encre.memdir.consolidation.NightlyConsolidator`
-and is driven only by the Ember governor's single heartbeat.
+and is driven only by the Firmiana governor's single heartbeat.
 
 The public surface of the package is intentionally small: the two classes
 above are re-exported through ``__all__``. Downstream code should import them

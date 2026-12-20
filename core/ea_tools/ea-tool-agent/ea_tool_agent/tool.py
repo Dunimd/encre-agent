@@ -30,11 +30,10 @@ Agent implementation for the Encre tool system.
 
 import asyncio
 import contextlib
-import os
 import time
 from typing import Any
 
-from encre.pluginapi.orchestration import CacheContext, WorktreeIsolation
+from encre.pluginapi.orchestration import CacheContext
 from encre.pluginapi.system import get_logger
 from encre.pluginapi.tools import build_tool
 
@@ -195,21 +194,6 @@ async def _run_one_sub_agent(
             parent_session_id=parent_loop.session.id or "",
         )
 
-    # Worktree isolation
-    worktree: WorktreeIsolation | None = None
-    if isolated:
-        ws = getattr(parent_loop, "_workspace_root", "") or os.getcwd()
-        # Honour the Worktrees · git-worktree isolation setting, but only when
-        # the workspace actually is a git repository; otherwise stay on the
-        # plain copy strategy (always correct, just less history-aware).
-        from encre.pluginapi.git_policy import coerce_bool
-
-        use_git_worktree = coerce_bool(
-            getattr(getattr(parent_loop, "config", None), "worktree_isolation", False)
-        ) and os.path.exists(os.path.join(ws, ".git"))
-        worktree = WorktreeIsolation(workspace_root=ws, use_git_worktree=use_git_worktree)
-        await worktree.__aenter__()
-
     try:
         # Capture the latest streamed transcript so a timeout can return the
         # partial work instead of an empty placeholder.
@@ -238,6 +222,7 @@ async def _run_one_sub_agent(
             progress_callback=_capture_cb,
             cache_context=cache_context,
             session_id=session_id,
+            isolated=isolated,
         )
         if timeout_seconds and timeout_seconds > 0:
             sub_result = await asyncio.wait_for(run_coro, timeout=timeout_seconds)
@@ -306,26 +291,6 @@ async def _run_one_sub_agent(
             "messages": list(captured),
             "timed_out": False,
         }
-    finally:
-        if worktree is not None:
-            # Teardown must never raise: an exception here would replace the
-            # return value above and turn a completed sub-agent run into a
-            # parent-visible crash. Log and keep going.
-            try:
-                if isolated:
-                    changed = worktree.sync_back()
-                    if changed:
-                        logger.info("[agent] worktree sync: %d files changed back", len(changed))
-            except Exception:
-                logger.warning("[agent] worktree sync_back failed", exc_info=True)
-            try:
-                await worktree.__aexit__()
-            except Exception:
-                logger.warning("[agent] worktree __aexit__ failed", exc_info=True)
-            try:
-                worktree.cleanup()
-            except Exception:
-                logger.warning("[agent] worktree cleanup failed", exc_info=True)
 
 
 async def _agent_execute(**kwargs: Any) -> Any:

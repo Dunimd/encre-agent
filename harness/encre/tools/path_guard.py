@@ -50,7 +50,11 @@ from pathlib import Path
 from typing import Any
 
 from encre import native
-from encre.capabilities.process.sandbox import _loop_is_general, remap_path
+from encre.capabilities.process.sandbox import (
+    _loop_is_general,
+    get_session_files_dir,
+    remap_path,
+)
 from encre.tools.runtime import _resolve_loop
 
 
@@ -116,8 +120,8 @@ def validate_path(
     dangerous-path write blacklist) runs inside Encre Agent Core's Rust
     engine; this wrapper maps the structured verdict kind onto the
     ready-to-use :class:`PathGuardResult` error messages.  With empty
-    *workspace_roots* (general mode) absolute paths pass through and only
-    the write blacklist applies, mirroring the historical remap semantics.
+    *workspace_roots* only the write blacklist applies; general-mode callers
+    pass the session files directory as the containment root instead.
     """
     if not path or not path.strip():
         return PathGuardResult(False, f"{tool}: path is required", "")
@@ -170,19 +174,43 @@ def guard_tool_path(path: str, *, tool: str, for_write: bool) -> PathGuardResult
     sid = str(getattr(loop.session, "id", "") or "")
 
     # General mode ignores any attached workspace: relative / virtual paths
-    # resolve into the session files directory (never into the workspace
-    # tree), and absolute paths pass through under general-mode semantics
-    # (write blacklist only, no workspace containment requirement).
+    # resolve into the session files directory, and that directory is the
+    # containment root for absolute paths as well.  Absolute paths outside
+    # it are rejected unless listed in ``permissions.extra_paths``.
     general = _loop_is_general(loop)
-    roots = [] if general else _iter_workspace_roots()
+    roots = [str(get_session_files_dir(sid))] if general else _iter_workspace_roots()
     extra = _extra_paths(loop)
+
+    # Firmiana is the user's personal agent: it can always reach every
+    # session's file tree, and once the user grants ``files`` it can also
+    # browse the user's home tree.  Without the grant nothing else changes.
+    try:
+        from pathlib import Path
+
+        from encre.config import get_data_dir
+        from encre.improve.autonomy.bus import (
+            FIRMIANA_SESSION_ID,
+            get_firmiana_authority,
+        )
+
+        if sid == FIRMIANA_SESSION_ID:
+            sessions_root = str(get_data_dir() / "sessions")
+            if sessions_root not in roots:
+                roots.append(sessions_root)
+            if get_firmiana_authority().is_granted("files"):
+                home = str(Path.home())
+                if home not in roots:
+                    roots.append(home)
+    except Exception:
+        pass
 
     # Workspace mode resolves relative / virtual paths against the
     # workspace root; general mode resolves them into the session files
-    # directory while absolute paths pass through (historical behaviour).
+    # directory (empty workspace_root selects that path in remap_path) and
+    # validate_path still enforces containment against roots above.
     pre = remap_path(
         path, session_id=sid,
-        workspace_root=roots[0] if roots else "",
+        workspace_root="" if general else (roots[0] if roots else ""),
     )
     if pre:
         return validate_path(

@@ -93,7 +93,7 @@ class _RestClientPlugin(EncrePlugin):
         provides_tools=['rest_client'],
         provides_skills=["tool-rest_client"],
         activation_events=[],
-        permissions=[],
+        permissions=["tools:register"],
     )
 
     def get_tools(self) -> list:

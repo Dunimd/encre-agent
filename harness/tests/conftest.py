@@ -39,6 +39,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 HARNESS_PACKAGE = HARNESS_ROOT / "encre"
 
@@ -66,3 +68,141 @@ def pytest_configure(config: object) -> None:  # noqa: ARG001 - pytest hook name
             "tests resolved the wrong 'encre' package: "
             f"{resolved} (expected {HARNESS_PACKAGE})"
         )
+
+
+# ---------------------------------------------------------------------------
+# Durable-store fixture
+# ---------------------------------------------------------------------------
+#
+# The harness persists nothing by default: ``get_store()`` returns a
+# ``MemoryStore``.  Tests that must prove the *durable* path (turn files on
+# disk, a ledger that survives a restart) inject this plain-filesystem store,
+# which implements the same ``StorePort`` surface the product ``FileStore``
+# does.  Keeping it here means the harness never grows a second persistence
+# implementation of its own.
+
+
+class DiskStore:
+    """Minimal durable :class:`~encre.contracts.ports.StorePort` for tests."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def _path(self, key: str) -> Path:
+        return self.root / str(key).replace("\\", "/").lstrip("/")
+
+    # ---- key/value -----------------------------------------------------
+
+    def read(self, key: str) -> bytes | None:
+        path = self._path(key)
+        try:
+            return path.read_bytes()
+        except OSError:
+            return None
+
+    def write(self, key: str, data: bytes) -> None:
+        path = self._path(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(bytes(data))
+
+    def compare_and_swap(self, key: str, expected: bytes | None, new: bytes) -> bool:
+        if self.read(key) != expected:
+            return False
+        self.write(key, new)
+        return True
+
+    def delete(self, key: str) -> None:
+        path = self._path(key)
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        log = path.with_suffix(path.suffix + ".log")
+        try:
+            log.unlink()
+        except OSError:
+            pass
+
+    def exists(self, key: str) -> bool:
+        return self._path(key).exists() or self.is_dir(key)
+
+    def is_dir(self, key: str) -> bool:
+        return self._path(key).is_dir()
+
+    def list(self, key: str) -> list:
+        from encre.contracts.storage import StoreEntry
+
+        base = self._path(key)
+        if not base.is_dir():
+            return []
+        entries = []
+        for child in sorted(base.iterdir(), key=lambda p: p.name):
+            entries.append(
+                StoreEntry(
+                    key=str(child).replace("\\", "/"),
+                    name=child.name,
+                    is_dir=child.is_dir(),
+                    size=child.stat().st_size if child.is_file() else 0,
+                    mtime=child.stat().st_mtime,
+                )
+            )
+        return entries
+
+    # ---- append log ----------------------------------------------------
+
+    def append(self, key: str, record: bytes) -> None:
+        path = self._path(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("ab") as handle:
+            handle.write(bytes(record) + b"\n")
+
+    def read_lines(self, key: str) -> list[bytes]:
+        path = self._path(key)
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            return []
+        return [line for line in raw.split(b"\n") if line]
+
+    # ---- binary object -------------------------------------------------
+
+    def put_object(self, key: str, data: bytes, *, content_type: str = "") -> None:  # noqa: ARG002
+        self.write(key, data)
+
+    def get_object(self, key: str) -> bytes | None:
+        return self.read(key)
+
+    def object_info(self, key: str):
+        from encre.contracts.storage import StoreEntry
+
+        path = self._path(key)
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+        return StoreEntry(
+            key=str(path).replace("\\", "/"),
+            name=path.name,
+            is_dir=path.is_dir(),
+            size=stat.st_size,
+            mtime=stat.st_mtime,
+        )
+
+    # ---- host-only escape hatch ---------------------------------------
+
+    def local_root(self, key: str) -> str | None:
+        return str(self._path(key))
+
+
+@pytest.fixture()
+def disk_store(tmp_path: Path):
+    """Install a durable store for the duration of one test."""
+    from encre.kernel.services import get_store, set_store
+
+    previous = get_store()
+    set_store(DiskStore(tmp_path / "store"))
+    try:
+        yield tmp_path / "store"
+    finally:
+        set_store(previous)

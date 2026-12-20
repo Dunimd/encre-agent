@@ -75,7 +75,16 @@ class _ImagePlugin(EncrePlugin):
         provides_tools=['image'],
         provides_skills=["tool-image"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # Pillow opens the source image and saves the converted one to the output path.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "file_read": ["**"],
+            "file_write": ["**"],
+        },
     )
 
     def get_tools(self) -> list:

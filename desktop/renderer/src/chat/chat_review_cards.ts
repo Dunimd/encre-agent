@@ -29,7 +29,7 @@ import { getState } from "../core/state.js";
 import { t } from "../features/i18n.js";
 import { escapeHtml } from "./chat_markdown.js";
 import { getFileIcon } from "../features/files.js";
-import { modelTableCell, statusDot } from "../ui/primitives.js";
+import { modelTableCell, statusDot, lucideIcon, spinnerHtml } from "../ui/primitives.js";
 
 export function renderSpecCardImpl(self: Chat, item: Extract<TimelineItem, { kind: "spec_card" }>): string {
   const spec = item.spec;
@@ -177,7 +177,7 @@ export function renderWorkflowCardImpl(_self: Chat, _item: Extract<TimelineItem,
   const pct = wf.totalTasks > 0 ? Math.round((wf.completedCount + wf.failedCount + wf.skippedCount) / wf.totalTasks * 100) : 0;
   const doneCount = wf.completedCount + wf.failedCount + wf.skippedCount;
   const status = wf.active ? "running" : (wf.success ? "completed" : "failed");
-  const statusIcon = status === "running" ? "loader-circle" : status === "completed" ? "check-circle" : "x-circle";
+  const statusIcon = status === "completed" ? "check-circle" : "x-circle";
   // Workflow status maps onto the app's semantic status vocabulary:
   // running -> --info (in progress), completed -> --success, failed -> --error.
   // Tints use color-mix so they follow the token instead of an alpha-suffix hex.
@@ -203,9 +203,12 @@ export function renderWorkflowCardImpl(_self: Chat, _item: Extract<TimelineItem,
       <span class="wf-task-status">${taskStatusLabel[task.status] || task.status}</span>
     </div>`;
   }).join("");
+  const statusIconHtml = status === "running"
+    ? spinnerHtml("workflow-card-icon")
+    : lucideIcon(statusIcon, "lucide workflow-card-icon", `color:${statusVar}`);
   return `<div class="workflow-card" id="wf-${wf.workflowId}">
     <div class="workflow-card-header">
-      <i data-lucide="${statusIcon}" class="workflow-card-icon" style="color:${statusVar}"></i>
+      ${statusIconHtml}
       <span class="workflow-card-goal">${escapeHtml(wf.goal)}</span>
       <span class="workflow-card-badge" style="background:${statusTint};color:${statusVar}">${statusLabel}</span>
     </div>

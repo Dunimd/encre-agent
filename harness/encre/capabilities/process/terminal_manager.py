@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from encre.capabilities.process.sandbox import ConfinedProcess, spawn_confined, spawn_plain
+from encre.capabilities.process.sandbox import ConfinedProcess, spawn_confined_shell
 from encre.logging_config import get_logger
 from encre.tools._encoding import decode_bytes, encode_text
 
@@ -173,7 +173,7 @@ class _SessionRecord:
     # serialize access to this session's pipes
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # Honest isolation report from the Rust confinement core:
-    # "appcontainer" / "restricted_token" / "landlock" / "sandbox_init" /
+    # "appcontainer" / "landlock" / "sandbox_init" /
     # "job_object" / "none".  Never faked — comes from the Rust spawn report.
     isolation: str = "none"
     # Per-dimension confinement report from the Rust spawn.
@@ -239,8 +239,9 @@ class TerminalSessionManager:
         arrived.  This is how the user's Stop action stops a running command
         immediately instead of letting it run to completion in the background.
 
-        *workspace* is the confinement root for the Rust Landlock / Seatbelt
-        paths (ignored on Windows); it is applied once at session spawn.
+        *workspace* is the confinement root applied once at session spawn
+        (Landlock / Seatbelt on POSIX, AppContainer on Windows); ``None``
+        spawns the session unconfined.
         """
         cwd = cwd or os.getcwd()
         session = await self._get_or_create(terminal, cwd, workspace)
@@ -321,19 +322,13 @@ class TerminalSessionManager:
                 launch[0] = resolved
         # Rust-owned confinement: the OS sandbox (Landlock / sandbox_init /
         # AppContainer + Job Object) is applied inside SandboxSession at spawn
-        # time; Python only drives the pipes afterwards.
-        # Windows: PowerShell's CLR cannot initialise under the native
-        # restricted-token / job-object spawn (HRESULT 80004005), and an
-        # AppContainer root would ACL-propagate the whole workspace.  The
-        # interactive shell therefore uses the plain pipe spawn and reports
-        # isolation="none"; POSIX keeps Landlock / Seatbelt rooted at the
-        # workspace.
-        if sys.platform == "win32":
-            proc = await spawn_plain(launch, cwd=cwd or None)
-        else:
-            proc = await spawn_confined(
-                launch, cwd=cwd or None, workspace=workspace,
-            )
+        # time; Python only drives the pipes afterwards.  On Windows the
+        # AppContainer host may still refuse a profile; spawn_confined_shell
+        # then degrades to a plain spawn *loudly* (degraded event + warning)
+        # and the session reports isolation="none" honestly.
+        proc = await spawn_confined_shell(
+            launch, cwd=cwd or None, workspace=workspace,
+        )
         return _SessionRecord(
             terminal=terminal,
             cwd=cwd or os.getcwd(),

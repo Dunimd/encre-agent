@@ -35,11 +35,12 @@ import { Dialog } from "../ui/dialog.js";
 import { permissionModeGroup } from "../core/permission_mode.js";
 import { permissionPickerHtml, bindPermissionPicker } from "../ui/permission_picker.js";
 import { renderDropdownImpl, bindDropdownImpl, type DropdownOption } from "../ui/dropdown.js";
+import { mountDateRange, type DateRangeHandle } from "../ui/date_range.js";
 import { getState, subscribe, restoreMessages, setAutomationHistory } from "../core/state.js";
 import { modelProviderDisplayNameImpl } from "../app-model-selector.js";
 import { scheduleRender, runRenderPhase } from "../core/render_scheduler.js";
 import { showSessionContextMenu, showRenameDialog } from "./session.js";
-import { clampIntoViewport, showContextMenu, renderContextMenuItems } from "../ui/context-menu.js";
+import { showContextMenu, renderContextMenuItems } from "../ui/context-menu.js";
 import { pluginMenuSpecs } from "../features/plugin_contributions.js";
 import { removeAnimated } from "../ui/animate.js";
 import {
@@ -52,11 +53,13 @@ import { renderMarkdown, Chat } from "../chat/chat.js";
 import { platformIconHtml } from "../ui/icons.js";
 import { iconButton } from "../ui/icon-button.js";
 import { attachInputExpand } from "../ui/input-expand.js";
+import { createPanelEditorGuard } from "../ui/panel_editor.js";
 import { setCollapsed } from "../ui/animate.js";
 import type { Message } from "../core/types.js";
 import { escapeHtml, escapeText } from "../core/text.js";
-import { formatDateShort as formatDate } from "../core/format.js";
-import { emptyState, emptyStateWithSub, settingsCard, lucideIcon, settingsItemInfo, settingsItemRow, settingsItemControl, modelTableCell, modelFormRow, modelFormLabel, statusDot } from "../ui/primitives.js";
+import { formatDateShort as formatDate, formatConfiguredDateTime, localDateParts, localDayKey } from "../core/format.js";
+import { emptyState, emptyStateWithSub, loadingCenter, settingsCard, lucideIcon, settingsItemInfo, settingsItemRow, settingsItemControl, modelTableCell, modelFormRow, modelFormLabel, statusDot, spinnerHtml } from "../ui/primitives.js";
+import { isDataLoading } from "../core/data-load.js";
 import { isDemoMode, demoTaskName, demoModelName, demoWorkspaceName } from "../features/demo_mode.js";
 
 interface TaskTemplate {
@@ -237,20 +240,7 @@ function parseCronForUI(cron: string): { scheduleType: string; time: string } {
 }
 
 function formatDateTime(unixTs: number): string {
-  const d = new Date(unixTs * 1000);
-  const l = getLocale();
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mi = String(d.getMinutes()).padStart(2, "0");
-  if (l === "en") return `${mm}/${dd}/${yyyy} ${hh}:${mi}`;
-  if (l === "zh") return `${yyyy}年${Number(mm)}月${Number(dd)}号 ${hh}:${mi}`;
-  if (l === "zh-Hant") return `${yyyy}年${Number(mm)}月${Number(dd)}日 ${hh}:${mi}`;
-  return d.toLocaleString(getIntlLocale(), {
-    year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", hour12: false,
-  });
+  return formatConfiguredDateTime(unixTs * 1000);
 }
 
 /**
@@ -285,12 +275,11 @@ private createDropdown: HTMLElement;
   private historyDateFrom: string = ""; // YYYY-MM-DD or ""
   private historyDateTo: string = "";   // YYYY-MM-DD or ""
   private historyFiltersBound: boolean = false;
-  // Rebind closures + date label elements so labels can be refreshed on locale change
+  // Rebind closures so the dropdown labels can be refreshed on locale change
   private _rebindStatus: (() => void) | null = null;
   private _rebindTask: (() => void) | null = null;
-  private _dateFromText: HTMLElement | null = null;
-  private _dateToText: HTMLElement | null = null;
-  private _syncDateClearVisibility: (() => void) | null = null;
+  /** The shared date range control (`ui/date_range.ts`), mounted once. */
+  private dateRange: DateRangeHandle | null = null;
   // Cached filtered history for export (set by renderHistory)
   private currentFilteredHistory: HistoryEntry[] = [];
 
@@ -319,17 +308,6 @@ private createDropdown: HTMLElement;
     // Re-render history filter labels/dropdowns when the locale changes so
     // they track the current language instead of the one active at bind time.
     onLocaleChange(() => this.updateHistoryFilterLabels());
-
-    // Close any open history dropdowns when clicking outside
-    document.addEventListener("click", (e) => {
-      const target = e.target as Node;
-      const filtersEl = document.getElementById("history-filters");
-      if (filtersEl && !filtersEl.contains(target)) {
-        document.querySelectorAll("#history-filters .settings-dropdown.open").forEach((dd) => {
-          dd.classList.remove("open");
-        });
-      }
-    });
 
     // History rows: one delegated listener each for activate / context menu.
     // Bound once here (not per item inside `renderHistory`) so no re-render can
@@ -432,8 +410,7 @@ private createDropdown: HTMLElement;
     } else if (data.prompt) {
       this.renderTaskCard(data.prompt, data.state || "");
     } else if (data.state === "RUNNING" || data.state === "PENDING") {
-      this.detailContentEl.innerHTML = `<div class="automation-detail-loader">${lucideIcon("loader-circle", "lucide", "animation: spin var(--loop-spin) linear infinite;")}</div>`;
-      if (typeof (window as any).lucide !== "undefined") (window as any).lucide.createIcons({ root: this.detailContentEl });
+      this.detailContentEl.innerHTML = `<div class="automation-detail-loader">${spinnerHtml()}</div>`;
     } else {
       this.detailContentEl.innerHTML = emptyState("message-square", t("automation.noMessages") || "No messages");
     }
@@ -511,18 +488,20 @@ private createDropdown: HTMLElement;
   private renderTaskCard(prompt: string, state: string): void {
     const pending = state === "RUNNING" || state === "PENDING";
     const cancelled = state === "CANCELLED" || state === "CANCELED";
-    const icon = state === "COMPLETED" ? "circle-check" : state === "FAILED" ? "circle-x" : cancelled ? "circle-slash" : "loader-circle";
+    const icon = state === "COMPLETED" ? "circle-check" : state === "FAILED" ? "circle-x" : cancelled ? "circle-slash" : "circle";
     const iconCls = state === "COMPLETED" ? "color:var(--success)" : state === "FAILED" ? "color:var(--error)" : cancelled ? "color:var(--text-muted)" : "color:var(--warning)";
     const label = state === "COMPLETED" ? t("automation.stateSuccess")
       : state === "FAILED" ? t("automation.stateFailed")
       : cancelled ? t("automation.stateCancelled")
       : state === "RUNNING" ? t("automation.stateRunning")
       : t("automation.statePending");
-    const spin = pending ? "animation: spin var(--loop-spin) linear infinite;" : "";
+    const statusIcon = pending
+      ? spinnerHtml()
+      : lucideIcon(icon, "lucide", `width:16px;height:16px;${iconCls}`);
     this.detailContentEl.innerHTML = `
       <div class="automation-detail-card">
         <div class="automation-detail-status">
-          ${lucideIcon(icon, "lucide", `width:16px;height:16px;${iconCls};${spin}`)}
+          ${statusIcon}
           <span>${this.escapeHtml(label)}</span>
         </div>
         <div class="automation-detail-task-label">${this.escapeHtml(t("automation.taskContent") || "Task")}</div>
@@ -646,7 +625,10 @@ private createDropdown: HTMLElement;
       { id: "", label: t("automation.workspaceNone") },
       ...(getState().workspaces || []).map((w) => ({
         id: w.path,
-        label: isDemoMode() ? demoWorkspaceName(w.path) : w.name,
+        label: isDemoMode() ? demoWorkspaceName(w.path) : (w.name || w.path),
+        // Same hint-bearing row shape as the model picker (name left, provider
+        // right): workspace name left, concrete directory right, truncated.
+        hint: isDemoMode() ? "" : (w.name && w.name !== w.path ? w.path : ""),
       })),
     ];
     if (selectedWorkspace && !workspaceChoices.some((c) => c.id === selectedWorkspace)) {
@@ -662,7 +644,7 @@ private createDropdown: HTMLElement;
             ${modelFormRow(`${modelFormLabel("")}${t("automation.taskName")}</label><input type="text" id="auto-dlg-name" class="model-form-input" placeholder="${t("automation.taskNamePlaceholder")}" value="${escapeHtml(editJob?.name || (template.defaultNameKey ? t(`automation.${template.defaultNameKey}`) : ""))}" />`)}
             ${modelFormRow(`${modelFormLabel("")}${t("automation.triggerTime")}</label><div class="model-form-dropdown-row auto-trigger-row" id="auto-dlg-trigger-row">
                 <div class="settings-dropdown-wrap auto-trigger-sched" id="auto-dlg-schedule-wrap">
-                  <button class="settings-dropdown-trigger" id="auto-dlg-schedule-trigger" type="button">
+                  <button class="settings-dropdown-trigger" id="auto-dlg-schedule-trigger" type="button" data-value="${escapeHtml(parsed.scheduleType)}">
                     ${lucideIcon(parsed.scheduleType === "hourly" ? "clock" : "calendar", "lucide auto-trigger-icon")}
                     <span>${parsed.scheduleType === "daily" ? t("automation.everyDay") : parsed.scheduleType === "weekly" ? t("automation.everyWeek") : t("automation.everyHour")}</span>
                     ${lucideIcon("chevron-down", "lucide settings-dropdown-chevron")}
@@ -674,7 +656,7 @@ private createDropdown: HTMLElement;
                   </div>
                 </div>
                 <div class="settings-dropdown-wrap auto-trigger-time" id="auto-dlg-time-wrap">
-                  <button class="settings-dropdown-trigger auto-time-trigger" id="auto-dlg-time-trigger" type="button">
+                  <button class="settings-dropdown-trigger auto-time-trigger" id="auto-dlg-time-trigger" type="button" data-value="${escapeHtml(parsed.time)}">
                     <span class="auto-time-value">${escapeHtml(parsed.time)}</span>
                     ${lucideIcon("chevron-down", "lucide settings-dropdown-chevron")}
                   </button>
@@ -768,6 +750,7 @@ private createDropdown: HTMLElement;
     /** Reflect the picked time into the trigger label. */
     const setTimeValue = (v: string) => {
       timeValue = v;
+      timeTrigger.dataset.value = v;
       timeTrigger.querySelector(".auto-time-value")!.textContent = v;
     };
 
@@ -846,6 +829,7 @@ private createDropdown: HTMLElement;
         }
         scheduleDropdown.classList.remove("open");
         scheduleValue = val;
+        scheduleTrigger.dataset.value = val;
         showTimePicker(val !== "hourly");
       });
     });
@@ -879,7 +863,7 @@ private createDropdown: HTMLElement;
     // danger gate as every other surface. The raw value rides the job's agent
     // config and is applied to the sub-agent config at schedule time, so
     // approval really takes effect.
-    let selectedPermission = permissionModeGroup(editJob?.permission_mode || "default");
+    let selectedPermission = permissionModeGroup(editJob?.permission_mode || "auto");
     bindPermissionPicker(overlay, "auto-dlg-perm", selectedPermission, {
       onChange: (value) => { selectedPermission = permissionModeGroup(value); },
     });
@@ -954,8 +938,27 @@ private createDropdown: HTMLElement;
       buildPushGateways();
     }
 
-    const close = () => removeAnimated(overlay);
-    overlay.querySelector("#auto-dlg-cancel")?.addEventListener("click", close);
+    // Shared exit guard: Cancel asks before discarding an edited task. The
+    // schedule/time pickers and model/permission/workspace selectors keep
+    // their values in closures, so probe those alongside the DOM controls.
+    const guard = createPanelEditorGuard(overlay, {
+      title,
+      scope: "session",
+      onClose: () => removeAnimated(overlay),
+    });
+    guard.registerDirtyProbe(() => JSON.stringify({
+      schedule: scheduleValue,
+      time: timeValue,
+      model: selectedModelIndex,
+      permission: selectedPermission,
+      workspace: selectedWorkspace,
+      push: pushToggle.checked,
+      gateways: Array.from(overlay.querySelectorAll<HTMLElement>(".auto-push-gw-item.selected"))
+        .map((item) => item.getAttribute("data-gateway-id") || ""),
+    }));
+    overlay.querySelector("#auto-dlg-cancel")?.addEventListener("click", () => {
+      void guard.requestClose();
+    });
 
     overlay.querySelector("#auto-dlg-ok")?.addEventListener("click", () => {
       // Read inputs from THIS dialog only.  These ids are not unique when a
@@ -1079,9 +1082,8 @@ private createDropdown: HTMLElement;
       } else {
         renderDropdown();
         this.createDropdown.classList.add("open");
-        // CSS anchors this dropdown with `inset-inline-end: 0`, so under rtl
-        // it grows towards the window edge. Pull it back if it overflows.
-        clampIntoViewport(this.createDropdown);
+        // The shared dropdown placement observer centres it on the trigger in
+        // real time as soon as `.open` lands.
       }
     });
 
@@ -1097,7 +1099,12 @@ private createDropdown: HTMLElement;
     const wrap = this.configuredListEl;
 
     if (this.jobs.length === 0) {
-      wrap.innerHTML = emptyState("calendar", t("automation.noTasks"));
+      if (isDataLoading("automationJobs")) {
+        wrap.innerHTML = loadingCenter();
+      }
+      else {
+        wrap.innerHTML = emptyState("calendar", t("automation.noTasks"));
+      }
       if (typeof (window as any).lucide !== "undefined") {
         (window as any).lucide.createIcons({ root: wrap });
       }
@@ -1183,34 +1190,14 @@ private createDropdown: HTMLElement;
   }
 
   /**
-   * Keep the date range sane: the start date must never be after the end
-   * date. When an out-of-order pick happens the counterpart field is moved
-   * so the range stays valid (picking a start after the end moves the end;
-   * picking an end before the start moves the start). Also refreshes the
-   * visible date labels, hidden inputs and the clear button.
+   * The history filters: two shared dropdowns plus the shared date range.
+   *
+   * Both dropdowns are the app's one dropdown (`ui/dropdown.ts`) and the date
+   * range is the app's one date range (`ui/date_range.ts`) -- the very control
+   * the data center's run log mounts. Nothing here draws its own trigger,
+   * panel or calendar: a filter that looked unlike every other dropdown in the
+   * app *was* the bug, background included.
    */
-  private clampDateRange(changed: "from" | "to"): void {
-    const from = this.historyDateFrom;
-    const to = this.historyDateTo;
-    if (from && to && from > to) {
-      if (changed === "from") {
-        this.historyDateTo = from;
-      } else {
-        this.historyDateFrom = to;
-      }
-    }
-    const fromHidden = document.getElementById("history-date-from") as HTMLInputElement | null;
-    const toHidden = document.getElementById("history-date-to") as HTMLInputElement | null;
-    const fromText = document.getElementById("history-date-from-text");
-    const toText = document.getElementById("history-date-to-text");
-    if (fromHidden) fromHidden.value = this.historyDateFrom;
-    if (toHidden) toHidden.value = this.historyDateTo;
-    if (fromText) fromText.textContent = this.historyDateFrom || t("automation.dateStart");
-    if (toText) toText.textContent = this.historyDateTo || t("automation.dateEnd");
-    this._syncDateClearVisibility?.();
-    this.renderHistory();
-  }
-
   private bindHistoryFilters(): void {
     if (this.historyFiltersBound) return;
     const root = document.getElementById("history-filters");
@@ -1219,24 +1206,33 @@ private createDropdown: HTMLElement;
 
     // ── Status dropdown ──
     const rebindStatus = () => {
-      const statusOptions: { id: string; label: string }[] = [
+      const slot = document.getElementById("history-filter-status-slot");
+      if (!slot) return;
+      const statusOptions: DropdownOption[] = [
         { id: "", label: t("automation.filterAll") },
         { id: "COMPLETED", label: t("automation.filterSuccess") },
         { id: "FAILED", label: t("automation.filterFailed") },
         { id: "RUNNING", label: t("automation.stateRunning") },
         { id: "PENDING", label: t("automation.statePending") },
       ];
-      this.renderHistoryDropdown("history-filter-status", statusOptions, this.historyStatus, (val) => {
+      const onChange = (val: string) => {
         this.historyStatus = val;
         this.renderHistory();
-      });
+      };
+      slot.innerHTML = renderDropdownImpl(
+        "history-filter-status", statusOptions, this.historyStatus, onChange,
+      );
+      bindDropdownImpl("history-filter-status", onChange);
+      if (typeof (window as any).lucide !== "undefined") (window as any).lucide.createIcons({ root: slot });
     };
     rebindStatus();
     this._rebindStatus = rebindStatus;
 
     // ── Task dropdown ──
-    const renderTaskOptions = () => {
-      const opts: { id: string; label: string }[] = [{ id: "", label: t("automation.filterAllTasks") }];
+    const rebindTask = () => {
+      const slot = document.getElementById("history-filter-task-slot");
+      if (!slot) return;
+      const opts: DropdownOption[] = [{ id: "", label: t("automation.filterAllTasks") }];
       const seenNames = new Set<string>();
       for (const h of getState().automationHistory) {
         const name = h.name || h.job_id || "";
@@ -1250,170 +1246,40 @@ private createDropdown: HTMLElement;
         seenNames.add(name);
         opts.push({ id: j.id, label: isDemoMode() ? demoTaskName(j.id) : name });
       }
-      return opts;
-    };
-    const rebindTask = () => {
-      this.renderHistoryDropdown("history-filter-task", renderTaskOptions(), this.historyTaskId, (val) => {
+      const onChange = (val: string) => {
         this.historyTaskId = val;
         this.renderHistory();
-      });
+      };
+      slot.innerHTML = renderDropdownImpl(
+        "history-filter-task", opts, this.historyTaskId, onChange,
+      );
+      bindDropdownImpl("history-filter-task", onChange);
+      if (typeof (window as any).lucide !== "undefined") (window as any).lucide.createIcons({ root: slot });
     };
     rebindTask();
     this._rebindTask = rebindTask;
     // re-render task list when history/jobs change
     this.onHistoryFiltersRebind = rebindTask;
 
-    // ── Date range (custom calendar dropdown) ──
-    const dateFromHidden = document.getElementById("history-date-from") as HTMLInputElement | null;
-    const dateToHidden = document.getElementById("history-date-to") as HTMLInputElement | null;
-    const dateFromBtn = document.getElementById("history-date-from-btn");
-    const dateToBtn = document.getElementById("history-date-to-btn");
-    const dateFromDD = document.getElementById("history-date-from-dd");
-    const dateToDD = document.getElementById("history-date-to-dd");
-    const dateFromText = document.getElementById("history-date-from-text");
-    const dateToText = document.getElementById("history-date-to-text");
-    this._dateFromText = dateFromText;
-    this._dateToText = dateToText;
-    // Set locale-aware placeholder text (refreshed on language change via updateHistoryFilterLabels).
-    if (dateFromText) dateFromText.textContent = t("automation.dateStart");
-    if (dateToText) dateToText.textContent = t("automation.dateEnd");
-
-    const MONTHS_SHORT = [
-      t("automation.month1"), t("automation.month2"), t("automation.month3"), t("automation.month4"),
-      t("automation.month5"), t("automation.month6"), t("automation.month7"), t("automation.month8"),
-      t("automation.month9"), t("automation.month10"), t("automation.month11"), t("automation.month12"),
-    ];
-
-    const WEEKDAYS_SHORT = [
-      t("automation.weekday1"), t("automation.weekday2"), t("automation.weekday3"), t("automation.weekday4"),
-      t("automation.weekday5"), t("automation.weekday6"), t("automation.weekday7"),
-    ];
-
-    function renderCalendar(container: HTMLElement, currentDate: { year: number; month: number }, onSelect: (dateStr: string) => void): void {
-      const { year, month } = currentDate;
-      const firstDay = new Date(year, month, 1).getDay();
-      const daysInMonth = new Date(year, month + 1, 0).getDate();
-      const daysInPrev = new Date(year, month, 0).getDate();
-      const today = new Date();
-      const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-
-      const prevMonth = () => {
-        if (--currentDate.month < 0) { currentDate.month = 11; currentDate.year--; }
-        renderCalendar(container, currentDate, onSelect);
-      };
-      const nextMonth = () => {
-        if (++currentDate.month > 11) { currentDate.month = 0; currentDate.year++; }
-        renderCalendar(container, currentDate, onSelect);
-      };
-
-      let html = `<div class="cal-header">
-        <button type="button" class="cal-header-btn" id="cal-prev">${lucideIcon("chevron-left")}</button>
-        <span class="cal-title">${year} ${MONTHS_SHORT[month]}</span>
-        <button type="button" class="cal-header-btn" id="cal-next">${lucideIcon("chevron-right")}</button>
-      </div>
-      <div class="cal-weekdays">${WEEKDAYS_SHORT.map(d => `<span class="cal-weekday">${d}</span>`).join("")}</div>
-      <div class="cal-grid">`;
-
-      const startOffset = (firstDay === 0 ? 6 : firstDay - 1);
-      for (let i = 0; i < startOffset; i++) {
-        const d = daysInPrev - startOffset + i + 1;
-        html += `<span class="cal-day other-month">${d}</span>`;
-      }
-      for (let d = 1; d <= daysInMonth; d++) {
-        const dateStr = `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-        const isToday = dateStr === todayStr;
-        const cls = `cal-day${isToday ? " today" : ""}`;
-        html += `<span class="${cls}" data-date="${dateStr}">${d}</span>`;
-      }
-      const remaining = (7 - (startOffset + daysInMonth) % 7) % 7;
-      for (let d = 1; d <= remaining; d++) {
-        html += `<span class="cal-day other-month">${d}</span>`;
-      }
-      html += `</div>`;
-      container.innerHTML = html;
-
-      if (typeof (window as any).lucide !== "undefined") (window as any).lucide.createIcons({ root: container });
-
-      container.querySelector("#cal-prev")?.addEventListener("click", (e) => { e.stopPropagation(); prevMonth(); });
-      container.querySelector("#cal-next")?.addEventListener("click", (e) => { e.stopPropagation(); nextMonth(); });
-      container.querySelectorAll(".cal-day[data-date]").forEach(el => {
-        el.addEventListener("click", (e) => {
-          e.stopPropagation();
-          onSelect((el as HTMLElement).getAttribute("data-date") || "");
-          container.classList.remove("open");
-        });
-      });
-    }
-
-    function bindDateField(
-      btn: HTMLElement | null,
-      dd: HTMLElement | null,
-      textEl: HTMLElement | null,
-      hidden: HTMLInputElement | null,
-      setter: (val: string) => void,
-    ): void {
-      if (!btn || !dd || !textEl) return;
-      const cur = { year: new Date().getFullYear(), month: new Date().getMonth() };
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const isOpen = dd.classList.contains("open");
-        document.querySelectorAll(".history-calendar-dropdown.open").forEach(el => el.classList.remove("open"));
-        if (!isOpen) {
-          renderCalendar(dd, cur, (dateStr) => {
-            if (hidden) hidden.value = dateStr;
-            textEl.textContent = dateStr;
-            setter(dateStr);
-          });
-          dd.classList.add("open");
-        }
-      });
-    }
-
-    bindDateField(dateFromBtn, dateFromDD, dateFromText, dateFromHidden, (v) => { this.historyDateFrom = v; this.clampDateRange("from"); });
-    bindDateField(dateToBtn, dateToDD, dateToText, dateToHidden, (v) => { this.historyDateTo = v; this.clampDateRange("to"); });
-
-    // Close calendar dropdowns when clicking outside
-    document.addEventListener("click", () => {
-      document.querySelectorAll(".history-calendar-dropdown.open").forEach(el => el.classList.remove("open"));
-    });
-
-    const dateClear = document.getElementById("history-date-clear");
-    // The clear (×) button only makes sense once a date has actually been
-    // picked — hide it until then so the empty filter row stays clean.
-    const syncDateClearVisibility = () => {
-      if (!dateClear) return;
-      const hasDate = !!(this.historyDateFrom || this.historyDateTo);
-      dateClear.classList.toggle("hidden", !hasDate);
-    };
-    this._syncDateClearVisibility = syncDateClearVisibility;
-    syncDateClearVisibility();
-    if (dateClear) {
-      dateClear.setAttribute("title", t("automation.clearDate"));
-      dateClear.addEventListener("click", () => {
-        this.historyDateFrom = "";
-        this.historyDateTo = "";
-        if (dateFromHidden) dateFromHidden.value = "";
-        if (dateToHidden) dateToHidden.value = "";
-        if (dateFromText) dateFromText.textContent = t("automation.dateStart");
-        if (dateToText) dateToText.textContent = t("automation.dateEnd");
-        syncDateClearVisibility();
+    // ── Date range: the shared control, mounted once ──
+    const dateSlot = document.getElementById("history-date-range-slot");
+    if (dateSlot) {
+      this.dateRange = mountDateRange(dateSlot, "history-date-range", (range) => {
+        this.historyDateFrom = range.from;
+        this.historyDateTo = range.to;
         this.renderHistory();
       });
     }
-
   }
+
 
   /** Refresh history filter labels/dropdowns for the current locale. */
   private updateHistoryFilterLabels(): void {
     this._rebindStatus?.();
     this._rebindTask?.();
-    // Refresh date placeholders only when no explicit date is selected.
-    if (this._dateFromText && !this.historyDateFrom) {
-      this._dateFromText.textContent = t("automation.dateStart");
-    }
-    if (this._dateToText && !this.historyDateTo) {
-      this._dateToText.textContent = t("automation.dateEnd");
-    }
+    // The date range relabels itself: its placeholders are the shared
+    // control's business (`ui/date_range.ts`), not this class's.
+    this.dateRange?.relabel();
   }
 
   private exportHistory(): void {
@@ -1492,9 +1358,9 @@ private createDropdown: HTMLElement;
     }
 
     const md = lines.join("\n");
-    const stamp = new Date();
+    const stamp = localDateParts(Date.now());
     const pad = (n: number) => String(n).padStart(2, "0");
-    const filename = `automation-history-${stamp.getFullYear()}${pad(stamp.getMonth() + 1)}${pad(stamp.getDate())}-${pad(stamp.getHours())}${pad(stamp.getMinutes())}.md`;
+    const filename = `automation-history-${stamp.year}${pad(stamp.month)}${pad(stamp.day)}-${pad(stamp.hour)}${pad(stamp.minute)}.md`;
     downloadMarkdownFile(md, filename);
   }
 
@@ -1516,56 +1382,6 @@ private createDropdown: HTMLElement;
 
   private onHistoryFiltersRebind?: () => void;
 
-  private renderHistoryDropdown(
-    id: string,
-    options: { id: string; label: string }[],
-    currentId: string,
-    onChange: (val: string) => void,
-  ): void {
-    const trigger = document.getElementById(`${id}-trigger`);
-    let labelEl = document.getElementById(`${id}-label`);
-    const dropdown = document.getElementById(`${id}-dropdown`);
-    if (!trigger || !dropdown || !labelEl) return;
-
-    const current = options.find((o) => o.id === currentId) || options[0];
-    labelEl.textContent = current.label;
-
-    // Rebuild dropdown content
-    dropdown.innerHTML = options.map((o) => `
-      <div class="settings-dropdown-item${o.id === currentId ? " selected" : ""}" data-value="${escapeHtml(o.id)}">${escapeHtml(o.label)}</div>
-    `).join("");
-
-    // Re-bind trigger click (replace node to clear old listeners). The clone
-    // copies the child <span id="…-label">, so the previously captured
-    // `labelEl` becomes detached — re-query it after the swap so label
-    // updates land on the node that is actually in the DOM.
-    const freshTrigger = trigger.cloneNode(true) as HTMLElement;
-    trigger.parentNode!.replaceChild(freshTrigger, trigger);
-    labelEl = document.getElementById(`${id}-label`);
-
-    freshTrigger.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const isOpen = dropdown.classList.contains("open");
-      document.querySelectorAll(".settings-dropdown.open").forEach((dd) => dd.classList.remove("open"));
-      if (!isOpen) dropdown.classList.add("open");
-    });
-
-    // Bind dropdown item clicks (delegated so it survives re-renders)
-    dropdown.onclick = (e) => {
-      const target = e.target as HTMLElement;
-      const item = target.closest(".settings-dropdown-item") as HTMLElement | null;
-      if (!item) return;
-      e.stopPropagation();
-      const val = item.getAttribute("data-value") || "";
-      const label = item.textContent || "";
-      if (labelEl) labelEl.textContent = label;
-      dropdown.classList.remove("open");
-      dropdown.querySelectorAll(".settings-dropdown-item").forEach((el) => el.classList.remove("selected"));
-      item.classList.add("selected");
-      onChange(val);
-    };
-  }
-
   /** Renders the run-history timeline (with active filters applied). */
   private renderHistory(): void {
     const filtersEl = document.getElementById("history-filters")!;
@@ -1583,13 +1399,12 @@ private createDropdown: HTMLElement;
     if (fromDate && toDate && fromDate > toDate) {
       [fromDate, toDate] = [toDate, fromDate];
     }
-    const fromTs = fromDate ? new Date(fromDate + "T00:00:00").getTime() / 1000 : null;
-    const toTs = toDate ? new Date(toDate + "T23:59:59").getTime() / 1000 : null;
     displayHistory = displayHistory.filter((h) => {
       if (this.historyStatus && h.state !== this.historyStatus) return false;
       if (this.historyTaskId && h.job_id !== this.historyTaskId) return false;
-      if (fromTs !== null && h.time < fromTs) return false;
-      if (toTs !== null && h.time > toTs) return false;
+      const dayKey = localDayKey(h.time * 1000);
+      if (fromDate && dayKey < fromDate) return false;
+      if (toDate && dayKey > toDate) return false;
       return true;
     });
 
@@ -1597,6 +1412,11 @@ private createDropdown: HTMLElement;
     this.currentFilteredHistory = displayHistory;
 
     if (displayHistory.length === 0 && getState().automationHistory.length === 0) {
+      if (isDataLoading("automationHistory")) {
+        filtersEl.style.display = "none";
+        this.historyTimelineEl.innerHTML = loadingCenter();
+        return;
+      }
       filtersEl.style.display = "none";
       this.historyTimelineEl.innerHTML = emptyState("history", t("automation.noHistory"));
       if (typeof (window as any).lucide !== "undefined") {
@@ -1630,13 +1450,16 @@ private createDropdown: HTMLElement;
           const isRunning = state === "RUNNING";
           const isError = state === "FAILED";
           const isCancelled = state === "CANCELLED" || state === "CANCELED";
-          const iconName = isRunning ? "loader" : isError ? "x" : isCancelled ? "minus-circle" : (state === "PENDING" ? "clock" : "check");
+          const iconName = isError ? "x" : isCancelled ? "minus-circle" : (state === "PENDING" ? "clock" : "check");
           const iconCls = isRunning ? "running" : isError ? "error" : isCancelled ? "pending" : (state === "PENDING" ? "pending" : "success");
+          const statusIcon = isRunning
+            ? spinnerHtml()
+            : lucideIcon(iconName);
           const metaText = `${formatDateTime(record.time)}`;
           return `
           <div class="history-timeline-item" data-entry-id="${escapeHtml(record.id)}"${record.session_id ? ` data-sid="${escapeHtml(record.session_id)}"` : ""}>
             <div class="history-timeline-icon history-timeline-icon--${iconCls}">
-              ${lucideIcon(iconName)}
+              ${statusIcon}
             </div>
             <div class="history-timeline-content">
               <div class="history-timeline-header">
@@ -1699,7 +1522,7 @@ private createDropdown: HTMLElement;
     };
     const doDelete = () => {
       if (!entryId) return;
-      Dialog.confirm(t("automation.confirmDeleteRecord") || "Delete this record?", "", { scope: "app" }).then((confirmed) => {
+      Dialog.confirm(t("automation.confirmDeleteRecord") || "Delete this record?", "", { scope: "session" }).then((confirmed) => {
         if (confirmed) {
           // Optimistically remove the entry from local state so the UI
           // updates instantly, matching the session delete pattern.
@@ -1753,7 +1576,7 @@ private createDropdown: HTMLElement;
       Dialog.confirm(
         t("automation.confirmDeleteTaskTitle") || "Delete Task",
         t("automation.confirmDeleteTask", { name }) || `Delete task "${name}"? This cannot be undone.`,
-        { scope: "app" },
+        { scope: "session" },
       ).then((confirmed) => {
         if (!confirmed) return;
         send({ type: "automation_delete_job", job_id: id });

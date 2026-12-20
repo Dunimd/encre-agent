@@ -1,0 +1,110 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre.
+# The Encre project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# You may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+# Blocking quality gates for the agent harness and the Rust core.
+#
+# Every gate is a merge blocker — a red check means the change is not done:
+#   * harness pytest suite (characterization, security, confinement)
+#   * offline behaviour evals (no network, no model key)
+#   * architecture budget gate (file size, silent excepts, loop→agent imports)
+#   * public API snapshot gate (agents/tools API contract)
+#   * ruff lint on the contract/kernel/tools/evals/tests surface
+#   * Rust core unit tests + external integration tests (Linux and Windows)
+#
+# The full cross-platform installer build lives in build-binary.yml.
+name: CI
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "harness/**"
+      - "native/**"
+      - ".github/workflows/ci.yml"
+  pull_request:
+    paths:
+      - "harness/**"
+      - "native/**"
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  harness:
+    name: Harness gates (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Install harness + dev tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ./harness pytest pytest-asyncio ruff
+
+      - name: Lint (contracts / kernel / tools / evals / tests)
+        working-directory: harness
+        run: python -m ruff check encre/contracts encre/kernel tools evals tests
+
+      - name: Architecture budget gate
+        run: python harness/tools/arch_check.py
+
+      - name: Public API snapshot gate
+        run: python harness/tools/api_snapshot.py
+
+      - name: Offline behaviour evals
+        run: python harness/evals/run_evals.py
+
+      - name: Harness test suite
+        run: python -m pytest harness/tests -q -p no:cacheprovider
+
+  native:
+    name: Native core tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: cargo test -p encre --lib
+        run: cargo test -p encre --lib
+
+      - name: cargo test -p encre --test ssrf_guard
+        run: cargo test -p encre --test ssrf_guard
+
+      - name: cargo test -p encre --test bash_safety_guard
+        run: cargo test -p encre --test bash_safety_guard
+
+      - name: cargo check -p encre-py
+        run: cargo check -p encre-py

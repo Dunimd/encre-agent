@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -146,6 +147,7 @@ class PhaseCompactMixin:
         anchor_id: str,
         old_tokens: int,
         rebuild_live: bool = False,
+        reason: str = "unknown",
     ) -> None:
         """Install a compaction result exactly once, for every caller.
 
@@ -158,7 +160,11 @@ class PhaseCompactMixin:
         used to retry with the overflowing messages still in place.
         """
         self.session.apply_compacted_view(
-            self.session.active_branch_id, compacted, upto,
+            self.session.active_branch_id,
+            compacted,
+            upto,
+            reason=reason,
+            source_count=len(source),
         )
         # Tell the engine how large the installed view is: automatic
         # compaction refuses to re-run until the context grows past it again
@@ -325,6 +331,7 @@ class PhaseCompactMixin:
             notice_id=notice_id,
             anchor_id=anchor_id,
             old_tokens=old_tokens,
+            reason="manual",
         )
         return {
             "old_tokens": old_tokens,
@@ -416,7 +423,11 @@ class PhaseCompactMixin:
                     default=-1,
                 )
                 self.session.apply_compacted_view(
-                    self.session.active_branch_id, pipeline_report.messages, upto,
+                    self.session.active_branch_id,
+                    pipeline_report.messages,
+                    upto,
+                    reason="pipeline",
+                    source_count=len(context_msgs),
                 )
                 self._compacted_this_turn = True
                 context_msgs = self.session.get_context_messages()
@@ -609,6 +620,7 @@ class PhaseCompactMixin:
                         notice_id=_notice_id,
                         anchor_id=_anchor_id,
                         old_tokens=est_tokens,
+                        reason="pre_model",
                     )
                     yield CompactNotification(
                         old_count=len(context_msgs),
@@ -737,6 +749,7 @@ class PhaseCompactMixin:
                         anchor_id=_anchor_id,
                         old_tokens=_pre_tokens,
                         rebuild_live=True,
+                        reason="post_tool",
                     )
                     yield CompactNotification(
                         old_count=len(_post_tool_msgs),

@@ -186,17 +186,6 @@ def apply_sub_agent_handoff(
     return result
 
 
-#: Memory tools a machine-initiated (``origin="autonomy"``) run may call.
-#: They write through the graph's regular candidate path, so dedupe,
-#: provenance, the arbitration funnel and the gateway veto still apply.
-_AUTONOMY_MEMORY_TOOLS = frozenset({"memory_create", "memory_update", "memory_link"})
-
-#: Per-run ceiling on autonomy memory proposals.  Self-produced runs observe
-#: their own output, so an unbounded write channel would let one run reinforce
-#: its own beliefs; the budget keeps a run from amplifying itself.
-_AUTONOMY_MAX_MEMORY_WRITES = 8
-
-
 class SubAgentRunner:
     """The in-process delegation mechanism.
 
@@ -270,6 +259,90 @@ class SubAgentRunner:
         ensure_orchestrator_tools(self._tool_registry, _domain)
 
     async def run(
+        self,
+        prompt: str,
+        system_prompt: str = "",
+        max_turns: int = 0,
+        max_tokens: int = 0,
+        model: str = "",
+        api_key: str = "",
+        base_url: str = "",
+        tool_policy: str = "all",
+        progress_callback: Any = None,
+        event_callback: Any = None,
+        session_id: str | None = None,
+        cache_context: Any = None,
+        permission_mode: str = "",
+        model_index: int | None = None,
+        origin_metadata: dict[str, Any] | None = None,
+        mode: Any = None,
+        isolated: bool = False,
+    ) -> dict[str, Any]:
+        """Run a sub-agent, optionally inside a temporary worktree.
+
+        Worktree isolation is a base capability: when ``isolated`` is set (or
+        a caller wraps delegation) the child runs with its cwd in a copy or
+        git worktree of the parent workspace, then changes are synced back and
+        the worktree is removed.  Failures during teardown never replace the
+        child's result.
+        """
+        worktree = None
+        if isolated:
+            try:
+                from encre.sub_agent.worktree import WorktreeIsolation
+
+                workspace = str(
+                    (getattr(self._session, "metadata", None) or {}).get("workspace")
+                    or os.getcwd()
+                )
+                use_git = bool(
+                    getattr(self._config, "worktree_isolation", False)
+                ) and os.path.exists(os.path.join(workspace, ".git"))
+                worktree = WorktreeIsolation(
+                    workspace_root=workspace,
+                    use_git_worktree=use_git,
+                )
+                await worktree.__aenter__()
+            except Exception:
+                logger.warning("[sub_agent] worktree isolation failed to start", exc_info=True)
+                worktree = None
+        try:
+            return await self._run_impl(
+                prompt=prompt,
+                system_prompt=system_prompt,
+                max_turns=max_turns,
+                max_tokens=max_tokens,
+                model=model,
+                api_key=api_key,
+                base_url=base_url,
+                tool_policy=tool_policy,
+                progress_callback=progress_callback,
+                event_callback=event_callback,
+                session_id=session_id,
+                cache_context=cache_context,
+                permission_mode=permission_mode,
+                model_index=model_index,
+                origin_metadata=origin_metadata,
+                mode=mode,
+            )
+        finally:
+            if worktree is not None:
+                try:
+                    changed = worktree.sync_back()
+                    if changed:
+                        logger.info("[sub_agent] worktree sync: %d files changed back", len(changed))
+                except Exception:
+                    logger.warning("[sub_agent] worktree sync_back failed", exc_info=True)
+                try:
+                    await worktree.__aexit__()
+                except Exception:
+                    logger.warning("[sub_agent] worktree __aexit__ failed", exc_info=True)
+                try:
+                    worktree.cleanup()
+                except Exception:
+                    logger.warning("[sub_agent] worktree cleanup failed", exc_info=True)
+
+    async def _run_impl(
         self,
         prompt: str,
         system_prompt: str = "",
@@ -473,7 +546,7 @@ class SubAgentRunner:
         sub_agent.config.current_tool_policy = tool_policy
 
         base_emit_pre_tool = sub_agent.loop.hook_system.emit_pre_tool
-        if tool_policy in ("readonly", "no_writes"):
+        if tool_policy in ("readonly", "no_writes", "memory"):
 
             def _policy_hook(tool_name: str, _tool_input: dict[str, Any]) -> dict[str, Any] | None:
                 err = _agent_enforce_policy(tool_name, _tool_input)
@@ -490,44 +563,6 @@ class SubAgentRunner:
                 return await base_emit_pre_tool(tool_name, tool_input)
 
             sub_agent.loop.hook_system.emit_pre_tool = _emit_pre_tool_with_policy
-
-        if str((origin_metadata or {}).get("origin") or "") == "autonomy":
-            policy_emit_pre_tool = sub_agent.loop.hook_system.emit_pre_tool
-            # Self-produced runs may *propose* beliefs, but they propose into the
-            # graph's regular candidate path -- intake dedupe, provenance
-            # stamping, the arbitration funnel, and the gateway veto all still
-            # apply.  Only the stable profile (the highest-risk write: it lands
-            # structurally in every future prompt) stays user-only.
-            autonomy_memory_writes = 0
-
-            async def _emit_pre_tool_autonomy(
-                tool_name: str,
-                tool_input: dict[str, Any],
-            ) -> dict[str, Any] | None:
-                nonlocal autonomy_memory_writes
-                if tool_name in _AUTONOMY_MEMORY_TOOLS:
-                    if autonomy_memory_writes >= _AUTONOMY_MAX_MEMORY_WRITES:
-                        return {
-                            "block": True,
-                            "block_reason": (
-                                "Autonomy memory budget exhausted for this run "
-                                f"({_AUTONOMY_MAX_MEMORY_WRITES} candidates). "
-                                "Finish with the beliefs already proposed."
-                            ),
-                        }
-                    autonomy_memory_writes += 1
-                    return await policy_emit_pre_tool(tool_name, tool_input)
-                if tool_name == "memory_profile" and tool_input.get("value") is not None:
-                    return {
-                        "block": True,
-                        "block_reason": (
-                            "The stable user profile is user-authored only; propose the "
-                            "preference through memory_create instead."
-                        ),
-                    }
-                return await policy_emit_pre_tool(tool_name, tool_input)
-
-            sub_agent.loop.hook_system.emit_pre_tool = _emit_pre_tool_autonomy
 
         sub_agent.add_message("user", prompt)
 
@@ -547,6 +582,12 @@ class SubAgentRunner:
         saved_session_id = sub_agent.session.id
         sub_agent.session.metadata["channel"] = "sub_agent"
         sub_agent.session.parent_session_id = self._session.id or ""
+        # Stamp the delegation link into the *persisted* metadata too: the
+        # attribute above lives in memory only, and surfaces that read the run
+        # tree later (the data center's sub-agent records, grouped by the agent
+        # that delegated) have no parent session in hand at that point.
+        if sub_agent.session.parent_session_id:
+            sub_agent.session.metadata["parent_session_id"] = sub_agent.session.parent_session_id
         # Provenance stamping: callers that drive a *machine-initiated* run
         # (the diurnal-autonomy heartbeat) pass ``origin_metadata`` so the
         # sub session carries its origin on its face.  Gateway/UI session
@@ -661,7 +702,12 @@ class SubAgentRunner:
 
                 # No mkdir here: the injected store creates the directory on
                 # first write, and the in-memory default writes nothing.
-                _dir = get_data_dir() / "sub_agents" / saved_session_id
+                # Autonomous Firmiana runs are first-class session records, so
+                # they persist under ``sessions/`` (same store as user chats);
+                # other sub-agents stay under ``sub_agents/``.
+                is_autonomy = str((origin_metadata or {}).get("origin") or "") == "autonomy"
+                store_name = "sessions" if is_autonomy else "sub_agents"
+                _dir = get_data_dir() / store_name / saved_session_id
                 sub_agent.session.save_to_dir(str(_dir))
             except Exception:
                 logger.warning("[sub_agent] failed to persist session", exc_info=True)

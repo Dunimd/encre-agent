@@ -17,19 +17,19 @@ from typing import Any
 
 import pytest
 
+from encre.plugins._deps import (
+    _dependency_satisfied,
+    _engine_satisfied,
+    _parse_dependency,
+    _tier_to_source,
+    _version_tuple,
+)
+from encre.plugins.activation import _event_matches
 from encre.plugins.registry import (
     PluginRegistry,
     _source_priority,
 )
-from encre.plugins._deps import (
-    _parse_dependency,
-    _dependency_satisfied,
-    _version_tuple,
-    _engine_satisfied,
-    _tier_to_source,
-)
 from encre.plugins.resources import _validate_plugin_tool
-from encre.plugins.activation import _event_matches
 from encre.plugins.types import (
     EncrePlugin,
     PluginManifest,
@@ -41,9 +41,9 @@ from encre.plugins.types import (
 class FakeTool:
     name = "fake_tool"
     description = "a fake tool"
-    input_schema: dict[str, Any] = {"type": "object", "properties": {}}
+    input_schema: dict[str, Any] = {"type": "object", "properties": {}}  # noqa: RUF012
 
-    def execute(self, **kwargs: Any) -> str:
+    def execute(self, **kwargs: Any) -> str:  # noqa: ARG002
         return "ok"
 
 
@@ -77,7 +77,7 @@ def isolated_ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point the installed ledger at a throwaway file per test."""
     ledger = tmp_path / "installed.json"
 
-    def _fake_path(self: PluginRegistry) -> Path:
+    def _fake_path(_self: PluginRegistry) -> Path:
         return ledger
 
     monkeypatch.setattr(PluginRegistry, "_installed_ledger_path", _fake_path)
@@ -147,7 +147,7 @@ def test_validate_plugin_tool_requirements() -> None:
     class NoExecute:
         name = "x"
         description = "d"
-        input_schema = {"type": "object"}
+        input_schema = {"type": "object"}  # noqa: RUF012
 
     assert _validate_plugin_tool(NoName()) == "has no usable 'name'"
     assert "no callable 'execute'" in _validate_plugin_tool(NoExecute())
@@ -209,7 +209,7 @@ def test_unregister_removes_plugin_and_state(registry: PluginRegistry) -> None:
     assert registry.unregister("never-registered") is False
 
 
-def test_snapshot_states_shape(registry: PluginRegistry, isolated_ledger: Path) -> None:
+def test_snapshot_states_shape(registry: PluginRegistry, isolated_ledger: Path) -> None:  # noqa: ARG001
     registry.register(FakePlugin(name="snappy", version="2.1.0"))
     registry.activate("snappy")
     (snapshot,) = registry.snapshot_states()
@@ -231,7 +231,13 @@ def test_set_plugin_enabled_persists_and_gates_activation(
     # Disabling deactivates immediately and persists to the ledger.
     assert registry.set_plugin_enabled("switchy", False) is True
     assert registry.is_plugin_disabled("switchy") is True
-    assert isolated_ledger.exists()
+    # The ledger is written through the store seam (the harness persists
+    # nothing by default), so assert through the same seam.
+    from encre.storage.io import read_json
+
+    persisted = read_json(isolated_ledger, default=None)
+    assert isinstance(persisted, dict)
+    assert persisted.get("plugins", {}).get("switchy", {}).get("enabled") is False
 
     # A disabled plugin refuses activation (the ledger is authoritative).
     assert registry.activate("switchy") is False
@@ -245,7 +251,7 @@ def test_set_plugin_enabled_persists_and_gates_activation(
 
 
 def test_set_plugin_enabled_unknown_name_is_false(
-    registry: PluginRegistry, isolated_ledger: Path
+    registry: PluginRegistry, isolated_ledger: Path  # noqa: ARG001
 ) -> None:
     # No manifest -> nothing to switch.
     assert registry.set_plugin_enabled("ghost", True) is False

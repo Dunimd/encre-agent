@@ -103,7 +103,18 @@ class _SshPlugin(EncrePlugin):
         provides_tools=['ssh'],
         provides_skills=["tool-ssh"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # A temporary script is written with ``tempfile`` before the ``exec``
+        # action, and ``ssh`` / ``scp`` are spawned with caller-supplied
+        # arguments (``key_file`` is handed to the child, not read here).
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "file_write": ["**"],
+            "process_spawn": ["ssh", "scp", "sshpass"],
+        },
     )
 
     def get_tools(self) -> list:

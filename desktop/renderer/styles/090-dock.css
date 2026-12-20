@@ -316,41 +316,6 @@ html[data-theme="dark"] .dock-switchers.multi .dock-sw.selected {
   height: 14px;
 }
 
-/* Container-level highlight while a drag is in flight: dims sibling rows so
-   the drop indicator stands out. */
-.dock-panel-body.pending-dragging .dock-item-row {
-  opacity: 0.55;
-  transition: var(--transition-control);
-}
-
-.dock-panel-body.pending-dragging .dock-item-row.drop-target {
-  opacity: 1;
-  background: var(--card-fill);
-}
-
-/* Insert-line at the top and bottom edge of the target row, so the slot the
-   entry lands on is obvious and not just the row being displaced.  Same green
-   as the tab strip's accent, which is already the app's "this exact slot" cue. */
-.dock-panel-body.pending-dragging .dock-item-row.drop-target::before,
-.dock-panel-body.pending-dragging .dock-item-row.drop-target::after {
-  content: "";
-  position: absolute;
-  left: 4px;
-  right: 4px;
-  height: 2px;
-  background: var(--tab-accent);
-  border-radius: 1px;
-  pointer-events: none;
-}
-
-.dock-panel-body.pending-dragging .dock-item-row.drop-target::before {
-  top: -1px;
-}
-
-.dock-panel-body.pending-dragging .dock-item-row.drop-target::after {
-  bottom: -1px;
-}
-
 /* ── Foot strip: [source icon] | status ──────
    Rendered ONLY when the dock has 2+ live sources (source switching is the
    plugin hook); a single source hides it entirely. */

@@ -1,0 +1,991 @@
+/* ── Firmiana messenger presentation ────────────────────────────────────────
+   Firmiana reuses the ordinary chat renderer; this block only repaints it as a
+   messenger thread. Both sides bubble, the agent's machinery (header,
+   thinking, tool cards, action rows, model selector) stays out of view, and
+   long silences get a WeChat-style time divider. */
+body.firmiana-mode #input-model-selector-wrap { display: none; }
+
+/* The assistant answer uses the very same bubble as the user's: only the
+   alignment differs.  The wrapper itself carries no padding — all spacing
+   inside the bubble comes from the shared .user-bubble declaration. */
+body.firmiana-mode .turn {
+  margin: 0 0 10px;
+}
+
+body.firmiana-mode .user-item {
+  margin: 0 0 10px;
+}
+
+body.firmiana-mode .assistant-text,
+body.firmiana-mode .chat-view .assistant-text {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  line-height: 1.65;
+}
+
+/* The ordinary chat gives markdown paragraphs a 6px bottom margin.  Its
+   specificity (.chat-view .msg-text p) beats the generic "last child has no
+   margin" rule, so the last paragraph kept that margin INSIDE the Firmiana bubble
+   and made the bottom look emptier than the top.  In a bubble the last block
+   must end at the content edge, exactly like the plain user text. */
+body.firmiana-mode .assistant-text .msg-text,
+body.firmiana-mode .chat-view .assistant-text .msg-text {
+  line-height: 1.65;
+  font-size: 14px;
+}
+
+body.firmiana-mode .assistant-text .msg-text > :last-child,
+body.firmiana-mode .chat-view .msg-text > :last-child {
+  margin-bottom: 0;
+}
+
+body.firmiana-mode .assistant-text .msg-text > :first-child,
+body.firmiana-mode .chat-view .msg-text > :first-child {
+  margin-top: 0;
+}
+
+body.firmiana-mode .user-actions,
+body.firmiana-mode .assistant-actions,
+body.firmiana-mode .ai-header,
+/* Context ring and summary belong to task work, not to a messenger thread.
+   The session-sidebar toggle (#btn-session-menu) stays available. */
+body.firmiana-mode #btn-context-ring,
+body.firmiana-mode #btn-summary-panel,
+/* Run machinery, not conversation: the "brain cells…" status line, the
+   right-edge scroll rail and the send↔stop state button never appear in an
+   Firmiana thread — its composer always offers the plain send button. */
+body.firmiana-mode #chat-status-bar,
+body.firmiana-mode #btn-stop,
+body.firmiana-mode #chat-scroll-indicator,
+/* A sent message is delivered: Firmiana offers no pull-back, so the queue dock
+   (edit / steer / send-now / delete) never appears in that conversation.
+   The mode bar (.dock-mode-wrap) is a different node and stays untouched. */
+body.firmiana-mode .dock-panel,
+body.firmiana-mode .dock-row {
+  display: none;
+}
+
+/* Its own row above the bubble, like the WeChat time divider.  Clicking it
+   swaps the clock for the full date/weekday and back.  The row keeps one fixed
+   line height so the longer expanded form can never grow the row and shift the
+   transcript while toggling. */
+.firmiana-time-sep {
+  text-align: center;
+  white-space: nowrap;
+  font-size: 11.5px;
+  line-height: 16px;
+  height: 16px;
+  color: var(--text-muted);
+  opacity: 0.75;
+  margin: 6px 0 6px;
+  cursor: pointer;
+}
+
+.firmiana-time-sep:hover {
+  color: var(--text-secondary);
+  opacity: 1;
+}
+
+/* Firmiana is a proper name: keep title case, never uppercase it with the
+   generic sidebar-section label. This is typography only — the launcher has
+   no active background of its own. */
+#btn-sidebar-firmiana .sidebar-section-title { text-transform: none; }
+
+/* Firmiana per-bubble action: reply, revealed on hover, sitting beside the bubble. */
+body.firmiana-mode .firmiana-msg-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  justify-content: flex-end;
+}
+body.firmiana-mode .assistant-text {
+  align-items: center;
+  gap: 6px;
+}
+.firmiana-msg-actions {
+  display: flex;
+  align-items: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+body.firmiana-mode .user-item:hover .firmiana-msg-actions,
+body.firmiana-mode .assistant-text:hover .firmiana-msg-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* ── Firmiana settings: identity header ────────────────────────────────────
+   The scene dissolves into the settings paper; the identity row sits over
+   that transition without a second card around it. Settings rows and
+   dropdowns below stay the shared settings primitives. */
+/* Let the themed scene bleed across the whole settings main column, touching
+   the top and side edges of the content surface (no top/inline padding).
+   Other Firmiana rows keep the standard 720px reading width and 32px gutters. */
+#settings-view:has(#panel-firmiana.active) {
+  padding: 0 0 40px;
+}
+
+#settings-content-wrap:has(#panel-firmiana.active) {
+  max-width: none;
+}
+
+#panel-firmiana > :not(.firmiana-settings-scene) {
+  width: min(720px, calc(100% - 64px));
+  margin-inline: auto;
+}
+
+.firmiana-settings-scene {
+  position: relative;
+  width: 100%;
+  height: 172px;
+  margin: 0;
+  overflow: hidden;
+  /* A faint skin-accent halo stays in the upper-right and dissolves very
+     softly over the content paper (no full-width wash), while the SVG
+     geometry itself remains edge-to-edge. The low-alpha stops keep the tint
+     light and gradual instead of a hard fade. */
+  color: var(--accent);
+  background:
+    radial-gradient(ellipse 85% 110% at 90% 0%,
+      color-mix(in srgb, var(--accent-light) 60%, transparent) 0%,
+      color-mix(in srgb, var(--accent-light) 32%, transparent) 32%,
+      color-mix(in srgb, var(--accent-light) 10%, transparent) 62%,
+      transparent 82%),
+    var(--bg-primary);
+}
+
+.firmiana-settings-scene > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.firmiana-settings-scene::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent 48%, var(--bg-primary) 100%);
+}
+
+.firmiana-id-card {
+  position: relative;
+  z-index: 2;
+  margin: -46px 20px 0;
+}
+
+.firmiana-id-main {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+}
+
+.firmiana-id-avatar {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  color: var(--text-primary);
+}
+
+.firmiana-id-avatar svg {
+  width: 30px;
+  height: 30px;
+}
+
+.firmiana-id-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.firmiana-id-name {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.15;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+
+.firmiana-id-state {
+  display: inline-flex;
+  align-items: center;
+}
+
+.firmiana-status-light {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.firmiana-status-light[data-state="online"] {
+  background: var(--success, #39734a);
+}
+
+.firmiana-status-light[data-state="waiting"] {
+  background: var(--warning, #a37a2d);
+}
+
+.firmiana-status-light[data-state="paused"] {
+  opacity: 0.45;
+}
+
+.firmiana-authority-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.firmiana-id-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.firmiana-id-stat {
+  min-width: 0;
+  padding: 12px 14px 13px;
+  border-inline-end: 1px solid var(--border);
+}
+
+.firmiana-id-stat:first-child {
+  padding-inline-start: 0;
+}
+
+.firmiana-id-stat:last-child {
+  border-inline-end: 0;
+}
+
+.firmiana-id-stat > span {
+  display: block;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.firmiana-id-stat > b {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 620;
+}
+
+.firmiana-id-stat small {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 450;
+}
+
+.firmiana-group-title {
+  margin-top: 24px;
+}
+
+/* ── Evolution graph: growth overview, work log, trace and transcript ─────
+   One quiet editorial surface shared by the unified evolution-graph dialog.
+   Every colour reads the active skin tokens; the layout is responsive so the
+   chart fills the card instead of being stretched from a fixed viewBox. */
+.evo-root {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  gap: 20px;
+  min-width: 0;
+}
+
+.evo-root [hidden] {
+  display: none !important;
+}
+
+/* ── Growth overview ──────────────────────────────────────────────────── */
+.evo-growth {
+  padding: 0 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.evo-growth-body {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 20px;
+  align-items: center;
+  margin-top: 10px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+}
+
+.evo-ring {
+  position: relative;
+  width: 84px;
+  height: 84px;
+}
+
+.evo-ring svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.evo-ring-track {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 7;
+}
+
+.evo-ring-fill {
+  fill: none;
+  stroke: var(--success);
+  stroke-width: 7;
+  stroke-linecap: round;
+  transition: var(--transition-control-base);
+}
+
+.evo-ring-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+}
+
+.evo-ring-value {
+  font-size: 18px;
+  line-height: 1.1;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.evo-ring-label {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.evo-growth-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.evo-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.evo-metric {
+  min-width: 0;
+}
+
+.evo-metric-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.evo-stat-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+
+.evo-stat-dot.is-up { background: var(--success); }
+.evo-stat-dot.is-down { background: var(--error); }
+.evo-stat-dot.is-recall { background: var(--info); }
+
+.evo-metric-value {
+  display: block;
+  margin-top: 2px;
+  font-size: 18px;
+  line-height: 1.15;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.evo-metric-value.is-up { color: var(--success); }
+.evo-metric-value.is-down { color: var(--error); }
+
+.evo-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.evo-chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.evo-chart-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.evo-legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.evo-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.evo-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.evo-swatch.is-up { background: var(--success); }
+.evo-swatch.is-down { background: var(--error); }
+
+.evo-plot-cols {
+  display: grid;
+  grid-template-columns: repeat(var(--evo-days, 14), minmax(0, 1fr));
+  align-items: stretch;
+  position: relative;
+}
+
+.evo-plot-cols--belief {
+  height: 52px;
+}
+
+.evo-plot-cols--belief::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: 1px;
+  background: var(--border);
+  z-index: 0;
+}
+
+.evo-col {
+  position: relative;
+  min-width: 0;
+  border-radius: 4px;
+  transition: var(--transition-control-base);
+}
+
+.evo-col:hover {
+  background: var(--bg-hover);
+}
+
+.evo-bar {
+  position: absolute;
+  display: block;
+  z-index: 1;
+}
+
+.evo-bar.is-up {
+  bottom: 50%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 6px;
+  border-radius: 3px 3px 0 0;
+  background: var(--success);
+}
+
+.evo-bar.is-down {
+  top: 50%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 6px;
+  border-radius: 0 0 3px 3px;
+  background: var(--error);
+}
+
+.evo-plot-label-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--evo-days, 14), minmax(0, 1fr));
+  margin-top: 2px;
+}
+
+.evo-day-label {
+  text-align: center;
+  font-size: 9.5px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.evo-day-label.is-today {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+/* ── Section headings ─────────────────────────────────────────────────── */
+.evo-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin-bottom: 4px;
+}
+
+.evo-section-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.evo-section-count {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.evo-section-range {
+  margin-inline-start: auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* ── Work log + memory lists (same row language as automation history) ── */
+.evo-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.evo-date-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.evo-date-title {
+  padding: 0 10px 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.evo-row-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.evo-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  transition: var(--transition-control-base);
+}
+
+.evo-row--link {
+  cursor: pointer;
+}
+
+.evo-row--link:hover {
+  background: var(--bg-hover);
+}
+
+.evo-row-icon {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+}
+
+.evo-row-icon .lucide {
+  width: 12px;
+  height: 12px;
+}
+
+.evo-row-icon[data-tone="success"] {
+  background: color-mix(in srgb, var(--success) 14%, transparent);
+  color: var(--success);
+}
+
+.evo-row-icon[data-tone="error"] {
+  background: color-mix(in srgb, var(--error) 14%, transparent);
+  color: var(--error);
+}
+
+.evo-row-icon[data-tone="info"] {
+  background: color-mix(in srgb, var(--info) 14%, transparent);
+  color: var(--info);
+}
+
+.evo-row-icon[data-tone="warning"] {
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+  color: var(--warning);
+}
+
+.evo-row-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.evo-row-title {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.evo-row-meta {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.evo-row-record {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.evo-row-preview {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.evo-row-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+
+.evo-row-links-label {
+  margin-inline-end: 4px;
+  color: var(--text-muted);
+}
+
+.evo-text-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: inherit;
+  cursor: pointer;
+  transition: var(--transition-control-base);
+}
+
+.evo-text-link:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.evo-row-sep {
+  color: var(--text-muted);
+}
+
+/* ── Embedded session trace (data-center TracePage) ───────────────────── */
+.evo-root--session {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+#evo-session-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#evo-session-view > .dc-page {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+#evo-session-view .dc-trace-strip {
+  padding: 0 0 8px;
+}
+
+#evo-session-view .dc-trace-body {
+  padding: 0;
+}
+/* ── Evolution trace stepper ──────────────────────────────────────────── */
+.evo-trace {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.evo-trace-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.evo-trace-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.4;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.evo-trace-preview {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.evo-trace-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.evo-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 550;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.evo-badge.is-accent {
+  background: var(--accent-light);
+  color: var(--text-primary);
+}
+
+.evo-trace-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.evo-trace-step {
+  position: relative;
+  padding-inline-start: 34px;
+}
+
+.evo-trace-step::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 11px;
+  top: 26px;
+  bottom: -12px;
+  width: 1px;
+  background: var(--border);
+}
+
+.evo-trace-step:last-child::before {
+  display: none;
+}
+
+.evo-trace-marker {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  box-sizing: border-box;
+}
+
+.evo-trace-marker .lucide {
+  width: 12px;
+  height: 12px;
+}
+
+.evo-trace-content {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+}
+
+.evo-trace-step-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.evo-kv {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.evo-kv dt {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.evo-kv dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.evo-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  margin: 2px 4px 2px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+
+.evo-history {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.evo-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.evo-history-row > span:first-child {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.evo-history-arrow {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .evo-growth-body {
+    grid-template-columns: 68px minmax(0, 1fr);
+    gap: 14px;
+    padding: 14px;
+  }
+  .evo-ring {
+    width: 68px;
+    height: 68px;
+  }
+  .evo-ring-value {
+    font-size: 15px;
+  }
+}
+
+.firmiana-time-range {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.firmiana-range-separator {
+  color: var(--text-muted);
+}
+
+@media (max-width: 700px) {
+  .firmiana-settings-scene { height: 132px; }
+  .firmiana-id-card { margin-inline: 10px; }
+  .firmiana-id-main {
+    grid-template-columns: 50px minmax(0, 1fr) auto;
+    gap: 12px;
+  }
+  .firmiana-id-avatar { width: 50px; height: 50px; }
+  .firmiana-id-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .firmiana-id-stat:nth-child(2) { border-inline-end: 0; }
+  .firmiana-id-stat:nth-child(-n+2) { border-bottom: 1px solid var(--border); }
+}

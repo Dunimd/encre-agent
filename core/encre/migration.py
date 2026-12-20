@@ -132,7 +132,7 @@ _ROOT_FILE_MOVES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("runtime.json", ("gateway",)),
     ("automation_history.json", ("runtime",)),
     ("jobs.json", ("runtime",)),
-    ("ember_runs.json", ("runtime",)),
+    ("firmiana_runs.json", ("runtime",)),
     ("ui-theme.txt", ("config",)),
     ("ui-locale.txt", ("config",)),
     ("ui-skin.txt", ("config",)),
@@ -385,12 +385,12 @@ def migrate_connector_layout(data_dir: Path | None = None) -> bool:
     return True
 
 
-# Session-id renames.  The dedicated Ember (formerly Eok) session used to live
+# Session-id renames.  The dedicated Firmiana (formerly Eok) session used to live
 # under the id ``eok-main`` inside a workspace sessions directory; the product
-# rename moved the surface to the ``ember-main`` id in the global sessions
+# rename moved the surface to the ``firmiana-main`` id in the global sessions
 # directory.  The check is self-guarding: it only fires when a directory with
 # the old id still exists, so it needs no layout marker.
-_RENAMED_SESSIONS: tuple[tuple[str, str], ...] = (("eok-main", "ember-main"),)
+_RENAMED_SESSIONS: tuple[tuple[str, str], ...] = (("eok-main", "firmiana-main"),)
 
 
 def migrate_session_id_renames(data_dir: Path | None = None) -> bool:
@@ -401,7 +401,7 @@ def migrate_session_id_renames(data_dir: Path | None = None) -> bool:
     workspace) is scanned for a directory named *old_id*.  Its files are moved
     into the global sessions directory under *new_id* (existing target files
     are never overwritten), the persisted meta is retagged to the new id with
-    the Ember identity, and the stale index row in the source directory is
+    the Firmiana identity, and the stale index row in the source directory is
     dropped.  The check is self-guarding and costs one ``is_dir`` probe per
     sessions directory per start.
 
@@ -443,7 +443,7 @@ def _retag_renamed_session_meta(session_dir: Path, new_id: str) -> None:
     """Rewrite the persisted meta of a renamed session to its new identity.
 
     Sets the ``id`` field and stamps ``origin``/``channel`` from the new id's
-    prefix (``ember-main`` -> ``ember``), so the renamed session carries the
+    prefix (``firmiana-main`` -> ``firmiana``), so the renamed session carries the
     identity its surface expects instead of the pre-rename labels.
 
     Args:
@@ -451,6 +451,7 @@ def _retag_renamed_session_meta(session_dir: Path, new_id: str) -> None:
         new_id: The canonical session id the directory now lives under.
     """
     from encre.secure_io import read_text
+    from encre.storage.io import get_store
 
     meta_path = session_dir / "meta.json"
     if not meta_path.is_file():
@@ -487,6 +488,7 @@ def _drop_session_index_row(sessions_dir: Path, old_id: str) -> None:
         old_id: The renamed-away session id to drop.
     """
     from encre.secure_io import read_text
+    from encre.storage.io import get_store
 
     index_path = sessions_dir / "index.json"
     if not index_path.is_file():

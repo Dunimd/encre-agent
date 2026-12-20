@@ -39,6 +39,7 @@ import time
 from typing import Any
 
 from encre.pluginapi.runtime import get_scheduler, set_scheduler
+from encre.pluginapi.system import format_datetime
 from encre.pluginapi.tools import build_tool
 
 # ── Helper: ensure scheduler ────────────────────────────────────────────
@@ -117,11 +118,11 @@ async def _cron_list(**_kwargs: Any) -> str:
             entry["cron"] = job.cron.to_expression()
             next_fire = job.cron.next_fire(now) if job.state.name == "PENDING" else None
             if next_fire:
-                entry["next_fire"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(next_fire))
+                entry["next_fire"] = format_datetime(next_fire, seconds=True)
         elif job.fire_at:
-            entry["fire_at"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(job.fire_at))
+            entry["fire_at"] = format_datetime(job.fire_at, seconds=True)
         if job.last_fired:
-            entry["last_fired"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(job.last_fired))
+            entry["last_fired"] = format_datetime(job.last_fired, seconds=True)
         if job.fail_count > 0:
             entry["fail_count"] = job.fail_count
         result.append(entry)

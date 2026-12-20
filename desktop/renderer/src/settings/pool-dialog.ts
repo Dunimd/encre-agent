@@ -41,6 +41,7 @@ import { send } from "../core/ws.js";
 import { isDemoMode, demoModelName } from "../features/demo_mode.js";
 import { t } from "../features/i18n.js";
 import { Dialog } from "../ui/dialog.js";
+import { runListReorder } from "../ui/drag.js";
 import { lucideIcon, settingsCard, settingsItemRow, settingsItemInfo, settingsItemControl, modelFormRow, modelFormLabel, modelFormHelpButton } from "../ui/primitives.js";
 
 /** Column-stack override for `.model-form-row`: stack the label above a full-width control. */
@@ -372,55 +373,16 @@ export function renderModelPoolSettingsDialogImpl(this: any, _idx: number): void
     if (fields && fb) fields.style.display = fb.checked ? "" : "none";
   };
   overlay.querySelector("#model-pool-fallback-toggle")?.addEventListener("change", syncFields);
-  // Drag-to-reorder (same HTML5 pattern as the pending panel: grip
-  // handles start the drag; half-row drop targeting moves the row).  The
-  // reorder only moves DOM rows — nothing is sent until Save.
-  let dragIdx: number | null = null;
+  // Drag-to-reorder (shared sortable list binding): grip handles start the
+  // drag, the insertion marker tracks the half-row slot, and only the DOM
+  // order changes — nothing is sent until Save.
   const listEl = overlay.querySelector("#pool-cycle-list") as HTMLElement;
-  listEl.addEventListener("dragstart", (e) => {
-    const handle = (e.target as HTMLElement).closest(".pool-cycle-drag") as HTMLElement | null;
-    if (!handle) return;
-    dragIdx = Array.from(listEl.querySelectorAll<HTMLElement>(".pool-cycle-row"))
-      .indexOf(handle.closest(".pool-cycle-row") as HTMLElement);
-    const dt = (e as DragEvent).dataTransfer;
-    if (!dt) return;
-    dt.setData("text/plain", String(dragIdx));
-    dt.effectAllowed = "move";
-  });
-  listEl.addEventListener("dragover", (e) => {
-    if (dragIdx === null) return;
-    e.preventDefault();
-    const dt = (e as DragEvent).dataTransfer;
-    if (dt) dt.dropEffect = "move";
-    const rows = Array.from(listEl.querySelectorAll<HTMLElement>(".pool-cycle-row"));
-    const target = rows.findIndex((r) => {
-      const b = r.getBoundingClientRect();
-      return e.clientY >= b.top && e.clientY < b.bottom;
-    });
-    rows.forEach((r) => r.classList.remove("drop-target"));
-    if (target >= 0 && target !== dragIdx) rows[target].classList.add("drop-target");
-  });
-  listEl.addEventListener("drop", (e) => {
-    if (dragIdx === null) return;
-    e.preventDefault();
-    const rows = Array.from(listEl.querySelectorAll<HTMLElement>(".pool-cycle-row"));
-    let target = rows.findIndex((r) => {
-      const b = r.getBoundingClientRect();
-      return e.clientY >= b.top && e.clientY < b.bottom;
-    });
-    if (target < 0) target = rows.length - 1;
-    const from = dragIdx;
-    dragIdx = null;
-    rows.forEach((r) => r.classList.remove("drop-target"));
-    if (target === from) return;
-    const srcRow = rows[from];
-    if (from < target) rows[target].after(srcRow);
-    else rows[target].before(srcRow);
-    renumberCycleRows();
-  });
-  listEl.addEventListener("dragend", () => {
-    dragIdx = null;
-    listEl.querySelectorAll(".pool-cycle-row").forEach((r) => r.classList.remove("drop-target"));
+  runListReorder(listEl, {
+    itemSelector: ".pool-cycle-row",
+    handleSelector: ".pool-cycle-drag",
+    dragKind: "row",
+    mode: "dom",
+    onReorder: renumberCycleRows,
   });
   overlay.querySelector("#pool-order-reset")?.addEventListener("click", () => {
     renderCycleList(defaultOrder);

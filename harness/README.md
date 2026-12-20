@@ -158,7 +158,7 @@ A plugin may replace a provider through `context.services.register(name, provide
 | **Registration** | `tools/registry.py` (`ToolRegistry`), `tools/discovery.py`, `tools/toolset.py` |
 | **Execution** | `tools/executor.py`, `tools/runtime.py` (loop context), `tools/fault.py` |
 | **Policy** | `tools/path_guard.py`, `tools/tool_ui.py` (UI metadata) |
-| **External** | `tools/mcp.py` (`MCPClient`, `EncreMCPTool`), `tools/mcp_manager.py` |
+| **External** | `tools/mcp.py` (`MCPClient`), `tools/mcp_manager.py` (`MCPManager`, `MCPServerSpec`) |
 | **Built-in packages** | `builtin_plugins/`: `file_read`, `file_write`, `file_edit`, `terminal`, `web_search`, `memory`, `manage`, `plugin_api` |
 | **Control tools** | `tools/builtin/`: `goal_complete`, `submit_review` |
 

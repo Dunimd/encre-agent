@@ -30,6 +30,8 @@
  */
 
 import { getState, subscribe, addAttachments, showToast, openRoutedLink, isEnabled } from "../core/state.js";
+import { isDataLoading } from "../core/data-load.js";
+import { isResumePending } from "../core/stream.js";
 import { scheduleRender } from "../core/render_scheduler.js";
 import { guardHtml, safeCreateIcons } from "../core/ui_boundary.js";
 import { renderPluginSlot, PLUGIN_SLOTS } from "../plugin_sdk/slots.js";
@@ -37,6 +39,7 @@ import { runScheduledRenderNow } from "../core/render_scheduler.js";
 import { registerSurface, unregisterSurface } from "../core/scope.js";
 import type { ArtifactItem, AttachmentMeta, ReferenceItem } from "../core/types.js";
 import { getFileIcon, getFolderIcon } from "../features/files.js";
+import { formatTimestamp } from "../core/format.js";
 import { terminalIconDataUri } from "../ui/icons.js";
 import { applyTabTooltip, baseName } from "../ui/tab-tooltip.js";
 import { mcpMarkHtml } from "../ui/icons.js";
@@ -45,6 +48,14 @@ import { EALoader } from "../features/ealoader.js";
 import { send } from "../core/ws.js";
 import { getMonaco, monacoLang, registerEditor, unregisterEditor } from "../features/monaco.js";
 import { Dialog } from "../ui/dialog.js";
+import {
+  beginHtml5DragVisual,
+  beginPointerDragVisual,
+  finishDragVisual,
+  moveDragVisual,
+  playReflowEntries,
+  setDropIndicator,
+} from "../ui/drag.js";
 
 // Heavy on-demand libraries (xterm, xlsx, mammoth, pptx-to-html) are loaded
 // dynamically at first use so they never block startup parsing of bundle.js:
@@ -63,7 +74,7 @@ import { showSelectionActionBarFor } from "../ui/selection-action-bar.js";
 import { registerDockSource, refreshDocks, type PendingRow, type PendingRowAction } from "../features/pending-dock.js";
 import { escapeText } from "../core/text.js";
 import { parseJson, tryParseJson } from "../core/json.js";
-import { emptyState, emptyStateWithSub, lucideIcon, siPanel, statusDot } from "../ui/primitives.js";
+import { emptyState, loadingCenter, lucideIcon, siPanel, statusDot, spinnerHtml } from "../ui/primitives.js";
 import { mountOfficeViewer } from "./office_viewer.js";
 
 /** True in the Encre Agent Desktop Subwindow (ESD). That window has no session
@@ -628,20 +639,15 @@ export class SessionInner {
     this.restoreSidebarVisibility();
   }
 
-  /* tab drag */
+  /* tab drag — pointer-driven sorting driven by the shared drag system */
   private dragEl: HTMLElement | null = null;
   private dragIdx: number = -1;
   private dragStartX: number = 0;
-  /* Untransformed geometry of the dragged tab, sampled once at drag start.
-     The clamp must be relative to these: deriving them per-frame from
-     getBoundingClientRect() minus the raw dx drifts as soon as the transform
-     is clamped (rect already includes the clamped translateX). */
-  private dragBaseLeft: number = 0;
-  private dragBaseWidth: number = 0;
+  private dragStartY: number = 0;
   private dragSlot: number = -1;
+  private _pendingTabSettle: { oldRects: Map<string, DOMRect>; movedId: string } | null = null;
   /** Orange permission-light pulse timers per browser tab id. */
   private _permLightTimers = new Map<string, number>();
-  private dragBarEl: HTMLElement | null = null;
   private dragBound = false;
   private wasDragged = false;
 
@@ -908,7 +914,7 @@ export class SessionInner {
          pre-rendered `circle` marker in the same slot (CSS gates which one
          shows).  The icon element itself carries the close click. */
       const flagCls = `${tab.closable ? " closable" : ""}${isDirty ? " dirty" : ""}`;
-      return `<button class="tab${activeCls}${flagCls}" data-tab="${tab.id}" data-idx="${i}" draggable="true">
+      return `<button class="tab${activeCls}${flagCls}" data-tab="${tab.id}" data-idx="${i}">
         <span class="tab-icon-wrap">${stateMod ? statusDot(`${stateMod} tab-indicator-pos`) : ""}${iconHtml}${lucideIcon("circle", "lucide tab-dirty-dot")}</span>
         <span class="tab-label">${this.esc(tab.label)}</span>
       </button>`;
@@ -919,6 +925,7 @@ export class SessionInner {
     }
 
     this.bindTabEvents();
+    this._settlePendingTabReorder();
     if (this.tabs.length === 0) {
       this.renderHomePage();
     } else {
@@ -2280,7 +2287,7 @@ export class SessionInner {
         treeEl.innerHTML = buildTree(artifactEntries, targetPath);
         if (currentArtifact) {
           diffEl.innerHTML = "";
-          EALoader.mountCentered(diffEl, "96px");
+          EALoader.mountCentered(diffEl);
           const diffText = await this.artifactDiffText(currentArtifact);
           if (requestSeq !== this._reviewRequestSeq) return;
           EALoader.destroyMounted(diffEl);
@@ -2322,7 +2329,7 @@ export class SessionInner {
       toolbar.style.borderBottom = "";
       emptyEl.style.display = "none";
       diffEl.innerHTML = "";
-      EALoader.mountCentered(diffEl, "96px");
+      EALoader.mountCentered(diffEl);
       if (!cachedEntries || forceRefresh) {
         treeEl.innerHTML = "";
       }
@@ -2330,7 +2337,7 @@ export class SessionInner {
       // statsEl may be the no-op stub (the toolbar stats element was
       // removed); only mount the loader into a real DOM element.
       if (statsEl instanceof HTMLElement) {
-        EALoader.mountCentered(statsEl, "96px");
+        EALoader.mountCentered(statsEl);
       }
 
       if (!cachedEntries || forceRefresh) {
@@ -2379,7 +2386,7 @@ export class SessionInner {
       if (filePath) {
         currentReviewPath = filePath;
         diffEl.innerHTML = "";
-        EALoader.mountCentered(diffEl, "96px");
+        EALoader.mountCentered(diffEl);
         // Use gitDiffEx for staged/unstaged/branch/commit filters
         const isEx = this._reviewFilter === "all" || this._reviewFilter === "staged" || this._reviewFilter === "unstaged" || this._reviewFilter === "branch" || this._reviewFilter === "commit";
         const diffRes = isEx ? await api.gitDiffEx(ws, this._reviewFilter, filePath) : await api.gitDiff(ws, filePath);
@@ -2966,11 +2973,11 @@ export class SessionInner {
       onDialog: (type, message, _defaultPromptText, respond) => {
         this.setTabState(tabId, "awaiting_approval");
         if (type === "alert") {
-          Dialog.alert(message, "", { container: this.el }).then(() => { respond(null); this.setTabState(tabId, ""); });
+          Dialog.alert(message, "", { scope: "session" }).then(() => { respond(null); this.setTabState(tabId, ""); });
         } else if (type === "confirm") {
-          Dialog.confirm(message, "", { container: this.el }).then((ok) => { respond(ok ? "true" : "false"); this.setTabState(tabId, ""); });
+          Dialog.confirm(message, "", { scope: "session" }).then((ok) => { respond(ok ? "true" : "false"); this.setTabState(tabId, ""); });
         } else if (type === "prompt") {
-          Dialog.prompt(message, "", { defaultValue: _defaultPromptText, container: this.el }).then((val) => { respond(val); this.setTabState(tabId, ""); });
+          Dialog.prompt(message, "", { defaultValue: _defaultPromptText, scope: "session" }).then((val) => { respond(val); this.setTabState(tabId, ""); });
         } else {
           respond(null);
           this.setTabState(tabId, "");
@@ -2993,7 +3000,7 @@ export class SessionInner {
         // "Leave without saving?" — same yellow light + same in-app dialog
         // family as the page's own alert/confirm prompts above.
         this.setTabState(tabId, "awaiting_approval");
-        Dialog.confirm(t("browserNav.unloadConfirm"), "", { container: this.el }).then((ok) => {
+        Dialog.confirm(t("browserNav.unloadConfirm"), "", { scope: "session" }).then((ok) => {
           respond(ok);
           const tab = this.tabs.find(t => t.id === tabId);
           if (tab && tab.state === "awaiting_approval") this.setTabState(tabId, "");
@@ -3482,7 +3489,7 @@ export class SessionInner {
         <button class="si-editor-head-btn" data-act="collapse-all" data-tooltip="${this.esc(t("sessionInner.treeCollapseAll"))}">${lucideIcon("chevrons-down", "lucide lucide-xs")}</button>
       </span>
       <div class="si-editor-tree" style="flex:1;overflow:auto;max-width:none;width:100%">
-        <div class="si-editor-tree-body"></div>
+        <div class="si-editor-tree-body">${loadingCenter()}</div>
       </div>
     </div>`;
 
@@ -3614,8 +3621,8 @@ export class SessionInner {
         items.push({ action: "copy", icon: "copy", label: t("sessionInner.copyFile"), onClick: () => void copyEntry(false) });
         items.push({ action: "cut", icon: "scissors", label: t("sessionInner.cutFile"), onClick: () => void copyEntry(true) });
         items.push({ divider: true });
-        items.push({ action: "copy-path", icon: "link", label: t("sessionInner.copyPath"), onClick: () => copyText(path) });
-        items.push({ action: "copy-rel-path", icon: "corner-down-right", label: t("sessionInner.copyRelativePath"), onClick: () => copyText(relativePath()) });
+        items.push({ action: "copy-path", icon: "copy", label: t("sessionInner.copyPath"), onClick: () => copyText(path) });
+        items.push({ action: "copy-rel-path", icon: "copy", label: t("sessionInner.copyRelativePath"), onClick: () => copyText(relativePath()) });
         items.push({ divider: true });
         items.push({ action: "send-folder", icon: "send", label: t("sessionInner.termSendToChat"), onClick: sendToChat });
         items.push({ divider: true });
@@ -3631,13 +3638,13 @@ export class SessionInner {
         items.push({ action: "paste", icon: "clipboard", label: t("sessionInner.pasteFile") });
       } else {
         // File: open, clipboard, paths, transfer, rename/copy, delete.
-        items.push({ action: "open", icon: "file-text", label: t("sessionInner.openFile"), onClick: () => this.openFileInEditor(path) });
+        items.push({ action: "open", icon: "arrow-up-right", label: t("sessionInner.openFile"), onClick: () => this.openFileInEditor(path) });
         items.push({ divider: true });
         items.push({ action: "copy", icon: "copy", label: t("sessionInner.copyFile"), onClick: () => void copyEntry(false) });
         items.push({ action: "cut", icon: "scissors", label: t("sessionInner.cutFile"), onClick: () => void copyEntry(true) });
         items.push({ divider: true });
-        items.push({ action: "copy-path", icon: "link", label: t("sessionInner.copyPath"), onClick: () => copyText(path) });
-        items.push({ action: "copy-rel-path", icon: "corner-down-right", label: t("sessionInner.copyRelativePath"), onClick: () => copyText(relativePath()) });
+        items.push({ action: "copy-path", icon: "copy", label: t("sessionInner.copyPath"), onClick: () => copyText(path) });
+        items.push({ action: "copy-rel-path", icon: "copy", label: t("sessionInner.copyRelativePath"), onClick: () => copyText(relativePath()) });
         items.push({ divider: true });
         items.push({ action: "send-file", icon: "send", label: t("sessionInner.termSendToChat"), onClick: sendToChat });
         if (isMd) {
@@ -3727,7 +3734,7 @@ export class SessionInner {
             lastTreeHtml = "";
             await renderTree();
           } else if (res && res.error) {
-            Dialog.alert(t("dialog.error"), res.error, { container: this.el });
+            Dialog.alert(t("dialog.error"), res.error, { scope: "session" });
           }
         }
       } else if ((action === "new-file" || action === "new-folder") && api) {
@@ -3774,7 +3781,7 @@ export class SessionInner {
             lastTreeHtml = "";
             await renderTree();
           } else if (res && res.error) {
-            Dialog.alert(t("dialog.error"), res.error, { container: this.el });
+            Dialog.alert(t("dialog.error"), res.error, { scope: "session" });
           }
         }
       }
@@ -4018,7 +4025,8 @@ export class SessionInner {
             void send({ type: "get_session_files_dir", session_id: sid } as any);
           }
         }
-        if (!treeBody.querySelector(".si-empty-center")) {
+        const currentEmpty = treeBody.querySelector(".si-empty-center");
+        if (!currentEmpty || currentEmpty.querySelector(".ea-spinner")) {
           treeBody.innerHTML = emptyState("folder-open", t("sessionInner.filesEmpty"));
           if (typeof (window as any).lucide !== "undefined") {
             (window as any).lucide.createIcons({ root: treeBody });
@@ -4047,10 +4055,7 @@ export class SessionInner {
       await renderRecursive(rootPath, 0, out);
       const html = out.length
         ? out.join("")
-        // Show the BOUND root under the empty text: it makes the binding
-        // visible, so "no files" can be told apart from "bound to the wrong
-        // folder" at a glance.
-        : emptyStateWithSub("folder-open", t("sessionInner.filesEmpty"), this.esc(rootPath));
+        : emptyState("folder-open", t("sessionInner.filesEmpty"));
       if (html === lastTreeHtml) return;
       const prevScroll = treeBody.scrollTop;
       const selEl = treeBody.querySelector(".si-tree-entry.selected") as HTMLElement | null;
@@ -4098,55 +4103,78 @@ export class SessionInner {
 
         /* Drag-and-drop: rows are drag sources; folder rows and the empty tree
            area are drop targets (move the entry there).  Dropping on the chat
-           composer attaches the path — see the drop handler in files.ts. */
+           composer attaches the path — see the drop handler in files.ts.
+           Visuals come from the shared drag system: one lifted clone plus the
+           shared .ea-drop-target plate on the folder / root area. */
+        let treeDropRow: HTMLElement | null = null;
+        const clearTreeDropMark = (): void => {
+          if (treeDropRow) treeDropRow.classList.remove("ea-drop-target");
+          treeDropRow = null;
+          treeBody.classList.remove("ea-drop-target");
+        };
+        const markTreeDropRow = (row: HTMLElement | null): void => {
+          if (treeDropRow === row) return;
+          if (treeDropRow) treeDropRow.classList.remove("ea-drop-target");
+          treeDropRow = row;
+          if (row) {
+            treeBody.classList.remove("ea-drop-target");
+            row.classList.add("ea-drop-target");
+          }
+        };
+
         treeBody.addEventListener("dragstart", (ev: DragEvent) => {
           const el = rowOf(ev.target);
           const srcPath = el?.dataset.path;
           if (!el || !srcPath || !ev.dataTransfer) return;
           treeDragPath = srcPath;
+          clearTreeDropMark();
           ev.dataTransfer.effectAllowed = "copyMove";
           ev.dataTransfer.setData("application/x-encre-path", srcPath);
           ev.dataTransfer.setData("text/plain", srcPath);
-          el.classList.add("dragging");
-          // Drag preview: the default snapshot is the whole full-width row,
-          // which reads as a stray translucent bar.  Snapshot a chip-shaped
-          // clone of the row instead, so the cursor carries the same object
-          // it will become on drop.
-          const name = el.querySelector(".si-tree-name")?.textContent ?? "";
-          const isDir = el.hasAttribute("data-dir");
-          const ghost = document.createElement("span");
-          ghost.className = "si-drag-chip";
-          ghost.innerHTML = `<img src="${isDir ? getFolderIcon(name) : getFileIcon(name)}" style="width:14px;height:14px;flex-shrink:0"><span>${this.esc(name)}</span>`;
-          document.body.appendChild(ghost);
-          ev.dataTransfer.setDragImage(ghost, 16, 14);
-          window.setTimeout(() => ghost.remove(), 0);
+          beginHtml5DragVisual(ev, el, {
+            kind: "row",
+            radius: "var(--radius-sm)",
+          });
         });
 
         treeBody.addEventListener("dragend", () => {
-          treeBody.querySelectorAll(".dragging").forEach((node) => node.classList.remove("dragging"));
+          clearTreeDropMark();
           treeDragPath = null;
         });
 
         treeBody.addEventListener("dragover", (ev: DragEvent) => {
           if (!treeDragPath) return;
           const el = rowOf(ev.target);
-          if (el && el.hasAttribute("data-dir") && el.dataset.path !== treeDragPath) {
-            ev.preventDefault();
-            if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
-            el.classList.add("drag-over");
+          if (el) {
+            if (el.hasAttribute("data-dir") && el.dataset.path !== treeDragPath) {
+              ev.preventDefault();
+              if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
+              markTreeDropRow(el);
+            } else {
+              markTreeDropRow(null);
+              treeBody.classList.remove("ea-drop-target");
+            }
             return;
           }
-          if (!el) {
-            ev.preventDefault();
-            if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
-            treeBody.classList.add("drag-root");
-          }
+          ev.preventDefault();
+          if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
+          markTreeDropRow(null);
+          treeBody.classList.add("ea-drop-target");
         });
 
         treeBody.addEventListener("dragleave", (ev: DragEvent) => {
           const el = rowOf(ev.target);
-          if (el) el.classList.remove("drag-over");
-          else if (ev.target === treeBody) treeBody.classList.remove("drag-root");
+          const related = ev.relatedTarget as Node | null;
+          if (el) {
+            if (!related || !el.contains(related)) {
+              if (treeDropRow === el) {
+                el.classList.remove("ea-drop-target");
+                treeDropRow = null;
+              }
+            }
+          } else if (ev.target === treeBody && !treeBody.contains(related)) {
+            treeBody.classList.remove("ea-drop-target");
+          }
         });
 
         treeBody.addEventListener("drop", async (ev: DragEvent) => {
@@ -4154,25 +4182,27 @@ export class SessionInner {
           if (el) {
             ev.preventDefault();
             ev.stopPropagation();
-            el.classList.remove("drag-over");
-            if (el.hasAttribute("data-dir") && el.dataset.path) await moveTreeEntry(el.dataset.path);
+            const targetPath = el.dataset.path;
+            const validDir = !!targetPath && el.hasAttribute("data-dir") && targetPath !== treeDragPath;
+            const settleRect = validDir ? el.getBoundingClientRect() : null;
+            clearTreeDropMark();
+            finishDragVisual(settleRect);
+            if (validDir && targetPath) await moveTreeEntry(targetPath);
             return;
           }
-          treeBody.classList.remove("drag-root");
-          if (!treeDragPath || !rootPath) return;
+          const dragPath = treeDragPath;
+          clearTreeDropMark();
+          if (!dragPath || !rootPath) return;
           ev.preventDefault();
+          finishDragVisual(null);
           await moveTreeEntry(rootPath);
         });
 
         // A drag that ends outside the tree (composer, another panel, or the
-        // OS) never fires the tree's own leave/drop handlers, which used to
-        // leave the drop-target plate painted over the whole explorer.  Clear
-        // every drag decoration on dragend, and on bubbling drop as a backup.
+        // OS) never fires the tree's own leave/drop handlers, so clear every
+        // drop decoration on dragend and on bubbling drop as backup.
         const clearDragState = (): void => {
-          treeBody.classList.remove("drag-root");
-          treeBody.querySelectorAll(".drag-over, .dragging").forEach((node) => {
-            node.classList.remove("drag-over", "dragging");
-          });
+          clearTreeDropMark();
           treeDragPath = null;
         };
         document.addEventListener("dragend", clearDragState);
@@ -4213,7 +4243,7 @@ export class SessionInner {
               expandedDirs.add(parentDir);
               persistExpandState();
             } else if (res && res.error) {
-              Dialog.alert(t("dialog.error"), res.error, { container: this.el });
+              Dialog.alert(t("dialog.error"), res.error, { scope: "session" });
             }
           } else if (renaming) {
             const currentName = renaming.path.split(/[/\\]/).pop() || renaming.path;
@@ -4223,7 +4253,7 @@ export class SessionInner {
                 purgeTreeCache(renaming.path);
                 dirCache.delete(renaming.path.replace(/[/\\][^/\\]+$/, "") || rootPath);
               } else if (res && res.error) {
-                Dialog.alert(t("dialog.error"), res.error, { container: this.el });
+                Dialog.alert(t("dialog.error"), res.error, { scope: "session" });
               }
             }
           }
@@ -4486,10 +4516,18 @@ export class SessionInner {
 
     const existing = this.panelMediaViewers.get(tabId);
     if (existing) {
-      if (existing.el.parentElement !== panel) {
-        panel.appendChild(existing.el);
+      if (!existing.destroyed) {
+        if (existing.el.parentElement !== panel) {
+          panel.appendChild(existing.el);
+        }
+        return;
       }
-      return;
+      // A torn-down instance keeps an empty container behind. Reusing it is
+      // why a transcript rebuild (theme/skin switch) left the tab as a solid
+      // black panel until the app restarted: the image was gone and the blob
+      // URL revoked, but the tab still believed it had a live viewer.
+      existing.el.remove();
+      this.panelMediaViewers.delete(tabId);
     }
 
     const container = document.createElement("div");
@@ -4501,7 +4539,10 @@ export class SessionInner {
       ? mediaType === "video"
       : SessionInner._videoExts.has(ext);
 
-    const mv = new MediaViewer(container, { type: isVideo ? "video" : "image", src: filePath });
+    // Persistent: the sidebar tab outlives transcript rebuilds, so
+    // stopAllMedia() (run on every chat render, including theme switches)
+    // must not destroy this viewer.
+    const mv = new MediaViewer(container, { type: isVideo ? "video" : "image", src: filePath, persistent: true });
     this.panelMediaViewers.set(tabId, mv);
   }
 
@@ -4525,33 +4566,43 @@ export class SessionInner {
     const api = (window as any).electronAPI;
     if (!api) return;
 
-    container.innerHTML = "";
-    // Branded loading state while the office file is being read and parsed.
-    EALoader.mountCentered(container, "96px");
-
-    api.readFileBase64(filePath).then(async (r: any) => {
-      // Any outcome below replaces the loading state outright.
-      EALoader.destroyMounted(container);
-      if (!r || !r.data) {
-        container.innerHTML = emptyState("file-x-2", this.esc(t("sessionInner.binaryFileNotShown")));
-        safeCreateIcons(container);
-        return;
-      }
-      const bin = Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0));
-      try {
-        // O365-style chrome + per-app view (outline/find/zoom, sheets/present,
-        // grid overview) — all rendering lives in office_viewer.ts.
-        const handle = await mountOfficeViewer(container, {
-          ext,
-          buffer: bin.buffer as ArrayBuffer,
-          fileName: name,
-        });
-        (container as any)._officeCleanup = handle.destroy;
-      } catch (e) {
-        container.innerHTML = emptyState("alert-triangle", this.esc(String(e)));
-        safeCreateIcons(container);
-      }
-    });
+    // Read the file and mount (or re-mount) the viewer in place.  Called on
+    // first open and again after every plugin edit (`onReload`) so the view
+    // shows the bytes that were just written.
+    const mount = () => {
+      container.innerHTML = "";
+      // Branded loading state while the office file is being read and parsed.
+      EALoader.mountCentered(container);
+      return api.readFileBase64(filePath).then(async (r: any) => {
+        // Any outcome below replaces the loading state outright.
+        EALoader.destroyMounted(container);
+        if (!r || !r.data) {
+          container.innerHTML = emptyState("file-x-2", this.esc(t("sessionInner.binaryFileNotShown")));
+          safeCreateIcons(container);
+          return;
+        }
+        const bin = Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0));
+        try {
+          // Fluent 2 / Office 2026 chrome (title bar + ribbon + status bar) with
+          // per-app view (outline/find/zoom, sheets/present, grid overview) —
+          // all rendering lives in office_viewer.ts. `filePath` is what lets the
+          // chrome's "show in folder" / "open in Office" actions work; `reload`
+          // lets the editing ribbon re-read the file after a plugin tool wrote it.
+          const handle = await mountOfficeViewer(container, {
+            ext,
+            buffer: bin.buffer as ArrayBuffer,
+            fileName: name,
+            filePath,
+            reload: mount,
+          });
+          (container as any)._officeCleanup = handle.destroy;
+        } catch (e) {
+          container.innerHTML = emptyState("alert-triangle", this.esc(String(e)));
+          safeCreateIcons(container);
+        }
+      });
+    };
+    void mount();
   }
 
   private setupBinaryPanel(panel: HTMLElement): void {
@@ -4585,7 +4636,7 @@ export class SessionInner {
     // it the panel is a blank rectangle for the entire ~3MB bundle fetch.
     // When Monaco is already warm, mount+resolve+destroy happen inside one
     // microtask run and never paint, so there is no flash.
-    EALoader.mountCentered(container, "96px");
+    EALoader.mountCentered(container);
     let editor: typeof monaco.editor;
     try {
       editor = await getMonaco();
@@ -4926,11 +4977,16 @@ export class SessionInner {
         if (onIcon(e)) return;
         if (this.wasDragged) { this.wasDragged = false; return; }
         const id = el.dataset.tab!;
-        if (id !== this.activeTab) this.activateTab(id);
+        if (id !== this.activeTab) {
+          this.activateTab(id);
+        } else {
+          const activeTab = this.tabs.find((tab) => tab.id === id);
+          if (activeTab && activeTab.state === "done") this.setTabState(id, "");
+        }
       });
 
-      /* Drag start — only mark the element, DON'T apply .dragging yet so a
-         plain click doesn't flash the drag visual. */
+      /* Drag start — only mark the element; the lifted ghost and slot marker
+         appear once the pointer actually travels past the threshold. */
       el.addEventListener("mousedown", (e) => {
         if (e.button !== 0) return;
         if (onIcon(e)) return;
@@ -4938,8 +4994,8 @@ export class SessionInner {
         this.dragEl = el;
         this.dragIdx = parseInt(el.dataset.idx ?? "-1");
         this.dragStartX = e.clientX;
+        this.dragStartY = e.clientY;
         this.dragSlot = this.dragIdx;
-        this.dragBarEl = null;
         e.preventDefault();
       });
     });
@@ -4949,40 +5005,38 @@ export class SessionInner {
       document.addEventListener("mousemove", (e) => {
         if (!this.dragEl) return;
         const dx = e.clientX - this.dragStartX;
-        /* Only consider it a drag if moved more than 5px */
-        if (!this.wasDragged && Math.abs(dx) > 5) {
+        const dy = e.clientY - this.dragStartY;
+        /* Only consider it a drag if moved more than 5px. */
+        if (!this.wasDragged && Math.hypot(dx, dy) > 5) {
           this.wasDragged = true;
-          /* Sample the untransformed geometry once, before any transform. */
-          const base = this.dragEl.getBoundingClientRect();
-          this.dragBaseLeft = base.left;
-          this.dragBaseWidth = base.width;
-          this.dragEl.classList.add("dragging");
+          beginPointerDragVisual(this.dragEl, e.clientX, e.clientY, {
+            kind: "tab",
+            radius: "var(--radius-sm)",
+          });
           this._showDragOverlay();
         }
         if (!this.wasDragged) return;
-        /* Clamp the slide to the strip's own extent: Edge never lets the
-           dragged tab leave the bar.  Bounds come from the geometry sampled
-           at drag start, not from the live rect — the live rect already
-           contains the clamped transform and would drift the bounds. */
+        moveDragVisual(e.clientX, e.clientY);
+
         const barRect = this.tabList.getBoundingClientRect();
-        const cdx = Math.max(
-          barRect.left - this.dragBaseLeft,
-          Math.min(dx, barRect.right - this.dragBaseLeft - this.dragBaseWidth),
-        );
-        this.dragEl.style.transform = `translateX(${cdx}px)`;
+        /* Edge auto-scroll: nudge the strip when the pointer rests near an
+           edge so long tab bars stay reachable during a drag. */
+        const edge = 24;
+        if (e.clientX < barRect.left + edge) {
+          this.tabList.scrollLeft -= Math.min(16, (barRect.left + edge - e.clientX) * 0.4);
+        } else if (e.clientX > barRect.right - edge) {
+          this.tabList.scrollLeft += Math.min(16, (e.clientX - (barRect.right - edge)) * 0.4);
+        }
+        const freshBar = this.tabList.getBoundingClientRect();
 
         /* Slot-based insertion geometry: the slot counts how many non-dragged
-           tabs' midpoints the pointer has passed.  Unlike per-rect half
-           splitting this has no dead zones (gutters / the dragged tab's own
-           translated body) and no edge flips inside no-op zones — the bar
-           only appears where dropping would actually change the order:
-             slot < dragIdx → bar on others[slot]           left edge
-             slot > dragIdx → bar on others[slot - 1]       right edge
-             slot == dragIdx → no bar (back to its own slot). */
-        const others = ([...this.tabList.querySelectorAll(".tab")] as HTMLElement[]).filter((t) => t !== this.dragEl);
+           tabs' midpoints the pointer has passed, so every point in the strip
+           maps to a real insertion slot with no dead zones. */
+        const others = ([...this.tabList.querySelectorAll(".tab")] as HTMLElement[]).filter(
+          (t) => t !== this.dragEl,
+        );
         const firstRect = others.length ? others[0].getBoundingClientRect() : null;
         const lastRect = others.length ? others[others.length - 1].getBoundingClientRect() : null;
-        /* Tabs lay left-to-right in LTR and right-to-left in RTL (ar/he). */
         const ltr = !firstRect || !lastRect || firstRect.left <= lastRect.left;
         let slot = 0;
         for (const t of others) {
@@ -4990,61 +5044,98 @@ export class SessionInner {
           const mid = r.left + r.width / 2;
           if (ltr ? e.clientX > mid : e.clientX < mid) slot++;
         }
-        /* Edge override: a pointer pinned at (or past) a strip edge means the
-           extreme slot.  Midpoints of tabs scrolled out of view are
-           unreachable, which made a drag-to-the-end land one position short —
-           the bar stuck between the last two tabs instead of after the last
-           one (and symmetrically at the left edge). */
         if (others.length) {
-          if (ltr ? e.clientX >= barRect.right : e.clientX <= barRect.left) slot = others.length;
-          else if (ltr ? e.clientX <= barRect.left : e.clientX >= barRect.right) slot = 0;
-        }
-        let barEl: HTMLElement | null = null;
-        let after = false;
-        if (others.length > 0 && slot !== this.dragIdx) {
-          if (slot < this.dragIdx) {
-            barEl = others[slot];
-          } else {
-            barEl = others[Math.min(slot, others.length) - 1];
-            after = true;
-          }
+          if (ltr ? e.clientX >= freshBar.right : e.clientX <= freshBar.left) slot = others.length;
+          else if (ltr ? e.clientX <= freshBar.left : e.clientX >= freshBar.right) slot = 0;
         }
         if (slot !== this.dragSlot) {
-          if (this.dragBarEl) this.dragBarEl.classList.remove("drop-target", "drop-after");
-          this.dragBarEl = barEl;
           this.dragSlot = slot;
-          if (barEl) {
-            barEl.classList.add("drop-target");
-            if (after) barEl.classList.add("drop-after");
+          if (!others.length || !firstRect || !lastRect || slot === this.dragIdx) {
+            setDropIndicator(null);
+          } else {
+            let x: number;
+            if (slot <= 0) x = ltr ? firstRect.left - 3 : firstRect.right + 3;
+            else if (slot >= others.length) x = ltr ? lastRect.right + 3 : lastRect.left - 3;
+            else {
+              const a = others[slot - 1].getBoundingClientRect();
+              const b = others[slot].getBoundingClientRect();
+              x = a.right <= b.left ? (a.right + b.left) / 2 : (b.right + a.left) / 2;
+            }
+            setDropIndicator({
+              left: x - 1,
+              top: freshBar.top + 8,
+              width: 2,
+              height: Math.max(10, freshBar.height - 16),
+              orientation: "vertical",
+            });
           }
         }
       });
 
       document.addEventListener("mouseup", () => {
         if (!this.dragEl) return;
-        this.dragEl.style.transform = "";
-        this.dragEl.classList.remove("dragging");
+        const dragged = this.dragEl;
+        const from = this.dragIdx;
+        const slot = this.dragSlot;
+        const moved = this.wasDragged;
         this._hideDragOverlay();
-        this.tabList.querySelectorAll(".drop-target").forEach((t) => t.classList.remove("drop-target", "drop-after"));
+        setDropIndicator(null);
 
-        if (this.wasDragged && this.dragSlot >= 0 && this.dragSlot !== this.dragIdx) {
-          /* The slot counts non-dragged tabs; splicing the dragged tab out
-             then back in at the slot lands it exactly between them. */
-          const moved = this.tabs.splice(this.dragIdx, 1)[0];
-          this.tabs.splice(this.dragSlot, 0, moved);
-          _saveTabs(this.tabs);
-          this.renderTabs();
+        if (moved) {
+          if (slot >= 0 && slot !== from) {
+            const oldRects = new Map<string, DOMRect>();
+            this.tabList.querySelectorAll<HTMLElement>(".tab").forEach((tab) => {
+              oldRects.set(tab.dataset.tab || "", tab.getBoundingClientRect());
+            });
+            const tab = this.tabs.splice(from, 1)[0];
+            if (tab) {
+              this.tabs.splice(slot, 0, tab);
+              _saveTabs(this.tabs);
+              const pending = { oldRects, movedId: tab.id };
+              this._pendingTabSettle = pending;
+              void this.renderTabs().catch(() => {
+                if (this._pendingTabSettle === pending) {
+                  this._pendingTabSettle = null;
+                  finishDragVisual(null);
+                }
+              });
+            } else {
+              finishDragVisual(dragged.getBoundingClientRect());
+            }
+          } else {
+            finishDragVisual(dragged.getBoundingClientRect());
+          }
         }
 
         this.dragEl = null;
         this.dragIdx = -1;
         this.dragSlot = -1;
-        this.dragBarEl = null;
       });
     }
   }
 
+  /** FLIP the re-rendered tab strip after a drop and fly the ghost onto the
+      moved tab so it visually lands in its new slot. */
+  private _settlePendingTabReorder(): void {
+    const pending = this._pendingTabSettle;
+    if (!pending) return;
+    this._pendingTabSettle = null;
+    const tabs = Array.from(this.tabList.querySelectorAll<HTMLElement>(".tab"));
+    const entries: Array<{ el: HTMLElement; rect: DOMRect }> = [];
+    for (const tab of tabs) {
+      const old = pending.oldRects.get(tab.dataset.tab || "");
+      if (old) entries.push({ el: tab, rect: old });
+    }
+    const movedEl = tabs.find((tab) => tab.dataset.tab === pending.movedId) ?? null;
+    playReflowEntries(entries);
+    finishDragVisual(movedEl ? movedEl.getBoundingClientRect() : null);
+  }
+
   public activateTab(id: string): void {
+    // Activating a finished tab counts as seeing its result: clear the blue
+    // "done" light so it never lingers on the tab the user is looking at.
+    const openedTab = this.tabs.find((tab) => tab.id === id);
+    if (openedTab && openedTab.state === "done") this.setTabState(id, "");
     this.activeTab = id;
     this.tabList.querySelectorAll(".tab").forEach((t) => {
       t.classList.toggle("active", (t as HTMLElement).dataset.tab === id);
@@ -5218,9 +5309,17 @@ export class SessionInner {
     const handle = this.el.querySelector(".si-resize-handle") as HTMLElement;
     if (!handle) return;
 
+    const placeResizeLine = (clientY: number) => {
+      const rect = this.el.getBoundingClientRect();
+      handle.style.setProperty("--si-resize-y", `${clientY - rect.top}px`);
+    };
+
+    handle.addEventListener("mousemove", (e) => placeResizeLine(e.clientY));
+
     handle.addEventListener("mousedown", (e) => {
       this.resizing = true;
       handle.classList.add("resizing");
+      placeResizeLine(e.clientY);
       this.resizeStartX = e.clientX;
       this.resizeStartW = this.el.offsetWidth;
       this._showDragOverlay();
@@ -5231,6 +5330,7 @@ export class SessionInner {
 
     document.addEventListener("mousemove", (e) => {
       if (!this.resizing) return;
+      placeResizeLine(e.clientY);
       const dx = this.resizeStartX - e.clientX;
       const newW = Math.min(800, Math.max(200, this.resizeStartW + dx));
       this.el.style.setProperty("--sidebar-w", newW + "px");
@@ -5356,7 +5456,6 @@ export class SessionInner {
     // not remove the other panels from the side area.
     const addPanel = (id: string, render: () => string) =>
       panels.push(guardHtml("session-panel", id, render, ""));
-    addPanel("rules", () => this.renderProjectRulesPanel(st));
     addPanel("progress", () => this.renderProgressPanel(st));
     addPanel("artifacts", () => this.renderArtifactsPanel(st));
     addPanel("references", () => this.renderReferencesPanel(st));
@@ -5425,18 +5524,19 @@ export class SessionInner {
 
   private renderProgressPanel(st: ReturnType<typeof getState>): string {
     const items = st.planItems || [];
+    const sessionLoading = !!st.sessionId && isResumePending(st.sessionId);
     let bodyHTML = "";
 
     if (items.length === 0) {
-      bodyHTML = emptyState("list-checks", t("sessionInner.noProgress"));
+      bodyHTML = sessionLoading ? loadingCenter() : emptyState("list-checks", t("sessionInner.noProgress"));
     } else {
       bodyHTML = items.map((item) => {
         let iconClass = "si-todo-pending";
-        let iconSvg = "circle";
-        if (item.status === "done") { iconClass = "si-todo-done"; iconSvg = "check-circle-2"; }
-        else if (item.status === "active") { iconClass = "si-todo-active"; iconSvg = "loader"; }
+        let iconHtml = lucideIcon("circle", "lucide lucide-sm si-todo-icon");
+        if (item.status === "done") { iconClass = "si-todo-done"; iconHtml = lucideIcon("check-circle-2", "lucide lucide-sm si-todo-icon"); }
+        else if (item.status === "active") { iconClass = ""; iconHtml = spinnerHtml("si-todo-icon"); }
         return `<div class="si-todo-item ${iconClass}">
-          ${lucideIcon(iconSvg, "lucide lucide-sm si-todo-icon")}
+          ${iconHtml}
           <span class="si-todo-text">${this.esc(item.text)}</span>
         </div>`;
       }).join("");
@@ -5449,10 +5549,11 @@ export class SessionInner {
 
   private renderArtifactsPanel(st: ReturnType<typeof getState>): string {
     const artifacts = st.artifacts;
+    const sessionLoading = !!st.sessionId && isResumePending(st.sessionId);
     let bodyHTML = "";
 
     if (!artifacts || artifacts.length === 0) {
-      bodyHTML = emptyState("file-code-2", t("sessionInner.noArtifacts"));
+      bodyHTML = sessionLoading ? loadingCenter() : emptyState("file-code-2", t("sessionInner.noArtifacts"));
     } else {
       const countBadge = `${t("sessionInner.changedFiles")} ${artifacts.length}`;
       bodyHTML = `<div class="si-artifacts-header">
@@ -5486,7 +5587,8 @@ export class SessionInner {
     });
 
     if (filteredRefs.length === 0) {
-      const bodyHTML = emptyState("link-2", t("sessionInner.noRefs"));
+      const sessionLoading = !!st.sessionId && isResumePending(st.sessionId);
+      const bodyHTML = sessionLoading ? loadingCenter() : emptyState("link-2", t("sessionInner.noRefs"));
       return siPanel(this.panelHeader("references", t("sessionInner.references"), "link-2"), bodyHTML, this.collapsedPanels.has("references"));
     }
 
@@ -5626,30 +5728,6 @@ export class SessionInner {
       : emptyState("sliders", t("sessionInner.noData"));
 
     return siPanel(this.panelHeader("canvas", t("sessionInner.canvas"), "sliders"), bodyHTML, this.collapsedPanels.has("canvas"));
-  }
-
-  private renderProjectRulesPanel(st: ReturnType<typeof getState>): string {
-    if (st.workspaceMode !== "workspace") return "";
-    const rules = st.projectRules || [];
-    let bodyHTML: string;
-    if (rules.length === 0) {
-      bodyHTML = emptyState("book-open-check", t("sessionInner.noProjectRules"));
-    } else {
-      const rows = rules.map((r) => {
-        const mod = new Date(r.modified * 1000).toLocaleString();
-        return `<div class="si-rule-row">
-          <img src="${getFileIcon(r.name)}" class="icon si-rule-icon" style="width:14px;height:14px;flex-shrink:0">
-          <div class="si-rule-body">
-            <div class="si-rule-name">${this.esc(r.name)}</div>
-            <div class="si-rule-path">${this.esc(r.path)}</div>
-          </div>
-          <span class="si-rule-priority">p${r.priority}</span>
-          <span class="si-rule-time">${this.esc(mod)}</span>
-        </div>`;
-      }).join("");
-      bodyHTML = `<div class="si-rule-list">${rows}</div>`;
-    }
-    return siPanel(this.panelHeader("project-rules", t("sidebar.projectRules"), "book-open-check"), bodyHTML, this.collapsedPanels.has("project-rules"));
   }
 
   private fmtNum(n: number): string {

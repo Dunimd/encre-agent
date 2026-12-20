@@ -335,11 +335,6 @@ html:root[data-theme="dark"] #btn-context-ring .ctx-ring {
   color: var(--text-muted);
 }
 
-.si-todo-active .si-todo-icon {
-  color: var(--text-primary);
-  animation: spin var(--loop-spin) linear infinite;
-}
-
 .si-todo-pending .si-todo-icon {
   color: var(--text-muted);
   opacity: 0.5;
@@ -535,14 +530,37 @@ html:root[data-theme="dark"] #btn-context-ring .ctx-ring {
   cursor: col-resize;
   z-index: 20;
   background: transparent;
-  transition: background var(--transition-fast), width var(--transition-fast);
 }
 
-.si-resize-handle:hover,
-.si-resize-handle:active,
-.si-resize-handle.resizing {
-  background: var(--tab-accent);
+/* The visible resize hint is a short, pointer-centred segment with faded
+   ends instead of a full-height line.  --si-resize-y is tracked from the
+   pointer in session_inner.ts; clamp() keeps the whole faded segment inside
+   the sidebar even when the pointer is near its top or bottom edge. */
+.si-resize-handle::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: clamp(64px, var(--si-resize-y, 50%), calc(100% - 64px));
   width: 2px;
+  height: 128px;
+  border-radius: 999px;
+  transform: translateY(-50%);
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    var(--tab-accent) 18%,
+    var(--tab-accent) 82%,
+    transparent 100%
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition-fast);
+}
+
+.si-resize-handle:hover::after,
+.si-resize-handle:active::after,
+.si-resize-handle.resizing::after {
+  opacity: 1;
 }
 
 .si-terminal-wrap {

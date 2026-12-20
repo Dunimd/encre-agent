@@ -43,8 +43,6 @@ import threading
 from typing import Any
 
 __all__ = [
-    "PROJECT_SKILLS_CANDIDATE_DIRS",
-    "PROJECT_SUB_AGENT_CANDIDATE_DIRS",
     "create_persona",
     "create_profile",
     "create_summary_db",
@@ -63,22 +61,6 @@ __all__ = [
     "unprotect_secret",
 ]
 
-#: Project-level skill directories scanned under the active workspace.  The
-#: registry's priority/override rules decide which copy of a same-named skill
-#: wins, so co-locating native and Claude Code layouts is safe.
-PROJECT_SKILLS_CANDIDATE_DIRS: tuple[str, ...] = (
-    ".encre/skills",
-    ".claude/skills",
-)
-
-#: Project-level sub-agent directories.  Native, Claude Code, and Codex
-#: layouts are merged so an existing workspace keeps working.
-PROJECT_SUB_AGENT_CANDIDATE_DIRS: tuple[str, ...] = (
-    ".encre/agents",
-    ".claude/agents",
-    ".codex/agents",
-)
-
 _LOCK = threading.Lock()
 _PLUGIN_DISCOVERY_LOCK = threading.Lock()
 _PLUGINS_DISCOVERED = False
@@ -96,7 +78,7 @@ def shared_skill_registry_raw() -> Any:
     """Return the shared skill registry **without** loading any skills.
 
     The populated variant lives in :func:`encre.agent._get_shared_skill_registry`
-    because loading bundled/user skills is an agent-surface concern; the kernel
+    because registering built-in skills is an agent-surface concern; the kernel
     only needs the stable object identity.
     """
     global _SHARED_SKILL_REGISTRY

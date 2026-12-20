@@ -701,7 +701,7 @@ async def _cmd_compact(ctx: CommandContext) -> dict[str, Any]:
             "No loaded session to compact yet; send a message first.",
         )
         return {"decision": "handled"}
-    if info.state != SessionState.IDLE:
+    if manager.get_session_state(sid) != SessionState.IDLE.value:
         await ctx.adapter.send(
             ctx.source.chat_id,
             "The agent is busy; wait for the turn to end or send /stop first.",

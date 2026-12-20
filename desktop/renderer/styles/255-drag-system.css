@@ -1,0 +1,159 @@
+/* ══ Unified drag & drop system (src/ui/drag.ts) ═══════════════════════
+   ONE visual grammar for every drag in the renderer:
+     • .ea-drag-source  — the in-place item while its ghost is in flight
+     • .ea-drag-ghost   — the floating elevated card that tracks the pointer
+     • .ea-drop-marker  — the exact insertion slot (capsule line + end caps)
+     • .ea-drop-target  — the shared plate for folders / cells / drop zones
+     • .ea-resizing     — live resize feedback (Assist tile resize)
+     • .ea-drag-live    — detached cards moved directly by pointer
+     • body.ea-dragging — global grabbing cursor + selection lock
+
+   Motion follows the project's motion tokens: the ghost lifts in on
+   --easing-emphasized, flies to its target on settle, and JS-driven FLIP
+   reflow uses the same curve. Everything is compositor-only (transform /
+   opacity) and collapses under `motion-off` / prefers-reduced-motion. ══ */
+
+body.ea-dragging,
+body.ea-dragging * {
+  cursor: grabbing !important;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* ── In-place source ─────────────────────────────────────────────── */
+.ea-drag-source {
+  opacity: 0.32 !important;
+  transition: opacity var(--duration-fast) var(--easing-standard);
+}
+
+/* ── Floating ghost card ─────────────────────────────────────────── */
+.ea-drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 100010;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transform: translate3d(-9999px, -9999px, 0);
+}
+
+/* Ancestor class mirrors keep container-scoped styles matching inside the
+   detached ghost without contributing any layout box of their own. */
+.ea-drag-ghost__context {
+  display: contents !important;
+  position: static !important;
+  width: auto !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: none !important;
+  box-shadow: none !important;
+  transform: none !important;
+  overflow: visible !important;
+  opacity: 1 !important;
+  contain: none !important;
+  animation: none !important;
+  pointer-events: none !important;
+}
+
+/* A faithful, upright copy of the dragged item: exact size, clean surface,
+   one hairline edge and a soft two-layer elevation shadow. No tilt/scale. */
+.ea-drag-ghost__item {
+  box-sizing: border-box;
+  margin: 0 !important;
+  overflow: hidden;
+  opacity: 1;
+  background: var(--paper-primary) !important;
+  border: none !important;
+  outline: none !important;
+  transform: none !important;
+  animation: ea-drag-rise var(--duration-fast) var(--easing-standard) both;
+}
+
+.ea-drag-ghost__item,
+.ea-drag-live {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--border-control) 80%, transparent),
+    0 1px 2px color-mix(in srgb, #000 6%, transparent),
+    0 8px 20px -6px color-mix(in srgb, #000 16%, transparent) !important;
+}
+
+/* Cloned forms stay readable (disabled inputs otherwise grey out). */
+.ea-drag-ghost__item input,
+.ea-drag-ghost__item textarea,
+.ea-drag-ghost__item select {
+  color: var(--text-primary) !important;
+  -webkit-text-fill-color: var(--text-primary);
+  opacity: 1 !important;
+  pointer-events: none;
+}
+
+.ea-drag-ghost__item *,
+.ea-drag-ghost__item *::before,
+.ea-drag-ghost__item *::after {
+  pointer-events: none !important;
+  transition: none !important;
+}
+
+@keyframes ea-drag-rise {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ── Insertion slot marker ─────────────────────────────────────────
+   The same simple 2px accent line the tab strip / dock lists always used
+   for "this exact slot": no capsule, no end caps, no glow. */
+.ea-drop-marker {
+  position: fixed;
+  z-index: 100011;
+  pointer-events: none;
+  background: var(--tab-accent, var(--accent));
+  border-radius: 1px;
+  animation: ea-drag-marker-in var(--duration-fast) var(--easing-standard) both;
+}
+
+@keyframes ea-drag-marker-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ── Shared drop plate ───────────────────────────────────────────── */
+.ea-drop-target {
+  background-color: color-mix(in srgb, var(--accent) 11%, var(--paper-primary)) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 38%, transparent) !important;
+  transition:
+    background-color var(--duration-fast) var(--easing-standard),
+    box-shadow var(--duration-fast) var(--easing-standard);
+}
+
+/* Live resize (Assist tile drag-resize): lifted plate, no layout shift. */
+.ea-resizing {
+  z-index: 4;
+}
+
+.assist-tile.ea-resizing {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent),
+    var(--shadow-md);
+}
+
+/* Detached plugin cards moved directly with pointer events. */
+.ea-drag-live {
+  cursor: grabbing !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ea-drag-ghost__item,
+  .ea-drop-marker {
+    animation: none !important;
+  }
+}

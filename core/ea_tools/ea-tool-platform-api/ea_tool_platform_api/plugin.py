@@ -99,7 +99,7 @@ class _PlatformApiPlugin(EncrePlugin):
         provides_tools=['batch_api', 'file_api', 'fine_tuning_api'],
         provides_skills=["tool-batch_api", "tool-file_api", "tool-fine_tuning_api"],
         activation_events=[],
-        permissions=[],
+        permissions=["tools:register"],
     )
 
     def get_tools(self) -> list:

@@ -229,12 +229,12 @@ BUILTIN_SLASH_COMMANDS: tuple[SlashCommandDef, ...] = (
     SlashCommandDef(
         "goal", "Goal Mode",
         "Set a one-line goal and drive it to done, no approval",
-        "mode", "goal",
+        "mode", "mode-goal",
     ),
     SlashCommandDef(
         "spec", "Spec Mode",
         "Write a five-file spec package, approve, then implement",
-        "mode", "clipboard-list",
+        "mode", "mode-plan",
     ),
     SlashCommandDef(
         "new", "New Session",

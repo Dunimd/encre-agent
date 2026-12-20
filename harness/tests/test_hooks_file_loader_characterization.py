@@ -7,7 +7,6 @@ and `_decode_entry` in `hooks/file_loader.py`.
 from __future__ import annotations
 
 from encre.hooks.file_loader import (
-    _CLAUDE_TO_ENCRE_EVENT,
     _decode_entry,
     _extract_entries,
     _normalize_event_name,

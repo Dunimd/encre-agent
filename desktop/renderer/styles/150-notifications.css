@@ -73,23 +73,20 @@
   width: 440px;
   min-height: 100px;
   pointer-events: auto;
-  opacity: 0;
-  transform: translateX(20px);
-  transition: var(--transition-control-base);
   cursor: default;
   display: flex;
   flex-direction: column;
   position: relative;
-}
-
-.notification-toast.visible {
-  opacity: 1;
-  transform: translateX(0);
+  /* Same floating-surface motion as every menu / dropdown / dialog:
+     the shared @keyframes pair in design-system.css, driven by the shared
+     --motion-enter / --motion-exit tokens. No bespoke translateX transition. */
+  animation: ea-motion-in var(--motion-enter) both;
+  will-change: opacity, transform;
 }
 
 .notification-toast.removing {
-  opacity: 0;
-  transform: translateX(20px);
+  animation: ea-motion-out var(--motion-exit) both;
+  pointer-events: none;
 }
 
 .notification-toast-actions {
@@ -151,7 +148,7 @@
   border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
   z-index: 1001;
-  animation: ea-motion-in var(--transition-fast) both;
+  animation: ea-motion-in var(--motion-enter) both;
   display: flex;
   flex-direction: column;
 }
@@ -383,19 +380,25 @@
   background: var(--bg-tertiary);
 }
 
+/* Media viewer floating toolbar · glass chrome (image AND video).
+   The surface itself is deliberately NOT styled here: `ui/glass.ts` lists this
+   class as a chrome target, so it wears the one sampled material (tint +
+   diffusion) exactly like every other floating control — no local fill, no
+   local rim, no local palette. The fade itself is the shared hover-reveal in
+   `styles/220-motion.css` (the same one the volume slider and the explorer
+   capsule use); only the layout and the travel vector are declared here. Glyph
+   colours use the skin ink, so the toolbar follows the active skin without a
+   per-toolbar token block. */
 .media-viewer-toolbar {
   position: absolute;
   bottom: 10px;
   inset-inline-start: 50%;
-  transform: translateX(-50%);
+  transform: translateX(-50%) translateY(var(--motion-travel));
   display: flex;
   align-items: center;
   gap: 2px;
   padding: 4px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--toolbar-border);
-  opacity: 0;
-  transition: var(--transition-control-base);
   z-index: 5;
   pointer-events: none;
 }
@@ -403,7 +406,9 @@
    volume control. Keep it always visible there (no hover-to-reveal). */
 .media-viewer-toolbar--special {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
+  transform: translateX(-50%);
 }
 /* Reveal the toolbar whenever the cursor is anywhere inside the media
    container (not only on the media element itself). This avoids the paradox
@@ -411,7 +416,9 @@
 .media-viewer:hover .media-viewer-toolbar,
 .media-viewer:focus-within .media-viewer-toolbar {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
+  transform: translateX(-50%) translateY(0);
 }
 .media-tool {
   width: 26px;
@@ -421,13 +428,13 @@
   justify-content: center;
   border: none;
   background: transparent;
-  color: var(--toolbar-fg);
+  color: var(--text-primary);
   border-radius: var(--radius-xs);
   cursor: pointer;
   flex-shrink: 0;
 }
 .media-tool:hover {
-  background: var(--toolbar-hover);
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
 }
 .media-tool-label {
   width: auto;
@@ -439,7 +446,7 @@
 .media-tool-divider {
   width: 1px;
   height: 16px;
-  background: var(--toolbar-border);
+  background: color-mix(in srgb, var(--text-primary) 18%, transparent);
   margin: 0 3px;
   flex-shrink: 0;
 }
@@ -452,7 +459,7 @@
 }
 .media-progress-time {
   font-size: 11px;
-  color: var(--toolbar-fg);
+  color: var(--text-primary);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   user-select: none;
@@ -462,17 +469,16 @@
   width: 0;
   height: 4px;
   border-radius: 2px;
-  background: var(--toolbar-track);
+  background: color-mix(in srgb, var(--text-primary) 22%, transparent);
   cursor: pointer;
   flex-shrink: 0;
   overflow: hidden;
-  transition: width var(--transition-slow);
+  /* The bar is an expandable strip, so it uses the shared collapse step
+     instead of a one-off duration. */
+  transition: width var(--motion-collapse);
 }
 .media-progress-wrap:hover .media-progress {
   width: 120px;
-}
-.media-progress-wrap:hover .media-progress {
-  height: 4px;
 }
 .media-progress-fill {
   position: absolute;
@@ -488,7 +494,7 @@
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--accent-contrast);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
   transform: translate(-50%, -50%);
   opacity: 0;
@@ -507,21 +513,16 @@
   position: absolute;
   bottom: calc(100% + 8px);
   inset-inline-start: 50%;
-  transform: translateX(-50%);
   height: 96px;
   width: 30px;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--toolbar-border);
-  opacity: 0;
-  visibility: hidden;
-  /* Same tooltip entrance as `.encre-tooltip`: travel up on the canonical
-     enter curve. `translateX(-50%)` stays — it centers the bubble on the
-     slider. */
+  /* Glass chrome (listed in `ui/glass.ts`) and the shared hover-reveal from
+     `styles/220-motion.css`. `translateX(-50%)` stays — it centers the bubble
+     on the button. */
   transform: translateX(-50%) translateY(var(--motion-travel));
-  transition: opacity var(--motion-enter), visibility var(--transition-fast), transform var(--motion-enter);
   pointer-events: none;
 }
 /* Transparent hover bridge between the button and the slider.
@@ -549,7 +550,7 @@
   width: 4px;
   height: 64px;
   border-radius: 2px;
-  background: var(--toolbar-track);
+  background: color-mix(in srgb, var(--text-primary) 22%, transparent);
   cursor: pointer;
 }
 .volume-fill {
@@ -567,7 +568,7 @@
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--accent-contrast);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 

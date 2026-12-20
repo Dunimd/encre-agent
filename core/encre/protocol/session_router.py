@@ -619,7 +619,7 @@ class EventRouter:
         if info is None:
             return False
         loop = getattr(getattr(info, "agent", None), "loop", None)
-        mode_mgr = getattr(loop, "_mode_mgr", None)
+        mode_mgr = getattr(loop, "mode_manager", None)
         if mode_mgr is None:
             return False
         try:
@@ -794,7 +794,7 @@ class EventRouter:
         # request is still remembered: the backlog drains FIFO right after
         # this session's current run finishes, so a message is queued rather
         # than lost.
-        if info.state != SessionState.IDLE:
+        if self._manager.is_execution_live(session_id):
             self._backlog.queue(session_id, {
                 "channel": channel_name,
                 "prompt": prompt,
@@ -1012,7 +1012,7 @@ class EventRouter:
             is unknown or the session was already idle.
         """
         info = self._manager.get_session(session_id)
-        if info is None or info.state == SessionState.IDLE:
+        if info is None or self._manager.get_session_state(session_id) == SessionState.IDLE.value:
             return False
         if info.agent_task and not info.agent_task.done():
             info.agent.loop.cancel()

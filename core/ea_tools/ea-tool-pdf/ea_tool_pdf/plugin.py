@@ -96,7 +96,15 @@ class _PdfPlugin(EncrePlugin):
             danger_levels={"pdf": "safe"},
         provides_skills=["tool-pdf"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # ``pdfplumber`` opens the caller's PDF to extract text and tables.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "file_read": ["**"],
+        },
     )
 
     def get_tools(self) -> list:

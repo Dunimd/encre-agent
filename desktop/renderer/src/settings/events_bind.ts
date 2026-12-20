@@ -25,6 +25,7 @@ import { getState, setSettings, setCustomCommands, setTheme, setThemePreference,
 import { send } from "../core/ws.js";
 import { waitForModelValidation, onWechatScanResult, refreshAllData } from "../core/stream.js";
 import { setModelConfigs, setMcpServers, setProviders, setSkillsList, setSubAgents } from "../core/state.js";
+import { findPluginByProvide } from "../core/plugin_info.js";
 import type { ModelConfigMeta, MCPServerConfig, SkillInfo, ModelCatalog, McpCatalog, McpProviderEntry, ProviderEntry, ProfileData, CustomCommand, UsageStatsSessionEntry } from "../core/types.js";
 import { defaultSearchFilter } from "../core/types.js";
 import { scheduleRender } from "../core/render_scheduler.js";
@@ -48,6 +49,7 @@ import { emptyState } from "../ui/primitives.js";
 import { SEARCH_ENGINES, getDefaultSearchEngine } from "../features/browser.js";
 import { searchSettingsNavItems, SEARCH_FILTER_META, SETTINGS_NAV_ITEMS } from "../features/search.js";
 import { setSearchFilter } from "../core/state.js";
+import { dataArrived } from "../core/data-load.js";
 
 /**
  * Wires every panel DOM listener / state subscription owned by the Settings
@@ -172,10 +174,10 @@ export function initSettingsDomEvents(this: any): void {
         return;
       }
 
-      // Install skill button
+      // Install skill button: the shared add-plugin editor, fixed to skill.
       const installBtn = target.closest("#btn-install-skill");
       if (installBtn) {
-        this.installSkill();
+        this.openPluginAdd("skill", "skills", () => this.renderSkills());
         return;
       }
 
@@ -302,7 +304,9 @@ export function initSettingsDomEvents(this: any): void {
           if (ok) {
             current.splice(idx, 1);
             setMcpServers(current);
-            send({ type: "update_mcp", mcp_servers: current });
+            const pluginName = findPluginByProvide("mcp", srv?.name || "");
+            if (pluginName)
+              send({ type: "plugin_uninstall", name: pluginName });
           }
         });
         return;
@@ -327,9 +331,14 @@ export function initSettingsDomEvents(this: any): void {
       if (cb) {
         const idx = parseInt(cb.getAttribute("data-idx") || "0");
         const current = [...(getState().mcpServers || [])];
-        if (idx >= 0 && idx < current.length) {
-          current[idx] = { ...current[idx], disabled: !cb.checked };
-          send({ type: "update_mcp", mcp_servers: current });
+        const srv = current[idx];
+        if (srv) {
+          // Toggling persists the server's `disabled` flag inside its plugin
+          // package through the unified pipeline so the row stays listed
+          // while the loader skips it.
+          const serverPayload: Record<string, unknown> = { ...(srv as unknown as Record<string, unknown>), disabled: !cb.checked };
+          delete serverPayload.name;
+          send({ type: "plugin_install_mcp", name: srv.name, server: serverPayload });
         }
       }
     });
@@ -364,7 +373,9 @@ export function initSettingsDomEvents(this: any): void {
           if (!confirmed) return;
           const updated = agents.filter((_, i) => i !== idx);
           setSubAgents(updated);
-          send({ type: "update_sub_agents", agents: updated });
+          const pluginName = findPluginByProvide("agents", name);
+          if (pluginName)
+            send({ type: "plugin_uninstall", name: pluginName });
         });
         return;
       }
@@ -397,6 +408,7 @@ export function initSettingsDomEvents(this: any): void {
     // Auto-refresh model panel when modelConfigs or activeModelIndex change
     let lastModelIdx = getState().activeModelIndex;
     let lastModelsRef = getState().modelConfigs;
+    let lastProvidersRef = getState().providers;
     subscribe(() => {
       const app = document.getElementById("app");
       if (!app?.classList.contains("settings-mode")) return;
@@ -408,33 +420,51 @@ export function initSettingsDomEvents(this: any): void {
       // active model, where activeModelIndex stays put but the "in use" tag
       // must still clear.
       const modelsChanged = st.modelConfigs !== lastModelsRef;
-      if (idxChanged || modelsChanged) {
+      const providersChanged = st.providers !== lastProvidersRef;
+      if (idxChanged || modelsChanged || providersChanged) {
         lastModelIdx = st.activeModelIndex;
         lastModelsRef = st.modelConfigs;
+        lastProvidersRef = st.providers;
         if (this.currentPanel === "model" && this.panels.model) this.renderModel();
       }
-    }, ["activeModelIndex", "modelConfigs"]);
+    }, ["activeModelIndex", "modelConfigs", "providers"]);
 
-    // Auto-refresh MCP panel when mcpServers change
-    let lastMcpLen = getState().mcpServers.length;
+    // Worktrees panel: its picker depends on the workspace list. Re-render once
+    // the first workspaces snapshot lands so the spinner resolves to either
+    // the first workspace's tree or the empty state.
+    let lastWorktreesWsRef = getState().workspaces;
     subscribe(() => {
       const app = document.getElementById("app");
       if (!app?.classList.contains("settings-mode")) return;
-      const cur = getState().mcpServers.length;
-      if (cur !== lastMcpLen) {
-        lastMcpLen = cur;
+      const cur = getState().workspaces;
+      if (cur !== lastWorktreesWsRef) {
+        lastWorktreesWsRef = cur;
+        if (this.currentPanel === "worktrees" && this.panels.worktrees) this.renderWorktrees();
+      }
+    }, ["workspaces"]);
+
+    // Auto-refresh MCP panel when mcpServers change (reference check so an
+    // empty snapshot still replaces the loading state with the empty state).
+    let lastMcpRef = getState().mcpServers;
+    subscribe(() => {
+      const app = document.getElementById("app");
+      if (!app?.classList.contains("settings-mode")) return;
+      const cur = getState().mcpServers;
+      if (cur !== lastMcpRef) {
+        lastMcpRef = cur;
         if (this.currentPanel === "mcp" && this.panels.mcp) this.renderMcpList();
       }
     }, ["mcpServers"]);
 
-    // Auto-refresh agent panel when subAgents change
-    let lastAgentLen = getState().subAgents.length;
+    // Auto-refresh agent panel when subAgents change (reference check, same
+    // reason as mcpServers).
+    let lastAgentsRef = getState().subAgents;
     subscribe(() => {
       const app = document.getElementById("app");
       if (!app?.classList.contains("settings-mode")) return;
-      const cur = getState().subAgents.length;
-      if (cur !== lastAgentLen) {
-        lastAgentLen = cur;
+      const cur = getState().subAgents;
+      if (cur !== lastAgentsRef) {
+        lastAgentsRef = cur;
         if (this.currentPanel === "agent" && this.panels.agent) this.renderAgent();
       }
     }, ["subAgents"]);
@@ -451,7 +481,7 @@ export function initSettingsDomEvents(this: any): void {
       if (!app?.classList.contains("settings-mode")) return;
       if (getState().memoryGraph !== lastMemoryGraphRef) {
         lastMemoryGraphRef = getState().memoryGraph;
-        if (this.currentPanel !== "ember" || !this._memoryGraphCtl || this._memoryGraphCtl.isInteracting()) return;
+        if (this.currentPanel !== "firmiana" || !this._memoryGraphCtl || this._memoryGraphCtl.isInteracting()) return;
         // Card closed: the controller survives as a zombie reference to a
         // detached host.  Drop it instead of repainting into nowhere.
         const host = document.getElementById("memory-graph-host");
@@ -472,54 +502,47 @@ export function initSettingsDomEvents(this: any): void {
       }
     }, ["memoryGraph"]);
 
-    // Auto-refresh the rules panel when global/project rules are replaced
+    // Auto-refresh the rules panel when plugin-contributed rules are replaced
     // (reference check catches edits, not just count changes).
     let lastGlobalRulesRef = getState().globalRules;
-    let lastProjectRulesRef = getState().projectRules;
-    let lastViewingRule = getState().viewingGlobalRule;
     subscribe(() => {
       const app = document.getElementById("app");
       if (!app?.classList.contains("settings-mode")) return;
       const st = getState();
-      if (st.globalRules !== lastGlobalRulesRef || st.projectRules !== lastProjectRulesRef) {
+      if (st.globalRules !== lastGlobalRulesRef) {
         lastGlobalRulesRef = st.globalRules;
-        lastProjectRulesRef = st.projectRules;
         if (this.currentPanel === "skills" && this.panels.skills) {
           this.renderRules();
         }
       }
-      if (st.viewingGlobalRule !== lastViewingRule && st.viewingGlobalRule) {
-        lastViewingRule = st.viewingGlobalRule;
-        if (this.currentPanel === "skills" && !st.viewingGlobalRule.error) {
-          this._showRuleFormDialog(
-            st.viewingGlobalRule.name,
-            st.viewingGlobalRule.content,
-            true
-          );
-        }
-      }
-    }, ["globalRules", "projectRules", "viewingGlobalRule"]);
+    }, ["globalRules"]);
 
-    // Auto-refresh usage panel when usageStats changes
+    // Auto-refresh usage panel when usageStats (or its first snapshot) arrives
     let lastUsageStats = getState().usageStats;
+    let lastUsageArrived = dataArrived("usage");
     subscribe(() => {
       const app = document.getElementById("app");
       if (!app?.classList.contains("settings-mode")) return;
       const cur = getState().usageStats;
-      if (cur !== lastUsageStats) {
+      const arrivedNow = dataArrived("usage");
+      if (cur !== lastUsageStats || arrivedNow !== lastUsageArrived) {
         lastUsageStats = cur;
+        lastUsageArrived = arrivedNow;
         if (this.currentPanel === "usage") void this._renderUsageSection();
       }
     }, ["usageStats"]);
 
-    // Auto-refresh gateway panel when gatewayStatus changes
+    // Auto-refresh gateway panel when gatewayStatus (or its first snapshot) arrives
     let lastGatewayStatus = getState().gatewayStatus;
+    let lastGatewayArrived = dataArrived("gateway");
     subscribe(() => {
       const app = document.getElementById("app");
       if (!app?.classList.contains("settings-mode")) return;
       const cur = getState().gatewayStatus;
-      if (cur !== lastGatewayStatus) {
+      const arrivedNow = dataArrived("gateway");
+      if (cur !== lastGatewayStatus || arrivedNow !== lastGatewayArrived) {
         lastGatewayStatus = cur;
+        lastGatewayArrived = arrivedNow;
         if (this.currentPanel === "gateway" && this.panels.gateway) {
           scheduleRender("settings:gateway", () => this.renderGateway(), 60);
         }

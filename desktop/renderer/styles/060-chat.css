@@ -475,17 +475,27 @@
 }
 
 .turn > .assistant-actions {
+  /* Keep the action row's layout slot so hovering never shifts the thread,
+     but reveal it only while the pointer is over (or focus is inside) the
+     turn it belongs to. */
   padding-top: 6px;
-  /* Hover-revealed, same pattern as .user-actions: the row keeps its layout
-     slot (no jumping) but stays invisible until the pointer is over the turn
-     it belongs to. Which buttons render (copy / retry / branch switcher) is
-     unchanged — only their visibility timing moved to hover. */
   opacity: 0;
+  pointer-events: none;
   transition: var(--transition-control-base);
 }
 
-.turn:hover > .assistant-actions {
+.turn:hover > .assistant-actions,
+.turn:focus-within > .assistant-actions {
   opacity: 1;
+  pointer-events: auto;
+}
+
+.assistant-actions .assistant-feedback-btn.is-active[data-rating="up"] {
+  color: var(--success);
+}
+
+.assistant-actions .assistant-feedback-btn.is-active[data-rating="down"] {
+  color: var(--error);
 }
 
 /* ── msg-text shared markdown base ───────────────────────────────── */

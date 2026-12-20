@@ -32,7 +32,7 @@
  *
  *   - `motion-full` — everything animates (default).
  *   - `motion-lite` — functional feedback (spinners, loaders, progress,
- *     state pulses) keeps running; purely decorative loops (shimmer sweeps,
+ *     state pulses) keeps running; purely decorative loops (about banner
  *     gradient drifts, glow pulses) stop. Entered on weak hardware and
  *     under sustained main-thread saturation.
  *   - `motion-off`  — every animation and transition collapses to a

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
+# You may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -31,30 +32,18 @@ through this facade instead of reaching into ``encre.gateway.*``.
 
 from __future__ import annotations
 
-from encre.pluginapi._resolver import delegate_dir, resolve_from_sources
-
-_SOURCES: tuple[str, ...] = (
-    "encre.config",
-    "encre.gateway.config",
-    "encre.gateway.platforms.base",
-    "encre.gateway.platforms.helpers",
-    "encre.gateway.platforms._http_client_limits",
-    "encre.gateway.platform_registry",
-    "encre.gateway.status",
-    "encre.gateway.session",
-    "encre.gateway.pairing",
-    "encre.gateway.slash_access",
-    "encre.gateway.channel_directory",
-    "encre.gateway.sticker_cache",
-    "encre.gateway.whatsapp_identity",
+from encre.pluginapi._resolver import (
+    registered_dir,
+    resolve_registered,
 )
 
+_KEY = "gateway"
 _cache: dict = {}
 
 
 def __getattr__(name: str):
-    return resolve_from_sources(name, _SOURCES, _cache)
+    return resolve_registered(_KEY, name, _cache)
 
 
 def __dir__() -> list[str]:
-    return delegate_dir(_SOURCES, _cache)
+    return registered_dir(_KEY, _cache)

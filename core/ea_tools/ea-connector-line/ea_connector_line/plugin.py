@@ -133,7 +133,7 @@ class _LineConnectorPlugin(EncrePlugin):
     manifest = PluginManifest(
         name="ea-connector-line",
         display_name="Line",
-        icon="chat",
+        icon="message-circle",
         version="0.5.1",
         description="EA (Encre Agent) system-default connector: Line.",
         author="Dunimd Team <dunimd@outlook.com>",

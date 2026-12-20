@@ -13,7 +13,6 @@ from encre.memdir.layers import (
     MemoryType,
 )
 
-
 # ── MemoryType ────────────────────────────────────────────────────────
 
 def test_memory_type_members():

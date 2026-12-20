@@ -76,7 +76,16 @@ class _HashCryptoPlugin(EncrePlugin):
         provides_tools=['hash_crypto'],
         provides_skills=["tool-hash_crypto"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # Digests read the target file; the decrypt path writes the plaintext back.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "file_read": ["**"],
+            "file_write": ["**"],
+        },
     )
 
     def get_tools(self) -> list:

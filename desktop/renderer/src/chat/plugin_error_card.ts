@@ -61,6 +61,7 @@ import { BUILTIN_OWNER, ext } from "../core/extensions.js";
 import { escapeHtml } from "./chat_markdown.js";
 import { PLUGIN_STATES_CHANGED, pluginContact, pluginInfo } from "../core/plugin_info.js";
 import { pluginIconHtml } from "../ui/plugin_assets.js";
+import { formatConfiguredDateTime } from "../core/format.js";
 
 /** Slot every plugin-fault surface reads from. */
 export const PLUGIN_ERROR_SLOT = "chat.card.plugin-error";
@@ -126,10 +127,8 @@ function faultSubject(ctx: PluginErrorContext, toolName: string): string {
 /** `2026-09-30 11:22:33`, locale-independent. */
 function formatIncidentTime(epochMs: number | undefined): string {
   if (!epochMs) return "";
-  const d = new Date(epochMs);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  if (Number.isNaN(new Date(epochMs).getTime())) return "";
+  return formatConfiguredDateTime(epochMs, { seconds: true });
 }
 
 /** How each channel reads in a sentence, so a bare address explains itself. */

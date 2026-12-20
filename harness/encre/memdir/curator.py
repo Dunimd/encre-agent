@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
+# You may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -906,29 +907,10 @@ class MemoryCurator:
             hub = self._hub_for(token)
             if hub is not None:
                 hubs[token] = hub
-        # Retire every hub outside this pass's top-_ENTITY_TOP_TOKENS
-        # promotion.  Hub count is then a stable-state invariant (at most
-        # _ENTITY_TOP_TOKENS live hubs at any time) instead of an ever
-        # growing graveyard of shredded leftovers ("个男" / "晓天") and
-        # single-character strays.  Retiring is safe: the node is archived,
-        # not deleted, and _hub_for rebuilds a fresh one if the token is
-        # promoted again later.
-        for hub in self._store.by_type(MemoryType.ENTITY):
-            if hub.decay.archived or hub.superseded_by:
-                continue
-            token = (hub.metadata or {}).get("hub_token")
-            if token and token in hubs:
-                continue
-            for edge in list(hub.links):
-                if edge.relation == LinkRelation.MENTIONS.value:
-                    try:
-                        self._store.unlink(hub.id, edge.target_id, edge.relation)
-                    except Exception:
-                        logger.opt(exception=True).debug(
-                            "[memdir.curator] hub retire unlink failed hub={}",
-                            hub.id,
-                        )
-            self._store.archive_entry(hub.id, reason="outside_top_hubs")
+        # Existing hubs are never retired or faded here: memory is only faded
+        # deliberately by the model, and hub pruning silently archived real
+        # entity memories.  Internal token hubs are hidden from the user-facing
+        # memory view by the product layer instead.
         wired = 0
         for entry, tokens in doc_tokens:
             if entry.type == MemoryType.ENTITY.value:

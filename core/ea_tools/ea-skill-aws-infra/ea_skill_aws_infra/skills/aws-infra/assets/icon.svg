@@ -1,18 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Cloud terminal icon">
-  <defs>
-    <linearGradient id="g" x1="0" x2="1" y1="0" y2="1">
-      <stop offset="0%" stop-color="#1f2937"/>
-      <stop offset="100%" stop-color="#0b1220"/>
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" rx="96" fill="#101014"/>
-  <g fill="#101014" stroke="#101014" stroke-width="0">
-    <path d="M171 356h188a71 71 0 0 0 12-141 96 96 0 0 0-187-24 79 79 0 0 0-13-1 68 68 0 0 0 0 136z" fill="#101014"/>
-  </g>
-  <g>
-    <path d="M176 300h160a60 60 0 0 0 10-119 81 81 0 0 0-157-20 67 67 0 0 0-13-1 57 57 0 0 0 0 113z" fill="#101014"/>
-    <rect x="190" y="206" width="132" height="72" rx="12" fill="#101014" stroke="#101014" stroke-width="3"/>
-    <path d="M205 244l16 10-16 10" fill="none" stroke="#101014" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-    <line x1="232" y1="264" x2="265" y2="264" stroke="#101014" stroke-width="4" stroke-linecap="round"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="Cloud terminal">
+  <style>
+    .ic { fill: none; stroke: #101014; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    @media (prefers-color-scheme: dark) { .ic { stroke: #ededed; } }
+  </style>
+  <path class="ic" d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
+  <path class="ic" d="m9.6 12.6 1.5 1.5-1.5 1.5"/>
+  <path class="ic" d="M12.9 15.6h2.5"/>
 </svg>

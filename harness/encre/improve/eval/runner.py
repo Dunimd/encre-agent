@@ -151,6 +151,7 @@ class EvalRunner:
         start = time.time()
         output_parts: list[str] = []
         tool_count = 0
+        used_tools: set[str] = set()
         turn_count = 0
         error = ""
 
@@ -160,6 +161,13 @@ class EvalRunner:
                     output_parts.append(event.text)
                 elif isinstance(event, ToolResult):
                     tool_count += 1
+                    tool_name = str(
+                        getattr(event, "tool_name", "")
+                        or getattr(event, "name", "")
+                        or ""
+                    )
+                    if tool_name:
+                        used_tools.add(tool_name)
                 elif isinstance(event, Finish):
                     turn_count = getattr(event, "turn_count", 0) or 0
         except Exception as e:
@@ -178,6 +186,9 @@ class EvalRunner:
         evidence_passed, evidence_error = await self._score_evidence(task)
         if evidence_error:
             error = error or evidence_error
+        missing_tools = sorted(set(task.required_tools) - used_tools)
+        if missing_tools and not error:
+            error = f"required tools not used: {', '.join(missing_tools)}"
         if task.verify_commands or task.file_assertions:
             passed = evidence_passed and not error
             if not evidence_passed:

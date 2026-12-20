@@ -44,7 +44,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from encre.capabilities.process.sandbox import ConfinedProcess, spawn_confined, spawn_plain
+from encre.capabilities.process.sandbox import ConfinedProcess, spawn_confined_shell
 from encre.logging_config import get_logger
 from encre.tools._encoding import decode_bytes
 
@@ -99,7 +99,7 @@ class _ShellRecord:
     reader_tasks: list[asyncio.Task] = field(default_factory=list)
     finished_at: float | None = None
     # Honest isolation report from the Rust confinement core:
-    # "appcontainer" / "restricted_token" / "landlock" / "sandbox_init" /
+    # "appcontainer" / "landlock" / "sandbox_init" /
     # "job_object" / "none".  Never faked — comes from the Rust spawn report.
     isolation: str = "none"
     # Per-dimension confinement report from the Rust spawn.
@@ -149,8 +149,9 @@ class BackgroundShellManager:
         choice applies to background shells too.
 
         The child is spawned through the Rust confinement core
-        (:func:`spawn_confined`); *workspace* is the confinement root for
-        the Landlock / Seatbelt paths (ignored on Windows).
+        (:func:`spawn_confined_shell`); *workspace* is the confinement root
+        (Landlock / Seatbelt on POSIX, AppContainer on Windows; ``None``
+        spawns unconfined).
         """
         shell_id = "shell_" + secrets.token_hex(4)
 
@@ -162,14 +163,11 @@ class BackgroundShellManager:
                 else ["/bin/bash", "-lc", command]
             )
 
-        # Same Windows rule as the interactive terminal: PowerShell's CLR
-        # fails under the native restricted spawn (HRESULT 80004005), so the
-        # background shell uses the plain pipe spawn and reports
-        # isolation="none".  POSIX keeps the Landlock / Seatbelt root.
-        if sys.platform == "win32":
-            proc = await spawn_plain(launch, cwd=cwd or None)
-        else:
-            proc = await spawn_confined(launch, cwd=cwd or None, workspace=workspace)
+        # Same confinement path as the interactive terminal: AppContainer on
+        # Windows, Landlock / Seatbelt on POSIX; a refused Windows profile
+        # degrades loudly (degraded event + warning) and reports
+        # isolation="none" honestly.
+        proc = await spawn_confined_shell(launch, cwd=cwd or None, workspace=workspace)
 
         rec = _ShellRecord(
             id=shell_id,
@@ -245,6 +243,14 @@ class BackgroundShellManager:
             while True:
                 code = await rec.process.wait(1000)
                 if code is not None:
+                    # The exit code is what readers use to decide "the shell
+                    # is done", so publish it only after the drain tasks have
+                    # flushed the pipe buffer.  Otherwise a caller can observe
+                    # exit_code=0 with an empty stdout on a fast command.
+                    current = asyncio.current_task()
+                    pending = [t for t in rec.reader_tasks if t is not current and not t.done()]
+                    if pending:
+                        await asyncio.gather(*pending, return_exceptions=True)
                     rec.exit_code = code
                     rec.finished_at = time.time()
                     return

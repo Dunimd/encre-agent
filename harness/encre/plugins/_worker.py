@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
+# You may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -100,6 +101,194 @@ def _apply_posix_rlimits() -> None:
             resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
     except Exception as exc:
         _log_stderr(f"rlimit application skipped: {exc}")
+
+
+def _encre_paths() -> list[str]:
+    """Real directories that provide the ``encre`` namespace plus the plugin."""
+    found: list[str] = []
+    try:
+        import encre as _encre
+
+        for entry in getattr(_encre, "__path__", []):
+            # ``__path__`` may contain finder placeholders such as
+            # ``__editable__.x.finder.__path_hook__`` that are not real
+            # directories; an empty root would make every ``startswith`` check
+            # pass.
+            text = str(entry or "")
+            if text and os.path.isdir(text):
+                found.append(text)
+    except Exception:  # noqa: BLE001 - never fail the worker over this
+        pass
+    for entry in (os.environ.get("PYTHONPATH") or "").split(os.pathsep):
+        if entry and os.path.isdir(entry):
+            found.append(entry)
+    return found
+
+
+def _static_read_roots() -> list[str]:
+    """Roots a plugin worker must read to run at all (interpreter + API packages).
+
+    Only the interpreter and the directories that provide ``encre.pluginapi``
+    belong here.  Anything broader turns the audit hook into a no-op: the
+    editable install puts the repository root on ``sys.path``, and keeping it
+    would let every path under the checkout pass the "static root" shortcut.
+    """
+    import sysconfig
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    interpreter: list[str] = []
+    for value in (
+        sys.prefix,
+        sys.base_prefix,
+        os.path.dirname(sys.executable),
+        sysconfig.get_path("stdlib") or "",
+        sysconfig.get_path("platstdlib") or "",
+        here,
+        # ``encre`` is a namespace package split over ``core/`` and
+        # ``harness/``; both halves must stay readable for ``import
+        # encre.pluginapi`` to resolve inside the worker.
+        os.path.dirname(here),
+    ):
+        if value:
+            interpreter.append(value)
+
+    search: set[str] = {p for p in sys.path if p and os.path.isdir(p)}
+    search.update(_encre_paths())
+
+    # Keep only the specific roots: the editable install puts the repository
+    # root and each component root on ``sys.path``, and those are ancestors of
+    # the namespace package / the plugin itself.  They add no importability
+    # (their descendants do) but would whitelist the whole checkout.
+    def _norm(value: str) -> str:
+        return os.path.normcase(os.path.abspath(value)).rstrip("\\/") + os.sep
+
+    protected = {_norm(p) for p in _encre_paths()}
+    kept = [
+        p
+        for p in search
+        if not any(other.startswith(_norm(p)) and other != _norm(p) for other in protected)
+    ]
+
+    roots = list(dict.fromkeys([*interpreter, *sorted(kept)]))
+    return sorted(r for r in roots if r and os.path.isdir(r))
+
+
+#: Plugin whose grants this worker enforces.  Set from ``ENCRE_PLUGIN_NAME``
+#: before any plugin code is imported, so even import-time I/O is arbitrated.
+_ACTIVE_PLUGIN = ""
+_AUDIT_INSTALLED = False
+
+
+def _install_resource_audit() -> None:
+    """Make the manifest grants binding for direct I/O, not just ``resources``.
+
+    The engine already arbitrates every ``context.resources`` call, but a
+    plugin could otherwise reach the filesystem, the network or a child
+    process directly and bypass its declaration.  This hook routes those
+    primitives through the same engine decision, so what the manifest
+    declares is exactly what the plugin can do.
+    """
+    global _AUDIT_INSTALLED
+    if _AUDIT_INSTALLED:
+        return
+    _AUDIT_INSTALLED = True
+
+    import socket as _socket
+
+    from encre import native as _native
+
+    static_roots = tuple(os.path.normcase(p).rstrip("\\/") + os.sep for p in _static_read_roots())
+
+    def _allowed(kind: str, target: str) -> bool:
+        try:
+            return _native.permission_check_plugin_resource(_ACTIVE_PLUGIN, kind, target) == "allow"
+        except Exception:  # noqa: BLE001 - fail closed on any engine problem
+            return False
+
+    def _enforce(kind: str, target: str) -> None:
+        if not _allowed(kind, target):
+            raise PermissionError(
+                f"plugin {_ACTIVE_PLUGIN or '?'} is not granted {kind} for {target!r}"
+            )
+
+    def _check_file(path: str, write: bool) -> None:
+        absolute = os.path.abspath(path)
+        if not write and os.path.normcase(absolute).startswith(static_roots):
+            return
+        # The engine compares globs literally, so hand it the real casing: a
+        # lowercased path would miss a grant such as ``D:\Notes\**``.
+        _enforce("file_write" if write else "file_read", absolute)
+
+    def _is_socket(obj: Any) -> bool:
+        return isinstance(obj, _socket.socket)
+
+    def _hook(event: str, args: tuple) -> None:
+        if event == "open":
+            path, mode = args[0], args[1]
+            if isinstance(path, (str, bytes)) and isinstance(mode, str):
+                _check_file(os.fsdecode(path), any(c in mode for c in "wax+"))
+        elif event == "os.open":
+            path, flags = args[0], args[1]
+            if isinstance(path, (str, bytes)) and isinstance(flags, int):
+                write_flags = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND
+                _check_file(os.fsdecode(path), bool(flags & write_flags))
+        elif event in ("socket.connect", "socket.bind"):
+            sock, address = args[0], args[1]
+            if not _is_socket(sock) or sock.family not in (_socket.AF_INET, _socket.AF_INET6):
+                return
+            if not isinstance(address, tuple) or len(address) < 2:
+                return
+            endpoint = f"{address[0]}:{address[1]}"
+            _enforce("network" if event == "socket.connect" else "network_listen", endpoint)
+        elif event == "subprocess.Popen":
+            # Audit args are ``(executable, args, cwd, env)``.  ``executable``
+            # is ``None`` unless the caller passed ``executable=`` explicitly
+            # (it is for ``subprocess.run([...])``), so the real program name
+            # comes from the argv sequence, which may be a list or a raw
+            # command string.
+            program = args[0]
+            if program is None and len(args) > 1:
+                argv = args[1]
+                if isinstance(argv, (list, tuple)) and argv:
+                    program = argv[0]
+                elif isinstance(argv, (str, bytes)):
+                    text = os.fsdecode(argv).strip()
+                    program = text.split()[0] if text else None
+            if isinstance(program, (str, bytes)):
+                _enforce("process_spawn", os.fsdecode(program))
+        elif event in ("os.exec", "os.posix_spawn", "os.spawn"):
+            program = args[0]
+            if isinstance(program, (str, bytes)):
+                _enforce("process_spawn", os.fsdecode(program))
+        elif event == "os.system":
+            command = str(args[0]).strip()
+            tokens = command.split()
+            if tokens:
+                _enforce("process_spawn", tokens[0])
+
+    sys.addaudithook(_hook)
+
+
+def _deploy_startup_grants() -> None:
+    """Apply the grants handed over through the environment, before import.
+
+    ``ENCRE_PLUGIN_NAME`` / ``ENCRE_PLUGIN_RESOURCES`` let the worker arbitrate
+    import-time I/O too: the audit hook is installed with the grants already in
+    the engine, so a plugin cannot run code before its declaration is in force.
+    """
+    global _ACTIVE_PLUGIN
+    name = os.environ.get("ENCRE_PLUGIN_NAME", "").strip()
+    if not name:
+        return
+    _ACTIVE_PLUGIN = name
+    raw = os.environ.get("ENCRE_PLUGIN_RESOURCES", "")
+    if raw:
+        if not isinstance(raw, str):
+            raw = json.dumps(raw, ensure_ascii=False)
+        from encre import native as _native
+
+        _native.permission_set_plugin_resources(name, raw)
+    _install_resource_audit()
 
 
 def _load_plugin() -> Any:
@@ -267,6 +456,7 @@ async def _handle_method(
         return True
 
     if method == "activate":
+        global _ACTIVE_PLUGIN
         plugin_name = str(params.get("plugin", "") or "")
         # Deploy the manifest resource grants into this process's own
         # permission-engine instance BEFORE the plugin can run any code, so
@@ -278,8 +468,12 @@ async def _handle_method(
             from encre import native as _native
 
             _native.permission_set_plugin_resources(
-                plugin_name, json.dumps(grants, ensure_ascii=False)
+                plugin_name,
+                grants if isinstance(grants, str) else json.dumps(grants, ensure_ascii=False),
             )
+        if plugin_name:
+            _ACTIVE_PLUGIN = plugin_name
+        _install_resource_audit()
         context = _build_worker_context(plugin_name)
         plugin.on_activate(context)
         state["context"] = context
@@ -357,6 +551,9 @@ async def main() -> None:
     # Redirect sys.stdout to stderr so plugin print()/logging can never
     # corrupt the JSON-RPC protocol stream (see _redirect_stdout).
     _redirect_stdout()
+    # Grants and interception before the plugin is imported: what the manifest
+    # declares is enforced from the very first line of plugin code.
+    _deploy_startup_grants()
     try:
         plugin = _load_plugin()
     except Exception:

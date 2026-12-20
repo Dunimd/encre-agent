@@ -358,82 +358,37 @@
   pointer-events: none;
 }
 
-/* ── Log Viewer (ESD: Logs) ──────────────────────────────────────── */
+/* ── Log Viewer (ESD: Logs) ────────────────────────────────────────
+   The log list is a list, so it wears the record table's card and row
+   rhythm (`.model-table` in `160-models.css`): the same `--radius-md` frame,
+   the same 12px/600 uppercase header on `--bg-secondary`, the same 18px
+   row gutter. The header sticks inside the scroller so its columns can never
+   drift from the rows under it. */
 .log-view {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  padding: 12px 16px;
-  gap: 8px;
+  padding: 12px 16px 16px;
+  gap: 12px;
 }
 
-.log-filter-bar {
+/* The data center's run log asks for a toolbar; the Settings logs page does
+   not, so the bar only exists where `mountLogView(host, { toolbar: true })`
+   was called. The controls inside are the app's shared ones -- `ui/dropdown.ts`
+   and `ui/date_range.ts` -- so this bar only lays them out. */
+.log-toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
   flex-shrink: 0;
 }
 
-.log-filter-sep {
-  color: var(--text-muted);
-  font-size: 13px;
-}
-
-.log-filter-group {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.log-filter-label {
-  font-size: 12px;
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
-
-.log-date-input {
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-input);
-  color: var(--text-primary);
-  font-size: 12px;
-  outline: none;
-  width: 140px;
-}
-
-.log-date-input:focus {
-  border-color: var(--focus-ring);
-}
-
-.log-filter-spacer {
-  flex: 1;
-}
-
-.log-btn {
+.log-toolbar-slot {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 5px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  font-size: 12px;
-  cursor: pointer;
-  transition: var(--transition-control-base);
-  white-space: nowrap;
-}
-
-.log-btn:hover {
-  border-color: var(--accent);
-  background: var(--bg-input);
-}
-
-.log-btn-clear {
-  color: var(--text-muted);
 }
 
 .log-table {
@@ -442,30 +397,18 @@
   flex: 1;
   min-height: 0;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--bg-primary);
 }
 
-.log-table-header {
-  display: flex;
-  flex-shrink: 0;
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-  scrollbar-gutter: stable;
-}
-
+/* The scroller. The header lives inside it (sticky), so the two share one
+   flex row layout and one gutter -- no scrollbar-width drift. */
 .log-table-body {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
   min-height: 0;
-  scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
 }
@@ -474,8 +417,47 @@
   min-height: 0;
 }
 
+.log-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.log-table-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 18px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+/* A header cell inherits the header's type, never the data cell's format. */
+.log-table-header .log-cell {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
+  line-height: 1.6;
+}
+
+/* Nothing to show: the header would label an empty frame, so it steps out. */
+.log-table.is-empty .log-table-header {
+  display: none;
+}
+
 .log-row {
   display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 7px 18px;
   border-bottom: 1px solid var(--border);
   transition: var(--transition-control);
 }
@@ -489,34 +471,31 @@
 }
 
 .log-cell {
-  padding: 6px 10px;
-  font-size: 12px;
+  min-width: 0;
+  font-size: 13px;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  display: flex;
-  align-items: center;
+  line-height: 1.6;
 }
 
 .log-cell-ts {
-  width: 160px;
-  flex-shrink: 0;
+  flex: 0 0 146px;
   font-family: var(--font-mono);
-  color: var(--text-secondary);
   font-size: 11px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 
 .log-cell-lvl {
-  width: 80px;
-  flex-shrink: 0;
+  flex: 0 0 88px;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
 }
 
 .log-cell-src {
-  width: 200px;
-  flex-shrink: 0;
+  flex: 0 0 180px;
   color: var(--text-muted);
   font-size: 11px;
   font-family: var(--font-mono);
@@ -526,19 +505,24 @@
   flex: 1;
   white-space: normal;
   word-break: break-word;
+  font-size: 12.5px;
 }
 
 .log-msg-text {
-  line-height: 1.45;
+  line-height: 1.6;
 }
 
+/* The app's pill (`.model-active-badge`): 11px/600, `--radius-sm`, a 10%
+   tone wash. Levels keep their tones -- only the shape is shared. */
 .log-level-badge {
   display: inline-block;
-  padding: 1px 7px;
-  border-radius: var(--radius-xs);
-  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.3px;
+  letter-spacing: 0.4px;
+  line-height: 1.5;
+  text-transform: uppercase;
 }
 
 .log-lvl- {
@@ -547,23 +531,23 @@
 }
 
 .log-lvl-error {
-  background: color-mix(in srgb, var(--error) 12%, transparent);
+  background: color-mix(in srgb, var(--error) 10%, transparent);
   color: var(--error);
 }
 
 .log-lvl-critical {
-  background: color-mix(in srgb, var(--error) 18%, transparent);
+  background: color-mix(in srgb, var(--error) 16%, transparent);
   color: var(--error);
 }
 
 .log-lvl-warning {
-  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
   color: var(--warning);
 }
 
 .log-lvl-info {
-  background: rgba(59, 130, 246, 0.12);
-  color: rgb(59, 130, 246);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
 }
 
 .log-lvl-debug {
@@ -577,7 +561,7 @@
 }
 
 .log-lvl-success {
-  background: color-mix(in srgb, var(--success) 12%, transparent);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
   color: var(--success);
 }
 
@@ -597,24 +581,10 @@
   flex-shrink: 0;
 }
 
-.log-btn-more {
-  padding: 6px 20px;
-  font-size: 13px;
-}
-
 .log-total {
   font-size: 12px;
   color: var(--text-muted);
 }
-
-.logger-header-sticky {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border);
-}
-
 /* ── Child Window Mode (Encre Agent Desktop Subwindow / ESD) ───────
    The sub-app hosts its views in the unified tab layer, so the main
    window's chat column and composer are dropped and the tab layer takes
@@ -902,7 +872,7 @@ body.child-mode #header-bar {
    and the tick vanishes next to the hovered tab (Edge behaviour: the hover
    plate replaces the separation cue) and while a tab is in flight, where it
    would compete with the drag insert line below. */
-.header-tabs:not(:has(.tab.dragging)) .tab:not(.active):not(:hover) + .tab:not(.active)::after {
+.header-tabs:not(:has(.ea-drag-source)) .tab:not(.active):not(:hover) + .tab:not(.active)::after {
   content: "";
   position: absolute;
   inset-inline-start: -2.5px;
@@ -1006,26 +976,6 @@ body.child-mode #header-bar {
 }
 .header-tabs .tab.dirty:not(:hover) .tab-icon-wrap > :not(.tab-indicator-pos):not(.tab-dirty-dot) {
   opacity: 0;
-}
-.header-tabs .tab.dragging {
-  opacity: 0.5;
-}
-
-.header-tabs .tab.drop-target {
-  background: transparent;
-}
-.header-tabs .tab.drop-target::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: 0;
-  top: 8px;
-  bottom: 8px;
-  width: 2px;
-  background: var(--tab-accent);
-}
-.header-tabs .tab.drop-target.drop-after::before {
-  inset-inline-start: auto;
-  inset-inline-end: 0;
 }
 
 .child-view-content {
@@ -1520,15 +1470,11 @@ body.child-mode #header-bar {
   gap: 6px;
 }
 
-.worktrees-header-actions .settings-dropdown-trigger {
-  max-width: 220px;
-}
-
-.worktrees-header-actions .settings-dropdown-trigger > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* The workspace picker is the shared `.input-selector` variant (same 28px
+   box as `.btn-icon`, so it centres with the add / gear buttons). Only the
+   width cap for long workspace names is panel-specific. */
+.worktrees-header-actions .settings-dropdown-trigger.input-selector {
+  max-width: 280px;
 }
 
 /* One spacing rhythm for every settings panel: a section heading sits 8px
@@ -1568,5 +1514,55 @@ body.child-mode #header-bar {
   width: 15px;
   height: 15px;
   opacity: 0.7;
+}
+
+/* ── Settings: Account panel ─────────────────────────────────────── */
+.account-identity-name,
+.account-identity-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.account-badge--muted {
+  color: var(--text-muted);
+}
+
+.settings-text-input.account-name-input {
+  width: 220px;
+  padding: 7px 10px;
+}
+
+.account-info-value {
+  flex-shrink: 0;
+  max-width: 280px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-settings-footnote {
+  padding: 0 2px 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
 }
 

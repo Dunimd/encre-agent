@@ -49,6 +49,7 @@ import {
     settingsItemRow,
     settingsItemControl,
     emptyCenter,
+    loadingCenter,
     modelTableCell,
     modelFormRow,
     modelFormLabel,
@@ -56,6 +57,7 @@ import {
 import { iconButton } from "../ui/icon-button.js";
 import { attachInputExpand } from "../ui/input-expand.js";
 import { APP_VERSION, setDevModeEnabled } from "./settings.js";
+import { isDataLoading } from "../core/data-load.js";
 
 export function renderDeveloperImpl(this: any): void {
     const demoOn = isDemoMode();
@@ -282,7 +284,7 @@ export function renderAboutImpl(this: any): void {
         <span class="about-link-label">${l.label}</span>
         <span class="about-link-chevron"><i data-lucide="chevron-right"></i></span>
       </button>
-    `).join("");
+    `).join(settingsItemDivider());
 
     const supportHtml = supportLinks.map((l: { icon: string; label: string; key: string }) => `
       <button class="about-link-row" type="button" data-link="${l.key}" data-label="${this.esc(l.label)}">
@@ -290,7 +292,7 @@ export function renderAboutImpl(this: any): void {
         <span class="about-link-label">${l.label}</span>
         <span class="about-link-chevron"><i data-lucide="chevron-right"></i></span>
       </button>
-    `).join("");
+    `).join(settingsItemDivider());
 
     const dv = this._versions?.desktop || APP_VERSION;
     const av = this._versions?.agent || APP_VERSION;
@@ -306,6 +308,7 @@ export function renderAboutImpl(this: any): void {
           <span class="about-info-label">Encre Agent</span>
           <span class="about-info-value">v${av}</span>
         </div>
+        ${settingsItemDivider()}
         <div class="about-info-row" data-key="version" data-version="desktop">
           <span class="about-info-label">Encre Agent Desktop</span>
           <span class="about-info-value">v${dv}</span>
@@ -316,10 +319,10 @@ export function renderAboutImpl(this: any): void {
       <div class="about-links-card">
         <div class="about-links-group-title">${tFn("settings.aboutLegalTitle")}</div>
         ${legalHtml}
-        <div class="about-links-divider"></div>
+        ${settingsItemDivider()}
         <div class="about-links-group-title">${tFn("settings.aboutSupportTitle")}</div>
         ${supportHtml}
-        <div class="about-links-divider"></div>
+        ${settingsItemDivider()}
         <button class="about-link-row" type="button" data-action="check-update">
           <span class="about-link-icon"><i data-lucide="refresh-cw"></i></span>
           <span class="about-link-label">${tFn("settings.aboutCheckUpdate")}</span>
@@ -475,13 +478,21 @@ export function renderWorktreesImpl(this: any): void {
       : (known(active) ? active : (workspaces[0]?.path || ""));
     const currentName = workspaces.find((w) => w.path === selected)?.name || selected;
 
-    const wsOptions = workspaces.map((w) => ({ id: w.path, label: w.name || w.path }));
+    // Workspace picker rows follow the shared hint-bearing dropdown shape
+    // (model name + provider): workspace name on the left, its concrete
+    // directory as the dimmed trailing hint on the right. Names are not unique
+    // by design, so the path is what tells two same-named workspaces apart.
+    const wsOptions = workspaces.map((w) => ({
+      id: w.path,
+      label: w.name || w.path,
+      hint: w.name && w.name !== w.path ? w.path : "",
+    }));
 
     panel.innerHTML = `
       <div class="settings-section-title">
         ${lucideIcon("git-fork", "lucide section-title-icon")} ${t("settings.worktreesTitle")}
         <div class="worktrees-header-actions">
-          ${this.renderDropdown("wt-workspace", wsOptions, selected, () => {})}
+          ${this.renderDropdown("wt-workspace", wsOptions, selected, () => {}, "input-selector")}
           <button type="button" class="btn-icon" id="wt-add-btn" data-tooltip="${t("settings.worktreesAdd")}">
             ${lucideIcon("plus")}
           </button>
@@ -490,11 +501,11 @@ export function renderWorktreesImpl(this: any): void {
           </button>
         </div>
       </div>
-      <div id="wt-list" class="settings-list-host">${emptyCenter(`<span class="doc-loading-spinner"></span><span>${t("settings.worktreesLoading")}</span>`)}</div>`;
+      <div id="wt-list" class="settings-list-host">${loadingCenter()}</div>`;
 
-    // The workspace picker reuses the chat model switcher's borderless
-    // `.input-selector` trigger instead of the boxed settings select.
-    panel.querySelector("#wt-workspace-trigger")?.classList.add("input-selector");
+    // The workspace picker is the dropdown's unified `.input-selector` variant
+    // (rendered above through `renderDropdown(..., "input-selector")`), the
+    // same variant the composer's model switcher uses — no post-render patching.
 
     if (typeof (window as any).lucide !== "undefined") {
       (window as any).lucide.createIcons({ root: panel });
@@ -596,7 +607,9 @@ export function renderWorktreesImpl(this: any): void {
     const loadList = async (): Promise<void> => {
       if (!listEl) return;
       if (!selected) {
-        listEl.innerHTML = emptyCenter(lucideIcon("git-fork") + `<span>${t("settings.worktreesEmpty")}</span>`);
+        listEl.innerHTML = isDataLoading("workspaces", workspaces.length > 0)
+          ? loadingCenter()
+          : emptyCenter(lucideIcon("git-fork") + `<span>${t("settings.worktreesEmpty")}</span>`);
         return;
       }
       // Re-entering the panel (or a settings repaint) must not re-run the
@@ -607,7 +620,7 @@ export function renderWorktreesImpl(this: any): void {
         renderRows(cached.worktrees);
         return;
       }
-      listEl.innerHTML = emptyCenter(`<span class="doc-loading-spinner"></span><span>${t("settings.worktreesLoading")}</span>`);
+      listEl.innerHTML = loadingCenter();
       try {
         const res = await (window as any).electronAPI?.gitWorktreeList(selected);
         if (res?.error) {

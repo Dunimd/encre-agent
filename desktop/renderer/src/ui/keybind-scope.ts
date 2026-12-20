@@ -118,7 +118,7 @@ export const KEYBIND_SCOPES: Record<string, KeybindScope> = {
   settings_editor: "global",
   settings_review: "global",
   settings_browser: "global",
-  settings_ember: "global",
+  settings_firmiana: "global",
   settings_usage: "global",
   settings_about: "global",
   settings_gateway: "global",

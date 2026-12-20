@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -145,6 +146,67 @@ def packaged_skills(pkg: EaPackageInfo) -> list[str]:
     except OSError:
         return []
     return sorted(set(found))
+
+
+def packaged_skill_entries(pkg: EaPackageInfo) -> list[dict[str, str]]:
+    """Return ``{name, path}`` entries for every skill document *pkg* ships.
+
+    ``path`` is relative to the package root so the plugin manifest can load
+    the skill through its own package directory (plugin-owned, activation
+    gated) instead of the removed global EA-package skill scan.
+    """
+    if pkg.skills_dir is None:
+        return []
+    entries: list[dict[str, str]] = []
+    try:
+        for child in sorted(pkg.skills_dir.iterdir(), key=lambda p: p.name):
+            if child.is_dir():
+                skill_md = child / "SKILL.md"
+                if skill_md.is_file():
+                    entries.append(
+                        {
+                            "name": child.name,
+                            "path": skill_md.relative_to(pkg.pkg_dir).as_posix(),
+                        }
+                    )
+            elif (
+                child.is_file()
+                and child.suffix.lower() == ".md"
+                and child.name != "MEMORY.md"
+            ):
+                entries.append(
+                    {
+                        "name": child.stem,
+                        "path": child.relative_to(pkg.pkg_dir).as_posix(),
+                    }
+                )
+    except OSError:
+        return []
+    return entries
+
+
+def packaged_rules(pkg: EaPackageInfo) -> list[dict[str, str]]:
+    """Return ``{name, path}`` entries for rule documents shipped in ``rules/``.
+
+    Rule packages carry top-level ``<module>/rules/*.md`` files.  Each file
+    becomes a rule contributed by this plugin (never a global file scan).
+    """
+    rules_dir = pkg.pkg_dir / pkg.module_name / "rules"
+    if not rules_dir.is_dir():
+        return []
+    entries: list[dict[str, str]] = []
+    try:
+        for child in sorted(rules_dir.iterdir(), key=lambda p: p.name):
+            if child.is_file() and child.suffix.lower() == ".md":
+                entries.append(
+                    {
+                        "name": child.stem,
+                        "path": child.relative_to(pkg.pkg_dir).as_posix(),
+                    }
+                )
+    except OSError:
+        return []
+    return entries
 
 
 def _plugin_install_root() -> Path:
@@ -480,7 +542,7 @@ def iter_ea_packages() -> Iterator[EaPackageInfo]:
         # ea-plugin-: central-repository wheels unpacked by the market
         # installer (encre.market_catalog), laid out like any EA package.
         if not pkg_dir.is_dir() or not pkg_dir.name.startswith(
-                ("ea-tool-", "ea-skill-", "ea-plugin-", "ea-connector-")):
+                ("ea-tool-", "ea-skill-", "ea-rule-", "ea-plugin-", "ea-connector-")):
             continue
         data = _parse_pyproject(pkg_dir / "pyproject.toml")
         module_name = _derive_module_name(pkg_dir, data)

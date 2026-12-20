@@ -102,7 +102,16 @@ class _SpreadsheetPlugin(EncrePlugin):
             danger_levels={"spreadsheet": "high"},
         provides_skills=["tool-spreadsheet"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # CSV rows are read from the source file and written back to the target.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "file_read": ["**"],
+            "file_write": ["**"],
+        },
     )
 
     def get_tools(self) -> list:

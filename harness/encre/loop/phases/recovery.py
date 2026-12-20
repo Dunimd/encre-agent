@@ -903,9 +903,17 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                 _goal = None
                 if _pm is not None and _pm.goal_implementing:
                     _goal_events: list[Any] = []
-                    _goal, _goal_handled = await self._phase_goal_check(
-                        t, _pm, _goal_events.append,
-                    )
+                    try:
+                        _goal, _goal_handled = await self._phase_goal_check(
+                            t, _pm, _goal_events.append,
+                        )
+                    except TurnExit:
+                        # Terminal goal outcomes (completed or `goal_incomplete`)
+                        # raise TurnExit after handing their finish event to the
+                        # sink; forward those events before propagating the exit.
+                        for _goal_event in _goal_events:
+                            yield _goal_event
+                        raise
                     for _goal_event in _goal_events:
                         yield _goal_event
                     if _goal_handled:

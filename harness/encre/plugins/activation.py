@@ -42,6 +42,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import importlib
+import json
 import os
 import threading
 import time
@@ -64,6 +65,33 @@ logger = get_logger("encre.plugins")
 #: it).  The value covers the worst legitimate path — plugin sandbox spawn
 #: (15s) plus one worker lifecycle RPC (30s) — with headroom.
 _ACTIVATION_TIMEOUT_SECONDS = 60.0
+
+#: Tiers that ship inside the product.  Their code is never user-supplied and
+#: the product depends on it working (web search, terminal, file access,
+#: memory), so the permission system must not narrow them: no resource gate, no
+#: out-of-process sandbox, no approval prompt.
+_UNRESTRICTED_TIERS = frozenset({"mandatory"})
+
+#: Grant set handed to an unrestricted tier.  Every key is spelled out instead
+#: of skipping the push, because the engine is fail-closed: a plugin with no
+#: grants is denied every resource, which would break built-in tools.
+_UNRESTRICTED_RESOURCES: dict[str, Any] = {
+    "network": ["*"],
+    "network_listen": ["*"],
+    "file_read": ["**"],
+    "file_write": ["**"],
+    "process_spawn": ["*"],
+    "environment": ["*"],
+    "clipboard": "both",
+    "screen": True,
+    "memory_read": True,
+    "memory_write": True,
+    "session_read": True,
+    "llm_call": True,
+    "config_read": ["*"],
+    "config_write": True,
+    "system_info": True,
+}
 
 
 def _event_matches(event: str, activation_events: list[str]) -> bool:
@@ -184,24 +212,50 @@ class PluginActivation:
         levels = getattr(manifest, "danger_levels", None)
         if not levels:
             return
+        # A manifest may only raise danger levels; self-declared "safe" is
+        # dropped so plugin code cannot bypass approval on its own word.
+        filtered = {
+            str(tool): str(level).lower()
+            for tool, level in dict(levels).items()
+            if str(level).lower() in ("high", "critical")
+        }
+        if not filtered:
+            return
         from encre import native as _native
 
-        _native.permission_set_tool_danger_levels(dict(levels))
+        _native.permission_set_tool_danger_levels(filtered)
 
     def _push_plugin_resources(self, manifest: Any) -> None:
         """Push the plugin's manifest-declared resource grants into the Rust
         permission engine and record the undo.
 
-        Fail-closed: only what ``[tool.ea.resources]`` declares (plus the
-        plugin's own package directory, implicitly granted for read and
-        write) is allowed for this plugin.  The plugin's controlled
-        ``net`` / ``fs`` / ``system`` context APIs consult the engine before
-        every operation, so the grants cannot be bypassed via Python state.
+        Fail-closed for third-party and bundled packages: only what
+        ``[tool.ea.resources]`` declares (plus the plugin's own package
+        directory, implicitly granted for read and write) is allowed for this
+        plugin.  The plugin's controlled ``net`` / ``fs`` / ``system`` context
+        APIs consult the engine before every operation, so the grants cannot be
+        bypassed via Python state.
+
+        Built-in plugins (``tier="mandatory"``) are exempt: they ship inside
+        the product, their code is never user-supplied, and the product relies
+        on them working (web search, terminal, file access, memory).  Narrowing
+        them would break features rather than contain risk, so they get an
+        explicit unrestricted grant instead of the fail-closed default.
         """
         name = str(getattr(manifest, "name", "") or "")
         if not name:
             return
-        payload = manifest.resources_payload()
+        tier = str(getattr(manifest, "tier", "") or "")
+        # The engine takes a JSON string, which is exactly what
+        # ``resources_payload()`` already returns; the unrestricted set is
+        # serialised here into the same shape.
+        payload = (
+            json.dumps(_UNRESTRICTED_RESOURCES, ensure_ascii=False)
+            if tier in _UNRESTRICTED_TIERS
+            else manifest.resources_payload()
+        )
+        if not isinstance(payload, str):
+            payload = json.dumps(payload, ensure_ascii=False)
         from encre import native as _native
 
         _native.permission_set_plugin_resources(name, payload)
@@ -369,7 +423,12 @@ class PluginActivation:
         if transport_mode != "local":
             pkg_dir_str = getattr(manifest, "pkg_dir", "") or ""
             pkg_dir = Path(pkg_dir_str) if pkg_dir_str else Path(".")
-            transport = create_transport(manifest, plugin=plugin, pkg_dir=pkg_dir, mode=transport_mode)
+            transport = create_transport(
+                manifest,
+                plugin=plugin,
+                pkg_dir=pkg_dir,
+                mode=transport_mode,
+            )
             try:
                 if not transport.activate():
                     logger.error("Transport activation failed for '%s'", name)
@@ -680,6 +739,7 @@ class PluginActivation:
         self._deferred_tool_cache = None
         self._resolved_tools = None
         self._skill_cache = None
+        self._rule_cache = None
         self._hook_cache = None
         self._backend_cache = None
         self._context_cache = None
@@ -776,7 +836,8 @@ class PluginActivation:
         capability mapping forwarded to :meth:`activate`.  Returns the
         names of plugins activated by this event.
         """
-        from encre.plugins.registry import _DeclarativePlugin, _HybridPlugin
+        from encre.plugins.manifest import DeclarativePlugin as _DeclarativePlugin
+        from encre.plugins.registry import _HybridPlugin
         activated_now: list[str] = []
         # Already-instantiated dormant plugins (EA packages, hybrid plugins
         # whose declarative shell was replaced by real code, etc.): the

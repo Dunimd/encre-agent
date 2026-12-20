@@ -104,6 +104,7 @@ def _entry(
     if created_at is not None:
         entry.created_at = created_at
         entry.decay.last_access = created_at
+        entry.decay.last_confirmed = created_at
     store.store(entry)
     return entry
 
@@ -230,15 +231,22 @@ def test_blank_query_returns_nothing(store):
 # ----------------------------------------------------------------------
 
 
-def test_decay_archives_stale_low_importance_memory(store):
-    """A long-unreferenced, low-importance memory decays and gets archived."""
-    fresh = _entry(store, "fresh important memory", importance=0.9)
+def test_decay_archives_stale_low_importance_episode(store):
+    """A long-unreferenced, low-importance episode decays and may be archived."""
+    fresh = _entry(
+        store, "fresh important memory", importance=0.9, memory_type=MemoryType.EPISODE.value
+    )
     stale = _entry(
-        store, "stale low value memory", importance=0.2, created_at=_LONG_AGO,
+        store,
+        "stale low value memory",
+        importance=0.2,
+        created_at=_LONG_AGO,
+        memory_type=MemoryType.EPISODE.value,
     )
 
     engine = RecallEngine(store, record_access=False)
-    summary = engine.forget()
+    # Background decay only refreshes scores; fading is an explicit action.
+    summary = store.apply_decay(archive=True)
 
     assert summary["archived"] == [stale.id]
     assert stale.decay.archived is True
@@ -248,14 +256,81 @@ def test_decay_archives_stale_low_importance_memory(store):
     assert [entry.id for entry in engine.archived()] == [stale.id]
 
 
-def test_recently_accessed_memory_survives_decay(store):
-    """Recording an access refreshes freshness so the memory stays active."""
-    stale = _entry(
-        store, "stale but recently used memory", importance=0.2, created_at=_LONG_AGO,
+def test_decay_never_auto_archives_durable_types(store):
+    """Durable kinds are flagged as fade candidates, never auto-archived by math."""
+    fact = _entry(
+        store,
+        "durable user preference about deploy windows",
+        importance=0.2,
+        created_at=_LONG_AGO,
     )
-    store.record_access(stale.id)
 
-    store.apply_decay()
+    summary = store.apply_decay(archive=True)
+
+    assert summary["archived"] == []
+    assert summary["durable_skipped"] == 1
+    assert fact.decay.archived is False
+    candidate_ids = {item["id"] for item in summary["fade_candidates"]}
+    assert fact.id in candidate_ids
+    assert all(
+        item["durable"] is True
+        for item in summary["fade_candidates"]
+        if item["id"] == fact.id
+    )
+    # The typed half-life is reported and is longer than an episode's.
+    record = next(item for item in summary["fade_candidates"] if item["id"] == fact.id)
+    assert record["half_life_days"] == 180.0
+
+
+def test_retrieval_does_not_refresh_retention_clock(store):
+    """Being surfaced is relevance, not evidence: retrieval never renews freshness."""
+    old = _entry(
+        store,
+        "durable architectural fact worth keeping",
+        importance=0.8,
+        created_at=_LONG_AGO,
+    )
+    now = time.time()
+    expected = store._decay_score(old, now)
+
+    store.record_access(old.id, kind="retrieve", now=now)
+
+    assert old.decay.retrieval_hits == 1
+    assert old.decay.last_confirmed == _LONG_AGO
+    assert old.decay.decay_score == pytest.approx(expected)
+    assert old.decay.decay_score < 0.25  # aged, never refreshed by retrieval
+
+
+def test_confirmation_refreshes_retention_clock(store):
+    """A user confirmation renews retention and raises the score."""
+    old = _entry(
+        store,
+        "durable architectural fact worth keeping",
+        importance=0.8,
+        created_at=_LONG_AGO,
+    )
+    stale_score = store._decay_score(old, time.time())
+    now = time.time()
+
+    store.record_access(old.id, kind="confirm", now=now)
+
+    assert old.decay.last_confirmed == now
+    assert old.decay.decay_score > stale_score
+    assert old.decay.decay_score == store._decay_score(old, now)
+
+
+def test_recently_confirmed_memory_survives_decay(store):
+    """Recording a confirming outcome refreshes retention so the memory stays active."""
+    stale = _entry(
+        store,
+        "stale but recently used memory",
+        importance=0.2,
+        created_at=_LONG_AGO,
+        memory_type=MemoryType.EPISODE.value,
+    )
+    store.record_access(stale.id, kind="confirm")
+
+    store.apply_decay(archive=True)
 
     assert stale.decay.archived is False
     assert store.archived() == []
@@ -275,12 +350,13 @@ def test_archived_memory_invisible_but_auditable_and_persisted(store):
         "obsolete deployment convention",
         importance=0.1,
         created_at=_LONG_AGO,
+        memory_type=MemoryType.EPISODE.value,
     )
-    layer_file = store.layers_dir / "fact.jsonl"
+    layer_file = store.layers_dir / f"{MemoryType.EPISODE.value}.jsonl"
     records_before = len(read_jsonl(layer_file))
     assert records_before >= 1
 
-    summary = store.apply_decay()
+    summary = store.apply_decay(archive=True)
     assert stale.id in summary["archived"]
 
     engine = RecallEngine(store, record_access=False)
@@ -452,3 +528,8 @@ def test_recall_hit_serialises_for_auditing(store):
     assert payload["is_seed"] is False
     assert payload["origin_id"] == seed.id
     assert payload["via_links"][0]["relation"] == "causes"
+    assert payload["detail_text"] == linked.content
+    assert payload["source"] == linked.source
+    assert payload["source_refs"] == list(linked.source_refs)
+    assert payload["detail_ref"] == linked.detail_ref
+    assert payload["project"] == linked.project

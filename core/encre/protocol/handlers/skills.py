@@ -63,7 +63,6 @@ import asyncio
 import base64
 import contextlib
 import io
-import json
 import logging
 import os
 import re
@@ -261,6 +260,53 @@ def _is_auto_generated_skill(skill: Any) -> bool:
     return False
 
 
+def _active_plugin_skill_names(agent: Any) -> set[str] | None:
+    """Collect the skill names declared by live skill plugins.
+
+    Every skill is a plugin contribution now: a skill package is a plugin
+    whose manifest lists it under ``provides.skills``. A contribution is only
+    live while its plugin is installed, enabled and activated, so the
+    catalogue is built from that lifecycle snapshot instead of the raw skill
+    registry (which still carries legacy hand-written skills, remnants of
+    disabled plugins and build-time internals).
+
+    Args:
+        agent: The session agent owning ``plugin_registry``.
+
+    Returns:
+        The set of skill names provided by installed, enabled and activated
+        plugins, or ``None`` when no plugin registry is available to ask.
+    """
+    registry = getattr(agent, "plugin_registry", None)
+    if registry is None or not hasattr(registry, "snapshot_states"):
+        return None
+    try:
+        states = registry.snapshot_states()
+    except Exception:
+        return None
+    names: set[str] = set()
+    for entry in states or []:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("installed") is False or entry.get("enabled") is False:
+            continue
+        if entry.get("state") != "activated":
+            continue
+        provides = entry.get("provides")
+        raw_skills = provides.get("skills") if isinstance(provides, dict) else None
+        for raw in raw_skills or []:
+            if isinstance(raw, str):
+                skill_name = raw
+            elif isinstance(raw, dict):
+                skill_name = str(raw.get("name") or "")
+            else:
+                skill_name = ""
+            skill_name = skill_name.strip()
+            if skill_name:
+                names.add(skill_name)
+    return names
+
+
 class SkillsHandlers:
     """Skill lifecycle handlers backed by the user plugin pipeline.
 
@@ -279,9 +325,11 @@ class SkillsHandlers:
       no longer matches disk.
     - The registry is shared across sessions, so the catalogue is global and
       an install from one window is visible to every session.
-    - Bundled (ship-with-the-build) skills, hidden skills and auto-generated
-      artifacts are filtered out; hand-installed (``user``/``project``) and
-      market-installed (``managed``) skills are listed.
+    - The catalogue lists only skills declared by installed, enabled and
+      activated skill plugins (``provides.skills``); hidden skills and
+      auto-generated artifacts are filtered out. Legacy hand-written skills
+      that no plugin declares and contributions of disabled/uninstalled
+      plugins never appear (see :func:`_active_plugin_skill_names`).
     - Install writes are replace-in-place: the destination package directory
       is removed before the new one is written, so an update never leaves
       stale files behind.
@@ -296,8 +344,9 @@ class SkillsHandlers:
     async def _build_skills_list(info: Any) -> list[dict[str, Any]]:
         """Produce the user-skill catalogue payload for one session.
 
-        Builds the ``available_skills`` payload the settings panel renders,
-        filtering the registry down to the skills the user installed.
+        Builds the ``available_skills`` payload the settings panel and the
+        composer's More→Skills page render, filtering the registry down to
+        the skills live skill plugins provide.
 
         Args:
             info: The :class:`~encre.server.session_manager.SessionInfo` whose
@@ -325,20 +374,25 @@ class SkillsHandlers:
             if not registry.list_all():
                 from encre import shared_skill_registry
                 await asyncio.to_thread(shared_skill_registry)
+            # Skills are plugin contributions: list only skills declared by an
+            # installed, enabled and activated skill plugin. Legacy hand-written
+            # (user/project) skills answer to no plugin, and a disabled or
+            # uninstalled plugin's contribution is not live — both stay out.
+            # Without a plugin registry (bare harness use) fall back to the
+            # registry's own source filter.
+            live_plugin_skills = _active_plugin_skill_names(info.agent)
             # Iterate a stable copy: the server's plugin warmup may prime the
             # shared registry from another thread while this list is built, and
             # growing a dict during iteration raises RuntimeError.
             for name, skill in list(registry._skills.items()):
-                # The registry carries every source, but the panel shows only
-                # what the user may see and invoke: ``managed`` (market) and
-                # ``user``/``project`` (hand-installed) skills are listed;
-                # build-bundled skills, hidden entries, and evolution-generated
-                # artifacts stay invisible.
                 if getattr(skill, "hidden", False):
                     continue
-                if skill.source == "bundled":
-                    continue
                 if _is_auto_generated_skill(skill):
+                    continue
+                if live_plugin_skills is not None:
+                    if name not in live_plugin_skills:
+                        continue
+                elif skill.source == "bundled":
                     continue
                 entry: dict[str, Any] = {
                     "name": name,
@@ -536,11 +590,11 @@ class SkillsHandlers:
     async def _h_install_skill(self, ws: Any, msg: ClientInstallSkill) -> None:
         """Install or replace a skill *as a plugin* through the unified pipeline.
 
-        Every skill install becomes a declarative plugin package (manifest
-        only, no code) under the user plugin root, so skills, MCP servers,
-        sub-agents and full plugins all share one install / enable /
-        uninstall pipeline. The package manifest declares
-        ``contributes.skills`` pointing at the package's ``SKILL.md``.
+        Every skill install becomes a standard EA Python plugin package under
+        the user plugin root, so skills, MCP servers, sub-agents and full
+        plugins all share one install / enable / uninstall pipeline.  The
+        package manifest declares ``provides_skills`` and its ``SKILL.md``
+        payload lives at ``<module>/skills/<skill>/SKILL.md``.
 
         Args:
             ws: The connection to answer.
@@ -567,8 +621,7 @@ class SkillsHandlers:
         """
         info = self._get_or_create_session()
         self._manager.touch(info.session_id)
-        from encre import shared_plugin_registry_raw
-        from encre import PackageSpec, install_package, skill_spec
+        from encre import install_package, shared_plugin_registry_raw, skill_spec
 
         registry = shared_plugin_registry_raw()
         try:
@@ -593,14 +646,14 @@ class SkillsHandlers:
                     root = _find_skill_root(tmpdir)
                     if root is None:
                         raise ValueError("No SKILL.md found in zip package")
-                    spec = PackageSpec(
-                        kind="skill",
-                        name=msg.name,
-                        description=f"Skill plugin: {msg.name}",
-                        entries=[{"name": msg.name, "path": "SKILL.md"}],
-                        source_dir=Path(root),
+                    skill_md = Path(root) / "SKILL.md"
+                    spec = skill_spec(
+                        msg.name,
+                        f"Skill plugin: {msg.name}",
+                        skill_md.read_text(encoding="utf-8"),
                         source="user",
                     )
+                    spec.source_dir = Path(root)
                     result = install_package(registry, spec)
                 finally:
                     shutil.rmtree(tmpdir, ignore_errors=True)
@@ -616,31 +669,22 @@ class SkillsHandlers:
             await self._send(ws, "skill_install_error", name=msg.name, message=str(e))
 
     @staticmethod
-    def _find_skill_plugin_dir(plugins_root: Any, skill_name: str) -> Any | None:
-        """Find the plugin package in *plugins_root* that provides *skill_name*.
+    def _find_skill_plugin(registry: Any, skill_name: str) -> tuple[str, Any] | None:
+        """Resolve the installed plugin package that provides *skill_name*.
 
-        Matches either a package named ``skill-<skill_name>`` or any
-        declarative manifest whose ``contributes.skills`` carries an entry
-        with that name. Returns the package directory, or ``None``.
+        Scans every registered manifest's ``provides_skills`` declaration
+        (generated skill packages are standard EA Python packages named
+        ``ea-plugin-skill-<name>``).  Returns ``(plugin_name, manifest)`` or
+        ``None`` when no package provides the skill.
         """
-        if not os.path.isdir(str(plugins_root)):
-            return None
-        direct = plugins_root / f"skill-{skill_name}"
-        if direct.is_dir():
-            return direct
-        for entry in sorted(os.listdir(str(plugins_root))):
-            pkg = plugins_root / entry
-            manifest_file = pkg / "encre-plugin.json"
-            if not pkg.is_dir() or not manifest_file.is_file():
-                continue
-            try:
-                data = json.loads(manifest_file.read_text(encoding="utf-8-sig"))
-            except Exception:
-                continue
-            for s in ((data.get("contributes") or {}).get("skills") or []):
-                s_name = s.get("name") if isinstance(s, dict) else str(s)
-                if s_name == skill_name:
-                    return pkg
+        wanted = str(skill_name).strip().lower().replace("_", "-")
+        for manifest in registry.list_all():
+            provided = [
+                str(s).strip().lower().replace("_", "-")
+                for s in (getattr(manifest, "provides_skills", None) or [])
+            ]
+            if wanted in provided:
+                return str(manifest.name), manifest
         return None
 
     async def _h_uninstall_skill(self, ws: Any, msg: ClientUninstallSkill) -> None:
@@ -666,32 +710,24 @@ class SkillsHandlers:
         """
         info = self._get_or_create_session()
         self._manager.touch(info.session_id)
-        from encre import shared_plugin_registry_raw
-        from encre import get_data_dir
+        from encre import shared_plugin_registry_raw, uninstall_package
 
         skill_name = msg.name
         registry = shared_plugin_registry_raw()
         try:
             # The package that provides this skill is resolved through the
             # unified plugin pipeline.
-            plugins_root = get_data_dir("plugins")
-            plugin_dir = self._find_skill_plugin_dir(plugins_root, skill_name)
-            if plugin_dir is None or not plugin_dir.is_dir():
+            found = self._find_skill_plugin(registry, skill_name)
+            if found is None:
                 await self._send(ws, "error",
                                  message=f"Skill '{skill_name}' is not installed as a plugin")
                 return
-            plugin_name = plugin_dir.name
-            manifest_file = plugin_dir / "encre-plugin.json"
-            try:
-                plugin_name = str(json.loads(
-                    manifest_file.read_text(encoding="utf-8-sig")).get("name")
-                    or plugin_name)
-            except Exception:
-                pass
-            registry.unregister(plugin_name)
-            registry.record_uninstalled(plugin_name)
-            shutil.rmtree(str(plugin_dir), ignore_errors=True)
-            logger.info("[uninstall_skill] removed plugin package %s", plugin_dir)
+            plugin_name, _manifest = found
+            if not uninstall_package(registry, plugin_name):
+                await self._send(ws, "error",
+                                 message=f"Failed to uninstall plugin '{plugin_name}'")
+                return
+            logger.info("[uninstall_skill] removed plugin package %s", plugin_name)
             info.agent.reload_plugins()
             await self.broadcast_plugin_changed(registry.snapshot_states())
             await self.broadcast_plugin_ui_sync()
@@ -729,27 +765,30 @@ class SkillsHandlers:
         info = self._get_or_create_session()
         self._manager.touch(info.session_id)
         from encre import shared_plugin_registry_raw
-        from encre import get_data_dir
+        from encre.plugins.integrity import forget_integrity
+
         registry = shared_plugin_registry_raw()
         try:
             # The user plugin root holds skill packages; the SKILL.md is
             # rewritten in place within that package directory.
-            plugin_dir = self._find_skill_plugin_dir(
-                get_data_dir("plugins"), msg.name)
-            if plugin_dir is None or not (plugin_dir / "SKILL.md").is_file():
+            found = self._find_skill_plugin(registry, msg.name)
+            if found is None:
                 await self._send(ws, "skill_install_error", name=msg.name,
                                  message=f"Skill '{msg.name}' is not installed as a plugin")
                 return
-            (plugin_dir / "SKILL.md").write_text(msg.content, encoding="utf-8")
-            plugin_name = plugin_dir.name
-            try:
-                plugin_name = str(json.loads(
-                    (plugin_dir / "encre-plugin.json").read_text(
-                        encoding="utf-8-sig")).get("name") or plugin_name)
-            except Exception:
-                pass
-            # Re-run discovery so the declarative plugin re-reads its SKILL.md,
-            # then re-sync the skills injected into the live agent.
+            plugin_name, manifest = found
+            pkg_dir = Path(str(getattr(manifest, "pkg_dir", "") or ""))
+            skill_files = sorted(pkg_dir.glob("*/skills/*/SKILL.md"))
+            if not skill_files:
+                await self._send(ws, "skill_install_error", name=msg.name,
+                                 message=f"Skill '{msg.name}' has no SKILL.md in plugin '{plugin_name}'")
+                return
+            skill_files[0].write_text(msg.content, encoding="utf-8")
+            # Package contents changed: drop the digest baseline so the next
+            # verification re-baselines the updated package.
+            forget_integrity(plugin_name)
+            # Re-run discovery so the package re-reads its SKILL.md, then
+            # re-sync the skills injected into the live agent.
             registry.reload_plugin(plugin_name)
             registry.discover_all()
             info.agent.reload_plugins()

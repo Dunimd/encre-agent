@@ -211,10 +211,11 @@
 
 /* ── Dialog (reusable modal) ─────────────────────────────────────── */
 .encre-dialog-overlay {
-  /* FIXED on <body>: the glass scrim covers the ENTIRE window — header,
-     sidebar, dock, tab bar — so a modal reads as window-level. Inline
-     dialogs (confirmIn / promptIn, card has `--inline`) stay absolute and
-     confined to their narrow container. */
+  /* App-scope dialogs are FIXED on <body>: the glass scrim covers the ENTIRE
+     window — header, sidebar, dock, tab bar — so a global modal reads as
+     window-level. Session/panel dialogs and inline widget dialogs carry
+     `--docked` and mount inside their own positioned surface instead
+     (see `.encre-dialog-overlay--docked` below). */
   position: fixed;
   inset: 0;
   /* The scrim IS the glass: `ui/glass.ts` marks it `[data-glass]` and lands
@@ -229,8 +230,12 @@
   animation: ea-motion-in var(--motion-enter) both;
 }
 
-.encre-dialog-overlay:has(> .encre-dialog-card--inline) {
+/* Docked dialogs belong to a page/panel/widget: they are painted inside that
+   positioned container, so the scrim covers ONLY its content area (matching
+   `.panel-editor`) while the app chrome and settings sidebar stay intact. */
+.encre-dialog-overlay.encre-dialog-overlay--docked {
   position: absolute;
+  border-radius: inherit;
 }
 
 /* A full-screen scrim must leave the platform window controls untouched —

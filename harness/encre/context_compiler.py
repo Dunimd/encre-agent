@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -47,7 +48,7 @@ import hashlib
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from enum import IntEnum
+from enum import Enum, IntEnum
 from typing import Any
 
 from encre.logging_config import get_logger
@@ -207,6 +208,73 @@ def _join_head_marker_tail(text: str, head_chars: int, tail_chars: int, marker: 
     return head + marker + tail
 
 
+class ContextTrust(str, Enum):
+    """Trust level attached to one compiled context block."""
+
+    SYSTEM = "system"
+    USER = "user"
+    TOOL = "tool"
+    RETRIEVED = "retrieved"
+    UNTRUSTED = "untrusted"
+
+    @property
+    def is_untrusted(self) -> bool:
+        """Whether content must stay outside the frozen system prompt."""
+        return self in (ContextTrust.RETRIEVED, ContextTrust.UNTRUSTED)
+
+
+@dataclass
+class ContextProvenance:
+    """Origin and lifecycle metadata for one context block.
+
+    Producers may attach this metadata by block name through
+    :attr:`ContextInputs.block_provenance`; the compiler fills deterministic
+    defaults from the section when a producer does not supply one.
+    """
+
+    source: str = ""
+    trust: ContextTrust = ContextTrust.SYSTEM
+    scope: str = ""
+    provenance: str = ""
+    timestamp: float = 0.0
+    freshness: str = ""
+    retention: str = ""
+    section: ContextSection | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-native representation."""
+        return {
+            "source": self.source,
+            "trust": self.trust.value,
+            "scope": self.scope,
+            "provenance": self.provenance,
+            "timestamp": self.timestamp,
+            "freshness": self.freshness,
+            "retention": self.retention,
+            "section": int(self.section) if self.section is not None else None,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ContextProvenance:
+        """Rebuild provenance metadata from :meth:`to_dict` output."""
+        raw_section = data.get("section")
+        section = ContextSection(int(raw_section)) if raw_section is not None else None
+        try:
+            trust = ContextTrust(str(data.get("trust", ContextTrust.SYSTEM.value)))
+        except ValueError:
+            trust = ContextTrust.UNTRUSTED
+        return cls(
+            source=str(data.get("source", "")),
+            trust=trust,
+            scope=str(data.get("scope", "")),
+            provenance=str(data.get("provenance", "")),
+            timestamp=float(data.get("timestamp", 0.0) or 0.0),
+            freshness=str(data.get("freshness", "")),
+            retention=str(data.get("retention", "")),
+            section=section,
+        )
+
+
 @dataclass
 class RetrievedFragment:
     """One retrieved past-session fragment handed to the context compiler."""
@@ -217,6 +285,12 @@ class RetrievedFragment:
     score: float
     #: Query-hit-centred excerpt of the session document.
     snippet: str
+    #: Originating system (defaults to past-session BM25 recall).
+    source: str = "memory.session_recall"
+    #: Lifecycle hints carried into the block provenance.
+    timestamp: float = 0.0
+    freshness: str = ""
+    retention: str = "session"
 
 
 @dataclass
@@ -245,6 +319,10 @@ class ContextInputs:
     retrieved_blocks: list[tuple[str, str]] = field(default_factory=list)
     #: Background enrichment blocks ``(name, content)`` in producer order.
     background_blocks: list[tuple[str, str]] = field(default_factory=list)
+    #: Optional per-block provenance keyed by emitted block name.
+    block_provenance: dict[str, ContextProvenance] = field(default_factory=dict)
+    #: Structured compaction boundary active for this request (if any).
+    compaction_boundary: dict[str, Any] = field(default_factory=dict)
     #: Model context window in tokens (0 = unknown, use the default budget).
     context_window: int = 0
     #: Tokens already consumed outside this compile (history, tools schema...).
@@ -271,11 +349,86 @@ class CompiledContext:
     block_hashes: dict[str, str] = field(default_factory=dict)
     #: Blocks whose content differs from the previous compile, in emit order.
     changed_blocks: list[tuple[str, str]] = field(default_factory=list)
+    #: Origin/trust metadata keyed by emitted block name.
+    block_provenance: dict[str, ContextProvenance] = field(default_factory=dict)
+    #: Compaction boundary active for this compile (empty when none).
+    compaction_boundary: dict[str, Any] = field(default_factory=dict)
+    #: Effective token budget used by this compile.
+    budget: int = 0
+    #: Token estimate of the compiled context (same as ``total_tokens``).
+    token_estimate: int = 0
+    #: Deterministic digest over the kept messages and ordered block hashes.
+    snapshot_hash: str = ""
 
     @property
     def total_tokens(self) -> int:
         """Sum of all per-section token counts."""
         return sum(self.sections_tokens.values())
+
+    def trusted_blocks(self) -> list[tuple[str, str]]:
+        """Blocks safe to bake into the frozen system prompt."""
+        return [
+            (name, content)
+            for name, content in self.blocks
+            if not self._provenance_for(name).trust.is_untrusted
+        ]
+
+    def untrusted_blocks(self) -> list[tuple[str, str]]:
+        """Blocks that must stay outside the frozen system prompt."""
+        return [
+            (name, content)
+            for name, content in self.blocks
+            if self._provenance_for(name).trust.is_untrusted
+        ]
+
+    def _provenance_for(self, name: str) -> ContextProvenance:
+        return self.block_provenance.get(name, ContextProvenance())
+
+
+@dataclass
+class ContextSnapshot:
+    """Persistable compiler snapshot for deterministic recovery."""
+
+    version: int = 2
+    block_hashes: dict[str, str] = field(default_factory=dict)
+    snapshot_hash: str = ""
+    token_estimate: int = 0
+    budget: int = 0
+    compaction_boundary: dict[str, Any] = field(default_factory=dict)
+    block_provenance: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-native representation."""
+        return {
+            "version": self.version,
+            "block_hashes": dict(self.block_hashes),
+            "snapshot_hash": self.snapshot_hash,
+            "token_estimate": self.token_estimate,
+            "budget": self.budget,
+            "compaction_boundary": dict(self.compaction_boundary),
+            "block_provenance": {
+                str(name): dict(meta)
+                for name, meta in self.block_provenance.items()
+            },
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ContextSnapshot:
+        """Rebuild a snapshot from :meth:`to_dict` output."""
+        hashes = data.get("block_hashes", {})
+        provenance = data.get("block_provenance", {})
+        boundary = data.get("compaction_boundary", {})
+        return cls(
+            version=int(data.get("version", 2) or 2),
+            block_hashes={str(k): str(v) for k, v in dict(hashes).items()},
+            snapshot_hash=str(data.get("snapshot_hash", "")),
+            token_estimate=int(data.get("token_estimate", 0) or 0),
+            budget=int(data.get("budget", 0) or 0),
+            compaction_boundary=dict(boundary) if isinstance(boundary, dict) else {},
+            block_provenance={
+                str(k): dict(v) for k, v in dict(provenance).items() if isinstance(v, dict)
+            },
+        )
 
 
 def _render_identity(inputs: ContextInputs) -> str:
@@ -406,7 +559,7 @@ def compile_context(
 
     # Pass 1: truncate every non-history section to its allocation.
     used_by_others = 0
-    rendered: list[tuple[str, str]] = []  # (block_name, kept content)
+    rendered: list[tuple[str, str, ContextSection]] = []  # (name, content, section)
     for section in present:
         if section == ContextSection.RECENT_HISTORY:
             continue
@@ -419,9 +572,11 @@ def compile_context(
         if not kept:
             continue
         if section in section_blocks and not removed:
-            rendered.extend(section_blocks[section])
+            rendered.extend(
+                (name, content, section) for name, content in section_blocks[section]
+            )
         else:
-            rendered.append((_SECTION_BLOCK_NAMES[section], kept))
+            rendered.append((_SECTION_BLOCK_NAMES[section], kept, section))
 
     # Pass 2: history keeps the newest messages; budget left unused by
     # the other sections flows back into the history budget.
@@ -443,15 +598,109 @@ def compile_context(
     # Assemble blocks in priority order and fingerprint them.  This is the
     # single change-detection implementation: the prompt phase consumes
     # ``changed_blocks`` instead of hashing blocks a second time.
-    compiled.blocks = rendered
+    compiled.blocks = [(name, content) for name, content, _section in rendered]
     compiled.text = "\n\n".join(content for _, content in compiled.blocks)
     previous = previous_hashes or {}
-    for name, content in compiled.blocks:
+    for name, content, section in rendered:
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
         compiled.block_hashes[name] = digest
+        supplied = inputs.block_provenance.get(name)
+        if supplied is None:
+            supplied = _default_provenance(section, name, inputs.retrieved_fragments)
+        elif supplied.section is None:
+            supplied = ContextProvenance(
+                source=supplied.source,
+                trust=supplied.trust,
+                scope=supplied.scope,
+                provenance=supplied.provenance,
+                timestamp=supplied.timestamp,
+                freshness=supplied.freshness,
+                retention=supplied.retention,
+                section=section,
+            )
+        compiled.block_provenance[name] = supplied
         if previous.get(name) != digest:
             compiled.changed_blocks.append((name, content))
+
+    compiled.compaction_boundary = dict(inputs.compaction_boundary)
+    compiled.budget = total_budget
+    compiled.token_estimate = compiled.total_tokens
+    snapshot_payload = {
+        "blocks": [[name, compiled.block_hashes[name]] for name, _ in compiled.blocks],
+        "messages": [
+            hashlib.sha256(_content_text(m.get("content", "")).encode("utf-8")).hexdigest()
+            for m in compiled.messages
+        ],
+        "compaction_boundary": compiled.compaction_boundary,
+    }
+    compiled.snapshot_hash = hashlib.sha256(
+        json.dumps(snapshot_payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()
     return compiled
+
+
+def _default_provenance(
+    section: ContextSection,
+    name: str,
+    fragments: list[RetrievedFragment],
+) -> ContextProvenance:
+    """Derive deterministic provenance metadata for a compiled block."""
+    if section is ContextSection.IDENTITY:
+        return ContextProvenance(
+            source="context.soul",
+            trust=ContextTrust.SYSTEM,
+            scope="session",
+            provenance="identity_files",
+            retention="session",
+            section=section,
+        )
+    if section is ContextSection.SAFETY_RULES:
+        return ContextProvenance(
+            source="context.rules",
+            trust=ContextTrust.SYSTEM,
+            scope="session",
+            provenance="rules_and_hints",
+            retention="session",
+            section=section,
+        )
+    if section is ContextSection.STEERING:
+        return ContextProvenance(
+            source="context.steering",
+            trust=ContextTrust.USER,
+            scope="turn",
+            provenance="user_interjection",
+            retention="turn",
+            section=section,
+        )
+    if section is ContextSection.RETRIEVED_MEMORY:
+        fragment = fragments[0] if fragments else None
+        return ContextProvenance(
+            source=fragment.source if fragment else "context.retrieval",
+            trust=ContextTrust.RETRIEVED,
+            scope="session",
+            provenance=f"recall:{name}",
+            timestamp=fragment.timestamp if fragment else 0.0,
+            freshness=fragment.freshness if fragment else "unknown",
+            retention=fragment.retention if fragment else "session",
+            section=section,
+        )
+    if section is ContextSection.TOOL_RESULTS:
+        return ContextProvenance(
+            source="context.tool_results",
+            trust=ContextTrust.TOOL,
+            scope="session",
+            provenance="tool_output",
+            retention="session",
+            section=section,
+        )
+    return ContextProvenance(
+        source="context.background",
+        trust=ContextTrust.SYSTEM,
+        scope="session",
+        provenance=name,
+        retention="session",
+        section=section,
+    )
 
 
 class ContextCompiler:
@@ -468,10 +717,46 @@ class ContextCompiler:
     def __init__(self, builder: Any = None) -> None:
         self.builder = builder
         self._previous_hashes: dict[str, str] = {}
+        self._snapshot_hash: str = ""
+        self._last_snapshot: ContextSnapshot | None = None
 
     def reset(self) -> None:
         """Forget the previous snapshot so the next compile re-emits all blocks."""
         self._previous_hashes.clear()
+        self._snapshot_hash = ""
+        self._last_snapshot = None
+
+    @property
+    def snapshot_hash(self) -> str:
+        """Digest of the most recently compiled snapshot ('' before first compile)."""
+        return self._snapshot_hash
+
+    def snapshot(self) -> ContextSnapshot:
+        """Return a persistable snapshot of the cross-turn block hashes."""
+        if self._last_snapshot is not None:
+            return ContextSnapshot(
+                version=self._last_snapshot.version,
+                block_hashes=dict(self._previous_hashes),
+                snapshot_hash=self._snapshot_hash,
+                token_estimate=self._last_snapshot.token_estimate,
+                budget=self._last_snapshot.budget,
+                compaction_boundary=dict(self._last_snapshot.compaction_boundary),
+                block_provenance={
+                    k: dict(v) for k, v in self._last_snapshot.block_provenance.items()
+                },
+            )
+        return ContextSnapshot(
+            block_hashes=dict(self._previous_hashes),
+            snapshot_hash=self._snapshot_hash,
+        )
+
+    def restore(self, snapshot: ContextSnapshot | dict[str, Any]) -> None:
+        """Restore a snapshot captured by :meth:`snapshot`."""
+        data = snapshot.to_dict() if isinstance(snapshot, ContextSnapshot) else snapshot
+        restored = ContextSnapshot.from_dict(data)
+        self._previous_hashes = dict(restored.block_hashes)
+        self._snapshot_hash = restored.snapshot_hash
+        self._last_snapshot = restored
 
     def compile(self, inputs: ContextInputs) -> CompiledContext:
         """Compile ``inputs`` and advance the snapshot to this result.
@@ -483,6 +768,18 @@ class ContextCompiler:
         """
         compiled = compile_context(inputs, previous_hashes=self._previous_hashes)
         self._previous_hashes.update(compiled.block_hashes)
+        self._snapshot_hash = compiled.snapshot_hash
+        self._last_snapshot = ContextSnapshot(
+            block_hashes=dict(self._previous_hashes),
+            snapshot_hash=self._snapshot_hash,
+            token_estimate=compiled.token_estimate,
+            budget=compiled.budget,
+            compaction_boundary=dict(compiled.compaction_boundary),
+            block_provenance={
+                name: provenance.to_dict()
+                for name, provenance in compiled.block_provenance.items()
+            },
+        )
         return compiled
 
 

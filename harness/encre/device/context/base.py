@@ -38,6 +38,8 @@ agent startup.
 """
 
 import asyncio
+import functools
+import inspect
 from abc import ABC, abstractmethod
 from typing import Any
 
@@ -49,10 +51,53 @@ class DeviceProvider(ABC):
     (whether the data requires explicit user consent / ``ask`` permission),
     and implement :meth:`collect` to return a JSON-safe ``dict`` describing
     the facet.  ``ready()`` reports whether the platform backend is usable.
+
+    Every subclass's :meth:`collect` and :meth:`collect_async` are wrapped
+    with the app-wide device permission check, so a disabled category can
+    never leak data even when a plugin or tool instantiates a provider
+    directly instead of going through :class:`DeviceContextManager`.
     """
 
     name: str = ""
     sensitive: bool = False
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        for method_name in ("collect", "collect_async"):
+            method = cls.__dict__.get(method_name)
+            if method is None or getattr(method, "_encre_device_guarded", False):
+                continue
+            if inspect.iscoroutinefunction(method):
+
+                @functools.wraps(method)
+                async def _guarded_async(
+                    self: Any, *args: Any, __method: Any = method, **kw: Any
+                ) -> Any:
+                    if not self.permission_allowed():
+                        return None
+                    return await __method(self, *args, **kw)
+
+                _guarded_async._encre_device_guarded = True  # type: ignore[attr-defined]
+                setattr(cls, method_name, _guarded_async)
+            else:
+
+                @functools.wraps(method)
+                def _guarded_sync(self: Any, *args: Any, __method: Any = method, **kw: Any) -> Any:
+                    if not self.permission_allowed():
+                        return None
+                    return __method(self, *args, **kw)
+
+                _guarded_sync._encre_device_guarded = True  # type: ignore[attr-defined]
+                setattr(cls, method_name, _guarded_sync)
+
+    def permission_allowed(self) -> bool:
+        """Return whether this provider's category is enabled app-wide."""
+        try:
+            from encre.device.permissions import is_device_provider_allowed
+
+            return is_device_provider_allowed(self.name)
+        except Exception:
+            return False
 
     @abstractmethod
     def collect(self) -> dict[str, Any] | None:

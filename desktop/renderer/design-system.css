@@ -96,15 +96,16 @@
   --motion-travel: 6px;
 
   /* ── Loop durations (functional infinite animations) ═══════════
-     Every spinner spins at one speed, every pulse breathes at one rate,
-     every shimmer sweeps at one rate. Instance classes pick the KEYFRAMES,
+     Every spinner spins at one speed (the unified .ea-spinner), every
+     pulse breathes at one rate. Instance classes pick the KEYFRAMES,
      never their own speed — that is what makes loading states across the
      app feel like one system instead of five unrelated widgets. Timing
      functions stay in each animation shorthand; reduced-motion opt-outs
      remain per-rule `animation: none` (zeroing these would busy-loop). */
   --loop-spin: 0.8s;
   --loop-pulse: 1.2s;
-  --loop-shimmer: 2s;
+  /* Connector-preview icon handoff (three-chevron flow, not a loader). */
+  --loop-indeterminate: 1.4s;
 
   /* Application-wide layout tokens. Components that need these dimensions
      must read them here rather than hard-coding px values. */
@@ -197,9 +198,10 @@
     --motion-travel: 0px;
   }
 
-  /* Keyframe animations carry their duration inline (`animation: spin 1s
-     linear infinite`), so the token reset above cannot reach them. This
-     override covers that gap, and stops endless spinners from looping. */
+  /* Keyframe animations carry their duration inline (`animation: spin
+     var(--loop-spin) linear infinite`), so the token reset above cannot reach
+     them. This override covers that gap, and stops endless spinners from
+     looping. */
   *,
   *::before,
   *::after {
@@ -742,8 +744,8 @@
    Generic, reusable animations. Anything that needs to fade in, fade
    out, spin or pulse references these instead of defining a near
    duplicate of its own. Component-specific motions — a dropdown growing
-   from its anchor, a shimmer sweep — stay next to the component that
-   owns them, since their shape is part of that component's identity. */
+   from its anchor — stay next to the component that owns them, since their
+   shape is part of that component's identity. */
 
 
 
@@ -774,6 +776,183 @@
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Unified loading ring — the ONE in-app loading animation.
+   EALoader's default mode renders this element, and every other busy /
+   loading indicator in the desktop UI (text rows, buttons, search,
+   automation, in-progress icons) uses the same ring. The startup splash
+   keeps its brand mark (assets/Encre-load.svg) and is the only exception.
+   Context tunes the box via --ea-spinner-size (12px inline default; the
+   centered EALoader mounts inherit 24px from .ea-loader--spinner). Ring
+   geometry, colour tokens and the shared --loop-spin cadence never vary.
+   ═══════════════════════════════════════════════════════════════════════ */
+.ea-spinner {
+  display: inline-block;
+  flex: none;
+  width: var(--ea-spinner-size, 12px);
+  height: var(--ea-spinner-size, 12px);
+  border: 2px solid var(--ea-spinner-track, var(--border));
+  border-top-color: var(--ea-spinner-head, var(--text-tertiary));
+  border-radius: 50%;
+  animation: spin var(--loop-spin) linear infinite;
+  vertical-align: middle;
+}
+/* Centered empty-state hosts (Worktrees, Library, generic loading):
+   ring only — no caption underneath. */
+.si-empty-center > .ea-spinner,
+.model-empty > .ea-spinner {
+  --ea-spinner-size: 20px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Unified drop hint — the ONE visual system for every drop target.
+   Composer file drops and the market add-plugin dropzone (plugin package /
+   zip) both render this block. The artwork is three folded cards: two
+   hairline ghost cards fanned clear of a central black rounded tile that
+   carries a light glyph, in both light and dark modes (the tile never flips
+   to white). Colours are monochrome and only follow the light/dark mode —
+   never the colour skins (ink / zhu / song / indigo) — so no skin tints the
+   artwork.
+   ═══════════════════════════════════════════════════════════════════════ */
+.ea-drop-hint {
+  --dh-tile: #111113;
+  --dh-tile-border: #26262b;
+  --dh-tile-ink: #f5f5f7;
+  --dh-ghost: #f6f6f8;
+  --dh-ghost-border: #dedee2;
+  --dh-ghost-ink: #9b9ba4;
+  --dh-shadow: 0 10px 24px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.1);
+  --dh-ghost-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+  --dh-title: #1a1a1c;
+  --dh-sub: #6b6b73;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-align: center;
+  pointer-events: none;
+}
+html[data-theme="dark"] .ea-drop-hint {
+  --dh-tile: #0e0e0f;
+  --dh-tile-border: #26262a;
+  --dh-tile-ink: #f2f2f4;
+  --dh-ghost: #1d1d21;
+  --dh-ghost-border: #34343b;
+  --dh-ghost-ink: #8f8f99;
+  --dh-shadow: 0 12px 28px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
+  --dh-ghost-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  --dh-title: #f2f2f4;
+  --dh-sub: #a3a3ad;
+}
+.ea-drop-hint-art {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 148px;
+  height: 128px;
+  margin-bottom: 4px;
+}
+.ea-drop-hint-ghost {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 54px;
+  height: 54px;
+  border: 1px solid var(--dh-ghost-border);
+  border-radius: var(--radius-lg);
+  background: var(--dh-ghost);
+  color: var(--dh-ghost-ink);
+  --icon-color: var(--dh-ghost-ink);
+  box-shadow: var(--dh-ghost-shadow);
+}
+.ea-drop-hint-ghost .lucide {
+  width: 19px;
+  height: 19px;
+  opacity: 0.85;
+  color: var(--dh-ghost-ink);
+}
+.ea-drop-hint-ghost--back {
+  transform: translate(-40px, -20px) rotate(-10deg);
+}
+.ea-drop-hint-ghost--front {
+  transform: translate(40px, 22px) rotate(10deg);
+}
+.ea-drop-hint-tile {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 68px;
+  height: 68px;
+  border: 1px solid var(--dh-tile-border);
+  border-radius: var(--radius-lg);
+  background: var(--dh-tile);
+  color: var(--dh-tile-ink);
+  /* The global `.lucide` rule inks icons with `--icon-color`; pin it to the
+     tile ink so the glyph follows the tile in both modes. */
+  --icon-color: var(--dh-tile-ink);
+  box-shadow: var(--dh-shadow);
+}
+.ea-drop-hint-tile > .lucide {
+  width: 30px;
+  height: 30px;
+  stroke-width: 1.75;
+  color: var(--dh-tile-ink);
+}
+.ea-drop-hint-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--dh-title);
+}
+.ea-drop-hint-sub {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--dh-sub);
+}
+.ea-drop-hint-sub:empty {
+  display: none;
+}
+.ea-drop-hint--compact .ea-drop-hint-art {
+  width: 72px;
+  height: 60px;
+  margin-bottom: 0;
+}
+.ea-drop-hint--compact .ea-drop-hint-ghost {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-md);
+}
+.ea-drop-hint--compact .ea-drop-hint-ghost .lucide {
+  width: 10px;
+  height: 10px;
+}
+.ea-drop-hint--compact .ea-drop-hint-ghost--back {
+  transform: translate(-19px, -10px) rotate(-10deg);
+}
+.ea-drop-hint--compact .ea-drop-hint-ghost--front {
+  transform: translate(19px, 11px) rotate(10deg);
+}
+.ea-drop-hint--compact .ea-drop-hint-tile {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-md);
+}
+.ea-drop-hint--compact .ea-drop-hint-tile > .lucide {
+  width: 16px;
+  height: 16px;
+}
+.ea-drop-hint--compact .ea-drop-hint-title {
+  font-size: 13px;
+}
+.ea-drop-hint--compact .ea-drop-hint-sub {
+  font-size: 11.5px;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -944,9 +1123,7 @@
   --loop-tick: 420ms;
   --loop-beat: 650ms;
   --loop-quick: 0.25s;
-  --loop-progress: 1.1s;
   --loop-hold: 1100ms;
-  --loop-indeterminate: 1.4s;
   --loop-breathe: 1.6s;
   --loop-drift: 9s;
   --loop-ambient: 14s;

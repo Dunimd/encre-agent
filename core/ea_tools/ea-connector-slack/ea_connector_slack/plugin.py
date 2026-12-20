@@ -100,7 +100,7 @@ class _SlackConnectorPlugin(EncrePlugin):
     manifest = PluginManifest(
         name="ea-connector-slack",
         display_name="Slack",
-        icon="slack",
+        icon="hash",
         version="0.5.1",
         description="EA (Encre Agent) system-default connector: Slack.",
         author="Dunimd Team <dunimd@outlook.com>",

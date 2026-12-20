@@ -25,11 +25,15 @@
  * chart on the right, centred together as one composition. Nothing else — no
  * page title, no totals, no hint text.
  *
- * Every number shown comes from the {@link DataProvider} (core's
- * `datacenter_survey`): tiles show real file counts and bytes, the chart's
- * slices are weighted by bytes on disk, and hovering reveals the same figures
- * in the centre. Before the survey lands the page renders at zero and repaints
- * when it arrives.
+ * A tile is its icon and its name, nothing more: no module count, no byte
+ * figure. The one number the page shows is the size (bytes on disk) in the
+ * chart's centre, and it is always a bare figure — never a "total" label and
+ * never a file count. Hovering a tile or a slice swaps the figure to that
+ * category's size; leaving restores the install-wide total.
+ *
+ * Every number comes from the {@link DataProvider} (core's `datacenter_survey`)
+ * and the chart's slices are weighted by bytes on disk. Before the survey lands
+ * the page shows a spinner and repaints when it arrives.
  *
  * The category tiles double as the chart's legend: each tile's icon chip is
  * painted in the same hue as its slice, so no separate legend is needed.
@@ -41,6 +45,7 @@ import { t } from "../i18n.js";
 import { PieChart } from "./pie.js";
 import { CATEGORIES } from "./registry.js";
 import { formatBytes } from "../../core/format.js";
+import { loadingCenter } from "../../ui/primitives.js";
 import type { CategoryCount, DataProvider } from "./types.js";
 
 export interface HomeOptions {
@@ -48,8 +53,6 @@ export interface HomeOptions {
   /** Fired when the user activates a category tile or a chart slice. */
   onOpen(categoryId: string): void;
 }
-
-export { formatBytes };
 
 export class HomeView {
   private readonly root: HTMLElement;
@@ -59,11 +62,10 @@ export class HomeView {
   private tiles = new Map<string, HTMLButtonElement>();
   private counts: CategoryCount[] = [];
 
-  private centerName!: HTMLElement;
   private centerNum!: HTMLElement;
-  private centerUnit!: HTMLElement;
 
   private hovered: string | null = null;
+  private loaded = false;
 
   constructor(parent: HTMLElement, opts: HomeOptions) {
     // Own wrapper appended to the tab's container — the container belongs to
@@ -71,26 +73,24 @@ export class HomeView {
     // wrapper in destroy().
     this.root = document.createElement("div");
     this.root.className = "dc-home";
+    this.root.style.position = "relative";
     parent.appendChild(this.root);
     this.opts = opts;
     this.root.innerHTML = `
-      <div class="dc-home-main">
+      <div class="dc-home-main" style="display:none">
         <div class="dc-cat-col" role="list"></div>
         <div class="dc-chart-col">
           <div class="dc-pie-box">
             <svg class="dc-pie" viewBox="0 0 340 340" role="img"></svg>
             <div class="dc-pie-center">
-              <div class="dc-pc-name"></div>
               <div class="dc-pc-num"></div>
-              <div class="dc-pc-unit"></div>
             </div>
           </div>
         </div>
-      </div>`;
+      </div>
+      <div class="dc-home-loading" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center">${loadingCenter()}</div>`;
 
-    this.centerName = this.root.querySelector(".dc-pc-name") as HTMLElement;
     this.centerNum = this.root.querySelector(".dc-pc-num") as HTMLElement;
-    this.centerUnit = this.root.querySelector(".dc-pc-unit") as HTMLElement;
 
     this.buildTiles();
 
@@ -111,7 +111,12 @@ export class HomeView {
    * Tiles are rebuilt rather than patched: their labels come from `t()`, so a
    * locale change must re-run them, and four nodes are cheap to recreate.
    */
-  refresh(): void {
+  refresh(loaded?: boolean): void {
+    if (loaded !== undefined) this.loaded = loaded;
+    if (!this.loaded) return;
+    this.root.querySelector(".dc-home-loading")?.remove();
+    const main = this.root.querySelector(".dc-home-main") as HTMLElement | null;
+    if (main) main.style.display = "";
     this.counts = this.opts.provider.countsByCategory();
     this.buildTiles();
     this.pie.render(this.counts);
@@ -123,8 +128,6 @@ export class HomeView {
     col.textContent = "";
     this.tiles.clear();
     for (const cat of CATEGORIES) {
-      const c = this.counts.find((x) => x.id === cat.id);
-      const meta = `${t("datacenter.statModules", { n: String(cat.items.length) })} · ${formatBytes(c?.bytes ?? 0)}`;
       const tile = document.createElement("button");
       tile.type = "button";
       // Reuse the project's sidebar home card (`.si-home-card`) so the four
@@ -137,10 +140,7 @@ export class HomeView {
         <span class="dc-cat-ico" style="--dc-cat-color:${cat.color}">
           <i data-lucide="${cat.icon}" class="lucide si-home-icon"></i>
         </span>
-        <span class="dc-cat-txt">
-          <span class="dc-cat-name si-home-label">${t(cat.nameKey)}</span>
-          <span class="dc-cat-meta si-home-desc">${meta}</span>
-        </span>
+        <span class="dc-cat-name si-home-label">${t(cat.nameKey)}</span>
         <i data-lucide="chevron-right" class="lucide si-home-arrow dc-cat-go"></i>`;
 
       tile.addEventListener("click", () => this.opts.onOpen(cat.id));
@@ -154,7 +154,7 @@ export class HomeView {
     }
   }
 
-  /** Sets the shared hover state (tile highlight + slice lift + centre label). */
+  /** Sets the shared hover state (tile highlight + slice lift + centre figure). */
   setHover(id: string | null): void {
     this.hovered = id;
     this.pie.setHover(id);
@@ -165,27 +165,13 @@ export class HomeView {
     this.hovered = id;
     for (const [key, tile] of this.tiles) tile.classList.toggle("is-hover", key === id);
 
-    // Default state: the grand total across every category. Hovering a slice
-    // or a tile swaps it for that category's figures; leaving the chart
-    // restores the total.
-    if (!id) {
-      const bytes = this.counts.reduce((sum, x) => sum + x.bytes, 0);
-      const files = this.counts.reduce((sum, x) => sum + x.n, 0);
-      this.centerName.textContent = t("datacenter.total");
-      this.centerNum.textContent = formatBytes(bytes);
-      this.centerUnit.textContent = files
-        ? t("datacenter.statFiles", { n: String(files) })
-        : t("datacenter.statEmpty");
-      return;
-    }
-
-    const cat = CATEGORIES.find((c) => c.id === id);
-    const c = this.counts.find((x) => x.id === id);
-    const bytes = c?.bytes ?? 0;
-    const total = this.counts.reduce((sum, x) => sum + x.bytes, 0) || 1;
-
-    this.centerName.textContent = cat ? t(cat.nameKey) : "";
+    // The centre carries one figure and nothing else: the hovered category's
+    // size, or the install-wide total while nothing is hovered. No label, no
+    // file count -- the four tiles are the legend, so the hue alone identifies
+    // which figure is on screen.
+    const bytes = id
+      ? (this.counts.find((x) => x.id === id)?.bytes ?? 0)
+      : this.counts.reduce((sum, x) => sum + x.bytes, 0);
     this.centerNum.textContent = formatBytes(bytes);
-    this.centerUnit.textContent = t("datacenter.percent", { p: ((bytes / total) * 100).toFixed(1) });
   }
 }

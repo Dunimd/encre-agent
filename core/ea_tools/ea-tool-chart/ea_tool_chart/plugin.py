@@ -86,7 +86,15 @@ class _ChartPlugin(EncrePlugin):
         # Saving to ``output_path`` writes a file to disk, so the plugin
         # declares filesystem:write. Inline base64 output touches nothing
         # on disk; the grant covers the save-to-file path only.
-        permissions=['filesystem:write'],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # Every chart action renders through ``savefig`` to the caller's output path.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "file_write": ["**"],
+        },
     )
 
     def get_tools(self) -> list:

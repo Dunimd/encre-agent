@@ -95,7 +95,19 @@ class _NotifyPlugin(EncrePlugin):
         provides_tools=['notify'],
         provides_skills=["tool-notify"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # Native notifications are delivered by spawning the platform helper
+        # (``osascript`` on macOS, ``notify-send`` on Linux); Windows goes
+        # through ``ctypes`` instead and spawns nothing. Webhook delivery posts
+        # to a caller-supplied URL, which this engine cannot express as a
+        # network grant.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "process_spawn": ["notify-send", "osascript"],
+        },
     )
 
     def get_tools(self) -> list:

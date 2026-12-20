@@ -36,7 +36,7 @@ import type { DropdownOption } from "../ui/dropdown.js";
 import { t } from "../features/i18n.js";
 import { SEARCH_ENGINES } from "../features/browser.js";
 import { searchEngineIconSrc } from "../ui/icons.js";
-import { lucideIcon, settingsCard, settingsItemDivider, settingsItemInfo, settingsItemRow, settingsItemControl, modelEmpty } from "../ui/primitives.js";
+import { lucideIcon, settingsCard, settingsItemDivider, settingsItemInfo, settingsItemRow, settingsItemControl, modelEmpty, spinnerHtml } from "../ui/primitives.js";
 import { iconButton } from "../ui/icon-button.js";
 import { DEFAULT_TERM_WORD_SEPARATORS, type AssistKind } from "./settings.js";
 import { _assistNum, _assistFloat } from "./assist.js";
@@ -517,7 +517,7 @@ export async function _renderBrowserImportIntoImpl(this: any, root: HTMLElement,
       const label = t("settings.import");
       btn.disabled = true;
       btn.classList.add("is-busy");
-      btn.innerHTML = `${lucideIcon("loader-2", "lucide spin")} ${t("settings.importing")}`;
+      btn.innerHTML = `${spinnerHtml()} ${t("settings.importing")}`;
       try {
         const res = await api.importBrowserData(b.id, b.profilePath);
         if (res.success && res.data) {

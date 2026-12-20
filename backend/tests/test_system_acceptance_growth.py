@@ -77,7 +77,7 @@ from encre.improve.verification import SkillStatus, SkillVerifier
 from encre.memdir.judgment import Experience, MemoryCandidate, SignificanceJudge
 from encre.memdir.layers import (
     ARCHIVE_DECAY_THRESHOLD,
-    DECAY_HALF_LIFE_SECONDS,
+    DECAY_HALF_LIVES,
     DecayState,
     LinkRelation,
     MemoryEntry,
@@ -141,7 +141,9 @@ def _revision_lines(store: MemoryLayerStore, layer: str = "fact") -> int:
     path = store.layers_dir / f"{layer}.jsonl"
     if not path.is_file():
         return 0
-    return len([line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()])
+    # Layer files are encrypted at rest; the secure reader is the only
+    # supported way to count their revision records.
+    return len(read_jsonl(path))
 
 
 # Dimension A -- memory growth is bounded (repeated patterns merge into a
@@ -160,8 +162,10 @@ class TestBoundedMemoryGrowth:
         store = MemoryLayerStore(root=tmp_path / f"memory-{rounds}")
         text = "部署流程固定使用蓝环境，不要切换回绿环境"
 
-        for _ in range(rounds):
-            store.intake(_candidate(text, suggested_type="lesson"))
+        for i in range(rounds):
+            store.intake(
+                _candidate(text, suggested_type="lesson", session_id=f"sess-{i}")
+            )
         summary = store.consolidate()
 
         long_term = store.long_term()
@@ -172,8 +176,9 @@ class TestBoundedMemoryGrowth:
         assert summary["long_term"] == 1
         assert summary["long_term"] < rounds
         assert len(store.long_term()) < rounds
-        # Repetition is really observed: access_count accumulates across rounds (evidence of the merge).
-        assert long_term[0].decay.access_count == rounds
+        # Repetition is really observed: observations accumulates across
+        # rounds (evidence of the merge), while retrieval access stays at 0.
+        assert long_term[0].decay.observations == rounds
 
     def test_logical_growth_is_flat_across_gradient(self, tmp_path):
         """Cross-gradient comparison: logical entry count stays flat while naive accumulation grows linearly."""
@@ -182,8 +187,10 @@ class TestBoundedMemoryGrowth:
         for rounds in self.ROUND_GRADIENT:
             store = MemoryLayerStore(root=tmp_path / f"gradient-{rounds}")
             text = "每次发布前必须先跑数据库迁移，再启动服务"
-            for _ in range(rounds):
-                store.intake(_candidate(text, suggested_type="lesson"))
+            for i in range(rounds):
+                store.intake(
+                    _candidate(text, suggested_type="lesson", session_id=f"g-{i}")
+                )
             store.consolidate()
             measured[rounds] = len(store.long_term())
             naive[rounds] = rounds
@@ -207,8 +214,10 @@ class TestBoundedMemoryGrowth:
         rounds = 50
         store = MemoryLayerStore(root=tmp_path / "memory-revisions")
         text = "所有对外请求都必须带 trace id，方便排查"
-        for _ in range(rounds):
-            store.intake(_candidate(text, suggested_type="lesson"))
+        for i in range(rounds):
+            store.intake(
+                _candidate(text, suggested_type="lesson", session_id=f"r-{i}")
+            )
 
         logical = len(store.long_term())
         disk_lines = _revision_lines(store, "lesson")
@@ -403,43 +412,49 @@ class TestBoundedForgetting:
         store = MemoryLayerStore(root=root)
         low = MemoryEntry(
             content="a low importance transient observation about weather",
-            type="fact", importance=0.2,
-            decay=DecayState(last_access=self._BASE, access_count=1),
+            type="episode", importance=0.2,
+            decay=DecayState(
+                last_access=self._BASE, last_confirmed=self._BASE, access_count=1
+            ),
         )
         high = MemoryEntry(
             content="a high importance durable commitment to reproducibility",
-            type="fact", importance=0.9,
-            decay=DecayState(last_access=self._BASE, access_count=1),
+            type="episode", importance=0.9,
+            decay=DecayState(
+                last_access=self._BASE, last_confirmed=self._BASE, access_count=1
+            ),
         )
         store.store(low)
         store.store(high)
         return store, low, high
 
     def test_archive_fraction_rises_monotonically_and_never_deletes(self, tmp_path):
-        """Real decay: 20 days archives 1/2, 40 days archives 2/2; disk records only grow, never shrink."""
+        """Real decay: 30 days archives 1/2, 60 days archives 2/2; disk records only grow, never shrink."""
         store, low, high = self._seed(tmp_path / "memory-decay")
         before_lines = _revision_lines(store)
 
-        first = store.apply_decay(now=self._BASE + 20 * self._DAY)
-        score_20d_low = store.get(low.id).decay.decay_score
-        score_20d_high = store.get(high.id).decay.decay_score
-        fraction_20d = len(store.archived()) / len(store.long_term())
-        second = store.apply_decay(now=self._BASE + 40 * self._DAY)
-        fraction_40d = len(store.archived()) / len(store.long_term())
+        first = store.apply_decay(now=self._BASE + 30 * self._DAY, archive=True)
+        score_30d_low = store.get(low.id).decay.decay_score
+        score_30d_high = store.get(high.id).decay.decay_score
+        fraction_30d = len(store.archived()) / len(store.long_term())
+        second = store.apply_decay(now=self._BASE + 60 * self._DAY, archive=True)
+        fraction_60d = len(store.archived()) / len(store.long_term())
 
         assert first["scanned"] == 2
         assert first["archived"] == [low.id]
-        assert fraction_20d == 0.5
-        assert fraction_40d == 1.0
-        assert fraction_40d >= fraction_20d  # Monotonically non-decreasing
+        assert fraction_30d == 0.5
+        assert fraction_60d == 1.0
+        assert fraction_60d >= fraction_30d  # Monotonically non-decreasing
         assert second["already_archived"] == 1
 
-        # Real decay formula check: score = importance * 0.5 ** (age / half_life).
-        age = 20 * self._DAY
-        expected_low = 0.2 * 0.5 ** (age / DECAY_HALF_LIFE_SECONDS)
-        assert abs(score_20d_low - expected_low) < 1e-6
-        assert score_20d_low < ARCHIVE_DECAY_THRESHOLD
-        assert score_20d_high >= ARCHIVE_DECAY_THRESHOLD
+        # Real decay formula check: score = importance * 0.5 ** (age / half_life(type)).
+        # Episodes use the 14-day half-life from the type-aware table.
+        age = 30 * self._DAY
+        half_life = DECAY_HALF_LIVES["episode"]
+        expected_low = 0.2 * 0.5 ** (age / half_life)
+        assert abs(score_30d_low - expected_low) < 1e-6
+        assert score_30d_low < ARCHIVE_DECAY_THRESHOLD
+        assert score_30d_high >= ARCHIVE_DECAY_THRESHOLD
 
         # Archiving is not physical deletion: revision lines on disk only grow, and content survives reload.
         assert _revision_lines(store) >= before_lines
@@ -447,13 +462,13 @@ class TestBoundedForgetting:
         archived = store.archived()
         assert {entry.id for entry in archived} == {low.id, high.id}
         assert {entry.content for entry in archived} == {low.content, high.content}
-        assert len(read_jsonl(store.layers_dir / "semantic.jsonl")) >= before_lines
+        assert len(read_jsonl(store.layers_dir / "fact.jsonl")) >= before_lines
 
     def test_archived_is_invisible_to_recall_but_auditable(self, tmp_path):
         """Default recall cannot see archived entries; include_archived=True makes them auditable."""
         store, low, _high = self._seed(tmp_path / "memory-audit")
-        store.apply_decay(now=self._BASE + 40 * self._DAY)
-        assert low.decay.archived is True
+        store.apply_decay(now=self._BASE + 60 * self._DAY, archive=True)
+        assert store.get(low.id).decay.archived is True
 
         engine = RecallEngine(store, record_access=False)
         visible = engine.recall(low.content)

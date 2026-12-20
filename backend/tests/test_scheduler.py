@@ -916,12 +916,30 @@ class TestEncreSchedulerBasic:
         """
         sched = EncreScheduler()
         job_id = sched.schedule(name="Finished", prompt="...", fire_at=time.time() + 60)
-        job = sched.get_job(job_id)
-        assert job is not None
-        job.state = JobState.COMPLETED
+        fired_at = time.time()
+        kernel = sched._execution_kernel
+        claim = kernel.claim(
+            "scheduler_run:finished-once",
+            kind="scheduler_run",
+            payload={
+                "namespace": sched._history_namespace,
+                "job_id": job_id,
+                "name": "Finished",
+                "fired_at": fired_at,
+            },
+        )
+        kernel.settle(
+            claim,
+            ExecutionStatus.COMPLETED,
+            result={"started_at": fired_at, "state_label": "COMPLETED", "result": "Done"},
+        )
+        sched._invalidate_execution_cache()
 
         assert sched.list_jobs() == []
-        assert sched.list_jobs(include_finished=True) == [job]
+        finished = sched.list_jobs(include_finished=True)
+        assert len(finished) == 1
+        assert finished[0].id == job_id
+        assert finished[0].state == JobState.COMPLETED
 
     def test_verify_get_job_nonexistent_returns_none(self):
         """Validate that querying a non-existent job returns ``None``.
@@ -1107,15 +1125,16 @@ class TestRecurringMissedOccurrences:
 
         sched = EncreScheduler(durable_path=str(tmp_path / "jobs.json"))
         job_id = sched.schedule(name="10am job", prompt="...", cron="0 10 * * *")
-        job = sched.get_job(job_id)
-        assert job is not None
-        job.created_at = time.mktime(time.strptime("2026-08-07 09:30:00", "%Y-%m-%d %H:%M:%S"))
-        job.last_fired = None
+        definition = sched._jobs[job_id]
+        definition.created_at = time.mktime(time.strptime("2026-08-07 09:30:00", "%Y-%m-%d %H:%M:%S"))
+        definition.last_fired = None
         sched._started_at = now
 
         spawned = self._run_one_poll(sched, monkeypatch)
 
         assert spawned == []
+        job = sched.get_job(job_id)
+        assert job is not None
         assert job.state == JobState.PENDING
         assert job.last_fired == time.mktime(time.strptime("2026-08-07 10:00:00", "%Y-%m-%d %H:%M:%S"))
 
@@ -1133,15 +1152,16 @@ class TestRecurringMissedOccurrences:
 
         sched = EncreScheduler(durable_path=str(tmp_path / "jobs.json"))
         job_id = sched.schedule(name="10am job", prompt="...", cron="0 10 * * *")
-        job = sched.get_job(job_id)
-        assert job is not None
-        job.created_at = time.mktime(time.strptime("2026-08-05 09:00:00", "%Y-%m-%d %H:%M:%S"))
-        job.last_fired = time.mktime(time.strptime("2026-08-06 10:00:00", "%Y-%m-%d %H:%M:%S"))
+        definition = sched._jobs[job_id]
+        definition.created_at = time.mktime(time.strptime("2026-08-05 09:00:00", "%Y-%m-%d %H:%M:%S"))
+        definition.last_fired = time.mktime(time.strptime("2026-08-06 10:00:00", "%Y-%m-%d %H:%M:%S"))
         sched._started_at = now
 
         spawned = self._run_one_poll(sched, monkeypatch)
 
         assert spawned == []
+        job = sched.get_job(job_id)
+        assert job is not None
         assert job.state == JobState.PENDING
         assert job.last_fired == time.mktime(time.strptime("2026-08-07 10:00:00", "%Y-%m-%d %H:%M:%S"))
 
@@ -1158,15 +1178,14 @@ class TestRecurringMissedOccurrences:
 
         sched = EncreScheduler(durable_path=str(tmp_path / "jobs.json"))
         job_id = sched.schedule(name="10am job", prompt="...", cron="0 10 * * *")
-        job = sched.get_job(job_id)
-        assert job is not None
-        job.created_at = time.mktime(time.strptime("2026-08-06 09:00:00", "%Y-%m-%d %H:%M:%S"))
-        job.last_fired = time.mktime(time.strptime("2026-08-06 10:00:00", "%Y-%m-%d %H:%M:%S"))
+        definition = sched._jobs[job_id]
+        definition.created_at = time.mktime(time.strptime("2026-08-06 09:00:00", "%Y-%m-%d %H:%M:%S"))
+        definition.last_fired = time.mktime(time.strptime("2026-08-06 10:00:00", "%Y-%m-%d %H:%M:%S"))
         sched._started_at = time.mktime(time.strptime("2026-08-07 09:00:00", "%Y-%m-%d %H:%M:%S"))
 
         spawned = self._run_one_poll(sched, monkeypatch)
 
-        assert spawned == [job]
+        assert [job.id for job in spawned] == [job_id]
 
 
 # ===========================================================================
@@ -1289,10 +1308,12 @@ class TestJobCallbacks:
         asyncio.run(scheduler._execute_job(job))
 
         execution = scheduler.get_execution_history()[0]
-        assert job.state == JobState.COMPLETED
+        projected = scheduler.get_job(job_id)
+        assert projected is not None
+        assert projected.state == JobState.COMPLETED
         assert execution.session_id == fake_loop.received_session_id
         assert execution.session_id
-        assert scheduler.list_jobs(include_finished=True) == [job]
+        assert scheduler.list_jobs(include_finished=True) == [projected]
 
         start = next(data for event_type, data in events if event_type == "start")
         snapshot = next(data for event_type, data in events if event_type == "snapshot")

@@ -16,7 +16,6 @@ from encre.scheduler import (
     ScheduleType,
 )
 
-
 # ── enums ─────────────────────────────────────────────────────────────
 
 def test_schedule_type_members():

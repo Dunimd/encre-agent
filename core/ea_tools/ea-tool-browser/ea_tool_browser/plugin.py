@@ -76,7 +76,7 @@ class _BrowserPlugin(EncrePlugin):
         provides_tools=['browser'],
         provides_skills=["tool-browser"],
         activation_events=[],
-        permissions=[],
+        permissions=["tools:register"],
     )
 
     def get_tools(self) -> list:

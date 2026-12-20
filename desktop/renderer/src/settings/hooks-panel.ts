@@ -60,6 +60,7 @@ import { send } from "../core/ws.js";
 import type { ModeHookEntry, ModeHookScope, ModeHookWorkspace } from "../core/types.js";
 import {
   emptyState,
+  loadingCenter,
   modelFormHelpButton,
   modelFormLabel,
   modelFormRow,
@@ -67,9 +68,11 @@ import {
   lucideIcon,
   settingsCard,
 } from "../ui/primitives.js";
+import { isDataLoading } from "../core/data-load.js";
 import { iconButton } from "../ui/icon-button.js";
 import type { DropdownOption } from "../ui/dropdown.js";
 import { Dialog } from "../ui/dialog.js";
+import { runListReorder } from "../ui/drag.js";
 
 /** Event types the backend accepts, in UI order. */
 const HOOK_EVENTS: readonly string[] = [
@@ -121,6 +124,19 @@ function eventHint(event: string): string {
   const key = `settings.hooksEventHint_${event}`;
   const text = t(key);
   return text === key ? "" : text;
+}
+
+/** Shared option shapes for both hook editors (workspace dialog + mode lobby):
+ *  main label on the left, explanation as the dropdown's secondary hint. */
+function hookEventOptions(): DropdownOption[] {
+  return HOOK_EVENTS.map((ev) => ({ id: ev, label: ev, hint: eventHint(ev) }));
+}
+function hookTypeOptions(): DropdownOption[] {
+  return HOOK_TYPES.map((ty) => ({
+    id: ty,
+    label: t(`settings.hooksType_${ty}`),
+    hint: t(`settings.hooksTypeHint_${ty}`),
+  }));
 }
 
 /** Per-panel-instance UI state, kept out of the settings class itself. */
@@ -208,9 +224,11 @@ function panelHeader(tabStrip: string): string {
 /** General / automation: one flat table of hooks. */
 function renderScopeTable(scope: ModeHookScope, tabStrip: string): string {
   const hooks = entriesFor(scope);
-  const content = hooks.length === 0
-    ? emptyState("webhook", t("settings.hooksEmpty"))
-    : settingsCard() + renderHookTable(hooks) + "</div>";
+  const content = isDataLoading("hooks", hooks.length > 0)
+    ? loadingCenter()
+    : hooks.length === 0
+      ? emptyState("webhook", t("settings.hooksEmpty"))
+      : settingsCard() + renderHookTable(hooks) + "</div>";
   return `
     ${panelHeader(tabStrip)}
     ${content}`;
@@ -224,9 +242,11 @@ function renderScopeTable(scope: ModeHookScope, tabStrip: string): string {
  */
 function renderWorkspaceList(tabStrip: string): string {
   const rows = workspaces();
-  const content = rows.length === 0
-    ? emptyState("folder-tree", t("settings.hooksNoWorkspaces"))
-    : settingsCard() + renderWorkspaceTable(rows) + "</div>";
+  const content = isDataLoading("hooks", rows.length > 0)
+    ? loadingCenter()
+    : rows.length === 0
+      ? emptyState("folder-tree", t("settings.hooksNoWorkspaces"))
+      : settingsCard() + renderWorkspaceTable(rows) + "</div>";
   return `
     ${panelHeader(tabStrip)}
     ${content}`;
@@ -405,16 +425,8 @@ function bindPanel(panel: HTMLElement, host: any, v: HooksViewState): void {
  */
 function openWorkspaceHooksDialog(host: any, w: ModeHookWorkspace): void {
   const esc = (value: unknown): string => escapeHtml(value ?? "");
-  const eventOptions: DropdownOption[] = HOOK_EVENTS.map((ev) => ({
-    id: ev,
-    label: ev,
-    hint: eventHint(ev),
-  }));
-  const typeOptions: DropdownOption[] = HOOK_TYPES.map((ty) => ({
-    id: ty,
-    label: t(`settings.hooksType_${ty}`),
-    hint: t(`settings.hooksTypeHint_${ty}`),
-  }));
+  const eventOptions = hookEventOptions();
+  const typeOptions = hookTypeOptions();
 
   const newHook = (): ModeHookEntry => ({
     id: "",
@@ -479,7 +491,7 @@ function openWorkspaceHooksDialog(host: any, w: ModeHookWorkspace): void {
       </div>
       <div id="hook-detail-view" style="display:none"></div>`;
 
-  const { overlay, close } = host._showFormDialog(
+  const { overlay, close, registerDirtyProbe } = host._showFormDialog(
     `${t("settings.hooksWorkspaceTitle")} : ${w.name || w.path}`,
     bodyHtml,
     true,
@@ -518,6 +530,12 @@ function openWorkspaceHooksDialog(host: any, w: ModeHookWorkspace): void {
     (row as any)._hook = seed[i] ?? newHook();
     bindRow(row);
   });
+  // Hook fields are written straight to the row's `_hook` and the detail
+  // sub-page is torn down on Back, so probe the folded state as part of the
+  // shared dirty fingerprint.
+  registerDirtyProbe(() =>
+    rows().map((row) => JSON.stringify(rowHook(row))).join("|"),
+  );
 
   /** Reflect the row's state back into its compact display. */
   const syncRow = (row: HTMLElement): void => {
@@ -677,50 +695,12 @@ function openWorkspaceHooksDialog(host: any, w: ModeHookWorkspace): void {
     }
   });
 
-  // -- Drag-to-reorder (same HTML5 pattern as the model rows) ------------
-  let dragIdx: number | null = null;
-  list.addEventListener("dragstart", (e) => {
-    const handle = (e.target as HTMLElement).closest(".prov-model-drag");
-    if (!handle) return;
-    dragIdx = rows().indexOf(handle.closest("[data-hook-row]") as HTMLElement);
-    const dt = (e as DragEvent).dataTransfer;
-    if (!dt) return;
-    dt.setData("text/plain", String(dragIdx));
-    dt.effectAllowed = "move";
-  });
-  list.addEventListener("dragover", (e) => {
-    if (dragIdx === null) return;
-    e.preventDefault();
-    const dt = (e as DragEvent).dataTransfer;
-    if (dt) dt.dropEffect = "move";
-    const all = rows();
-    const target = all.findIndex((r) => {
-      const b = r.getBoundingClientRect();
-      return e.clientY >= b.top && e.clientY < b.bottom;
-    });
-    all.forEach((r) => r.classList.remove("drop-target"));
-    if (target >= 0 && target !== dragIdx) all[target].classList.add("drop-target");
-  });
-  list.addEventListener("drop", (e) => {
-    if (dragIdx === null) return;
-    e.preventDefault();
-    const all = rows();
-    let target = all.findIndex((r) => {
-      const b = r.getBoundingClientRect();
-      return e.clientY >= b.top && e.clientY < b.bottom;
-    });
-    if (target < 0) target = all.length - 1;
-    const from = dragIdx;
-    dragIdx = null;
-    all.forEach((r) => r.classList.remove("drop-target"));
-    if (target === from) return;
-    const srcRow = all[from];
-    if (from < target) all[target].after(srcRow);
-    else all[target].before(srcRow);
-  });
-  list.addEventListener("dragend", () => {
-    dragIdx = null;
-    rows().forEach((r) => r.classList.remove("drop-target"));
+  // -- Drag-to-reorder (shared sortable list binding) --------------------
+  runListReorder(list, {
+    itemSelector: "[data-hook-row]",
+    handleSelector: ".prov-model-drag",
+    dragKind: "row",
+    mode: "dom",
   });
 
   // -- Save the whole list ----------------------------------------------
@@ -774,16 +754,8 @@ function openHookDialog(host: any, scope: ModeHookScope, entry?: ModeHookEntry):
   const isEdit = !!entry;
   const esc = (value: unknown): string => escapeHtml(value ?? "");
 
-  const eventOptions: DropdownOption[] = HOOK_EVENTS.map((ev) => ({
-    id: ev,
-    label: ev,
-    hint: eventHint(ev),
-  }));
-  const typeOptions: DropdownOption[] = HOOK_TYPES.map((ty) => ({
-    id: ty,
-    label: t(`settings.hooksType_${ty}`),
-    hint: t(`settings.hooksTypeHint_${ty}`),
-  }));
+  const eventOptions = hookEventOptions();
+  const typeOptions = hookTypeOptions();
 
   const help = (hintKey: string): string => modelFormHelpButton(t(hintKey));
   const row = (

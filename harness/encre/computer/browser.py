@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -281,6 +282,10 @@ class EncreBrowserSession(BrowserTabMixin, BrowserInputMixin, BrowserElementMixi
 
     async def navigate(self, url: str) -> BrowserState:
         """Navigate to *url* and return updated BrowserState."""
+        from encre.ssrf import EncreSSRFGuard
+
+        if not EncreSSRFGuard().validate_url(str(url)):
+            raise ValueError(f"navigation blocked by SSRF policy: {url}")
         await self._ensure_browser()
         result = await self._transport.send("Page.navigate", {"url": url})
         if "errorText" in result:

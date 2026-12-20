@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
+# You may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -32,11 +33,12 @@ These tools speak the graph store's own primitives, nothing else:
   the direct write surface (arbitration, typed edges, decay feedback).
 - ``RecallEngine.recall`` -- spreading-activation retrieval over the graph.
 
-There is deliberately no file-layer bridge here: the human-editable memory
-directory (``MEMORY.md`` entrypoint plus ingested ``.md`` notes) is the
-user's channel and is wired into the graph by the loop's ingestion pass, not
-by these tools.  Node references are entry ids; ``md:<file>`` sources of
-ingested user notes resolve too.
+The human-editable memory directory (``MEMORY.md`` entrypoint plus ingested
+``.md`` notes) is wired into the graph by the loop's ingestion pass; node
+references are entry ids and ``md:<file>`` notes resolve too.  Unified notes
+are writable through ``memory_update`` / ``memory_merge`` (routed through the
+memory system's branch-preserving update path) so the model can consolidate
+related memories into one detailed note without bypassing the graph.
 
 Store binding: the production loop wires ONE ``MemoryLayerStore`` +
 ``RecallEngine`` per run (``LoopWiring._wire_memory_layers``), attaches the
@@ -53,6 +55,7 @@ always present regardless of plugin state.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from encre.pluginapi.tools import build_tool
@@ -101,10 +104,17 @@ def _layer_store(mem_dir: str):
         return store
     store = _LAYER_STORES.get(mem_dir)
     if store is None:
-        from encre.pluginapi.memory import MemoryLayerStore
+        try:
+            from encre.improve.evolution.engine import get_shared_evolution_engine
 
-        store = MemoryLayerStore()
-        store.ingest_memory_dir(mem_dir)
+            store = get_shared_evolution_engine().memory_layers
+            if mem_dir:
+                store.ingest_memory_dir(mem_dir)
+        except Exception:
+            from encre.pluginapi.memory import MemoryLayerStore
+
+            store = MemoryLayerStore()
+            store.ingest_memory_dir(mem_dir)
         _LAYER_STORES[mem_dir] = store
     return store
 
@@ -166,6 +176,48 @@ def _resolve_entry(store: Any, ref: str) -> Any:
     return None
 
 
+def _apply_entry_update(
+    store: Any,
+    entry: Any,
+    *,
+    content: str | None = None,
+    significance: float | None = None,
+    keywords: list[str] | None = None,
+) -> Any:
+    """Update a node, writing md notes through to their file as well.
+
+    Human notes (``source="md:<file>"``) are protected from automatic decay
+    but the model may still consolidate related memories into the unified
+    note via memory_update/memory_merge; the file is rewritten through the
+    secure store and the layer entry is updated with force so the change is
+    both visible in the note and indexed in the graph.
+    """
+    source = str(getattr(entry, "source", "") or "")
+    if source.startswith("md:"):
+        path = str((getattr(entry, "metadata", None) or {}).get("path") or "")
+        if content is not None:
+            if not path:
+                return None
+            from encre.memdir.system import EncreMemorySystem
+
+            memory_dir = str(Path(path).parent)
+            system = EncreMemorySystem(memory_dir)
+            system.update_memory(Path(path).name, content)
+        return store.update_entry(
+            entry.id,
+            content=content,
+            importance=significance,
+            keywords=keywords,
+            force=True,
+        )
+    return store.update_entry(
+        entry.id,
+        content=content,
+        importance=significance,
+        keywords=keywords,
+    )
+
+
 def _entry_label(entry: Any) -> str:
     """Human-facing label for a graph node (source file when ingested)."""
     source = str(entry.source or "")
@@ -192,7 +244,7 @@ def _entry_standing(entry: Any, long_term_ids: set[str]) -> str:
     if str(getattr(entry, "superseded_by", "") or ""):
         return "superseded"
     if bool(getattr(getattr(entry, "decay", None), "archived", False)):
-        return "archived"
+        return "faded"
     if str(getattr(entry, "id", "")) not in long_term_ids:
         return "buffered"
     return "live"
@@ -211,7 +263,7 @@ def _new_candidate(
 
     session = _resolve_session()
     session_metadata = getattr(session, "metadata", None) or {}
-    # A machine-initiated run (the Ember autonomy heartbeat) carries its origin
+    # A machine-initiated run (the Firmiana autonomy heartbeat) carries its origin
     # on the session face.  Propagate it so the node is classified
     # machine-generated downstream (protection, arbitration provenance,
     # rollback scoping) instead of masquerading as a user turn.
@@ -363,9 +415,9 @@ async def _memory_read_execute(**kwargs: Any) -> str:
     if entry.superseded_by:
         winner = store.get(entry.superseded_by)
         status = f"superseded by {_entry_label(winner) if winner else entry.superseded_by}"
-    elif status == "archived":
+    elif status == "faded":
         reason = str((getattr(entry, "metadata", {}) or {}).get("archived_reason", "") or "")
-        status = f"archived ({reason})" if reason else "archived"
+        status = f"faded ({reason})" if reason else "faded"
 
     link_parts: list[str] = []
     for edge in entry.links:
@@ -457,14 +509,15 @@ async def _memory_update_execute(**kwargs: Any) -> str:
         if not content and significance is None and not keywords:
             return "Error: provide content, significance or keywords to update."
 
-        updated = store.update_entry(
-            old.id,
+        updated = _apply_entry_update(
+            store,
+            old,
             content=content or None,
-            importance=significance,
+            significance=significance,
             keywords=keywords,
         )
         if updated is None:
-            return f"Error: node '{old.id}' could not be updated (it may be protected or archived)."
+            return f"Error: node '{old.id}' could not be updated (it may be protected or faded)."
         rewritten = bool(content) and content != str(old.content)
         reset = (
             " -- statement replaced, so the evidence ledger was reset: the new "
@@ -490,7 +543,7 @@ async def _memory_search_execute(**kwargs: Any) -> str:
     query = kwargs.get("query", "")
     top_k = kwargs.get("top_k", 5)
     type_filter = str(kwargs.get("type", "") or "").strip().lower()
-    include_archived = bool(kwargs.get("include_archived", False))
+    include_faded = bool(kwargs.get("include_faded", False))
 
     canonical_type = ""
     if type_filter:
@@ -513,13 +566,13 @@ async def _memory_search_execute(**kwargs: Any) -> str:
             str(query),
             top_k=limit,
             types=types,
-            include_archived=include_archived,
+            include_archived=include_faded,
         )
         associated = _recall_engine(mem_dir).recall(
             str(query),
             top_k=limit,
             record_access=True,
-            include_archived=include_archived,
+            include_archived=include_faded,
         )
         hits: list[Any] = []
         seen: set[str] = set()
@@ -604,8 +657,8 @@ async def _memory_link_execute(**kwargs: Any) -> str:
                 f"Target memory '{target}' not found in the graph. Use memory_search to locate it."
             )
 
-        # Supersede is arbitration, not a plain edge: the loser is tombstoned
-        # (kept for audit, hidden from recall) and the winner gains the
+        # Supersede is arbitration, not a plain edge: the loser is faded by
+        # lineage (kept for audit, hidden from recall) and the winner gains the
         # supersedes edge, so lineage stays traversable.  The loser also takes
         # a *contradiction* in its evidence ledger: being replaced is exactly
         # the outcome that says the old belief was wrong, and leaving the
@@ -618,7 +671,7 @@ async def _memory_link_execute(**kwargs: Any) -> str:
             penalty = " (contradiction recorded)" if contradicted else ""
             return (
                 f"'{_entry_label(tgt)}' was superseded by '{_entry_label(src)}' "
-                f"(tombstoned, hidden from recall, kept for audit){penalty}."
+                f"(faded by lineage, hidden from recall, kept for audit){penalty}."
             )
 
         store.link(src.id, tgt.id, relation, weight=weight)
@@ -640,18 +693,19 @@ async def _memory_status_execute(**kwargs: Any) -> str:
     mem_dir = _get_memory_dir()
     try:
         store = _layer_store(mem_dir)
-        long_term = store.long_term()
-        buffered = store.buffer()
-        archived = store.archived()
+        visible = store.visible_entries()
+        buffered = [e for e in store.buffer() if not e.decay.archived]
+        faded = store.archived()
+        all_entries = list(store.long_term()) + list(store.buffer())
     except Exception as e:
         return f"Error reading memory status: {e}"
 
     by_type: dict[str, int] = {}
-    for entry in long_term:
+    for entry in visible:
         by_type[str(entry.type)] = by_type.get(str(entry.type), 0) + 1
-    total_links = sum(len(entry.links) for entry in long_term)
-    superseded = sum(1 for entry in long_term if entry.superseded_by)
-    confidences = [float(entry.confidence) for entry in long_term if entry.confidence]
+    total_links = sum(len(entry.links) for entry in visible)
+    superseded = sum(1 for entry in all_entries if entry.superseded_by)
+    confidences = [float(entry.confidence) for entry in visible if entry.confidence]
     mean_conf = sum(confidences) / len(confidences) if confidences else 0.0
     evidence = store.evidence()
     awaited = sum(
@@ -663,13 +717,13 @@ async def _memory_status_execute(**kwargs: Any) -> str:
 
     lines = [
         "Memory graph status:",
-        f"- Long-term nodes: {len(long_term)} (by type: "
+        f"- Active nodes: {len(visible)} (by type: "
         + (", ".join(f"{k}={v}" for k, v in sorted(by_type.items())) or "none")
         + ")",
         f"- Buffered candidates (not yet promoted): {len(buffered)}"
         f" ({awaited} with at least one confirmed outcome)",
-        f"- Archived (decayed or contradicted, hidden from recall): {len(archived)}",
-        f"- Superseded (tombstoned, audit only): {superseded}",
+        f"- Faded (hidden from recall, preserved on disk): {len(faded)}",
+        f"- Superseded (faded by lineage, audit only): {superseded}",
         f"- Typed edges: {total_links}; mean confidence: {mean_conf:.2f}",
     ]
     lines.append("Outcome evidence (the only signal that moves belief):")
@@ -790,28 +844,36 @@ def _ref_list(raw: Any) -> list[str]:
     return [part.strip() for part in str(raw or "").split(",") if part.strip()]
 
 
-async def _memory_prune_execute(**kwargs: Any) -> str:
-    """Memory prune execute -- retire nodes from recall without deleting them.
+async def _memory_fade_execute(**kwargs: Any) -> str:
+    """Memory fade execute -- fade nodes out of recall without deleting them.
 
-    Pruning is the graph's reversible retirement primitive: the record and its
-    lineage stay on disk while the node drops out of recall and graph views,
-    and ``action="restore"`` brings it back.  It is the same archive/restore
-    pair the veto rollback uses, so anything Ember trims stays auditable and
-    undoable.
+    Fading is the graph's only retirement primitive: memory is never deleted,
+    only faded.  The record and its lineage stay on disk while the node drops
+    out of active recall and graph views, and ``action="restore"`` brings it
+    back.
 
     Args:
         kwargs: ``refs`` (comma separated or list), optional ``action``
-            (``prune`` default, or ``restore``) and ``reason``.
+            (``fade`` default, or ``restore``) and ``reason``.
     """
     refs = _ref_list(kwargs.get("refs") or kwargs.get("ref"))
     if not refs:
         return "Error: refs is required (comma separated or a list)."
-    action = str(kwargs.get("action", "prune") or "prune").strip().lower()
-    if action not in ("prune", "restore"):
-        return "Error: action must be 'prune' or 'restore'."
+    action = str(kwargs.get("action", "fade") or "fade").strip().lower()
+    if action not in ("fade", "restore"):
+        return "Error: action must be 'fade' or 'restore'."
     reason = str(kwargs.get("reason", "") or "").strip()
     try:
         store = _layer_store(_get_memory_dir())
+        if action == "fade":
+            visible_count = len(store.visible_entries())
+            if len(refs) > 20:
+                return "Error: too many refs for one fade call; fade in smaller batches."
+            if visible_count >= 2 and len(refs) > max(1, int(visible_count * 0.8)):
+                return (
+                    "Error: refusing to fade more than 80% of visible memory in "
+                    "one call; fade selectively or use the memory panel."
+                )
         lines: list[str] = []
         done = 0
         for ref in refs:
@@ -819,29 +881,29 @@ async def _memory_prune_execute(**kwargs: Any) -> str:
             if entry is None:
                 lines.append(f"- {ref}: not found")
                 continue
-            if action == "prune":
-                if store.archive_entry(entry.id, reason or "memory_prune"):
+            if action == "fade":
+                if store.archive_entry(entry.id, reason or "memory_fade"):
                     done += 1
-                    lines.append(f"- {entry.id}: pruned (restore with action=restore)")
+                    lines.append(f"- {entry.id}: faded (preserved; restore with action=restore)")
                 else:
-                    lines.append(f"- {entry.id}: protected, not pruned")
-            elif store.restore_entry(entry.id, reason or "memory_prune"):
+                    lines.append(f"- {entry.id}: protected, not faded")
+            elif store.restore_entry(entry.id, reason or "memory_fade"):
                 done += 1
                 lines.append(f"- {entry.id}: restored")
             else:
                 lines.append(f"- {entry.id}: restore failed")
-        verb = "pruned" if action == "prune" else "restored"
+        verb = "faded" if action == "fade" else "restored"
         return f"{done}/{len(refs)} node(s) {verb}.\n" + "\n".join(lines)
     except Exception as e:
-        return f"Error pruning memory: {e}"
+        return f"Error fading memory: {e}"
 
 
 async def _memory_merge_execute(**kwargs: Any) -> str:
     """Memory merge execute -- fold duplicate nodes into one survivor.
 
-    The target keeps its identity; every source is tombstoned through
-    ``supersede`` so the lineage stays traversable and the merge stays
-    auditable.  When ``content`` is given it replaces the target statement and
+    The target keeps its identity; every source is faded by lineage through
+    ``supersede`` (never deleted) so the lineage stays traversable and the
+    merge stays auditable.  When ``content`` is given it replaces the target statement and
     the evidence ledger resets, because a merged sentence must earn its
     confidence again instead of inheriting the sources' authority.
 
@@ -869,16 +931,37 @@ async def _memory_merge_execute(**kwargs: Any) -> str:
             return f"Memory node '{target_ref}' not found. Use memory_search to locate it."
         rewritten = False
         if content or keywords:
-            updated = store.update_entry(
-                target.id,
+            updated = _apply_entry_update(
+                store,
+                target,
                 content=content or None,
                 keywords=keywords or None,
             )
             if updated is None:
-                return f"Error: node '{target.id}' could not be updated (protected or archived)."
+                return f"Error: node '{target.id}' could not be updated (protected or faded)."
             rewritten = bool(content) and content != str(target.content)
         merged: list[str] = []
         failed: list[str] = []
+        loader = getattr(store, "load_detail", None)
+
+        def _full_text(entry: Any) -> str:
+            text = str(getattr(entry, "content", "") or "")
+            if callable(loader):
+                try:
+                    loaded = str(loader(entry) or "")
+                except Exception:
+                    loaded = ""
+                if loaded.strip():
+                    text = loaded
+            return text
+
+        merged_text = content or _full_text(target)
+        try:
+            from encre.memdir.judgment import _lexicon_tokenize
+        except Exception:
+            def _lexicon_tokenize(text: str) -> list[str]:
+                return str(text).split()
+        target_tokens = set(_lexicon_tokenize(merged_text))
         for ref in source_refs:
             source = _resolve_entry(store, ref)
             if source is None:
@@ -887,6 +970,18 @@ async def _memory_merge_execute(**kwargs: Any) -> str:
             if source.id == target.id:
                 failed.append(f"{source.id}: same as target")
                 continue
+            # Do not retire a source that carries a detail the survivor lacks:
+            # a merge must preserve every fact, not hide the source behind a
+            # lossy summary.  The caller can pass `content` covering all facts.
+            source_tokens = set(_lexicon_tokenize(_full_text(source)))
+            if source_tokens and target_tokens:
+                overlap = len(source_tokens & target_tokens) / len(source_tokens)
+                if overlap < 0.7:
+                    failed.append(
+                        f"{source.id}: carries details not in target; "
+                        "pass content preserving every fact"
+                    )
+                    continue
             if store.supersede(source.id, target.id):
                 merged.append(source.id)
             else:
@@ -910,11 +1005,12 @@ memory_create_tool = build_tool(
     name="memory_create",
     ui=_MEMORY_UI,
     description=(
-        "Intake a new memory node into the persistent memory graph. The node "
-        "lands in the short-term buffer and becomes durable only after "
-        "confirmed outcomes, or once a second independent session observes the "
-        "same statement; recall and links never promote it. Duplicates merge "
-        "into the existing node instead of duplicating. "
+        "Create a durable memory node in the persistent memory graph. A manual "
+        "write commits straight to long-term memory under the requested type "
+        "(it bypasses the intake similarity heuristic, so the node is not "
+        "silently re-routed); consolidation may merge it later through the "
+        "curator's reviewable path. Memory is never deleted, only faded: use "
+        "memory_fade to hide a node from recall while preserving its record. "
         "Use this to record durable facts, user preferences, decisions, "
         "lessons learned, or episodes that future sessions should recall. "
         "Use type=commitment when the user commits to doing something by a "
@@ -923,18 +1019,18 @@ memory_create_tool = build_tool(
         "automatically. "
         "Do NOT use this for ephemeral scratch data (use todo/task tools) or "
         "to correct an existing memory in place (use memory_update). "
+        "To consolidate related memories into a unified detailed note, update "
+        "the md:<name>.md ref directly (the note file is rewritten and re-indexed). "
         "Tips: search first (memory_search) to avoid duplicates; `type` "
         "classifies the node for richer recall (fact/preference/decision/"
         "lesson/entity/episode/commitment); `significance` (0.0-1.0) sets how "
         "much this matters and raises its resistance to decay; `reason` "
         "records why this is worth remembering; `keywords` lists the key "
         "terms (full names, fixed phrases) so the tokenizer keeps them whole. "
-        "Pitfalls: a new node starts provisional -- it is recallable but "
-        "stays in the short-term buffer until outcomes confirm it, or until "
-        "a second independent session observes the same statement. Linking or "
-        "re-searching it does not promote it, so do not try to force a node "
-        "durable that way. Node ids are the primary handle -- use the id "
-        "echoed in the result for memory_read/memory_link."
+        "Pitfalls: the store applies its own write-time math (confidence, "
+        "decay, dedup, arbitration) to whatever you write; links and recall "
+        "never promote or strengthen a node. Node ids are the primary handle "
+        "-- use the id echoed in the result for memory_read/memory_link."
     ),
     input_schema={
         "type": "object",
@@ -1012,8 +1108,8 @@ memory_read_tool = build_tool(
         "or to inspect the user profile (use memory_profile). "
         "Tips: notes the user edited by hand can be referenced as filenames "
         "too -- they enter the graph through ingestion. "
-        "Pitfalls: a node whose status says superseded is kept only for "
-        "audit; follow the status pointer to the live replacement."
+        "Pitfalls: faded and superseded nodes are preserved for audit; use "
+        "memory_fade action=restore to bring a faded node back."
     ),
     input_schema={
         "type": "object",
@@ -1051,9 +1147,11 @@ memory_update_tool = build_tool(
         "record a relation between two existing nodes (use memory_link); "
         'contradiction arbitration is `memory_link(relation="supersedes")`. '
         "Tips: omit fields you do not want to change; `type` must match the "
-        "existing node. "
-        "Pitfalls: protected nodes (user-authored notes, human directives) "
-        "cannot be rewritten."
+        "existing node; pass an ingested note as md:<name>.md to rewrite that "
+        "unified note file with consolidated details (the file is rewritten and "
+        "re-indexed; old revisions stay in the layer log). "
+        "Pitfalls: ordinary protected nodes (human directives) refuse rewrites; "
+        "only md: memory notes are writable through this path."
     ),
     input_schema={
         "type": "object",
@@ -1126,9 +1224,9 @@ memory_search_tool = build_tool(
         "Tips: write the query as a natural-language question for best "
         "recall; raise `top_k` to broaden the result set; narrow with `type` "
         "(fact/preference/decision/lesson/entity/episode) or pass "
-        "`include_archived` to reach decayed nodes; hits are annotated with "
+        "`include_faded` to reach faded nodes; hits are annotated with "
         "freshness, node confidence, lifecycle standing (live/buffered/"
-        "archived/superseded), the evidence ledger, and the link path when "
+        "faded/superseded), the evidence ledger, and the link path when "
         "they were reached by spreading rather than a direct match. "
         "Pitfalls: a search records a *retrieval* only -- being relevant to "
         "your query neither strengthens a memory nor promotes a buffered "
@@ -1161,11 +1259,11 @@ memory_search_tool = build_tool(
                 ],
                 "description": "Restrict results to one graph node type; omitted means all types.",
             },
-            "include_archived": {
+            "include_faded": {
                 "type": "boolean",
                 "description": (
-                    "Include decayed/archived nodes (hidden from recall by "
-                    "default); defaults to false."
+                    "Include faded nodes (hidden from recall by default but "
+                    "preserved on disk); defaults to false."
                 ),
             },
             "refresh": {
@@ -1195,9 +1293,9 @@ memory_link_tool = build_tool(
         "ingested-note filename). This shapes the associative recall "
         "surface: links are the paths spreading activation travels, so a "
         "linked cluster is recalled together. `supersedes` is special -- it "
-        "arbitrates contradictions: the target is tombstoned (kept for "
+        "arbitrates contradictions: the target is faded by lineage (kept for "
         "audit, hidden from recall) and the source becomes the live "
-        "replacement. "
+        "replacement; nothing is deleted. "
         "Use this to record causal chains (causes), supporting evidence "
         "(supports), refinements (refines), corrections (supersedes), or "
         "plain associations (mentions). "
@@ -1207,9 +1305,9 @@ memory_link_tool = build_tool(
         "Tips: node ids are echoed by every memory tool; `weight` (0.0-2.0) "
         "scales edge strength for recall spreading. Links never promote a "
         "buffered node or strengthen belief. "
-        "Pitfalls: supersedes permanently hides the loser from normal "
-        "recall and records a contradiction against it, so the evidence "
-        "ledger shows the old belief was wrong; edges are not deduplicated "
+        "Pitfalls: supersedes hides the loser from normal recall while "
+        "keeping it in the lineage, and records a contradiction against it, "
+        "so the evidence ledger shows the old belief was wrong; edges are not deduplicated "
         "across relations -- linking the same pair twice with different "
         "relations creates two edges."
     ),
@@ -1232,7 +1330,7 @@ memory_link_tool = build_tool(
                     "co_occurs",
                 ],
                 "description": (
-                    "Edge relation; 'supersedes' tombstones the target (contradiction arbitration)."
+                    "Edge relation; 'supersedes' fades the target by lineage (contradiction arbitration, never deleted)."
                 ),
             },
             "target": {
@@ -1257,14 +1355,15 @@ memory_status_tool = build_tool(
     name="memory_status",
     ui=_MEMORY_UI,
     description=(
-        "Introspect the memory graph: node counts by type, buffered "
-        "candidates awaiting promotion, archived nodes, tombstoned "
-        "supersessions, edge totals, mean node confidence, and the outcome "
-        "evidence ledger (confirmed vs contradicted vs merely retrieved). "
+        "Introspect the memory graph: active node counts by type, buffered "
+        "candidates awaiting promotion, faded nodes (hidden from recall but "
+        "preserved), superseded lineage nodes, edge totals, mean node "
+        "confidence, and the outcome evidence ledger (confirmed vs "
+        "contradicted vs merely retrieved). "
         "Use this to check memory health before/after large memory work, to "
         "find out whether the buffer is hoarding candidates that never get "
         "confirmed, or to explain why a memory is not being recalled (it may "
-        "be archived or superseded). "
+        "be faded or superseded). "
         "Do NOT use it to list individual memories (use memory_search) or to "
         "read one memory's content (use memory_read). "
         "Tips: run it once before bulk memory_link sessions to see what "
@@ -1337,17 +1436,19 @@ memory_profile_tool = build_tool(
     is_readonly=lambda args: args.get("value") is None,
 )
 
-memory_prune_tool = build_tool(
-    name="memory_prune",
+memory_fade_tool = build_tool(
+    name="memory_fade",
     ui=_MEMORY_UI,
     description=(
-        "Retire memory nodes from recall, or bring them back, without deleting the record.\n\n"
-        "Use this to trim noise, stale candidates or duplicates already folded with "
-        "memory_merge. Pruning is reversible: action=restore returns the node.\n"
+        "Fade memory nodes out of active recall, or restore them. Memory is never "
+        "deleted, only faded: the record and its lineage stay on disk while the node "
+        "drops out of recall and graph views.\n\n"
+        "Use this to fade noise, stale candidates or duplicates already folded with "
+        "memory_merge. Fading is reversible: action=restore returns the node.\n"
         "Do NOT use it to correct a statement (use memory_update) or to contradict one "
         "(use memory_link with relation=supersedes).\n"
         "Tips: pass several refs at once; human-protected nodes are refused.\n"
-        "Pitfalls: pruning hides the node from recall immediately, so confirm the ref "
+        "Pitfalls: fading hides the node from recall immediately, so confirm the ref "
         "with memory_search first."
     ),
     input_schema={
@@ -1362,17 +1463,17 @@ memory_prune_tool = build_tool(
             },
             "action": {
                 "type": "string",
-                "enum": ["prune", "restore"],
-                "description": "prune (default) retires the nodes; restore brings them back.",
+                "enum": ["fade", "restore"],
+                "description": "fade (default) hides nodes from active recall; restore brings them back.",
             },
             "reason": {
                 "type": "string",
-                "description": "Optional audit note stored with the retirement.",
+                "description": "Optional audit note stored with the fade.",
             },
         },
         "required": ["refs"],
     },
-    execute=_memory_prune_execute,
+    execute=_memory_fade_execute,
     intents=["general", "coding", "research"],
     category="memory",
     semantic_type="write",
@@ -1385,9 +1486,9 @@ memory_merge_tool = build_tool(
     ui=_MEMORY_UI,
     description=(
         "Fold duplicate memory nodes into one surviving node, keeping the lineage.\n\n"
-        "The target keeps its identity; every source is tombstoned with a supersedes "
-        "edge, so the merge stays auditable and reversible. Pass content to replace the "
-        "target statement with a merged wording.\n"
+        "The target keeps its identity; every source is faded by lineage with a "
+        "supersedes edge (never deleted), so the merge stays auditable and reversible. "
+        "Pass content to replace the target statement with a merged wording.\n"
         "Do NOT use it to correct a single node (use memory_update) or to link related "
         "but distinct memories (use memory_link).\n"
         "Tips: prefer the node with the strongest evidence as target; list every "
@@ -1400,7 +1501,9 @@ memory_merge_tool = build_tool(
         "properties": {
             "target": {
                 "type": "string",
-                "description": "Entry id of the node that survives the merge.",
+                "description": (
+                    "Entry id (or md:<name>.md note) of the node that survives the merge."
+                ),
             },
             "sources": {
                 "type": "string",

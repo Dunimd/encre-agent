@@ -52,6 +52,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from encre.events.retry import RetryObservation
 from encre.logging_config import get_logger
 from encre.utils.types import (
     Artifact,
@@ -68,7 +69,6 @@ from encre.utils.types import (
     PlanUpdate,
     QuestionRequest,
     Reference,
-    RetryNotice,
     SystemMessage,
     TextDelta,
     ThinkingDelta,
@@ -311,7 +311,7 @@ def _project(event: Any, snapshot: SessionSnapshot | None) -> WireFrame | None:
             {"notice_id": event.notice_id, "anchor_id": event.anchor_id},
         )
 
-    if isinstance(event, RetryNotice):
+    if isinstance(event, RetryObservation):
         # One frame for every retry source: the client renders a single
         # "retrying" line and needs no knowledge of which layer decided to
         # retry, only why and for how long.

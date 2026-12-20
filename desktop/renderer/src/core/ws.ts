@@ -310,6 +310,32 @@ export function sendSetCdpUrl(url: string): void {
   send({ type: "browser_cdp_url", url, session_id: getState().sessionId });
 }
 
+/** Asks the server to run one Office plugin tool (`document` / `spreadsheet`
+ *  / `presentation`) on a file.  The answer arrives as a `document_edit_result`
+ *  frame which `stream.ts` re-broadcasts as the `document-edit-result` window
+ *  event; `request_id` lets the caller match it. */
+export function sendDocumentEdit(
+  request_id: string,
+  tool: "document" | "spreadsheet" | "presentation",
+  action: string,
+  file_path: string,
+  params?: Record<string, unknown>,
+  prompt?: string,
+): void {
+  send({ type: "document_edit", request_id, tool, action, file_path, params, session_id: getState().sessionId, prompt });
+}
+
+/** Sends one thumbs-up/down rating for an assistant turn to self-evolution. */
+export function sendMessageFeedback(payload: {
+  session_id: string;
+  message_id: string;
+  rating: "up" | "down";
+  prompt?: string;
+  content?: string;
+}): void {
+  send({ type: "message_feedback", ...payload });
+}
+
 function startPing(): void {
   stopPing();
   pingTimer = setInterval(() => {

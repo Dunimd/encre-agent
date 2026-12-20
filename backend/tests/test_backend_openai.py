@@ -53,7 +53,7 @@ class TestOpenAIBackendConstruction:
         omit optional parameters get a working backend out of the box.
         """
         be = OpenAIBackend(api_key="sk-test")
-        assert be.model == "gpt-5.6"
+        assert be.model == ""
         assert be.api_key == "sk-test"
         assert be.api_base_url == "https://api.openai.com/v1"
 
@@ -116,7 +116,7 @@ class TestOpenAIBackendConstruction:
         """
         be = OpenAIBackend()
         assert be.api_key == ""
-        assert be.model == "gpt-5.6"
+        assert be.model == ""
 
     def test_verify_http_timeout_is_forwarded(self):
         """Validate that the ``http_timeout`` kwarg is propagated to the parent SSE backend.
@@ -230,98 +230,36 @@ class TestOpenAIBackendCapabilities:
 
 
 class TestOpenAIBackendContextWindow:
-    """Validate context-window sizes for every OpenAI model variant.
+    """Validate ``context_window_size()`` against the canonical registry contract.
 
-    Exercises ``context_window_size()`` across nine scenarios covering
-    GPT-4.1 (1M), o3 (200K), o4-mini (200K), GPT-5.2 (128K default
-    fallback), GPT-5.4 (400K), and GPT-5.5 (1M). The agent loop must
-    truncate conversations correctly based on the actual API limit per
-    model so requests never exceed the provider's context cap.
+    The harness ships no built-in model catalog: an unregistered model gets the
+    neutral 128,000-token default, while explicit metadata (a registered
+    :class:`ModelInfo` or a factory ``context_window`` override) wins.
     """
 
-    def test_verify_context_gpt4_1(self):
-        """Validate that GPT-4.1 reports a 1,048,576-token context window.
-
-        GPT-4.1 supports the full million-token context required for
-        long-document analysis workflows.
-        """
+    def test_unregistered_model_uses_neutral_default(self):
+        """An unknown model name must not invent a vendor-specific limit."""
         be = OpenAIBackend(api_key="sk-test", model="gpt-4.1")
-        assert be.context_window_size() == 1048576
-
-    def test_verify_context_gpt4_1_mini(self):
-        """Validate that GPT-4.1 Mini reports a 1,048,576-token context window.
-
-        The Mini tier retains the full context capacity of the base
-        GPT-4.1 line.
-        """
-        be = OpenAIBackend(api_key="sk-test", model="gpt-4.1-mini")
-        assert be.context_window_size() == 1048576
-
-    def test_verify_context_gpt4_1_nano(self):
-        """Validate that GPT-4.1 Nano reports a 1,048,576-token context window.
-
-        The Nano tier shares the same context budget as the broader
-        GPT-4.1 family.
-        """
-        be = OpenAIBackend(api_key="sk-test", model="gpt-4.1-nano")
-        assert be.context_window_size() == 1048576
-
-    def test_verify_context_o3(self):
-        """Validate that o3 reports a 200,000-token context window.
-
-        Reasoning models have a smaller context budget than the standard
-        GPT line.
-        """
-        be = OpenAIBackend(api_key="sk-test", model="o3")
-        assert be.context_window_size() == 200000
-
-    def test_verify_context_o4_mini(self):
-        """Validate that o4-mini reports a 200,000-token context window.
-
-        The o-series lookup runs before the generic fallback, so
-        o4-mini resolves to the reasoning-model context budget.
-        """
-        be = OpenAIBackend(api_key="sk-test", model="o4-mini")
-        assert be.context_window_size() == 200000
-
-    def test_verify_context_gpt5_2(self):
-        """Validate that GPT-5.2 falls back to the 128,000-token default.
-
-        GPT-5.2 is not explicitly listed in the context map, so it must
-        resolve to the default fallback value.
-        """
-        be = OpenAIBackend(api_key="sk-test", model="gpt-5.2")
         assert be.context_window_size() == 128000
 
-    def test_verify_context_gpt5_4(self):
-        """Validate that GPT-5.4 reports a 400,000-token context window.
+    def test_registered_model_info_wins(self):
+        """Explicit registry metadata overrides the neutral default."""
+        from encre.backends.registry import REGISTRY, ModelInfo
 
-        This mid-high tier model has an expanded context window above
-        the default fallback.
-        """
-        be = OpenAIBackend(api_key="sk-test", model="gpt-5.4")
-        assert be.context_window_size() == 400000
+        info = ModelInfo(name="gpt-4.1", provider="openai", context_window=1048576)
+        REGISTRY.register(info)
+        try:
+            be = OpenAIBackend(api_key="sk-test", model="gpt-4.1")
+            assert be.context_window_size() == 1048576
+        finally:
+            REGISTRY.unregister("gpt-4.1")
 
-    def test_verify_context_gpt5_5(self):
-        """Validate that GPT-5.5 reports the maximum 1,048,576-token context window.
+    def test_factory_context_window_override_wins(self):
+        """The factory's explicit ``context_window`` wins over every lookup."""
+        from encre.backend import create_backend
 
-        The top-tier model supports the full million-token context for
-        longest-horizon tasks.
-        """
-        be = OpenAIBackend(api_key="sk-test", model="gpt-5.5")
+        be = create_backend("openai", api_key="sk-test", model="gpt-4.1", context_window=1048576)
         assert be.context_window_size() == 1048576
-
-    def test_verify_context_always_positive_integer(self):
-        """Validate that every supported model returns a positive integer context size.
-
-        A non-positive or non-integer context size would cause the agent
-        loop to truncate all conversation history immediately.
-        """
-        models = ["gpt-4.1", "gpt-4.1-mini", "gpt-5.2", "o3", "o4-mini"]
-        for m in models:
-            be = OpenAIBackend(api_key="sk-test", model=m)
-            assert be.context_window_size() > 0, f"model={m}"
-            assert isinstance(be.context_window_size(), int), f"model={m}"
 
 
 # ===========================================================================
@@ -387,7 +325,7 @@ class TestOpenAIBackendTokens:
         always usable without explicit configuration.
         """
         be = OpenAIBackend(api_key="sk-test")
-        assert be.model == "gpt-5.6"
+        assert be.model == ""
 
 
 # ===========================================================================

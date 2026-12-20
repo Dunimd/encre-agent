@@ -153,7 +153,7 @@ class _IRCConnectorPlugin(EncrePlugin):
     manifest = PluginManifest(
         name="ea-connector-irc",
         display_name="IRC",
-        icon="message",
+        icon="terminal",
         version="0.5.1",
         description="EA (Encre Agent) system-default connector: IRC.",
         author="Dunimd Team <dunimd@outlook.com>",

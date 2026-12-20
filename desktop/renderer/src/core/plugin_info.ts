@@ -105,6 +105,78 @@ export function pluginStates(): PluginStateEntry[] | null {
   return _states;
 }
 
+/** Contribution surfaces a plugin manifest can declare in `provides`. */
+export type PluginProvideKind = "mcp" | "agents" | "skills" | "gateways" | "rules";
+
+/** Name of one `provides` entry: generated packages carry `{name: ...}`,
+ *  legacy declarations may use a bare string. */
+function provideItemName(item: unknown): string {
+  if (typeof item === "string") return item;
+  if (item && typeof item === "object" && "name" in (item as Record<string, unknown>)) {
+    return String((item as Record<string, unknown>).name ?? "");
+  }
+  return "";
+}
+
+/** Every lifecycle entry whose manifest claims `kind`/`name`. */
+function pluginProviders(kind: PluginProvideKind, name: string): PluginStateEntry[] {
+  const wanted = (name || "").trim();
+  if (!wanted) return [];
+  return (_states || []).filter((entry) => {
+    const raw = (entry.provides as Record<string, unknown> | undefined)?.[kind];
+    return Array.isArray(raw) && raw.some((item) => provideItemName(item) === wanted);
+  });
+}
+
+/**
+ * Resolve the plugin package that declares a given contribution name.
+ *
+ * MCP servers and sub-agents are contributed through `provides.mcp` /
+ * `provides.agents` on the lifecycle snapshot; generated packages carry the
+ * contribution entry as `{name: ...}` while legacy declarations may use a
+ * bare string.
+ */
+export function findPluginByProvide(kind: PluginProvideKind, name: string): string | null {
+  return pluginProviders(kind, name)[0]?.name ?? null;
+}
+
+/**
+ * Whether a resource claimed by plugins is backed by an installed, enabled
+ * and activated plugin right now.
+ *
+ * - No lifecycle snapshot yet → `true` (nothing to verify against).
+ * - No plugin claims the name → `true` (user-defined entry, e.g. a hand-written
+ *   sub-agent, answers to no plugin).
+ * - One or more plugins claim it → at least one must be installed, enabled and
+ *   activated. A disabled or uninstalled provider's stale contribution must
+ *   never surface in pickers.
+ */
+export function pluginProviderReady(kind: PluginProvideKind, name: string): boolean {
+  const wanted = (name || "").trim();
+  if (!wanted) return false;
+  if (_states === null) return true;
+  const providers = pluginProviders(kind, wanted);
+  if (providers.length === 0) return true;
+  return providers.some((entry) =>
+    entry.installed !== false && entry.enabled !== false && entry.state === "activated",
+  );
+}
+
+/**
+ * Whether any plugin in the lifecycle snapshot claims `kind`/`name`.
+ *
+ * Unlike `pluginProviderReady`, a name no plugin claims is rejected: skills
+ * exist only as plugin contributions, so a legacy hand-written skill (no
+ * `provides.skills` entry answers to it) must not surface in pickers. While
+ * no snapshot has arrived yet the claim is unknown, so the check passes and
+ * leaves the decision to the catalogue, which the backend already builds
+ * from live plugins.
+ */
+export function pluginProvides(kind: PluginProvideKind, name: string): boolean {
+  if (_states === null) return true;
+  return pluginProviders(kind, name).length > 0;
+}
+
 /** Look up one plugin by manifest name. */
 export function pluginInfo(name: string | undefined): PluginInfo | undefined {
   if (!name) return undefined;

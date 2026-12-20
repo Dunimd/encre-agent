@@ -50,9 +50,9 @@ class _Frames:
 
 def _registry(monkeypatch, skills: dict) -> None:
     """Point the shared skill registry at *skills* for one test."""
-    import encre.agent as agent
+    import encre
 
-    monkeypatch.setattr(agent, "_get_shared_skill_registry", lambda: SimpleNamespace(_skills=skills))
+    monkeypatch.setattr(encre, "shared_skill_registry", lambda: SimpleNamespace(_skills=skills))
 
 
 async def _ask(handler, name: str) -> tuple[str, dict]:
@@ -108,9 +108,9 @@ async def test_verify_skill_detail_reads_the_file_when_body_is_uncached(monkeypa
             )
         },
     )
-    import encre.skills.registry as skills_registry
+    import encre
 
-    monkeypatch.setattr(skills_registry, "_read_skill_source", lambda _p: "read from file")
+    monkeypatch.setattr(encre, "read_skill_source", lambda _p: "read from file")
     handler = _Frames()
     _msg_type, payload = await _ask(handler, "demo")
     assert payload["body"] == "read from file"

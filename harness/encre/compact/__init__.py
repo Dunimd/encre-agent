@@ -32,7 +32,6 @@ decision/cleanup stages that feed it.
 
 from encre.compact.engine import (
     CompactEngine,
-    EncreCompactEngine,
     compact_trigger_tokens,
     is_over_compact_threshold,
 )
@@ -41,7 +40,6 @@ from encre.compact.pipeline import CompactionPipeline, PipelineReport, StageResu
 __all__ = [
     "CompactEngine",
     "CompactionPipeline",
-    "EncreCompactEngine",
     "PipelineReport",
     "StageResult",
     "compact_trigger_tokens",

@@ -15,7 +15,7 @@ Wire a typed edge between two memory-graph nodes, by node id (or ingested-note f
 ## Result Semantics
 
 - Plain edge: `Linked '<source>' --[<relation>]--> '<target>' (weight: <w>).`
-- Arbitration: `'<old>' was superseded by '<new>' (tombstoned, hidden from recall, kept for audit).`
+- Arbitration: `'<old>' was superseded by '<new>' (faded by lineage, hidden from recall, kept for audit).`
 - `Unknown relation '<x>'. Valid relations: causes, contradicts, refines, supersedes, supports, mentions, co_occurs.` -- the relation enum is strict.
 - `Source/Target memory '<ref>' not found in the graph. Use memory_search to locate it.` -- the reference matched no node; use node ids echoed by other memory tools.
 - `Error linking memories: ...` -- store-level failure; retry after checking memory_status.

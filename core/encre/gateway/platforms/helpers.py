@@ -51,7 +51,6 @@ Public API:
     * :class:`ThreadParticipationTracker`
     * :func:`convert_table_to_bullets`
     * :func:`truncate_text`
-    * :func:`utf16_len`
     * :func:`redact_phone`
     * :func:`cache_media_from_bytes`
     * :func:`cache_media_from_url`
@@ -376,23 +375,7 @@ def truncate_text(text: str, max_length: int, suffix: str = "...") -> str:
     return text[: max_length - len(suffix)] + suffix
 
 
-def utf16_len(text: str) -> int:
-    """Count the UTF-16 code units a string occupies.
 
-    Telegram and a few other vendors size limits in UTF-16 code units rather than
-    Unicode code points, so an emoji or any character above the basic
-    multilingual plane occupies two units.  Counting in characters would
-    understate the true width of a message, so an adapter would believe it had
-    more budget than the vendor actually allows and get payloads rejected.
-
-    Args:
-        text: String to measure.
-
-    Returns:
-        Number of UTF-16 code units, obtained by encoding little-endian and
-        dividing the byte length by two.
-    """
-    return len(text.encode("utf-16-le")) // 2
 
 
 def _redact_phone_free_text(text: str) -> str:

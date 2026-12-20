@@ -158,7 +158,7 @@ Harness 不从运行时本体或桌面导入任何东西。依赖方向只有一
 | **注册** | `tools/registry.py`（`ToolRegistry`）、`tools/discovery.py`、`tools/toolset.py` |
 | **执行** | `tools/executor.py`、`tools/runtime.py`（循环上下文）、`tools/fault.py` |
 | **策略** | `tools/path_guard.py`、`tools/tool_ui.py`（UI 元数据） |
-| **外部** | `tools/mcp.py`（`MCPClient`、`EncreMCPTool`）、`tools/mcp_manager.py` |
+| **外部** | `tools/mcp.py`（`MCPClient`）、`tools/mcp_manager.py`（`MCPManager`、`MCPServerSpec`） |
 | **内置包** | `builtin_plugins/`：`file_read`、`file_write`、`file_edit`、`terminal`、`web_search`、`memory`、`manage`、`plugin_api` |
 | **控制工具** | `tools/builtin/`：`goal_complete`、`submit_review` |
 

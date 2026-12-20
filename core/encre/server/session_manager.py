@@ -114,10 +114,10 @@ if TYPE_CHECKING:
     from encre import EncreAgent
 
 
-# The persistent Ember conversation id.  The harness is the single source of
+# The persistent Firmiana conversation id.  The harness is the single source of
 # truth (``encre.improve.autonomy.bus``); the gateway re-exports it so the literal
 # never exists in two places.
-from encre.improve.autonomy.bus import EMBER_SESSION_ID  # noqa: E402
+from encre.improve.autonomy.bus import FIRMIANA_SESSION_ID  # noqa: E402
 
 logger = logging.getLogger("encre.server.session")
 
@@ -166,8 +166,8 @@ class SessionState(str, Enum):
     wire.
 
     The stored state is a hint, not an authority:
-    :meth:`SessionManager.get_session_state` reconciles it against the actual
-    asyncio task, so a cancelled or crashed task can never leave a session
+    :meth:`SessionManager.get_session_state` reconciles it against the durable
+    execution record, so a cancelled or crashed task can never leave a session
     reporting ``RUNNING`` indefinitely.
     """
 
@@ -1108,7 +1108,7 @@ class SessionManager:
         sess = getattr(info.agent, "session", None)
         if info.metadata.get("temp_chat") or (sess is not None and sess.metadata.get("temp_chat")):
             return
-        if info.session_id == EMBER_SESSION_ID:
+        if info.session_id == FIRMIANA_SESSION_ID:
             return
         self._index[info.session_id] = self._make_index_entry(info, preview)
         self._index_dirty = True
@@ -1204,7 +1204,7 @@ class SessionManager:
                     if not entry.is_dir() or entry.name.startswith("."):
                         continue
                     sid = entry.name
-                    if sid == EMBER_SESSION_ID:
+                    if sid == FIRMIANA_SESSION_ID:
                         self._index.pop(sid, None)
                         self._index_tombstones.add(sid)
                         repaired = True
@@ -1451,9 +1451,9 @@ class SessionManager:
         agent.telemetry.session_id = session_id
         info = SessionInfo(session_id=session_id, agent=agent)
         info.sessions_dir = self._get_sessions_dir()
-        from datetime import datetime
+        from encre.time_format import format_datetime
 
-        placeholder_name = f"New Session {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+        placeholder_name = f"New Session {format_datetime(seconds=True)}"
         info.metadata["name"] = placeholder_name
         self._sessions[session_id] = info
         self._fire_sessions_changed()
@@ -1655,13 +1655,13 @@ class SessionManager:
     def get_session_state(self, session_id: str) -> str:
         """Report the current state of a session as a ``SessionState`` member.
 
-        The stored state is reconciled against the durable execution record and
-        the live task before being reported: a session recorded as ``RUNNING``
-        whose record has settled and whose task has completed or been cancelled
-        is reported as ``IDLE`` instead.  A live record in another process still
-        reports ``RUNNING``.  Without this check a cancelled run would keep the
-        session marked running forever, which misleads the renderer and blocks
-        idle eviction alike.
+        The stored state is reconciled against the durable execution record
+        before being reported: a session recorded as ``RUNNING`` whose record
+        has settled is reported as ``IDLE`` instead, while a live record --
+        including one owned by another process -- reports ``RUNNING`` unless
+        the session is parked in ``AWAITING_APPROVAL``.  Without this check a
+        cancelled run would keep the session marked running forever, which
+        misleads the renderer and blocks idle eviction alike.
 
         Args:
             session_id: Session to inspect.
@@ -1679,9 +1679,8 @@ class SessionManager:
                     break
         if info is None:
             return SessionState.IDLE.value
-        task_alive = info.agent_task is not None and not info.agent_task.done()
         durable_alive = self.is_execution_live(session_id)
-        if info.state == SessionState.RUNNING and not task_alive and not durable_alive:
+        if info.state == SessionState.RUNNING and not durable_alive:
             return SessionState.IDLE.value
         if info.state != SessionState.AWAITING_APPROVAL and durable_alive:
             return SessionState.RUNNING.value
@@ -1699,7 +1698,8 @@ class SessionManager:
 
         Note:
             State assigned here is advisory; see :meth:`get_session_state` for
-            how it is reconciled with the real task before reporting.
+            how it is reconciled with the durable execution record before
+            reporting.
 
             The lookup mirrors :meth:`get_session_state`: sessions parked in a
             per-directory pool must stay reachable.  A silent no-op here is
@@ -1744,13 +1744,13 @@ class SessionManager:
     def sweep_zombie_sessions(self, max_silence: float = ZOMBIE_SILENCE_SECONDS) -> list[str]:
         """Mark RUNNING sessions whose event stream has gone quiet as stale.
 
-        A zombie candidate is a session whose stored state is ``RUNNING``,
-        whose agent task is still alive, and whose ``last_event_ts`` is older
-        than ``max_silence`` -- a run that is either wedged (hung backend
-        call, dead tool) or legitimately quiet inside one long tool
-        execution.  The sweep is advisory: it sets ``metadata["stale"]`` and
-        logs but never cancels anything.  Killing a flagged session is an
-        explicit :meth:`force_kill_session` (admin-cancel) decision.
+        A zombie candidate is a session whose projected state is ``RUNNING``,
+        whose durable execution is still live, and whose ``last_event_ts`` is
+        older than ``max_silence`` -- a run that is either wedged (hung backend
+        call, dead tool) or legitimately quiet inside one long tool execution.
+        The sweep is advisory: it sets ``metadata["stale"]`` and logs but never
+        cancels anything.  Killing a flagged session is an explicit
+        :meth:`force_kill_session` (admin-cancel) decision.
 
         Args:
             max_silence: Quiet window, in seconds, after which a RUNNING
@@ -1769,10 +1769,9 @@ class SessionManager:
                 *(info for pool in self._dir_sessions.values() for info in pool.values()),
             ]
         for info in infos:
-            if info.state != SessionState.RUNNING:
+            if self.get_session_state(info.session_id) != SessionState.RUNNING.value:
                 continue
-            task_alive = info.agent_task is not None and not info.agent_task.done()
-            if not task_alive:
+            if not self.is_execution_live(info.session_id):
                 continue
             if now - info.last_event_ts <= max_silence and not info.metadata.get("stale"):
                 continue
@@ -1915,11 +1914,9 @@ class SessionManager:
     def is_session_running(self, session_id: str) -> bool:
         """Report whether a session has work in flight.
 
-        The durable execution record is checked first: a live lease, a live
-        owner process, or an approval wait means the session is busy even when
-        the local asyncio task is absent or a stale state says otherwise.  The
-        in-process state and task are then OR-ed in as transport-level signals
-        for the window between a task starting and its durable claim landing.
+        This is a projection of :meth:`get_session_state`: the durable
+        execution record is the sole ownership authority, and the local
+        asyncio task is only transport.
 
         Args:
             session_id: Session to probe.
@@ -1927,19 +1924,7 @@ class SessionManager:
         Returns:
             ``True`` when the session is executing or awaiting approval.
         """
-        if self.is_execution_live(session_id):
-            return True
-        info = self._sessions.get(session_id)
-        if info is None:
-            for sess_dict in self._dir_sessions.values():
-                info = sess_dict.get(session_id)
-                if info is not None:
-                    break
-        if info is None:
-            return False
-        return info.state in (SessionState.RUNNING, SessionState.AWAITING_APPROVAL) or (
-            info.agent_task is not None and not info.agent_task.done()
-        )
+        return self.get_session_state(session_id) != SessionState.IDLE.value
 
     def load_or_create_session(self, session_id: str, config: EncreConfig | None = None, mode: Any = None) -> SessionInfo:
         """Return the live session for *session_id*, loading it from disk when needed.
@@ -1971,7 +1956,7 @@ class SessionManager:
         """
         existing = self._sessions.get(session_id)
         if existing is not None:
-            return self._apply_ember_identity(existing)
+            return self._apply_firmiana_identity(existing)
 
         # Autonomy (self-produced) sessions are not conversations: they cannot
         # be resumed, continued or reopened through the user path.  Their sole
@@ -1988,7 +1973,7 @@ class SessionManager:
             if stashed is not None:
                 # Promote into the active pool so later lookups stay O(1).
                 self._sessions[session_id] = stashed
-                return self._apply_ember_identity(stashed)
+                return self._apply_firmiana_identity(stashed)
 
         dir_path = self._session_dir_path(session_id)
         if dir_path.is_dir() and not (dir_path / "meta.json").exists():
@@ -2041,10 +2026,10 @@ class SessionManager:
                 with contextlib.suppress(Exception):
                     agent.telemetry.restore_session_cost_from_jsonl()
                 info = SessionInfo(session_id=session_id, agent=agent)
-                # Seal the Ember identity at load time: whatever a stale meta
-                # or index row says, the dedicated Ember session must never
+                # Seal the Firmiana identity at load time: whatever a stale meta
+                # or index row says, the dedicated Firmiana session must never
                 # surface as an ordinary conversation.
-                self._apply_ember_identity(info)
+                self._apply_firmiana_identity(info)
                 # Record the directory the session came from -- it may belong
                 # to a different workspace when resumed from the flat Workspace list.
                 info.sessions_dir = str(dir_path.parent)
@@ -2090,40 +2075,40 @@ class SessionManager:
                 # A corrupt transcript must not wedge the session: fall back to
                 # a fresh session reusing the same id so the caller's handle
                 # remains valid.
-                return self._apply_ember_identity(
+                return self._apply_firmiana_identity(
                     self.create_session(config=config, session_id=session_id, mode=mode)
                 )
 
-        return self._apply_ember_identity(
+        return self._apply_firmiana_identity(
             self.create_session(config=config, session_id=session_id, mode=mode)
         )
 
     @staticmethod
-    def _apply_ember_identity(info: SessionInfo) -> SessionInfo:
-        """Stamp the Ember identity onto its dedicated session.
+    def _apply_firmiana_identity(info: SessionInfo) -> SessionInfo:
+        """Stamp the Firmiana identity onto its dedicated session.
 
-        The Ember surface owns exactly one session id (``ember-main``).  Every
+        The Firmiana surface owns exactly one session id (``firmiana-main``).  Every
         load path — live pool, parked pool, disk restore or fresh creation —
         funnels through this seal, so a stale ``normal`` label written by an
         older build can never surface the session as an ordinary conversation.
         When the dedicated file is missing entirely the caller still creates a
-        brand-new empty session under the same id: Ember never falls back to
+        brand-new empty session under the same id: Firmiana never falls back to
         another session's transcript.
 
         Args:
             info: Session resolved for the requested id.
 
         Returns:
-            The same info, carrying ``origin/channel = "ember"`` when the id is
-            the Ember session id; unchanged otherwise.
+            The same info, carrying ``origin/channel = "firmiana"`` when the id is
+            the Firmiana session id; unchanged otherwise.
         """
-        if info.session_id == EMBER_SESSION_ID:
-            info.metadata["origin"] = "ember"
-            info.metadata["channel"] = "ember"
+        if info.session_id == FIRMIANA_SESSION_ID:
+            info.metadata["origin"] = "firmiana"
+            info.metadata["channel"] = "firmiana"
             sess = getattr(info.agent, "session", None)
             if sess is not None:
-                sess.metadata["origin"] = "ember"
-                sess.metadata["channel"] = "ember"
+                sess.metadata["origin"] = "firmiana"
+                sess.metadata["channel"] = "firmiana"
         return info
 
     async def remove_session(self, session_id: str) -> None:
@@ -2446,7 +2431,7 @@ class SessionManager:
                 the renderer, which reads either spelling.
             """
             sid = idx.get("session_id", "")
-            if not sid or sid == EMBER_SESSION_ID or sid in seen:
+            if not sid or sid == FIRMIANA_SESSION_ID or sid in seen:
                 return
             seen.add(sid)
             meta = dict(idx.get("metadata", {}) or {})
@@ -2644,7 +2629,7 @@ class SessionManager:
         return True
 
     def try_resume_most_recent(self, config: EncreConfig | None = None) -> SessionInfo | None:
-        """Resume the most recently active non-Ember session, or say none exists.
+        """Resume the most recently active non-Firmiana session, or say none exists.
 
         Meant for startup: it warms the index, reconciles it with the directory
         listing, picks the session with the greatest ``last_active`` (falling
@@ -2664,7 +2649,7 @@ class SessionManager:
         """
         self._get_sessions_dir()  # ensures index loaded
         self._bootstrap_index_from_disk()
-        candidates = [sid for sid in self._index if sid != EMBER_SESSION_ID]
+        candidates = [sid for sid in self._index if sid != FIRMIANA_SESSION_ID]
         if not candidates:
             return None
         best_sid = max(
@@ -2726,7 +2711,7 @@ class SessionManager:
         with self._lock:
             infos = list(self._sessions.values())
         for info in infos:
-            if info.session_id == EMBER_SESSION_ID:
+            if info.session_id == FIRMIANA_SESSION_ID:
                 continue
             if hasattr(info.agent, "session") and info.agent.session and info.agent.session.metadata.get("temp_chat"):
                 continue
@@ -2813,7 +2798,7 @@ class SessionManager:
         with self._lock:
             index_items = list(self._index.items())
         for sid, entry in index_items:
-            if sid == EMBER_SESSION_ID:
+            if sid == FIRMIANA_SESSION_ID:
                 continue
             if entry.get("temp_chat"):
                 continue
@@ -2874,6 +2859,11 @@ class SessionManager:
         # iteration".
         to_remove: list[str] = []
         for sid, info in self._sessions.items():
+            # The Firmiana session is the resident execution host of the
+            # governor's autonomous self-runs; reaping it would take the
+            # always-on runtime offline after one idle timeout.
+            if sid == FIRMIANA_SESSION_ID:
+                continue
             if now - info.last_active > self._idle_timeout and info.state == SessionState.IDLE:
                 to_remove.append(sid)
         for sid in to_remove:

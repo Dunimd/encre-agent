@@ -27,31 +27,9 @@ from __future__ import annotations
 # core source trees; extend __path__ so core-provided subpackages resolve.
 __path__ = __import__("pkgutil").extend_path(__path__, __name__)
 
-# ── Minimal subprocess.Popen patch (Windows only) ──
-# We only patch Popen.__init__, the single universal entry point for
-# ALL subprocess creation.  This catches every call path (third-party
-# libraries, the indexer, any overlooked tool) so they never pop a
-# visible console window on Windows.  Code that explicitly uses the
-# _popen wrappers sets its own creationflags and is left alone.
-# The patch is deliberately minimal: one function, one origin point.
-import os as _os
-
-if _os.name == "nt":
-    import subprocess as _subprocess
-    _orig = _subprocess.Popen.__init__
-    def _make_patched(orig):
-        _si = _subprocess.STARTUPINFO(
-            dwFlags=_subprocess.STARTF_USESHOWWINDOW,
-            wShowWindow=_subprocess.SW_HIDE,
-        )
-        def patched(self, args, **kwargs):
-            kwargs.setdefault("creationflags", 0x08000000)
-            kwargs.setdefault("startupinfo", _si)
-            return orig(self, args, **kwargs)
-        return patched
-    _subprocess.Popen.__init__ = _make_patched(_orig)
-    del _orig, _make_patched
-del _os
+# The harness never patches host process globals (such as subprocess.Popen);
+# presentation concerns like hiding child consoles belong to the product
+# entry point that owns the host process.
 
 # ---------------------------------------------------------------------------
 # Lazy public API (PEP 562).
@@ -103,7 +81,6 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     'CostTracker': ('encre.backends.router', 'CostTracker'),
     'RouterBackend': ('encre.backends.router', 'RouterBackend'),
     'TaskCategory': ('encre.backends.router', 'TaskCategory'),
-    'EncreCompactEngine': ('encre.compact.engine', 'EncreCompactEngine'),
     'BrowserState': ('encre.computer.browser', 'BrowserState'),
     'BrowserViewport': ('encre.computer.browser', 'BrowserViewport'),
     'EncreBrowserSession': ('encre.computer.browser', 'EncreBrowserSession'),
@@ -246,8 +223,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     'get_shared_proactive_report_bus': (
         'encre.improve.autonomy.bus', 'get_shared_proactive_report_bus'
     ),
-    'read_global_rule_text': ('encre.rules.loader', 'read_global_rule_text'),
-    'build_codex_context': ('encre.codex_compat', 'build_codex_context'),
+        'build_codex_context': ('encre.codex_compat', 'build_codex_context'),
     'get_shared_evolution_engine': (
         'encre.improve.evolution.engine', 'get_shared_evolution_engine'
     ),
@@ -298,9 +274,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     'evolution_snapshot': ('encre.memdir.consolidation', 'evolution_snapshot'),
     'evolution_tree': ('encre.memdir.consolidation', 'evolution_tree'),
     'load_evolution_config': ('encre.memdir.consolidation', 'load_evolution_config'),
-    'load_evolution_directives': ('encre.memdir.consolidation', 'load_evolution_directives'),
     'save_evolution_config': ('encre.memdir.consolidation', 'save_evolution_config'),
-    'save_evolution_directives': ('encre.memdir.consolidation', 'save_evolution_directives'),
     'EngineRequester': ('encre.computer.engine_bridge', 'EngineRequester'),
     # Final product-support surface: multimodal probes, session helpers,
     # skill source reads and tool-runtime seams (phase 6.4).
@@ -387,14 +361,12 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     'SwarmEvent': ('encre.swarm.session', 'SwarmEvent'),
     'SwarmResult': ('encre.swarm.session', 'SwarmResult'),
     'EncreTelemetry': ('encre.telemetry', 'EncreTelemetry'),
-    'RetryRecord': ('encre.telemetry', 'RetryRecord'),
     'ToolCallRecord': ('encre.telemetry', 'ToolCallRecord'),
     'TurnRecord': ('encre.telemetry', 'TurnRecord'),
     'EncreTool': ('encre.tools.base', 'EncreTool'),
     'create_subprocess_exec': ('encre.capabilities.process', 'create_subprocess_exec'),
     'BASE_TOOLS': ('encre.tools.discovery', 'BASE_TOOLS'),
     'ToolDiscovery': ('encre.tools.discovery', 'ToolDiscovery'),
-    'EncreMCPTool': ('encre.tools.mcp', 'EncreMCPTool'),
     'MCPManager': ('encre.tools.mcp_manager', 'MCPManager'),
     'MCPServerSpec': ('encre.tools.mcp_manager', 'MCPServerSpec'),
     'bootstrap_mcp_servers': ('encre.tools.mcp_manager', 'bootstrap_mcp_servers'),
@@ -691,7 +663,6 @@ __all__ += [
     'list_workspaces',
     'load_config',
     'load_evolution_config',
-    'load_evolution_directives',
     'load_mode_hooks',
     'load_project_hooks',
     'load_user_commands',
@@ -705,15 +676,13 @@ __all__ += [
     'project_hook_file',
     'purge_session',
     'purge_workspace',
-    'read_global_rule_text',
-    'read_project_hooks',
+        'read_project_hooks',
     'read_skill_source',
     'register_backend_adapter',
     'remove_workspace',
     'resolve_model_info',
     'save_config',
     'save_evolution_config',
-    'save_evolution_directives',
     'session_snapshot_need',
     'set_browser_session_id',
     'set_bundled_source_provider',

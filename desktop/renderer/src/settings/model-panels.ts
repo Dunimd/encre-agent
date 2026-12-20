@@ -24,7 +24,8 @@
 import { getState, setSettings, openRoutedLink } from "../core/state.js";
 import { send } from "../core/ws.js";
 import { renderPluginSlot, PLUGIN_SLOTS } from "../plugin_sdk/slots.js";
-import { emptyCenter, emptyTitle, lucideIcon, settingsCard, settingsItemRow, settingsItemControl, modelTableCell, statusDot } from "../ui/primitives.js";
+import { emptyCenter, emptyTitle, loadingCenter, lucideIcon, settingsCard, settingsItemRow, settingsItemControl, modelTableCell, statusDot } from "../ui/primitives.js";
+import { isDataLoading } from "../core/data-load.js";
 import { t } from "../features/i18n.js";
 import { isDemoMode, demoProviderName, demoItemName, demoDescText } from "../features/demo_mode.js";
 import { platformIconHtml } from "../ui/icons.js";
@@ -107,9 +108,11 @@ export function renderModelImpl(this: any): void {
           </div>
           ${rowsHtml}
         </div>`;
-    const contentHtml = providers.length === 0
-      ? emptyCenter(lucideIcon("cpu") + emptyTitle(t("settings.noProvidersYet")))
-      : settingsCard() + tableHtml + "</div>";
+    const contentHtml = isDataLoading("config", providers.length > 0)
+      ? loadingCenter()
+      : providers.length === 0
+        ? emptyCenter(lucideIcon("cpu") + emptyTitle(t("settings.noProvidersYet")))
+        : settingsCard() + tableHtml + "</div>";
 
     this.panels.model.innerHTML = `
       <div class="settings-section-title">
@@ -261,9 +264,10 @@ export function renderGatewayImpl(this: any): void {
     // bundled connectors are still warming up, or when no connector package
     // is installed.
     if (!orderedAdapters.length) {
-      cardsHtml = emptyCenter(
-        lucideIcon("cable") + emptyTitle(this.esc(t("settings.connectorEmpty")))
-      );
+      const loading = !gs && isDataLoading("gateway");
+      cardsHtml = loading
+        ? loadingCenter()
+        : emptyCenter(lucideIcon("cable") + emptyTitle(this.esc(t("settings.connectorEmpty"))));
     }
 
     this.panels.gateway.innerHTML = `

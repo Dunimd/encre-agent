@@ -45,7 +45,7 @@ all = [
 ]
 
 [tool.ea]
-icon = "slack"
+icon = "hash"
 engines = { encre = ">=0.5" }
 tier = "system-default"
 

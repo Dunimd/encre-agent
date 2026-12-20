@@ -85,7 +85,20 @@ class _MediaPlugin(EncrePlugin):
             danger_levels={"media": "high"},
         provides_skills=["tool-media"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # ffmpeg/ffprobe are spawned (downloaded from the ``ffmpeg_bins``
+        # release on ``github.com`` when missing) and both read the input and
+        # write the output path.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "network": ["github.com"],
+            "file_read": ["**"],
+            "file_write": ["**"],
+            "process_spawn": ["ffmpeg", "ffprobe"],
+        },
     )
 
     def get_tools(self) -> list:

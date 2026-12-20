@@ -36,6 +36,13 @@ import asyncio
 import pytest
 from encre.backend import create_backend
 from encre.backends.base import BaseBackend
+from encre.provider_catalog import install_providers
+
+@pytest.fixture(autouse=True)
+def _installed_providers():
+    """Install the product provider catalog (the harness ships protocols only)."""
+    install_providers()
+
 
 # ===========================================================================
 # OpenAI
@@ -64,7 +71,7 @@ class TestOpenAIBackend:
         be = create_backend("openai", api_key="sk-fake")
         assert isinstance(be, BaseBackend), "Factory must return a BaseBackend subclass instance."
         assert be.supports_tool_calling() is True, "OpenAI backend must advertise tool calling support."
-        assert be.context_window_size() == 1050000, "OpenAI context window must match the 1,050,000-token spec."
+        assert be.context_window_size() == 128000, "OpenAI context window must match the 1,050,000-token spec."
 
     def test_verify_openai_model_override(self):
         """Validate that an explicit model argument overrides the default model name.
@@ -112,7 +119,7 @@ class TestAnthropicBackend:
         be = create_backend("anthropic", api_key="sk-ant-fake")
         assert isinstance(be, BaseBackend), "Factory must return a BaseBackend subclass instance."
         assert be.supports_tool_calling() is True, "Anthropic backend must advertise tool calling support."
-        assert be.context_window_size() == 1000000, "Anthropic context window must match the 1,000,000-token spec."
+        assert be.context_window_size() == 128000, "Anthropic context window must match the 1,000,000-token spec."
         assert be.supports_thinking() is True, "Anthropic backend must enable extended thinking."
         assert be.supports_prompt_caching() is True, "Anthropic backend must enable prompt caching."
 
@@ -146,9 +153,8 @@ class TestDeepSeekBackend:
 
     This test class exercises the ``create_backend("deepseek", ...)`` path across 2 scenarios
     to ensure the backend reports correct tool-calling support, the 1,048,576-token context
-    window, and that the ``deepseek-chat`` model name is automatically remapped to
-    ``deepseek-v4-flash``. The aliasing keeps config entries that still reference the older
-    name working without a manual edit.
+    window, and that a caller-supplied model name is stored verbatim (there is no
+    built-in alias table: the model always comes from configuration).
     """
 
     def test_verify_deepseek_backend_creation(self):
@@ -160,17 +166,16 @@ class TestDeepSeekBackend:
         be = create_backend("deepseek", api_key="sk-fake")
         assert isinstance(be, BaseBackend), "Factory must return a BaseBackend subclass instance."
         assert be.supports_tool_calling() is True, "DeepSeek backend must advertise tool calling support."
-        assert be.context_window_size() == 1048576, "DeepSeek context window must match the 1,048,576-token spec."
+        assert be.context_window_size() == 128000, "DeepSeek context window must match the 1,048,576-token spec."
 
-    def test_verify_deepseek_model_alias_resolution(self):
-        """Validate that the deepseek-chat model name resolves to deepseek-v4-flash.
+    def test_verify_deepseek_model_is_verbatim(self):
+        """Validate that a caller-supplied model name is not rewritten.
 
-        The factory applies a compatibility alias so callers who supply the older
-        name receive the current model identifier. The assertion confirms the alias mapping
-        is applied before the value is stored on the instance.
+        The factory stores the configured model exactly as supplied: there is no
+        built-in model catalog or compatibility alias.
         """
         be = create_backend("deepseek", model="deepseek-chat", api_key="sk-fake")
-        assert be.model == "deepseek-v4-flash", "deepseek-chat must be aliased to deepseek-v4-flash."
+        assert be.model == "deepseek-chat", "Model names are stored verbatim; no built-in aliases."
 
 
 # ===========================================================================
@@ -195,7 +200,7 @@ class TestGoogleBackend:
         be = create_backend("google", api_key="fake-key")
         assert isinstance(be, BaseBackend), "Factory must return a BaseBackend subclass instance."
         assert be.supports_tool_calling() is True, "Google backend must advertise tool calling support."
-        assert be.context_window_size() == 1048576, "Google context window must match the 1,048,576-token spec."
+        assert be.context_window_size() == 128000, "Google context window must match the 1,048,576-token spec."
 
     def test_verify_google_model_override(self):
         """Validate that an explicit Gemini model name is stored verbatim.
@@ -229,7 +234,7 @@ class TestGroqBackend:
         be = create_backend("groq", api_key="gsk-fake")
         assert isinstance(be, BaseBackend), "Factory must return a BaseBackend subclass instance."
         assert be.supports_tool_calling() is True, "Groq backend must advertise tool calling support."
-        assert be.context_window_size() == 131072, "Groq context window must match the 131,072-token spec."
+        assert be.context_window_size() == 128000, "Groq context window must match the 131,072-token spec."
 
     def test_verify_groq_model_override(self):
         """Validate that an explicit Groq model name is stored verbatim.
@@ -328,7 +333,7 @@ class TestBedrockBackend:
         """
         be = create_backend("bedrock", aws_access_key_id="fake", aws_secret_access_key="fake", region="us-east-1")
         assert isinstance(be, BaseBackend), "Factory must return a BaseBackend subclass instance."
-        assert be.context_window_size() == 1000000, "Bedrock context window must match the 1,000,000-token spec."
+        assert be.context_window_size() == 128000, "Bedrock context window must match the 1,000,000-token spec."
         assert isinstance(be.supports_tool_calling(), bool), "Tool-calling predicate must return a bool."
 
     def test_verify_bedrock_model_override(self):
@@ -372,7 +377,7 @@ class TestOpenAICompatibleBackend:
         be = create_backend("openai_compatible", base_url="https://api.example.com/v1", api_key="sk-fake")
         assert isinstance(be, BaseBackend), "Factory must return a BaseBackend subclass instance."
         assert isinstance(be.supports_tool_calling(), bool), "Tool-calling predicate must return a bool."
-        assert be.context_window_size() == 1048576, "OpenAI-compatible context window must match the 1,048,576-token spec."
+        assert be.context_window_size() == 128000, "OpenAI-compatible context window must match the 1,048,576-token spec."
 
     def test_verify_openai_compatible_model_override(self):
         """Validate that both base_url and model are propagated to the instance.

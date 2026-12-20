@@ -21,18 +21,15 @@
  */
 
 /**
- * The two progress bars the app draws — the same 3px track and green fill,
- * distinguished only by what they claim:
- *
- *   `indeterminate` — we are waiting on something outside our control (the
- *   backend warming up, an index refresh), so the sweep loops and no end is
- *   implied.
- *   `completing`    — the action does run to its end (install, remove, switch),
- *   so the bar fills exactly once and holds full until the reply lands.
+ * The progress bar the app draws — 3px track and green fill, one-shot
+ * `completing` fill for actions that run to their end (install, remove,
+ * switch).  Indeterminate waits (no known end) render the unified loading
+ * ring instead — the same spinner used by every other loading state.
  *
  * Neither invents a percentage.  A caller that shows `completing` owes it
  * PROGRESS_HOLD_MS of uninterrupted screen time — see the note on that value.
  */
+import { spinnerHtml } from "./primitives.js";
 
 /** One full pass of the `completing` fill, and therefore the shortest time a
  *  completing bar may stay on screen.  Mirrors `--progress-hold` in
@@ -45,7 +42,10 @@ export const PROGRESS_HOLD_MS = 1100;
 export const PROGRESS_WATCHDOG_MS = 30_000;
 
 export function progressBar(kind: "indeterminate" | "completing"): string {
+  if (kind === "indeterminate") {
+    return `<div class="workflow-progress-bar workflow-progress-bar--indeterminate">${spinnerHtml()}</div>`;
+  }
   return `<div class="workflow-progress-bar">
-  <div class="workflow-progress-fill ${kind}"></div>
+  <div class="workflow-progress-fill completing"></div>
 </div>`;
 }

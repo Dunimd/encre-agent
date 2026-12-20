@@ -38,7 +38,7 @@ import logging
 import re
 from typing import Any
 
-from encre.search.config import load_search_config, missing_key_message
+from encre.search.config import load_search_config
 from encre.tools.mcp import HttpTransport, MCPClient
 
 logger = logging.getLogger("encre.search")
@@ -74,10 +74,19 @@ class EncreSearchManager:
                 return
 
             config = load_search_config()
-            if not config.configured:
-                raise RuntimeError(missing_key_message())
             url = config.url
-            headers = {"Authorization": f"Bearer {config.api_key}"}
+            if not url:
+                raise RuntimeError("Web search has no endpoint: set ENCRE_EXA_BASE_URL.")
+            headers: dict[str, str] = {}
+            if config.has_key:
+                # The hosted server takes the key either as a bearer token or as
+                # the ``exaApiKey`` query parameter (that is the form Exa's own
+                # rate-limit message tells users to switch to); send both so
+                # either deployment style authenticates.
+                headers["Authorization"] = f"Bearer {config.api_key}"
+                if "exaApiKey=" not in url:
+                    sep = "&" if "?" in url else "?"
+                    url = f"{url}{sep}exaApiKey={config.api_key}"
             timeout = config.timeout
 
             transport = HttpTransport(url, timeout=timeout, headers=headers)
@@ -228,6 +237,11 @@ class EncreSearchManager:
         user-supplied URL gets the same anti-scraping power as search results.
         """
         if not url:
+            return ""
+        from encre.ssrf import EncreSSRFGuard
+
+        if not EncreSSRFGuard().validate_url(str(url)):
+            logger.warning("web_fetch blocked by SSRF policy: %s", url)
             return ""
         await self._ensure_connected()
         if self._client is None:

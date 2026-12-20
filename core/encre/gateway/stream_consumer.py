@@ -30,7 +30,7 @@ The agent runtime emits a stream of events (``TextDelta``, ``ToolResult``,
 is the per-conversation object that turns that event stream into a smooth,
 rate-limited delivery to a chat platform:
 
-  1. ``feed()`` / ``feed_stream_event()`` receive events from the agent.
+  1. ``feed()`` receives agent events from the router.
   2. Text deltas are buffered in memory as they arrive.
   3. Buffered text is pushed to the platform at a throttled cadence using
      progressive message editing, so the user sees the reply grow instead of
@@ -66,13 +66,6 @@ from encre.gateway.config import (
     DEFAULT_STREAMING_EDIT_INTERVAL,
 )
 from encre.gateway.platforms.base import BasePlatformAdapter
-from encre.gateway.stream_events import (
-    Commentary,
-    MessageChunk,
-    MessageStop,
-    StreamEvent,
-    ToolCallChunk,
-)
 from encre import AgentEvent, PermissionRequest, TextDelta, ToolResult
 from encre import Finish
 
@@ -250,45 +243,6 @@ class GatewayStreamConsumer:
                 logger.warning(
                     "[stream-consumer] finish with error: %s", event.error
                 )
-
-    async def feed_stream_event(self, event: StreamEvent) -> None:
-        """Feed a typed gateway ``StreamEvent`` instead of a raw agent event.
-
-        Provides an alternative ingestion path for callers that already produce
-        typed stream events (``MessageChunk``, ``Commentary``, ``ToolCallChunk``,
-        ``MessageStop``) rather than the lower-level ``AgentEvent`` union.
-
-        Args:
-            event: A typed stream event from :mod:`encre.gateway.stream_events`.
-
-        Returns:
-            None.
-
-        Note:
-            ``Commentary`` is delivered immediately as its own platform message
-            instead of being merged into the preview buffer, so an intermediate
-            note cannot be silently folded into the final reply.
-        """
-        if self._finalized:
-            return
-
-        if isinstance(event, MessageChunk):
-            self._buffer.append(event.text)
-            await self._maybe_progressive_edit()
-
-        elif isinstance(event, Commentary):
-            # A commentary is a complete intermediate message, so send it as-is
-            # instead of folding it into the streaming preview buffer.
-            await self._adapter.send(self._chat_id, event.text, metadata=self._metadata)
-
-        elif isinstance(event, ToolCallChunk):
-            # Optionally show tool progress (platform-dependent).  Currently a
-            # no-op; platforms can render tool activity here if desired.
-            pass
-
-        elif isinstance(event, MessageStop):
-            if event.final:
-                await self.finalize()
 
     async def finalize(self) -> str:
         """Finalize the stream and deliver the complete response.

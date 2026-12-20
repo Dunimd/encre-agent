@@ -29,8 +29,6 @@ import the agent surface, feature packages, or any backend.
 from __future__ import annotations
 
 from encre.kernel.services import (
-    PROJECT_SKILLS_CANDIDATE_DIRS,
-    PROJECT_SUB_AGENT_CANDIDATE_DIRS,
     ensure_plugins_discovered,
     install_shared_plugin_registry,
     reset_shared_services,
@@ -40,8 +38,6 @@ from encre.kernel.services import (
 )
 
 __all__ = [
-    "PROJECT_SKILLS_CANDIDATE_DIRS",
-    "PROJECT_SUB_AGENT_CANDIDATE_DIRS",
     "ensure_plugins_discovered",
     "install_shared_plugin_registry",
     "reset_shared_services",

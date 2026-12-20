@@ -182,24 +182,56 @@ def test_to_dict_from_dict_roundtrip() -> None:
 
 
 def test_save_to_dir_load_from_dir_roundtrip(tmp_path: Path) -> None:
-    """Full disk roundtrip via encrypted turn files preserves messages."""
+    """Full roundtrip through the active store preserves messages.
+
+    The harness persists nothing by default, so the assertions go through the
+    store seam rather than the filesystem; the durable path is covered by
+    :func:`test_save_to_dir_writes_turn_files_on_a_durable_store`.
+    """
+    from encre.kernel.services import get_store
+
     sess = _new_session()
     sess.add_message("user", "disk-u1")
     sess.add_message("assistant", "disk-a1")
     sess.add_message("user", "disk-u2")
 
     sess.save_to_dir(str(tmp_path))
-    loaded = EncreSession.load_from_dir(str(tmp_path), EncreConfig(model="x", backend_type="openai"))
+    loaded = EncreSession.load_from_dir(
+        str(tmp_path), EncreConfig(model="x", backend_type="openai")
+    )
 
     assert [m.get("content") for m in loaded.messages] == [
         "disk-u1",
         "disk-a1",
         "disk-u2",
     ]
-    # Turn files are written (turn_NNNN.json) next to meta.json.
-    files = {p.name for p in tmp_path.iterdir()}
-    assert any(name.startswith("turn_") and name.endswith(".json") for name in files)
-    assert "meta.json" in files
+    store = get_store()
+    names = {entry.name for entry in store.list(str(tmp_path))}
+    assert any(name.startswith("turn_") and name.endswith(".json") for name in names)
+    assert "meta.json" in names
+
+
+def test_save_to_dir_writes_turn_files_on_a_durable_store(disk_store: Path) -> None:
+    """A durable store really lands one JSON file per turn on disk."""
+    sess = _new_session()
+    sess.add_message("user", "disk-u1")
+    sess.add_message("assistant", "disk-a1")
+    sess.add_message("user", "disk-u2")
+
+    sess.save_to_dir(str(disk_store / "session-1"))
+
+    on_disk = {p.name for p in (disk_store / "session-1").iterdir()}
+    assert any(name.startswith("turn_") and name.endswith(".json") for name in on_disk)
+    assert "meta.json" in on_disk
+
+    loaded = EncreSession.load_from_dir(
+        str(disk_store / "session-1"), EncreConfig(model="x", backend_type="openai")
+    )
+    assert [m.get("content") for m in loaded.messages] == [
+        "disk-u1",
+        "disk-a1",
+        "disk-u2",
+    ]
 
 
 def test_save_to_dir_refuses_to_clobber_history_with_empty_list(tmp_path: Path) -> None:
@@ -216,7 +248,9 @@ def test_save_to_dir_refuses_to_clobber_history_with_empty_list(tmp_path: Path) 
     assert blank.messages == []
     blank.save_to_dir(str(tmp_path))
 
-    reloaded = EncreSession.load_from_dir(str(tmp_path), EncreConfig(model="x", backend_type="openai"))
+    reloaded = EncreSession.load_from_dir(
+        str(tmp_path), EncreConfig(model="x", backend_type="openai")
+    )
     assert [m.get("content") for m in reloaded.messages] == ["keep-me", "kept"]
 
 

@@ -370,8 +370,8 @@ class DelegationEngine:
         """Close the delegation loop into the evolution control plane.
 
         A finished delegation leaves fresh memory candidates in the buffer;
-        queueing a reflect duty makes the Ember governor consolidate them on
-        its next tick and voice the outcome on the ``ember-main`` surface.
+        queueing a reflect duty makes the Firmiana governor consolidate them on
+        its next tick and voice the outcome on the ``firmiana-main`` surface.
         The control queue is deduped and bounded, so a delegation storm
         cannot flood it; failures here must never break the delegation.
         """

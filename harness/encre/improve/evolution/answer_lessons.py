@@ -410,13 +410,22 @@ class AnswerLessonStore:
     # ── Persistence ───────────────────────────────────────────────────────
 
     def load(self) -> None:
-        """Load pending rejections and lessons from :attr:`_path`, if set."""
-        if self._path is None or not self._path.exists():
+        """Load pending rejections and lessons from :attr:`_path`, if set.
+
+        Reads through the active store, the same seam :meth:`_save` writes
+        through -- reading the filesystem here meant a store-backed deployment
+        saved lessons that could never be loaded back.
+        """
+        if self._path is None:
             return
         try:
-            raw = json.loads(self._path.read_text(encoding="utf-8"))
+            from encre.storage.io import read_text
+
+            raw = json.loads(read_text(self._path, default="") or "{}")
         except (OSError, ValueError):
             logger.debug("[evolution] answer-lesson load failed", exc_info=True)
+            return
+        if not isinstance(raw, dict):
             return
         self._lessons = [
             AnswerLesson.from_dict(item)

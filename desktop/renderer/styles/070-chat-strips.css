@@ -121,9 +121,8 @@
    more "dead travel then jump" from a fixed 600px max-height window (content still, only the clip
    window moving). The clipping animation hangs off the body itself only; the slot is a plain
    wrapper (no styles, follows the body instantly) — double height interpolation would jitter at
-   the end of the transition from rounding. Scrollbar width stays constant thanks to the top-level
-   scrollbar-gutter: stable, so a scrollbar appearing/disappearing no longer reflows the text (the
-   root cause of "sits too high at the end of expand, jumps at the start of collapse"). */
+   the end of the transition from rounding. Scrollbars are zero-layout overlay thumbs (see
+   ui/scrollbar-reveal.ts), so appearing/disappearing never reflows the text either. */
 :root {
   interpolate-size: allow-keywords;
 }
@@ -315,15 +314,6 @@
   line-height: 1;
   color: var(--text-secondary);
 }
-.tool-spinner {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border: 1.5px solid var(--accent);
-  border-top-color: transparent;
-  border-radius: 50%;
-  animation: spin var(--loop-spin) linear infinite;
-}
 /* ── File Card ────────────────────────────────────────────────── */
 .file-card {
   width: 98%;
@@ -434,11 +424,6 @@
   flex-shrink: 0;
 }
 .file-view-btn:hover { background: var(--accent-light); color: var(--text-primary); border-color: var(--text-primary); }
-
-/* ── Agent card icon spinning + open button ───────────────────── */
-.icon-wrap .semantic.spinning {
-  animation: spin var(--loop-spin) linear infinite;
-}
 
 /* ── Sub-agent glyph: a square with its top-right and bottom-left ─────
    corners left open (the other two closed into rounds).  Lucide has no
@@ -734,9 +719,9 @@
    turn's latest output and scrolls with the content · WITHOUT being a child
    of #message-list.  fullRender rebuilds that list via innerHTML on every
    structural streaming change; a bar living inside it was dropped and
-   re-appended each time, restarting its CSS animation from 0% (the shimmer
-   appeared frozen).  Keeping the node outside the rebuilt subtree means the
-   animation runs once, uninterrupted, for the whole turn. */
+   re-appended each time, restarting its CSS animation from 0% (the spinner
+   appeared to stutter).  Keeping the node outside the rebuilt subtree means
+   the animation runs once, uninterrupted, for the whole turn. */
 .chat-status-bar {
   position: absolute;
   top: 0;
@@ -767,56 +752,38 @@
   }
 }
 
-/* Shimmer lives IN the text: a moving gradient clipped to the glyphs reads as
-   a wave of light travelling left·right across the letters themselves (the
-   previous ::after band swept a rectangle over the line instead of the text  - 
-   not what was asked).  background-position is a paint-phase animation, but
-   the element is a single 13px line, so the repaint cost is negligible. */
-.chat-status-bar .status-shimmer {
-  background: linear-gradient(
+/* The live status row is text only: a left-to-right light sweep across the
+   quote replaces the leading loading ring. */
+.chat-status-bar .status-text {
+  display: inline-block;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  background-image: linear-gradient(
     90deg,
-    var(--text-muted) 0%,
-    var(--text-muted) 38%,
+    var(--text-secondary) 0%,
+    var(--text-secondary) 35%,
     var(--text-primary) 50%,
-    var(--text-muted) 62%,
-    var(--text-muted) 100%
+    var(--text-secondary) 65%,
+    var(--text-secondary) 100%
   );
-  background-size: 220% 100%;
+  background-size: 200% 100%;
   background-repeat: no-repeat;
   -webkit-background-clip: text;
   background-clip: text;
-  color: transparent;
-  /* The 4px settle lives HERE, on the inner span, and not on the bar itself:
-     the bar is positioned with an inline `transform` (syncStatusBarPosition),
-     and a running animation outranks an inline style for the properties it
-     animates.  With `transform` in the bar's keyframes the bar painted at the
-     top of the scroll container for the whole entrance, then jumped down to
-     the transcript tail when the animation ended. */
-  animation: statusTextShimmer var(--loop-shimmer) linear infinite,
-    statusSlideIn var(--transition-emphasized) both;
+  animation: chat-status-sweep var(--loop-indeterminate) linear infinite;
 }
 
-/* Position travels 100%  - 0%: at this range the 220% gradient always covers
-   the box, so the muted base never drops out · the bright crest crosses the
-   text left·right.  (Going past 0..100% slid the gradient off the box and
-   clipped the text to nothing mid-cycle.) */
-@keyframes statusTextShimmer {
+@keyframes chat-status-sweep {
   from { background-position: 100% 0; }
   to { background-position: 0% 0; }
 }
 
-/* Opacity ONLY: `.chat-status-bar` is positioned with an inline
-   `transform: translateY(...)` written by syncStatusBarPosition(), and CSS
-   animations override inline styles for every property they animate.  A
-   `transform` keyframe here therefore made the bar ignore its computed offset
-   for the length of the entrance (and the animation replays every time the bar
-   is un-hidden, i.e. at the start of every turn), which is what made the
-   status line appear in a random place and then snap. */
-
-
-/* Retained for other shimmer consumers (loading skeletons further down). */
-@keyframes shimmerWave {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
+@media (prefers-reduced-motion: reduce) {
+  .chat-status-bar .status-text {
+    animation: none;
+    background: none;
+    color: var(--text-secondary);
+    -webkit-text-fill-color: var(--text-secondary);
+  }
 }
 

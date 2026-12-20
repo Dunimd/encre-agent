@@ -89,6 +89,28 @@ class _FakeAgent:
         self.skill_registry = EncreSkillRegistry()
 
 
+@pytest.fixture(autouse=True)
+def _fresh_shared_evolution():
+    """Reset the process-wide evolution singletons around each test.
+
+    The engine, governor and report bus are one-per-process in production.
+    Tests each redirect ``ENCRE_DATA_DIR``, so a leaked singleton would make a
+    later test read the previous test's data root.
+    """
+    from encre.improve.autonomy import bus as bus_module
+    from encre.improve.autonomy import governor as governor_module
+    from encre.improve.evolution import engine as engine_module
+
+    def _reset() -> None:
+        engine_module._shared_engine = None
+        governor_module._shared_governor = None
+        bus_module._shared_proactive_report_bus = None
+
+    _reset()
+    yield
+    _reset()
+
+
 @pytest.fixture
 def loop(tmp_path, monkeypatch) -> EncreLoop:
     """A real loop whose data root is isolated to ``tmp_path``."""
@@ -185,10 +207,11 @@ def test_memory_candidate_becomes_persistent_and_recallable(loop, tmp_path):
     assert is_encrypted(raw)
     assert candidate.content not in raw
 
-    # Associative recall finds it (and records the access, promoting it).
+    # Associative recall finds it; retrieval is relevance, not promotion.
     hits = loop.recall_engine.recall("gateway port 8080")
     assert [hit.entry.content for hit in hits] == [candidate.content]
-    assert [entry.content for entry in loop.memory_layers.long_term()] == [candidate.content]
+    assert [entry.content for entry in loop.memory_layers.buffer()] == [candidate.content]
+    assert loop.memory_layers.long_term() == []
 
 
 def test_memory_wiring_is_idempotent(loop):
@@ -231,7 +254,7 @@ def test_promoted_skill_is_written_to_procedural_memory(loop):
     assert entry.version == artifact.version
 
     # The procedural layer file is ciphertext at rest.
-    raw = (loop.memory_layers.layers_dir / "procedural.jsonl").read_text(encoding="utf-8")
+    raw = (loop.memory_layers.layers_dir / "lesson.jsonl").read_text(encoding="utf-8")
     lines = [line for line in raw.splitlines() if line.strip()]
     assert lines
     assert all(is_encrypted(line) for line in lines)

@@ -34,13 +34,59 @@
 
 import { renderWidget } from "./widgets.js";
 
-/** A lucide icon placeholder. `extra` is appended verbatim to the class list. */
+/**
+ * Mode glyphs drawn in-house because the bundled Lucide set has no matching
+ * geometry.  Both follow Lucide's drawing language (24×24 viewBox, 2px round
+ * stroke, `currentColor`) so they sit unchanged beside real icons, and the
+ * colour still comes from the caller (`.mention-icon-*`, `--chip-accent`,
+ * `--mode-accent`): the glyph only decides the shape.
+ *
+ * - `mode-plan`  — a checklist sheet: one check leading the top line, then
+ *   two full-width lines (the "Plan" entry).
+ * - `mode-goal`  — a crosshair: circle with four inward ticks crossing the
+ *   ring (the "Goal" entry).
+ */
+export const CUSTOM_ICON_SVGS: Record<string, string> = {
+  "mode-plan":
+    '<path d="M3 4.5l2.6 2.6L11 2"/><path d="M13 6h8"/><path d="M3 12h18"/><path d="M3 18h18"/>',
+  "mode-goal":
+    '<circle cx="12" cy="12" r="8"/><path d="M12 2v7.5"/><path d="M12 14.5V22"/><path d="M2 12h7.5"/><path d="M14.5 12H22"/>',
+};
+
+/** True when `name` is served by `CUSTOM_ICON_SVGS` instead of Lucide. */
+export function isCustomIcon(name: string): boolean {
+  return Object.prototype.hasOwnProperty.call(CUSTOM_ICON_SVGS, name);
+}
+
+const CUSTOM_ICON_ATTRS =
+  'xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
+
+/** A lucide icon placeholder. `extra` is appended verbatim to the class list.
+ *  Custom in-house glyphs (`isCustomIcon`) render as final inline `<svg>` so
+ *  every surface — chips, dock, pickers, transcript badges — shares the same
+ *  pipeline without asking Lucide for a name it does not ship. */
 export function lucideIcon(name: string, extra = "lucide", style = ""): string {
+  if (isCustomIcon(name)) {
+    const cls = extra ? ` class="${extra}"` : "";
+    const st = style ? ` style="${style}"` : "";
+    return `<svg ${CUSTOM_ICON_ATTRS}${cls}${st}>${CUSTOM_ICON_SVGS[name]}</svg>`;
+  }
   return renderWidget("lucide-icon", {
     name,
     cls: extra ? ` class="${extra}"` : "",
     st: style ? ` style="${style}"` : "",
   });
+}
+
+/**
+ * The single loading indicator: the unified `.ea-spinner` ring defined in
+ * design-system.css. Every loader in the renderer — EALoader, inline text
+ * rows, busy buttons, search, automation, in-progress status icons — builds
+ * its markup through this helper (or EALoader, which calls it). `extra` appends
+ * context classes (layout/size only, e.g. `btn-loading-icon`, `si-todo-icon`).
+ */
+export function spinnerHtml(extra = ""): string {
+  return `<span class="ea-spinner${extra ? ` ${extra}` : ""}" aria-hidden="true"></span>`;
 }
 
 /**
@@ -92,6 +138,11 @@ export function emptySubSpan(text: string): string {
 /** Empty-state wrapper. `attrs` is inserted verbatim (e.g. `style="flex:1"`). */
 export function emptyCenter(inner: string, attrs = ""): string {
   return renderWidget("empty-center", { inner, a: attrs ? ` ${attrs}` : "" });
+}
+
+/** Centered loading state built from the single shared `.ea-spinner` ring. */
+export function loadingCenter(attrs = ""): string {
+  return emptyCenter(spinnerHtml(), attrs);
 }
 
 /**
@@ -202,4 +253,58 @@ export function siPanel(header: string, content: string, collapsed: boolean): st
     content,
     hiddenCls: collapsed ? " hidden" : "",
   });
+}
+
+/** Drop-target artwork variant: composer file drops vs plugin packages. */
+export type DropHintVariant = "files" | "plugin";
+
+/**
+ * Drop-target artwork: three folded cards — two hairline ghost cards fanned
+ * behind one black rounded tile carrying a light glyph. The tile stays black
+ * in both light and dark modes (monochrome, never skin-tinted), and every
+ * glyph is set through `--icon-color` so the global `.lucide` ink rule cannot
+ * wash it out.
+ *
+ * The two variants use different glyphs on that shared card fan:
+ *   files  — `image` tile over `file-text` + `folder` ghost cards
+ *   plugin — `layout-grid` tile (the plugin system's four-square default
+ *            icon) over `puzzle` + `layers` ghost cards
+ */
+export function dropHintArtHtml(variant: DropHintVariant = "files"): string {
+  const glyphs = variant === "plugin"
+    ? { main: "layout-grid", back: "puzzle", front: "layers" }
+    : { main: "image", back: "file-text", front: "folder" };
+  return (
+    `<span class="ea-drop-hint-ghost ea-drop-hint-ghost--back" aria-hidden="true">${lucideIcon(glyphs.back)}</span>` +
+    `<span class="ea-drop-hint-ghost ea-drop-hint-ghost--front" aria-hidden="true">${lucideIcon(glyphs.front)}</span>` +
+    `<span class="ea-drop-hint-tile" aria-hidden="true">${lucideIcon(glyphs.main)}</span>`
+  );
+}
+
+export interface DropHintOptions {
+  variant?: DropHintVariant;
+  title: string;
+  subtitle?: string;
+  extra?: string;
+  titleClass?: string;
+  subClass?: string;
+}
+
+/**
+ * The ONE drop-hint block: artwork + title + optional subtitle.
+ * Shared by the composer's file-drop overlay/hint and the market add-plugin
+ * dropzone so every drop surface speaks the same visual language.
+ */
+export function dropHintHtml(opts: DropHintOptions): string {
+  const variant = opts.variant ?? "files";
+  const extra = opts.extra ? ` ${opts.extra}` : "";
+  const titleClass = opts.titleClass ? ` ${opts.titleClass}` : "";
+  const subClass = opts.subClass ? ` ${opts.subClass}` : "";
+  return (
+    `<div class="ea-drop-hint${extra}">` +
+    `<div class="ea-drop-hint-art">${dropHintArtHtml(variant)}</div>` +
+    `<div class="ea-drop-hint-title${titleClass}">${opts.title}</div>` +
+    `<div class="ea-drop-hint-sub${subClass}">${opts.subtitle ?? ""}</div>` +
+    `</div>`
+  );
 }

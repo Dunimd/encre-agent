@@ -66,6 +66,7 @@ from typing import Any
 from encre.logging_config import get_logger
 from encre.paths import get_data_dir
 from encre.storage.io import read_json
+from encre.time_format import local_day_key, local_month_key
 
 logger = get_logger(__name__)
 
@@ -124,13 +125,12 @@ _MAX_PROFILE_HUBS = 4
 _MAX_STRATEGY_HYPOTHESES = 2
 _MAX_CURATE_TASKS = 2
 
-#: Batch-curation gates: the pool (buffered candidates + visible corpus,
-#: newest first) is capped, and two nodes enter one cluster only when their
-#: token sets overlap at least this Jaccard share -- the math gate that
-#: keeps the model from merging unrelated beliefs.
-_CURATE_JACCARD = 0.35
-_CURATE_POOL_CAP = 300
-_CURATE_CLUSTER_MAX = 6
+#: Batch-curation gates: the pool covers the whole live corpus (buffered
+#: candidates + long-term nodes, newest first), and two nodes enter one
+#: cluster only when their token sets overlap at least this Jaccard share --
+#: the math gate that keeps the model from merging unrelated beliefs.
+_CURATE_JACCARD = 0.5
+_CURATE_CLUSTER_MAX = 4
 _CURATE_MIN_CONTENT = 8
 
 #: File-inspection family: at most this many Recent files are actually read
@@ -139,7 +139,7 @@ _CURATE_MIN_CONTENT = 8
 _FILE_INSPECT_MAX = 2
 _FILE_EVIDENCE_CHARS = 600
 
-#: Workspace deep-scan family (the ``deep_exploration`` switch): the dream
+#: Workspace deep-scan family (gated by ``env_file_scan``): the dream
 #: may walk the user's actual working tree -- recently modified text files
 #: only, bounded in count and size, skipping dependency/build dirs.  This is
 #: the difference between noticing shortcuts and understanding the project
@@ -270,7 +270,7 @@ class DreamDistiller:
             content = str(getattr(entry, "content", "") or "")
             if not content.strip():
                 continue
-            day = time.strftime("%Y-%m-%d", time.localtime(float(entry.created_at)))
+            day = local_day_key(float(entry.created_at))
             out.append((entry, set(_lexicon_tokenize(content)), day))
         return out
 
@@ -299,11 +299,9 @@ class DreamDistiller:
 
     def _distilled(self, distill_key: str) -> bool:
         """True when a node carrying this ``distill_key`` already exists."""
-        for entry in self._store.long_term():
-            meta = getattr(entry, "metadata", {}) or {}
-            if str(meta.get("distill_key", "") or "") == distill_key:
-                return True
-        return False
+        from encre.memdir.arbitration import _has_distill_key
+
+        return _has_distill_key(self._store, distill_key)
 
     @staticmethod
     def _snippet(content: str) -> str:
@@ -423,12 +421,12 @@ class DreamDistiller:
 
         The shortcut family sees what the OS opened; this family sees the
         *project*: recently modified text files under the active workspace,
-        walked directly.  Two switches must both be on (``deep_exploration``
-        and ``env_file_scan``) -- unattended inspection of the user's tree
-        is a choice, never a default.  The actual reads go through the tool
-        host's gate (read-only, budgeted, audited); the math only decides
-        which files deserve the budget, and the model names what the user
-        is working on, grounded in the real file content.
+        walked directly.  The single ``env_file_scan`` switch gates both the
+        environment observer and this workspace scan -- unattended inspection
+        of the user's tree is a choice, never a default.  The actual reads go
+        through the tool host's gate (budgeted, audited); the math only decides
+        which files deserve the budget, and the model names what the user is
+        working on, grounded in the real file content.
         """
         if budget <= 0 or self._tool_host is None:
             return 0
@@ -438,10 +436,7 @@ class DreamDistiller:
             cfg = load_evolution_config()
         except Exception:
             return 0
-        if not (
-            bool(cfg.get("deep_exploration", False))
-            and bool(cfg.get("env_file_scan", False))
-        ):
+        if not bool(cfg.get("env_file_scan", False)):
             return 0
         getter = self._workspace_getter
         root = ""
@@ -571,7 +566,7 @@ class DreamDistiller:
                 calls[name] += 1
                 if not bool(data.get("success", True)):
                     failures[name] += 1
-        month = time.strftime("%Y-%m")
+        month = local_month_key()
         hard: list[tuple[int, str]] = []
         marginal: list[tuple[int, str]] = []
         for name, fail_count in failures.items():
@@ -638,17 +633,19 @@ class DreamDistiller:
 
     # -- family 1: batch curation (the model's own tidy-up) ---------------
 
-    def _curation_pool(self) -> list[tuple[Any, set[str]]]:
+    def _curation_pool(self) -> list[tuple[Any, set[str], str]]:
         """The unprocessed-material pool: buffered + visible, newest first.
 
         This is exactly the material the user described -- everything the
         agent did or was told that the per-turn math never fully settled:
         buffered candidates still awaiting promotion, plus live corpus nodes
-        whose phrasings may have drifted into fragments and duplicates.
+        whose phrasings may have drifted into fragments and duplicates.  The
+        pool covers every live node and carries each node's verbatim detail
+        (not just its shortened summary) into clustering and the model prompt.
         """
         from encre.memdir.judgment import _lexicon_tokenize
 
-        pool: list[tuple[Any, set[str]]] = []
+        entries: list[Any] = []
         seen_ids: set[str] = set()
         for entry in list(self._store.buffer()) + list(self._store.long_term()):
             eid = str(getattr(entry, "id", "") or "")
@@ -659,13 +656,23 @@ class DreamDistiller:
                 continue
             if getattr(getattr(entry, "decay", None), "archived", False):
                 continue
-            content = str(getattr(entry, "content", "") or "").strip()
+            entries.append(entry)
+        details: dict[str, str] = {}
+        loader = getattr(self._store, "load_details", None)
+        if callable(loader):
+            try:
+                details = dict(loader(entries) or {})
+            except Exception:
+                details = {}
+        pool: list[tuple[Any, set[str], str]] = []
+        for entry in entries:
+            content = str(details.get(str(getattr(entry, "id", "")), "") or "").strip()
+            if not content:
+                content = str(getattr(entry, "content", "") or "").strip()
             if len(content) < _CURATE_MIN_CONTENT:
                 continue
-            pool.append((entry, set(_lexicon_tokenize(content))))
-            if len(pool) >= _CURATE_POOL_CAP:
-                break
-        pool.sort(key=lambda pair: float(getattr(pair[0], "created_at", 0.0) or 0.0), reverse=True)
+            pool.append((entry, set(_lexicon_tokenize(content)), content))
+        pool.sort(key=lambda item: float(getattr(item[0], "created_at", 0.0) or 0.0), reverse=True)
         return pool
 
     @staticmethod
@@ -693,44 +700,62 @@ class DreamDistiller:
             return 0
         from encre.memdir.judgment import _fingerprint
 
-        # Greedy clustering: seed with the oldest unassigned node, absorb
+        # Inverted token index: a pair can only clear the Jaccard gate when
+        # they share at least one token, so candidates come from the index
+        # instead of scanning every other node in the corpus.
+        token_index: dict[str, list[int]] = {}
+        for index, (_entry, tokens, _full) in enumerate(pool):
+            for token in tokens:
+                token_index.setdefault(token, []).append(index)
+        # Greedy clustering: seed with the newest unassigned node, absorb
         # every later node whose tokens overlap the seed at the Jaccard gate.
-        clusters: list[list[tuple[Any, set[str]]]] = []
+        clusters: list[list[tuple[Any, set[str], str]]] = []
         assigned: set[int] = set()
-        for i, (entry, tokens) in enumerate(pool):
+        for i, (entry, tokens, full) in enumerate(pool):
             if i in assigned or not tokens:
                 continue
-            cluster = [(entry, tokens)]
+            cluster = [(entry, tokens, full)]
             assigned.add(i)
-            for j in range(i + 1, len(pool)):
-                if j in assigned or len(cluster) >= _CURATE_CLUSTER_MAX:
-                    continue
-                other_entry, other_tokens = pool[j]
+            candidates: set[int] = set()
+            for token in tokens:
+                for j in token_index.get(token, ()):
+                    if j > i and j not in assigned:
+                        candidates.add(j)
+            for j in sorted(candidates):
+                if len(cluster) >= _CURATE_CLUSTER_MAX:
+                    break
+                other_entry, other_tokens, other_full = pool[j]
                 if not other_tokens:
                     continue
-                if self._jaccard(tokens, other_tokens) >= _CURATE_JACCARD:
-                    cluster.append((other_entry, other_tokens))
+                # Every member must overlap every existing member (not just
+                # the seed): chaining through a single hub token would pull
+                # unrelated beliefs into one merge cluster.
+                if all(
+                    self._jaccard(other_tokens, member_tokens) >= _CURATE_JACCARD
+                    for _member, member_tokens, _member_full in cluster
+                ):
+                    cluster.append((other_entry, other_tokens, other_full))
                     assigned.add(j)
             if len(cluster) >= 2:
                 clusters.append(cluster)
         # Rank clusters by how much redundant text they hold (the tidy-up
         # value): total member chars.  Newest-first pool already biases the
         # seeds toward recently unjudged material.
-        clusters.sort(key=lambda c: -sum(len(str(getattr(e, "content", "") or "")) for e, _t in c))
+        clusters.sort(key=lambda c: -sum(len(full) for _e, _t, full in c))
         enqueued = 0
         for cluster in clusters[: min(budget, _MAX_CURATE_TASKS)]:
-            ids = sorted(str(getattr(e, "id", "")) for e, _t in cluster)
+            ids = sorted(str(getattr(e, "id", "")) for e, _t, _full in cluster)
             key = f"curate:{_fingerprint('|'.join(ids))}"
             if self._distilled(key):
                 continue
             entries = [
                 {
                     "id": str(getattr(e, "id", "") or ""),
-                    "content": str(getattr(e, "content", "") or ""),
+                    "content": full,
                     "type": str(getattr(e, "type", "") or ""),
                     "confidence": float(getattr(e, "confidence", 0.0) or 0.0),
                 }
-                for e, _t in cluster
+                for e, _t, full in cluster
             ]
             enqueued += self._enqueue_curate(
                 {
@@ -811,7 +836,7 @@ class DreamDistiller:
         docs = self._window_entries()
         if len(docs) < _THEME_MIN_DF:
             return 0
-        month = time.strftime("%Y-%m")
+        month = local_month_key()
         key = f"profile:{month}"
         if self._distilled(key):
             return 0
@@ -871,7 +896,7 @@ class DreamDistiller:
         classes = state.get("classes") if isinstance(state, dict) else None
         if not isinstance(classes, list):
             return 0
-        month = time.strftime("%Y-%m")
+        month = local_month_key()
         candidates: list[tuple[int, dict[str, Any]]] = []
         for klass in classes:
             if not isinstance(klass, dict):

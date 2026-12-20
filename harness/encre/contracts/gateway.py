@@ -34,8 +34,9 @@ vocabulary moved down here.
 from __future__ import annotations
 
 import enum
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable, Optional
+from typing import Any
 
 
 class Platform(enum.Enum):
@@ -107,7 +108,7 @@ class PlatformConfig:
     enabled: bool = False
     token: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
-    home_channel: Optional["HomeChannel"] = None
+    home_channel: HomeChannel | None = None
 
 
 @dataclass

@@ -29,6 +29,11 @@ injects ``ENCRE_EXA_API_KEY`` into the runtime environment instead;
 ``EXA_API_KEY`` is accepted as a fallback for deployments that already use
 the vendor's standard variable.  Nothing is written to disk: the old
 encrypted config cache was removed on purpose.
+
+A key is optional.  The hosted server answers anonymously on a free tier, so
+web search works out of the box; a key only raises the vendor's rate limits and
+quota, which is why :attr:`SearchConfig.configured` depends on the endpoint and
+not on the key.
 """
 
 from __future__ import annotations
@@ -55,6 +60,17 @@ class SearchConfig:
 
     @property
     def configured(self) -> bool:
+        """Whether search can run at all: an endpoint is enough.
+
+        The hosted Exa MCP answers anonymously, so a key is an upgrade (higher
+        rate limits and quota), not a prerequisite.  Requiring one made the
+        built-in tool refuse to work out of the box.
+        """
+        return bool(self.url)
+
+    @property
+    def has_key(self) -> bool:
+        """Whether an Exa key is available for the optional auth header."""
         return bool(self.api_key)
 
 
@@ -72,14 +88,6 @@ def load_search_config() -> SearchConfig:
     return SearchConfig(api_key=api_key, url=url, timeout=timeout)
 
 
-def missing_key_message() -> str:
-    """Actionable message returned when no Exa key is configured."""
-    return (
-        "Web search is not configured: set "
-        f"{ENV_API_KEY} (an Exa API key) in the environment."
-    )
-
-
 __all__ = [
     "DEFAULT_BASE_URL",
     "DEFAULT_TIMEOUT",
@@ -89,5 +97,4 @@ __all__ = [
     "ENV_TIMEOUT",
     "SearchConfig",
     "load_search_config",
-    "missing_key_message",
 ]

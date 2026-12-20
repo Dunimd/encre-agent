@@ -30,14 +30,15 @@
 
 import { EALoader } from "./ealoader.js";
 import { getState, isEnabled, subscribe, showToast } from "../core/state.js";
+import { activeContentRoot } from "../core/scope.js";
 import { Dialog } from "../ui/dialog.js";
 import { sendSetCdpUrl } from "../core/ws.js";
 import { t, onLocaleChange, applyI18n } from "./i18n.js";
 import { createAgentControlOverlay, AgentControlOverlayHandle } from "./agent-control.js";
 import { setBrowserScopeChecker } from "../ui/keybind-scope.js";
 import { parseJsonArray, tryParseJson } from "../core/json.js";
-import { lucideIcon } from "../ui/primitives.js";
-import { fileTypeGlyph } from "../ui/icons.js";
+import { lucideIcon, spinnerHtml } from "../ui/primitives.js";
+import { getFileIcon } from "./files.js";
 
 interface BookmarkEntry {
   date_added: string;
@@ -934,29 +935,51 @@ export class BrowserView {
    *   1. `color-scheme: light` opts the page out of Chromium's automatic
    *      dark-mode inversion, so web content (and locally-opened files) render
    *      in their authored colors instead of black-text-on-black-background.
-   *   2. Mirror the app's unified thin scrollbar (transparent track, rounded
-   *      thumb) using the host's `--border` / `--text-muted` palette.
+   *   2. Mirror the app's zero-layout overlay scrollbar: native track is 0x0
+   *      so page content is never squeezed; guest-scrollbar-reveal.js paints a
+   *      fixed floating thumb on hover using the host's palette.
    * Host vars are read at injection time because an injected stylesheet cannot
    * resolve the host page's CSS custom properties.
    */
   private _buildUnifiedCss(): string {
     const cs = getComputedStyle(document.documentElement);
-    const thumb = (cs.getPropertyValue("--border") || "").trim() || "rgba(128,128,128,0.5)";
-    const thumbHover = (cs.getPropertyValue("--text-muted") || "").trim() || "rgba(128,128,128,0.75)";
+    const thumb = (cs.getPropertyValue("--text-muted") || "").trim() || "rgba(136,140,152,0.6)";
+    const thumbHover = (cs.getPropertyValue("--text-secondary") || "").trim() || "rgba(110,114,126,0.9)";
     // NOTE: do NOT emit `scrollbar-width` / `scrollbar-color` here. In Chromium
     // the standard scrollbar properties take precedence and DISABLE the
     // ::-webkit-scrollbar pseudo-elements, which silently falls back to the
-    // native OS scrollbar — the one with the up/down arrow buttons. The webkit
-    // pseudo-elements are the only way to reproduce the project's 4px bar
-    // inside a webview document, so they are used exclusively here.
+    // native OS scrollbar (the one with the up/down arrow buttons). The webkit
+    // pseudo-elements are the only way to remove the guest track from layout.
     return `
 ${browserForceLightPage() ? ":root, :host { color-scheme: light !important; }" : ""}
-::-webkit-scrollbar { width: 4px !important; height: 4px !important; background: transparent !important; }
+::-webkit-scrollbar { width: 0 !important; height: 0 !important; background: transparent !important; }
 ::-webkit-scrollbar-button { display: none !important; width: 0 !important; height: 0 !important; }
 ::-webkit-scrollbar-corner { background: transparent !important; }
 ::-webkit-scrollbar-track { background: transparent !important; }
-::-webkit-scrollbar-thumb { background: ${thumb} !important; border-radius: 10px !important; }
-::-webkit-scrollbar-thumb:hover { background: ${thumbHover} !important; }
+::-webkit-scrollbar-thumb { background: transparent !important; }
+.encre-guest-scrollbar-thumb {
+  display: block !important;
+  position: fixed !important;
+  left: 0 !important;
+  top: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  box-sizing: border-box !important;
+  z-index: 2147483647 !important;
+  border-radius: 999px !important;
+  background: ${thumb} !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 140ms ease, background-color 140ms ease !important;
+  will-change: transform, width, height, opacity !important;
+}
+.encre-guest-scrollbar-thumb.visible { opacity: 0.7 !important; pointer-events: auto !important; }
+.encre-guest-scrollbar-thumb.visible:hover,
+.encre-guest-scrollbar-thumb.dragging { opacity: 1 !important; background: ${thumbHover} !important; }
+.encre-guest-scrollbar-thumb::before { content: "" !important; position: absolute !important; inset: 0 !important; }
+.encre-guest-scrollbar-thumb--v::before { left: -5px !important; right: -5px !important; }
+.encre-guest-scrollbar-thumb--h::before { top: -5px !important; bottom: -5px !important; }
 `;
   }
 
@@ -1514,11 +1537,17 @@ ${browserForceLightPage() ? ":root, :host { color-scheme: light !important; }" :
       item.title = t("browserNav.downloadMissing");
     }
 
-    // Deterministic file-type glyph — shared table in ui/icons.ts.
-    const fileIcon = fileTypeGlyph(rec.filename || "");
+    // The same resolver the file tree paints (features/files.ts): one icon
+    // table for every surface, so a download never looks unlike the file it
+    // became.
     const wrap = document.createElement("span");
-    wrap.className = `browser-bookmarks-item-icon fallback browser-dl-tile${fileIcon.cls ? ` browser-dl-tile-${fileIcon.cls}` : ""}`;
-    wrap.innerHTML = fileIcon.svg;
+    wrap.className = "browser-bookmarks-item-icon fallback browser-dl-tile";
+    const icon = document.createElement("img");
+    icon.src = getFileIcon(rec.filename || "");
+    icon.alt = "";
+    icon.style.width = "14px";
+    icon.style.height = "14px";
+    wrap.appendChild(icon);
 
     const col = document.createElement("span");
     col.className = "browser-dl-col";
@@ -1539,18 +1568,22 @@ ${browserForceLightPage() ? ":root, :host { color-scheme: light !important; }" :
       } else {
         sub.textContent = this._formatBytes(rec.receivedBytes);
       }
-      const bar = document.createElement("span");
-      bar.className = "browser-dl-bar";
-      const fill = document.createElement("span");
-      fill.className = "browser-dl-bar-fill";
       if (rec.totalBytes <= 0 || rec.receivedBytes <= 0) {
-        // Unknown size or just started: the strip sweeps (Chrome's ring).
-        fill.classList.add("indeterminate");
+        // Unknown size or just started: the unified loading ring stands in
+        // for the progress fill.
+        const spin = document.createElement("span");
+        spin.className = "browser-dl-spinner";
+        spin.innerHTML = spinnerHtml();
+        col.appendChild(spin);
       } else {
+        const bar = document.createElement("span");
+        bar.className = "browser-dl-bar";
+        const fill = document.createElement("span");
+        fill.className = "browser-dl-bar-fill";
         fill.style.width = `${pct}%`;
+        bar.appendChild(fill);
+        col.appendChild(bar);
       }
-      bar.appendChild(fill);
-      col.appendChild(bar);
     } else if (rec.state === "completed") {
       sub.textContent = this._formatBytes(rec.totalBytes || rec.receivedBytes);
     } else {
@@ -1778,7 +1811,7 @@ ${browserForceLightPage() ? ":root, :host { color-scheme: light !important; }" :
       const ok = await Dialog.confirm(
         t("browserNav.deleteBookmark"),
         t("browserNav.deleteBookmarkConfirm", { name: b.name || b.url || "" }),
-        { primary: t("common.delete"), secondary: t("common.cancel"), container: document.body },
+        { primary: t("common.delete"), secondary: t("common.cancel"), container: activeContentRoot() },
       );
       if (!ok) return;
       const api = (window as any).electronAPI;
@@ -1832,9 +1865,10 @@ ${browserForceLightPage() ? ":root, :host { color-scheme: light !important; }" :
    *  together, so the two values can be edited in a single step. The separate
    *  rename action is folded into this edit.
    *
-   *  `container: document.body` is required: in the ESD the default mount
-   *  (`#main-content`) is `display:none`, so a dialog appended there renders
-   *  but is never visible. */
+   *  `container: activeContentRoot()` keeps the editor docked in the active
+   *  content view (chat/settings/automation/market); in the ESD child window
+   *  it resolves to the visible window body because `#main-content` is
+   *  `display:none` there. */
   private async _showBookmarkEdit(b: BookmarkEntry): Promise<void> {
     this._closeBookmarksMenu();
     const vals = await Dialog.promptFields(
@@ -1846,7 +1880,7 @@ ${browserForceLightPage() ? ":root, :host { color-scheme: light !important; }" :
       {
         primary: t("common.save"),
         secondary: t("common.cancel"),
-        container: document.body,
+        container: activeContentRoot(),
       },
     );
     if (!vals) return;
@@ -2141,7 +2175,7 @@ ${browserForceLightPage() ? ":root, :host { color-scheme: light !important; }" :
     this.loadingEl?.classList.remove("hidden");
     this.errorEl?.classList.add("hidden");
     if (!this.loader && this.loadingEl) {
-      this.loader = new EALoader(this.loadingEl, { maxWidth: "96px" });
+      this.loader = new EALoader(this.loadingEl);
     }
   }
 

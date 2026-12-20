@@ -94,7 +94,17 @@ class _ArchivePlugin(EncrePlugin):
         # ``create`` reads every source file it packs, ``extract`` writes
         # the unpacked tree to dest_dir. Declaring both keeps the
         # permission detail page honest instead of half the story.
-        permissions=['filesystem:read', 'filesystem:write'],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # ``create`` walks and reads every source entry, ``extract`` writes
+        # the unpacked tree to the caller's destination directory.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "file_read": ["**"],
+            "file_write": ["**"],
+        },
     )
 
     def get_tools(self) -> list:

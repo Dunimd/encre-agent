@@ -287,10 +287,6 @@ class EncreLSPManager:
             return []
         return result if isinstance(result, list) else []
 
-    async def shutdown(self) -> None:
-        """Shut down all active LSP clients (deprecated alias for close)."""
-        await self.close()
-
     async def close(self) -> None:
         """Close every active client and reset the manager state."""
         for client in self._clients.values():

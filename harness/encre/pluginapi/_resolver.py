@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
+# You may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -34,6 +35,28 @@ from __future__ import annotations
 import importlib
 from types import ModuleType
 from typing import Any
+
+
+_REGISTERED_SOURCES: dict[str, tuple[str, ...]] = {}
+
+
+def register_sources(key: str, sources: tuple[str, ...]) -> None:
+    """Register host-provided backing modules for a facade key.
+
+    The harness facade stays free of product imports: the product entry point
+    registers the modules that implement its side of the frozen plugin API.
+    """
+    _REGISTERED_SOURCES[key] = tuple(sources)
+
+
+def resolve_registered(key: str, name: str, cache: dict[str, Any]) -> Any:
+    """Resolve *name* from the sources registered for *key*."""
+    return resolve_from_sources(name, _REGISTERED_SOURCES.get(key, ()), cache)
+
+
+def registered_dir(key: str, cache: dict[str, Any]) -> list[str]:
+    """Return public names exposed by the sources registered for *key*."""
+    return delegate_dir(_REGISTERED_SOURCES.get(key, ()), cache)
 
 
 def resolve_from_sources(

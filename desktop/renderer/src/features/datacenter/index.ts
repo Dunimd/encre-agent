@@ -88,6 +88,7 @@ export function mountDataCenter(container: HTMLElement): DataCenterHandle {
   let category: CategoryPage | null = null;
   let module: ModulePage | null = null;
   let trace: TracePage | null = null;
+  let surveyLoaded = false;
 
   const teardown = (): void => {
     home?.destroy();
@@ -106,7 +107,7 @@ export function mountDataCenter(container: HTMLElement): DataCenterHandle {
       provider,
       onOpen: showCategory,
     });
-    home.refresh();
+    home.refresh(surveyLoaded);
     paintIcons(root);
   };
 
@@ -156,7 +157,8 @@ export function mountDataCenter(container: HTMLElement): DataCenterHandle {
   // Statistics arrive from core asynchronously; repaint once they land (or
   // fail — the page stays at zero instead of inventing numbers).
   void provider.load().then(() => {
-    home?.refresh();
+    surveyLoaded = true;
+    home?.refresh(true);
     paintIcons(root);
   });
 

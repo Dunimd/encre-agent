@@ -33,9 +33,9 @@ Groups the two formerly top-level ``telemetry*`` modules into one package:
 * :mod:`encre.telemetry.otlp` -- the optional OTLP exporter bridge.
 """
 
+from encre.events.retry import RetryObservation
 from encre.telemetry.recorder import (
     EncreTelemetry,
-    RetryRecord,
     ToolCallRecord,
     TurnRecord,
     redact_text,
@@ -44,7 +44,7 @@ from encre.telemetry.subscriber import TelemetrySubscriber
 
 __all__ = [
     "EncreTelemetry",
-    "RetryRecord",
+    "RetryObservation",
     "TelemetrySubscriber",
     "ToolCallRecord",
     "TurnRecord",

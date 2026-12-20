@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
+# You may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -81,6 +82,15 @@ from encre.memdir.layers import PROVISIONAL_CONFIDENCE
 from encre.paths import get_data_dir
 from encre.storage.io import append_jsonl, read_jsonl
 
+
+def _has_distill_key(store: Any, distill_key: str) -> bool:
+    """True when *store* already holds a node stamped with ``distill_key``."""
+    for entry in store.long_term():
+        meta = getattr(entry, "metadata", {}) or {}
+        if str(meta.get("distill_key", "") or "") == distill_key:
+            return True
+    return False
+
 logger = get_logger(__name__)
 
 __all__ = [
@@ -88,6 +98,7 @@ __all__ = [
     "KIND_CONTRADICTION",
     "KIND_CURATE",
     "KIND_DISTILL",
+    "KIND_FEEDBACK",
     "KIND_GRAY_REVIEW",
     "KIND_REPLAY",
     "VERDICT_ACTIONS",
@@ -97,12 +108,13 @@ __all__ = [
     "make_arbitration_scorer",
 ]
 
-#: Producer kinds -- the five and only five entry doors.
+#: Producer kinds -- the six and only six entry doors.
 KIND_GRAY_REVIEW = "gray_review"
 KIND_REPLAY = "low_density_replay"
 KIND_CONTRADICTION = "contradiction_arbiter"
 KIND_DISTILL = "distill_hypothesis"
 KIND_CURATE = "memory_curate"
+KIND_FEEDBACK = "user_feedback"
 
 #: The verdict actions the math gate accepts.  Anything else is dropped.
 VERDICT_ACTIONS: tuple[str, ...] = (
@@ -129,6 +141,11 @@ _ACTION_TARGET_DEFAULTS: dict[str, float] = {
 
 #: Replace statements longer than this are truncated before intake.
 _MAX_REPLACE_CHARS = 2000
+
+#: Curated clusters must see the verbatim detail of every member and may
+#: write a merged statement long enough to preserve every distinct fact.
+_CURATE_ENTRY_CHARS = 6000
+_MAX_CURATE_STATEMENT_CHARS = 6000
 
 #: Distilled hypotheses start below the solid band no matter how confident the
 #: model claims to be: a nightly guess must *earn* belief through verification
@@ -179,6 +196,7 @@ def _subject_fingerprint(subject: dict[str, Any]) -> str:
             "new_content",
             "distill_key",
             "curate_key",
+            "feedback_key",
         )
         if subject.get(key)
     }
@@ -339,6 +357,7 @@ class ArbitrationQueue:
             KIND_CONTRADICTION,
             KIND_DISTILL,
             KIND_CURATE,
+            KIND_FEEDBACK,
         ):
             return None
         task = ArbitrationTask(
@@ -483,7 +502,7 @@ class ArbitrationQueue:
             entries.append(
                 {
                     "id": str(entry.get("id", "") or "")[:64],
-                    "content": " ".join(str(entry.get("content", "") or "").split())[:240],
+                    "content": " ".join(str(entry.get("content", "") or "").split())[:_CURATE_ENTRY_CHARS],
                     "type": str(entry.get("type", "") or ""),
                     "confidence": round(float(entry.get("confidence", 0.0) or 0.0), 4),
                 }
@@ -494,6 +513,42 @@ class ArbitrationQueue:
             KIND_CURATE,
             subject,
             session_id=str(session_id or ""),
+        )
+
+    def enqueue_feedback(self, record: dict[str, Any]) -> ArbitrationTask | None:
+        """Producer door for explicit user ratings (thumbs up / down).
+
+        The subject carries the request, the rated assistant reply and the
+        rating direction; the model decides whether the click yields one
+        durable lesson and names it.  Dedupe is keyed on the feedback
+        fingerprint so a double click on the same button cannot enqueue twice.
+
+        Args:
+            record: ``{"feedback_key", "rating", "prompt", "answer",
+                "session_id", "message_id"}``.
+
+        Returns:
+            The enqueued task, or ``None`` when refused (invalid rating,
+            dedupe or budget).
+        """
+        record = dict(record or {})
+        rating = str(record.get("rating", "") or "").strip().lower()
+        if rating not in ("up", "down"):
+            return None
+        feedback_key = str(record.get("feedback_key", "") or "")
+        if not feedback_key:
+            raw = f"{record.get('session_id', '')}:{record.get('message_id', '')}:{rating}"
+            feedback_key = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+        return self.enqueue(
+            KIND_FEEDBACK,
+            {
+                "feedback_key": feedback_key,
+                "rating": rating,
+                "prompt": " ".join(str(record.get("prompt", "") or "").split())[:4000],
+                "answer": " ".join(str(record.get("answer", "") or "").split())[:4000],
+                "message_id": str(record.get("message_id", "") or "")[:128],
+            },
+            session_id=str(record.get("session_id", "") or ""),
         )
 
     # ------------------------------------------------------------------
@@ -659,7 +714,25 @@ class ArbitrationExecutor:
         "when they are genuinely distinct. The merged statement must preserve "
         "every distinct fact carried by the members -- lose nothing. When a "
         "member carries a detail the others lack, the merge must include it. "
+        "If you cannot preserve every detail in one sentence, answer keep. "
         "No markdown, no commentary, JSON only."
+    )
+
+    _FEEDBACK_SYSTEM_PROMPT = (
+        "You are the self-evolution judge of an agent. A user rated one "
+        "assistant reply with thumbs up or thumbs down. Decide what durable "
+        "lesson the agent should learn so future replies are better, and "
+        "answer with EXACTLY ONE JSON object and nothing else:\n"
+        '{"action": "learn|skip", '
+        '"statement": "<one standalone durable preference or lesson, only for learn>", '
+        '"type": "fact|preference|decision|lesson", '
+        '"confidence": <0.0-1.0 how strongly the rating supports it>, '
+        '"reason": "<short justification>"}\n'
+        "Rules: learn only when the rating points to a reusable preference or "
+        "lesson about the user or the agent's own approach; skip task-specific "
+        "noise or unclear signals. For thumbs down, state what the agent should "
+        "avoid or do instead, grounded in the actual request and reply; never "
+        "invent facts. No markdown, no commentary, JSON only."
     )
 
     def __init__(
@@ -788,7 +861,46 @@ class ArbitrationExecutor:
             return None
         return {
             "action": action,
-            "statement": statement[:_MAX_REPLACE_CHARS],
+            "statement": statement[:_MAX_CURATE_STATEMENT_CHARS],
+            "type": str(verdict.get("type", "") or "").strip().lower(),
+            "confidence": round(confidence, 4),
+            "reason": str(verdict.get("reason", "") or "")[:300],
+        }
+
+    def _validate_feedback(self, verdict: dict[str, Any] | None) -> dict[str, Any] | None:
+        """The math gate for explicit user ratings (fail-closed).
+
+        A feedback verdict either names one durable lesson (whitelisted kind,
+        standalone statement, confidence capped below certainty because a
+        single click is real but not absolute) or skips the rating with zero
+        writes.
+
+        Returns:
+            A normalised verdict, or ``None`` when the answer must be dropped.
+        """
+        if not isinstance(verdict, dict):
+            return None
+        action = str(verdict.get("action", "") or "").strip().lower()
+        if action not in ("learn", "skip"):
+            return None
+        statement = " ".join(str(verdict.get("statement", "") or "").split())
+        if action == "learn":
+            if len(statement) < 8:
+                return None
+            node_type = str(verdict.get("type", "") or "").strip().lower()
+            if node_type not in _DISTILL_TYPE_WHITELIST:
+                return None
+        try:
+            confidence = float(verdict.get("confidence", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            confidence = 0.0
+        if not 0.0 <= confidence <= 1.0:
+            return None
+        if action == "learn":
+            confidence = min(confidence, 0.80)
+        return {
+            "action": action,
+            "statement": statement[:_MAX_CURATE_STATEMENT_CHARS],
             "type": str(verdict.get("type", "") or "").strip().lower(),
             "confidence": round(confidence, 4),
             "reason": str(verdict.get("reason", "") or "")[:300],
@@ -796,11 +908,7 @@ class ArbitrationExecutor:
 
     def _find_distilled(self, distill_key: str) -> bool:
         """True when a node carrying this ``distill_key`` already exists."""
-        for entry in self._store.long_term():
-            meta = getattr(entry, "metadata", {}) or {}
-            if str(meta.get("distill_key", "") or "") == distill_key:
-                return True
-        return False
+        return _has_distill_key(self._store, distill_key)
 
     def _write_back_distill(self, task: ArbitrationTask, verdict: dict[str, Any]) -> bool:
         """Admit one validated hypothesis through the graph's single entry.
@@ -921,6 +1029,30 @@ class ArbitrationExecutor:
         if len(members) < 2:
             return False
         statement = str(verdict.get("statement", "") or "")
+        # A merge may only retire a member when the merged statement actually
+        # carries that member's content.  If the model drops a detail, the
+        # member stays visible instead of being hidden behind a lossy summary.
+        from encre.memdir.judgment import _lexicon_tokenize
+
+        stmt_tokens = set(_lexicon_tokenize(statement))
+        loader = getattr(self._store, "load_detail", None)
+        covered: list[Any] = []
+        for member in members:
+            full = ""
+            if callable(loader):
+                try:
+                    full = str(loader(member) or "")
+                except Exception:
+                    full = ""
+            member_tokens = set(
+                _lexicon_tokenize(full or str(getattr(member, "content", "") or ""))
+            )
+            if not member_tokens:
+                continue
+            if len(member_tokens & stmt_tokens) / len(member_tokens) >= 0.7:
+                covered.append(member)
+        if not covered:
+            return True
         max_conf = max(float(getattr(m, "confidence", 0.0) or 0.0) for m in members)
         final_conf = min(
             float(verdict.get("confidence", 0.0) or 0.0),
@@ -988,9 +1120,10 @@ class ArbitrationExecutor:
                         "[memdir.arbitration] curate edge hand-over failed",
                         exc_info=True,
                     )
-        # Supersede every member through the regular lineage path.
+        # Supersede only members whose content the merged statement preserves.
+        # Uncovered members stay live so no distinct fact disappears.
         ok = True
-        for m in members:
+        for m in covered:
             try:
                 if not self._store.supersede(str(getattr(m, "id", "")), entry.id):
                     ok = False
@@ -1075,6 +1208,19 @@ class ArbitrationExecutor:
             return self._write_back_distill(task, verdict)
         if task.kind == KIND_CURATE:
             return self._write_back_curate(task, verdict)
+        if task.kind == KIND_FEEDBACK:
+            if verdict.get("action") == "skip":
+                return True
+            statement = str(verdict.get("statement", "") or "").strip()
+            if not statement:
+                return False
+            entry = self._intake_candidate(
+                statement,
+                float(verdict.get("confidence", 0.0) or 0.0),
+                suggested_type=str(verdict.get("type", "") or "lesson"),
+                task=task,
+            )
+            return entry is not None
         action = verdict["action"]
         confidence = float(verdict["confidence"])
         subject = task.subject
@@ -1146,7 +1292,7 @@ class ArbitrationExecutor:
         if self._bus is None:
             return
         subject = task.subject if isinstance(task.subject, dict) else {}
-        # Ship the memory at stake (truncated) with the verdict: an Ember
+        # Ship the memory at stake (truncated) with the verdict: an Firmiana
         # report that cannot name *which* memory a call is about gives the
         # user nothing to act on.
         excerpt = ""
@@ -1154,7 +1300,9 @@ class ArbitrationExecutor:
             subject.get("content"),
             subject.get("new_content"),
             subject.get("old_content"),
+            subject.get("answer"),
             verdict.get("content"),
+            verdict.get("statement"),
         ):
             text = " ".join(str(candidate or "").split())
             if text:
@@ -1215,6 +1363,22 @@ class ArbitrationExecutor:
             "Answer with the JSON verdict only."
         )
 
+    def _feedback_prompt(self, task: ArbitrationTask) -> str:
+        """Render one explicit user rating into the user turn of the call."""
+        subject = task.subject
+        rating = str(subject.get("rating", "") or "")
+        label = (
+            "thumbs up (the user found this reply helpful)"
+            if rating == "up"
+            else "thumbs down (the user found this reply unhelpful)"
+        )
+        return (
+            f"The user rated one assistant reply: {label}.\n"
+            f"User request:\n{subject.get('prompt', '')}\n"
+            f"Assistant reply:\n{subject.get('answer', '')}\n"
+            "Decide what durable lesson to learn. Answer with the JSON verdict only."
+        )
+
     def _distill_prompt(self, task: ArbitrationTask) -> str:
         """Render one mined hypothesis into the user turn of the model call."""
         subject = task.subject
@@ -1271,32 +1435,11 @@ class ArbitrationExecutor:
             for pending_task in tasks[index:]:
                 self._queue.release(pending_task)
 
-        # The user's own words about how the agent should evolve: every
-        # model judgment that can shape the corpus weighs them.  Read per
-        # drain, so an edit in the desktop takes effect on the next window.
-        directives = ""
-        try:
-            from encre.memdir.consolidation import load_evolution_directives
-
-            directives = load_evolution_directives()
-        except Exception:
-            logger.debug("exception suppressed", exc_info=True)
-        directive_msg = (
-            {
-                "role": "system",
-                "content": (
-                    "User evolution directives -- the user's standing guidance "
-                    "for how this agent should evolve. Weigh them when judging:\n"
-                    + directives
-                ),
-            }
-            if directives
-            else None
-        )
         for index, task in enumerate(tasks):
             task.attempts += 1
             is_distill = task.kind == KIND_DISTILL
             is_curate = task.kind == KIND_CURATE
+            is_feedback = task.kind == KIND_FEEDBACK
             try:
                 system_prompt = (
                     self._CURATE_SYSTEM_PROMPT
@@ -1304,21 +1447,26 @@ class ArbitrationExecutor:
                     else (
                         self._DISTILL_SYSTEM_PROMPT
                         if is_distill
-                        else self._ARBITER_SYSTEM_PROMPT
+                        else (
+                            self._FEEDBACK_SYSTEM_PROMPT
+                            if is_feedback
+                            else self._ARBITER_SYSTEM_PROMPT
+                        )
                     )
                 )
                 messages = [{"role": "system", "content": system_prompt}]
-                if directive_msg is not None:
-                    messages.append(directive_msg)
                 if is_curate:
                     user_prompt = self._curate_prompt(task)
                 elif is_distill:
                     user_prompt = self._distill_prompt(task)
+                elif is_feedback:
+                    user_prompt = self._feedback_prompt(task)
                 else:
                     user_prompt = self._subject_prompt(task)
                 messages.append({"role": "user", "content": user_prompt})
                 text = await self._submit_fn(
-                    messages, 256 if (is_distill or is_curate) else 96
+                    messages,
+                    1024 if is_curate else (512 if is_feedback else (256 if is_distill else 96)),
                 )
             except asyncio.CancelledError:
                 release_from(index)
@@ -1343,6 +1491,8 @@ class ArbitrationExecutor:
                     verdict = self._validate_curate(parsed)
                 elif is_distill:
                     verdict = self._validate_distill(parsed)
+                elif is_feedback:
+                    verdict = self._validate_feedback(parsed)
                 else:
                     verdict = self._validate_verdict(parsed)
             except Exception:
@@ -1442,28 +1592,22 @@ def make_arbitration_scorer(backend_getter: Callable[[], Any]) -> Callable[..., 
 
     async def submit_fn(messages: list[dict[str, str]], max_tokens: int = 96) -> str:
         # The evolution model (hot-read): the funnel's model-assisted
-        # decisions run on the user-designated model when one is set,
-        # falling back to the session's.  The clone keeps the main
-        # conversation's backend untouched.
+        # decisions run on the user-designated model; an unset value falls
+        # back to the first enabled model, never to the active session.
         evolution_model = ""
         try:
-            from encre.memdir.consolidation import load_evolution_config
+            from encre.memdir.consolidation import resolve_evolution_model
 
-            evolution_cfg = load_evolution_config() or {}
-            evolution_model = str(evolution_cfg.get("evolution_model") or "").strip()
+            evolution_model = resolve_evolution_model("evolution_model")
         except Exception:
             evolution_model = ""
-        scorer = thinking_off_clone(backend_getter(), model=evolution_model or None)
+        if not evolution_model:
+            return ""
+        scorer = thinking_off_clone(backend_getter(), model=evolution_model)
         if scorer is None:
             return ""
-        from encre.utils.types import BackendFinish, BackendText
+        from encre.model_gateway import ModelGateway
 
-        full_text = ""
-        async for event in scorer.chat(messages=messages, max_tokens=max_tokens, stream=False):
-            if isinstance(event, BackendText):
-                full_text += event.text
-            elif isinstance(event, BackendFinish):
-                break
-        return full_text
+        return await ModelGateway(scorer).complete(messages, max_tokens=max_tokens)
 
     return submit_fn

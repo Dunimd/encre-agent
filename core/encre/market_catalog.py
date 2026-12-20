@@ -32,7 +32,7 @@ Reads never block the market's first paint on the network. The payload is
 resolved in this order:
 
 1. the ``ea-cwh`` package installed in this environment (authoritative);
-2. the last known-good cache at ``<data>/market_catalog.json``, written
+2. the last known-good cache at ``<data>/cache/market_catalog.json``, written
    whenever a read from (1) succeeded;
 3. an empty catalog, so the market shows only locally-discovered plugins.
 
@@ -202,9 +202,10 @@ def load_catalog() -> dict[str, Any]:
     what the daily HTTPS refresh keeps current (see :func:`refresh_index`) —
     so the refreshed cache wins there.
 
-    The result is memoised against ``(frozen, cache stamp)`` so repeated
-    connects, installs and update probes in the same run do not re-import and
-    re-validate the document.
+    The result is memoised against ``(frozen, cache path, cache stamp)`` so
+    repeated connects, installs and update probes in the same data root do not
+    re-import and re-validate the document, while switching ``ENCRE_DATA_DIR``
+    never returns another tree's snapshot.
 
     Returns:
         ``{"source": "index"|"cache"|"none", "index_version": str,
@@ -214,7 +215,8 @@ def load_catalog() -> dict[str, Any]:
     global _CATALOG_CACHE, _CATALOG_CACHE_KEY, _CATALOG_BY_NAME
     with _CATALOG_LOCK:
         frozen = bool(getattr(sys, "frozen", False))
-        key = (frozen, *_cache_stamp())
+        cache_path = str(_cache_file())
+        key = (frozen, cache_path, *_cache_stamp())
         if _CATALOG_CACHE is not None and key == _CATALOG_CACHE_KEY:
             return _CATALOG_CACHE
 
@@ -241,7 +243,7 @@ def load_catalog() -> dict[str, Any]:
                 by_name.setdefault(str(entry.get("name", "")), entry)
         _CATALOG_BY_NAME = by_name
         _CATALOG_CACHE = payload
-        _CATALOG_CACHE_KEY = (frozen, *_cache_stamp())
+        _CATALOG_CACHE_KEY = (frozen, cache_path, *_cache_stamp())
         return payload
 
 
@@ -665,10 +667,12 @@ def _gen_pyproject(entry: dict[str, Any], name: str, factory_target: str) -> str
     lines += ["", '[project.entry-points."ea.plugins"]', f"{s(name)} = {s(factory_target)}"]
 
     tool = [f"tier = {s(tier)}"]
-    for dst, src in (("icon", "icon"), ("license", "license"), ("min_ea_version", "min_encre_version"),
+    for dst, src in (("icon", "icon"), ("license", "license"),
                      ("display_name", "display_name")):
         if entry.get(src):
             tool.append(f"{dst} = {s(entry[src])}")
+    if entry.get("min_encre_version"):
+        tool.append(f"engines = {{ encre = {s(entry['min_encre_version'])} }}")
     for key in ("tags", "permissions"):
         vals = entry.get(key) or []
         if vals:

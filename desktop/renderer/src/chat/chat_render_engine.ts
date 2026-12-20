@@ -299,7 +299,7 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
           this.ml.innerHTML = promptBubble;
         } else {
           this.ml.innerHTML = "";
-          this.liveLoader = new EALoader(this.ml, { maxWidth: "96px" });
+          this.liveLoader = new EALoader(this.ml);
         }
       } else if (subTc.isError) {
         // Map the raw tool result into something the user can act on:
@@ -616,6 +616,7 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
      *  rolled-back sessions. */
     let turnHasVisible = false;
     let turnActions = false;
+    let turnMessageId = "";
     let turnRetry = false;
     let turnBranchSwitcher = false;
     let turnBranchSwitcherGroup: BranchSwitcherGroup | undefined;
@@ -626,6 +627,20 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
     const tailAssistantIds = new Set<string>();
     for (let i = timeline.length - 1; i >= 0 && tailAssistantIds.size < 6; i--) {
       if (timeline[i].kind === "assistant_text") tailAssistantIds.add(timeline[i].id);
+    }
+    // The newest assistant block of a LIVE run is still being written even if
+    // its message flag says otherwise (Firmiana flushes blocks into an already
+    // finished message; queued rounds reuse it). It must never take the
+    // deferred raw-text path, otherwise headings/lists stream as literal `##`
+    // markup until the next full render.
+    let liveTailAssistantId = "";
+    if (getState().running) {
+      for (let i = timeline.length - 1; i >= 0; i--) {
+        if (timeline[i].kind === "assistant_text") {
+          liveTailAssistantId = timeline[i].id;
+          break;
+        }
+      }
     }
 
     // Isolation boundary for the timeline loop: one broken item renderer is
@@ -652,6 +667,7 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
             _this.deferMarkdown &&
             !treatAsSubAgent &&
             !item.isStreaming &&
+            item.id !== liveTailAssistantId &&
             !tailAssistantIds.has(item.id);
           const cached = cache.get(item.id);
           if (
@@ -700,6 +716,10 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
       // only item whose HTML is hidden, and the timeline already knows it.
       html += `<div class="turn">${turnMid}`;
       if (turnActions && turnHasVisible) {
+        const _fbMsg = turnMessageId
+          ? getState().messages.find((m) => m.id === turnMessageId)
+          : undefined;
+        const _fb = _fbMsg?.feedback || "";
         html += `<div class="assistant-actions turn-actions">`;
         html += `<button class="btn-icon btn-icon--msg assistant-copy-btn" data-tooltip="${t("chat.copy")}">
           ${lucideIcon("copy")}
@@ -709,6 +729,12 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
             ${lucideIcon("refresh-cw")}
           </button>`;
         }
+        html += `<button class="btn-icon btn-icon--msg assistant-feedback-btn assistant-like-btn${_fb === "up" ? " is-active" : ""}" data-rating="up" data-message-id="${escapeHtml(turnMessageId)}" data-tooltip="${t("chat.rateGood")}" aria-label="${t("chat.rateGood")}">
+          ${lucideIcon("thumbs-up")}
+        </button>`;
+        html += `<button class="btn-icon btn-icon--msg assistant-feedback-btn assistant-dislike-btn${_fb === "down" ? " is-active" : ""}" data-rating="down" data-message-id="${escapeHtml(turnMessageId)}" data-tooltip="${t("chat.rateBad")}" aria-label="${t("chat.rateBad")}">
+          ${lucideIcon("thumbs-down")}
+        </button>`;
         if (turnBranchSwitcher) {
           try {
             html += _this.renderBranchSwitcher(turnBranchSwitcherGroup);
@@ -722,6 +748,7 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
       turnMid = "";
       turnHasVisible = false;
       turnActions = false;
+      turnMessageId = "";
       turnRetry = false;
       turnBranchSwitcher = false;
       turnBranchSwitcherGroup = undefined;
@@ -746,8 +773,9 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
           turnBranchSwitcherGroup = (item as any).branchSwitcher;
         }
         if ((item as any).showActions) {
-          // Every completed turn gets a copy button
+          // Every completed turn gets a copy button plus thumbs feedback
           turnActions = true;
+          turnMessageId = String((item as any).messageId || turnMessageId);
           // No retry button in sub-agent view
           if (!inSubAgent) {
             // Only show retry on the very last assistant message in the conversation
@@ -810,11 +838,11 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
       .sort(([left], [right]) => left - right)
       .map(([, group]) => group);
 
-    const statusMeta = (s: string | undefined): { icon: string; label: string; cls: string } => {
-      if (s === "done") return { icon: "check", label: t("chat.taskDone") || "Done", cls: "is-done" };
-      if (s === "error") return { icon: "x", label: t("chat.taskError") || "Failed", cls: "is-error" };
-      if (s === "queued") return { icon: "clock", label: t("chat.taskQueued") || "Queued", cls: "is-queued" };
-      return { icon: "loader", label: t("chat.taskRunning") || "Running", cls: "is-running" };
+    const statusMeta = (s: string | undefined): { label: string; cls: string } => {
+      if (s === "done") return { label: t("chat.taskDone") || "Done", cls: "is-done" };
+      if (s === "error") return { label: t("chat.taskError") || "Failed", cls: "is-error" };
+      if (s === "queued") return { label: t("chat.taskQueued") || "Queued", cls: "is-queued" };
+      return { label: t("chat.taskRunning") || "Running", cls: "is-running" };
     };
 
     // Only the first 4 tasks get a region; the split grid can't draw more.
@@ -1622,6 +1650,7 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
             const offscreen = running && this.userScrolledUp;
             if (!offscreen && (!running || !sameItem || now - this._streamMarkdownAt >= interval)) {
               let newHtml: string;
+              let usedRawFallback = false;
               try {
                 newHtml = renderStreamingMarkdownImpl.call(this, assistantItem.id, newText);
               } catch (e) {
@@ -1630,16 +1659,24 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
                 // turn end still produces the real markup) and keep streaming.
                 reportUiFault("render:stream", "markdown", e);
                 newHtml = escapeHtml(newText);
-                contentEl.classList.add("msg-text--raw");
+                usedRawFallback = true;
+                // A partial parse that threw must not leave its half-built
+                // prefix in the split cache: reset so the next tick rebuilds
+                // cleanly from scratch instead of reusing a broken prefix.
+                this._streamMdItem = "";
+                this._streamMdText = "";
+                this._streamMdPrefixLen = 0;
+                this._streamMdPrefixHtml = "";
               }
               // Compare against the cached string, not innerHTML: reading
               // innerHTML serialises the whole subtree on every frame.
               if (!sameItem || newHtml !== this._streamMarkdownHtml) {
-                // A block that started as the boot plain-text fallback is
-                // now real markdown; drop the pre-wrap styling with it.
-                if (!contentEl.classList.contains("msg-text--raw")) {
-                  contentEl.classList.remove("msg-text--raw");
-                }
+                // The raw-text class belongs ONLY to the escaped fallback of
+                // this tick. A successful markdown render must clear it --
+                // previously an inverted check left it stuck forever after a
+                // single failed tick, so the live answer kept showing literal
+                // `##` headings for the rest of the stream.
+                contentEl.classList.toggle("msg-text--raw", usedRawFallback);
                 contentEl.innerHTML = newHtml;
                 // First real token for this block: it was painted hidden by
                 // renderAssistantTextImpl because the message existed before

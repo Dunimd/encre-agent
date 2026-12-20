@@ -47,7 +47,7 @@ def test_cancel_unknown_job_returns_false(tmp_path):
 
 def test_list_jobs_excludes_cancelled_by_default(tmp_path):
     sched = _sched(tmp_path)
-    keep = sched.schedule("keep", "p", fire_at=9999999999.0)
+    sched.schedule("keep", "p", fire_at=9999999999.0)
     drop = sched.schedule("drop", "p", fire_at=9999999999.0)
     sched.cancel(drop)
     names = [j.name for j in sched.list_jobs()]

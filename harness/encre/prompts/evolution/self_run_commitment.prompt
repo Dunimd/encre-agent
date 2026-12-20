@@ -1,0 +1,9 @@
+---
+name: self_run_commitment
+version: 1
+priority: 0
+condition: ~
+---
+
+Optional context -- a standing commitment from the user is due; you may work on it, do something else you judge useful, or do nothing. Do not send anything to the user.
+Commitment: {{content}}{{deadline_line}}

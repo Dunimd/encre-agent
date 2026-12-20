@@ -47,7 +47,7 @@ import type { SearchResultEntry, SearchFilter, SearchFilterKey, PluginUiResult }
 import { mcpMarkHtml } from "../ui/icons.js";
 import { t, onLocaleChange } from "./i18n.js";
 import { pluginSearchModes, sendPluginUiAction, onPluginUiResult } from "./plugin_contributions.js";
-import { emptyCenter, emptyTitle, lucideIcon } from "../ui/primitives.js";
+import { emptyCenter, emptyTitle, isCustomIcon, lucideIcon, spinnerHtml } from "../ui/primitives.js";
 import { CONTRIBUTIONS_CHANGED } from "../core/plugin_events.js";
 import { matchingSlashCommands, SLASH_COMMANDS } from "../ui/slash-commands.js";
 import { getFileIcon } from "./files.js";
@@ -105,11 +105,6 @@ const SECTION_DEFS: Record<string, SectionTemplate> = {
     getLabel: () => t("search.sectionGlobalRules"),
     icon: `<i data-lucide="file-check" class="lucide lucide-sm"></i>`,
     kindLabel: (r) => r.path || t("search.resultGlobalRule"),
-  },
-  project_rule: {
-    getLabel: () => t("search.sectionProjectRules"),
-    icon: `<i data-lucide="file-check" class="lucide lucide-sm"></i>`,
-    kindLabel: (r) => r.path || t("search.resultProjectRule"),
   },
   skill: {
     getLabel: () => t("search.sectionSkills"),
@@ -192,6 +187,7 @@ const SECTION_DEFS: Record<string, SectionTemplate> = {
 
 /** Every settings panel the app can navigate to (must match `PanelId`). */
 export const SETTINGS_NAV_ITEMS: { panel: string; nameEn: string; nameZh: string }[] = [
+  { panel: "account", nameEn: "Account", nameZh: "账户" },
   { panel: "general", nameEn: "General", nameZh: "常规" },
   { panel: "personalization", nameEn: "Personalization", nameZh: "个性化" },
   { panel: "usage", nameEn: "Usage", nameZh: "使用统计" },
@@ -202,7 +198,7 @@ export const SETTINGS_NAV_ITEMS: { panel: string; nameEn: string; nameZh: string
   { panel: "hooks", nameEn: "Hooks", nameZh: "钩子" },
   { panel: "plugins", nameEn: "Plugins", nameZh: "插件" },
   { panel: "library", nameEn: "Library", nameZh: "资料库" },
-  { panel: "ember", nameEn: "Ember", nameZh: "Ember" },
+  { panel: "firmiana", nameEn: "Firmiana", nameZh: "Firmiana" },
   { panel: "workspace", nameEn: "Workspaces", nameZh: "工作区" },
   { panel: "gateway", nameEn: "Connector", nameZh: "连接器" },
   { panel: "mcp", nameEn: "MCP", nameZh: "MCP 服务器" },
@@ -212,7 +208,7 @@ export const SETTINGS_NAV_ITEMS: { panel: string; nameEn: string; nameZh: string
   { panel: "shortcuts", nameEn: "Shortcuts", nameZh: "快捷键" },
   { panel: "assist", nameEn: "Assist Panels", nameZh: "辅助面板" },
   { panel: "about", nameEn: "About", nameZh: "关于" },
-  { panel: "developer", nameEn: "Developer", nameZh: "开发者" },
+  { panel: "developer", nameEn: "Developer Mode", nameZh: "开发者模式" },
 ];
 
 /** i18n display names for registered command actions. */
@@ -305,7 +301,6 @@ function dataSourceSignature(st: AppStateT): string {
     st.customCommands.length,
     st.memoryList.length,
     st.globalRules.length,
-    st.projectRules.length,
     st.sessionsList.length,
     (ti?.base?.length || 0) + (ti?.unlocked?.length || 0) + (ti?.active?.length || 0),
     st.automationHistory.length,
@@ -361,7 +356,6 @@ export const SEARCH_FILTER_META: { key: SearchFilterKey; zh: string; en: string 
   { key: "session", zh: "会话", en: "Sessions" },
   { key: "memory", zh: "记忆", en: "Memory" },
   { key: "global_rule", zh: "全局规则", en: "Global Rules" },
-  { key: "project_rule", zh: "项目规则", en: "Project Rules" },
   { key: "skill", zh: "技能", en: "Skills" },
   { key: "workspace", zh: "工作区", en: "Workspaces" },
   { key: "workspace_file", zh: "工作区文件", en: "Workspace Files" },
@@ -383,6 +377,7 @@ export const SEARCH_FILTER_META: { key: SearchFilterKey; zh: string; en: string 
 function isKnownLucideIcon(name: string): boolean {
   const n = name.trim();
   if (!n) return false;
+  if (isCustomIcon(n)) return true;
   const lucide = (window as any).lucide;
   if (!lucide || !lucide.icons) return true;
   const pascal = n.split("-").map((p) => (p ? p[0].toUpperCase() + p.slice(1) : p)).join("");
@@ -390,7 +385,7 @@ function isKnownLucideIcon(name: string): boolean {
 }
 
 const SECTION_ORDER = [
-  "session_header", "memory", "global_rule", "project_rule",
+  "session_header", "memory", "global_rule",
   "app_action", "settings_nav", "slash_command",
   "skill", "workspace", "model", "mcp_server", "sub_agent", "document",
   "notification", "custom_command", "tool", "automation", "workflow", "file",
@@ -570,7 +565,6 @@ export function runLocalSearch(q: string, filter: SearchFilter): SearchResultEnt
   for (const cc of st.customCommands) items.push({ kind: "custom_command", name: cc.name, snippet: cc.title, preview: cc.description });
   for (const m of st.memoryList) items.push({ kind: "memory", name: m.name, snippet: m.path, preview: m.preview, path: m.path });
   for (const r of st.globalRules) items.push({ kind: "global_rule", name: r.name, snippet: r.path, preview: r.path, path: r.path });
-  for (const r of st.projectRules) items.push({ kind: "project_rule", name: r.name, snippet: r.path, preview: `${r.priority}`, path: r.path });
 
   // Session title/ID search uses the global session cache (kept across mode
   // switches), falling back to the mode-scoped sidebar list.
@@ -924,7 +918,6 @@ export class Search {
         break;
       case "memory":
       case "global_rule":
-      case "project_rule":
         this.insertPromptText(t("search.readEntry", { kind: r.kind, name: r.path || r.snippet }));
         break;
       case "skill":
@@ -1102,7 +1095,7 @@ export class Search {
       // or the no-results empty state. Never mix text + spinner, and once a
       // single result exists the spinner is gone entirely.
       if (q && this.searching) {
-        this.resultsEl.innerHTML = `${chipsHtml}<div class="search-loading-spinner"><i data-lucide="loader-circle" class="lucide search-loading-spinner-icon"></i></div>`;
+        this.resultsEl.innerHTML = `${chipsHtml}<div class="search-loading-spinner">${spinnerHtml()}</div>`;
         if (typeof (window as any).lucide !== "undefined") (window as any).lucide.createIcons({ root: this.resultsEl });
         return;
       }
@@ -1122,7 +1115,7 @@ export class Search {
       ? [{
           getLabel: () => mode.label,
           icon: mode.icon && isKnownLucideIcon(mode.icon)
-            ? `<i data-lucide="${this.esc(mode.icon)}" class="lucide lucide-sm"></i>`
+            ? lucideIcon(mode.icon, "lucide lucide-sm")
             : `<i data-lucide="layout-grid" class="lucide lucide-sm"></i>`,
           kindLabel: () => mode.label,
           items: results,
@@ -1136,7 +1129,7 @@ export class Search {
     // the real index, so navigation keeps working.
     const DEMO_MASKED_KINDS = new Set([
       "session_header", "model", "skill", "mcp_server", "sub_agent",
-      "document", "memory", "global_rule", "project_rule", "workspace", "file",
+      "document", "memory", "global_rule", "workspace", "file",
     ]);
     for (const sec of sections) {
       if (sec.items.length === 0) continue;
@@ -1159,7 +1152,7 @@ export class Search {
             case "session_header": kindLabel = rSid ? demoTaskName(rSid) : demoPreviewText(rName || rPreview); break;
             case "model": kindLabel = demoModelName(rPreview || rName); break;
             case "workspace": kindLabel = demoWorkspaceName(rPath || rName); break;
-            case "memory": case "global_rule": case "project_rule": case "file": case "document":
+            case "memory": case "global_rule": case "file": case "document":
               kindLabel = demoFileName(rPath || rName); break;
             default: kindLabel = demoAgentName(rName); break;
           }
@@ -1176,7 +1169,7 @@ export class Search {
         const itemIcon = r.kind === "file"
           ? `<img class="search-result-file-icon" src="${getFileIcon(r.name || (r.snippet || "").split("/").pop() || "")}" alt="" draggable="false">`
           : r.icon && isKnownLucideIcon(r.icon)
-            ? `<i data-lucide="${this.esc(r.icon)}" class="lucide lucide-sm"></i>`
+            ? lucideIcon(r.icon, "lucide lucide-sm")
             : sec.icon;
         html += `<div class="search-result-item${sel}" data-idx="${idx}">
           ${itemIcon}

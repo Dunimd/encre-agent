@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -37,19 +38,21 @@ from collections.abc import AsyncGenerator, Iterable
 from typing import Any
 
 from encre.backends.retry import RETRY_BUDGET_SINK, RETRY_NOTICE_SINK
+from encre.capability_gateway import CapabilityDescriptor, CapabilityGateway
 from encre.compact.engine import extract_user_requirements
+from encre.contracts.decisions import PolicyDecision
 from encre.contracts.events import new_envelope
+from encre.events.retry import RetryObservation
 from encre.logging_config import get_logger
-from encre.recovery import RetryableExecutor
 from encre.utils.loop_helpers import _PROMPT_CACHE_TTL_SECONDS
-from encre.utils.types import BackendError, BackendEvent, RetryNotice
+from encre.utils.types import BackendError, BackendEvent
 
 logger = get_logger(__name__)
 
 
-def _retry_event_to_notice(ev: Any) -> RetryNotice:
+def _retry_event_to_notice(ev: Any) -> RetryObservation:
     """Convert a retry engine :class:`~encre.backends.retry.RetryEvent` into the
-    agent-level :class:`RetryNotice` the client renders.
+    agent-level :class:`RetryObservation` the client renders.
 
     Field access is duck-typed on purpose: the loop's sink is installed as a
     callback and must keep working even if a provider ships its own event
@@ -57,14 +60,20 @@ def _retry_event_to_notice(ev: Any) -> RetryNotice:
     raised inside the retry engine.
     """
     error_class = getattr(ev, "error_class", None)
-    return RetryNotice(
+    status_code = int(getattr(ev, "status_code", 0) or 0)
+    delay_ms = int(getattr(ev, "delay_ms", 0) or 0)
+    message = str(getattr(ev, "message", "") or "")
+    return RetryObservation(
         scope="request",
         attempt=int(getattr(ev, "attempt", 0) or 1),
         max_attempts=int(getattr(ev, "max_retries", 0) or 0),
-        delay_ms=int(getattr(ev, "delay_ms", 0) or 0),
-        message=str(getattr(ev, "message", "") or ""),
-        status_code=int(getattr(ev, "status_code", 0) or 0),
+        delay_ms=delay_ms,
+        message=message,
+        status_code=status_code,
         error_class=str(getattr(error_class, "value", "") or ""),
+        error_type="http_status" if status_code else "exception",
+        error_detail=message,
+        delay_s=delay_ms / 1000.0,
     )
 
 
@@ -96,6 +105,37 @@ class LoopSupportMixin:
             return
         with contextlib.suppress(Exception):
             port.publish(new_envelope(kind, payload=payload or {}, refs=refs))
+
+    def _emit_retry(self, notice: RetryObservation) -> None:
+        """Publish one retry observation (``retry``) on the unified stream."""
+        self._emit_event("retry", notice.to_payload())
+
+    def _announce_retry(
+        self,
+        *,
+        scope: str = "request",
+        attempt: int = 1,
+        max_attempts: int = 0,
+        delay_ms: int = 0,
+        message: str = "",
+        status_code: int = 0,
+        error_class: str = "",
+    ) -> RetryObservation:
+        """Create, publish and return a retry observation for direct loop yields."""
+        notice = RetryObservation(
+            scope=scope,
+            attempt=attempt,
+            max_attempts=max_attempts,
+            delay_ms=delay_ms,
+            message=message,
+            status_code=status_code,
+            error_class=error_class,
+            error_type="http_status" if status_code else (scope or "retry"),
+            error_detail=message,
+            delay_s=delay_ms / 1000.0,
+        )
+        self._emit_retry(notice)
+        return notice
 
     def _emit_tool_call(
         self,
@@ -550,7 +590,7 @@ class LoopSupportMixin:
         self._emit_plugin_event("session_end")
         # The self-evolution engine is a PROCESS-WIDE singleton: this loop
         # only unbinds its own runtime handle -- it must never stop the
-        # shared engine or the Ember governor heartbeat, which other live
+        # shared engine or the Firmiana governor heartbeat, which other live
         # sessions still depend on.
         engine = getattr(self, "evolution_engine", None)
         if engine is not None:
@@ -772,7 +812,7 @@ class LoopSupportMixin:
         :mod:`encre.backends.retry`) have no stream of their own to announce
         themselves on, so the loop hands them
         :data:`~encre.backends.retry.RETRY_NOTICE_SINK` -- a per-call callback
-        that converts each :class:`RetryEvent` into a :class:`RetryNotice` and
+        that converts each :class:`RetryEvent` into a :class:`RetryObservation` and
         interleaves it into the stream as it happens.
 
         The sink is scoped to this call: it is reset as soon as the stream
@@ -784,10 +824,20 @@ class LoopSupportMixin:
         budget_token = RETRY_BUDGET_SINK.set(self.recovery_engine.budget)
         try:
             async for item in self._chat_with_timeout(gen, timeout=timeout, notices=notices):
+                if isinstance(item, RetryObservation):
+                    self._emit_retry(item)
                 yield item
         finally:
-            RETRY_NOTICE_SINK.reset(token)
-            RETRY_BUDGET_SINK.reset(budget_token)
+            # A cancelled turn may close this generator from a different
+            # asyncio Context (``async_generator_athrow`` runs in its own
+            # task).  ``ContextVar.reset`` rejects a token created in another
+            # context; the sink is per-call state, so a failed reset only
+            # means the cancelled task's context is discarded -- never let it
+            # mask the real cancellation.
+            with contextlib.suppress(ValueError):
+                RETRY_NOTICE_SINK.reset(token)
+            with contextlib.suppress(ValueError):
+                RETRY_BUDGET_SINK.reset(budget_token)
 
     async def _chat_with_timeout(
         self,
@@ -808,9 +858,15 @@ class LoopSupportMixin:
         """
         anext_task: asyncio.Future[Any] | None = None
         notice_task: asyncio.Future[Any] | None = None
+        cancel_task: asyncio.Future[Any] | None = None
         timed_out = False
         try:
             while True:
+                if self._cancelled():
+                    # Mid-stream cancel: stop pumping backend events so a
+                    # Stop click takes effect on the next chunk instead of
+                    # waiting for the whole response to finish streaming.
+                    break
                 if anext_task is None:
                     anext_task = asyncio.ensure_future(gen.__anext__())
                 waiters: list[asyncio.Future[Any]] = [anext_task]
@@ -818,6 +874,10 @@ class LoopSupportMixin:
                     if notice_task is None:
                         notice_task = asyncio.ensure_future(notices.get())
                     waiters.append(notice_task)
+                if cancel_task is None:
+                    cancel_task = asyncio.ensure_future(self._cancel_event.wait())
+                if not cancel_task.done():
+                    waiters.append(cancel_task)
                 done, _pending = await asyncio.wait(
                     waiters,
                     timeout=timeout,
@@ -825,6 +885,8 @@ class LoopSupportMixin:
                 )
                 if not done:
                     timed_out = True
+                    break
+                if cancel_task in done and self._cancelled():
                     break
                 # Notices are drained before the backend event so an
                 # announcement can never be reordered behind the output that
@@ -848,7 +910,7 @@ class LoopSupportMixin:
         except Exception:
             raise
         finally:
-            for pending_task in (anext_task, notice_task):
+            for pending_task in (anext_task, notice_task, cancel_task):
                 if pending_task is not None and not pending_task.done():
                     pending_task.cancel()
         if timed_out:
@@ -972,17 +1034,10 @@ class LoopSupportMixin:
             return
 
         try:
-            permission = await self.safety.check_tool_permission(tool_name, args)
-            if permission.behavior != "allow":
-                logger.debug(
-                    "[pre_execute] skipping %s for %s -- permission=%s",
-                    tool_name,
-                    client_id,
-                    permission.behavior,
-                )
-                self._streaming_tool_clients.discard(client_id)
-                return
-
+            # Resolve the tool before consulting the permission engine: an
+            # unknown or inactive call must fail fast without invoking an AI
+            # classifier (which may attempt a network request) for a tool that
+            # can never execute.  The normal prepare phase owns its error.
             tool = self.tool_registry.get(tool_name)
             if tool is None:
                 logger.warning(
@@ -997,6 +1052,17 @@ class LoopSupportMixin:
                     "[pre_execute] inactive tool %s for %s; deferring to normal gate",
                     tool_name,
                     client_id,
+                )
+                self._streaming_tool_clients.discard(client_id)
+                return
+
+            permission = await self.safety.check_tool_permission(tool_name, args)
+            if permission.behavior != "allow":
+                logger.debug(
+                    "[pre_execute] skipping %s for %s -- permission=%s",
+                    tool_name,
+                    client_id,
+                    permission.behavior,
                 )
                 self._streaming_tool_clients.discard(client_id)
                 return
@@ -1055,15 +1121,27 @@ class LoopSupportMixin:
             # misses writes that already landed on disk.
             _turn_key = f"{getattr(self.session, 'id', '') or ''}|{getattr(self.session, 'active_branch_id', '') or ''}|{self.session.turn_count}"
 
-            executor = RetryableExecutor(self.recovery_engine)
-            state = await executor.execute(
-                tool_name=tool_name,
-                tool_args=args,
-                execute_fn=lambda a: tool.execute(**a),
+            gateway = CapabilityGateway(self.recovery_engine, idempotency=self._idempotency)
+            descriptor = CapabilityDescriptor.from_tool(
+                tool,
+                name=tool_name,
+                args=args,
+                timeout_seconds=float(getattr(self.config, "tool_timeout_seconds", 300.0) or 0.0),
+            )
+            execution = await gateway.execute(
+                descriptor,
+                args,
+                lambda a: tool.execute(**a),
+                decision=PolicyDecision.allow(
+                    "streaming pre-execution authorized by permission engine",
+                    policy_id="permission.engine",
+                    metadata={"tool": tool_name},
+                ),
                 idempotency=self._idempotency,
                 idem_key=self._idem_key_for(tool_name, args),
                 turn_key=_turn_key,
             )
+            state = execution.state
             result = state.final_result
             sub_agent_messages = None
             sub_agent_references: list[dict[str, Any]] = []
@@ -1081,8 +1159,8 @@ class LoopSupportMixin:
             self._streaming_tool_results[client_id] = {
                 "result": result,
                 "is_error": not state.succeeded,
-                "latency_ms": getattr(state, "latency_ms", 0.0),
-                "recovery_history": list(getattr(state, "recovery_history", [])),
+                "latency_ms": execution.latency_ms,
+                "recovery_history": list(state.recovery_history),
                 "tool": tool,
                 "sub_agent_messages": sub_agent_messages,
                 "sub_agent_references": sub_agent_references,

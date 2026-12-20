@@ -93,7 +93,15 @@ class _PresentationPlugin(EncrePlugin):
         provides_tools=['presentation'],
         provides_skills=["tool-presentation"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # The deck is built and saved to the caller's output path.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "file_write": ["**"],
+        },
     )
 
     def get_tools(self) -> list:

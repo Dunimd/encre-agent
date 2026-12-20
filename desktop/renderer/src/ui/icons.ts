@@ -89,6 +89,19 @@ export function mcpMarkHtml(cls = ""): string {
 }
 
 /**
+ * Encre Agent app mark as an inline `<svg>`.
+ *
+ * Inline rather than an `<img>` pointing at a raster or even an SVG file so
+ * the mark stays crisp at any DPI and inherits the active theme's text color
+ * via `currentColor` (the same geometry as the header's Encre-lm/dem mark).
+ *
+ * @param size rendered width/height in px
+ */
+export function appMarkHtml(size = 34): string {
+  return `<svg class="app-mark-icon" width="${size}" height="${size}" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M237 302C237 279.909 254.909 262 277 262H747C769.091 262 787 279.909 787 302C787 324.091 769.091 342 747 342H277C254.909 342 237 324.091 237 302Z" fill="currentColor"/><path d="M237 702C237 679.909 254.909 662 277 662H747C769.091 662 787 679.909 787 702C787 724.091 769.091 742 747 742H277C254.909 742 237 724.091 237 702Z" fill="currentColor"/><path d="M403 502C403 479.909 420.909 462 443 462H582C604.091 462 622 479.909 622 502C622 524.091 604.091 542 582 542H443C420.909 542 403 524.091 403 502Z" fill="currentColor"/><path d="M277 562C254.909 562 237 544.091 237 522V302C237 279.909 254.909 262 277 262C299.091 262 317 279.909 317 302V522C317 544.091 299.091 562 277 562Z" fill="currentColor"/><path d="M747 742C724.909 742 707 724.091 707 702V482C707 459.909 724.909 442 747 442C769.091 442 787 459.909 787 482V702C787 724.091 769.091 742 747 742Z" fill="currentColor"/></svg>`;
+}
+
+/**
  * Full-bleed overlay status glyphs (white check / white refresh) rendered on
  * top of QR scans and connector auth surfaces.  These are deliberately static
  * inline SVG — the overlays appear before lucide hydration runs on their
@@ -104,42 +117,6 @@ export function overlayGlyphSvg(kind: "check" | "refresh", size = 32): string {
     ? `<path fill="currentColor" d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>`
     : `<path fill="currentColor" d="M17.65 6.35A7.96 7.96 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>`;
   return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" style="color:#fff;display:block">${body}</svg>`;
-}
-
-/**
- * File-type glyph + colour class for download rows.  Chrome/Edge show an icon
- * tied to the FILE TYPE (not a generic sheet), so the tile renders an inline
- * SVG — it never depends on lucide being loaded, and the glyph is
- * deterministic (no favicon service that may be unreachable).
- *
- * Returns the complete `<svg>` markup plus the semantic colour class
- * (`img` / `zip` / `audio` / `video` / `pdf` / `doc` / `sheet` / `slide` /
- * `code`, or "" for the generic file glyph).
- */
-export function fileTypeGlyph(filename: string): { svg: string; cls: string } {
-  const ext = (filename.split(".").pop() || "").toLowerCase();
-  const FILE = '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>';
-  const wrap = (paths: string): string =>
-    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
-  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp", "avif", "tiff"].includes(ext))
-    return { svg: wrap('<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>'), cls: "img" };
-  if (["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso"].includes(ext))
-    return { svg: wrap('<path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/>'), cls: "zip" };
-  if (["mp3", "wav", "ogg", "flac", "aac", "m4a", "opus", "mid"].includes(ext))
-    return { svg: wrap('<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>'), cls: "audio" };
-  if (["mp4", "mkv", "webm", "avi", "mov", "flv", "m4v"].includes(ext))
-    return { svg: wrap('<path d="m22 8-6 4 6 4V8Z"/><rect x="2" y="6" width="14" height="12" rx="2"/>'), cls: "video" };
-  if (ext === "pdf")
-    return { svg: wrap(`${FILE}<path d="M8 18h8M8 14h8M8 10h3"/>`), cls: "pdf" };
-  if (["doc", "docx", "odt", "rtf"].includes(ext))
-    return { svg: wrap(`${FILE}<path d="M8 12h8M8 16h5"/>`), cls: "doc" };
-  if (["xls", "xlsx", "csv", "ods"].includes(ext))
-    return { svg: wrap(`${FILE}<path d="M8 12h8M8 16h8"/>`), cls: "sheet" };
-  if (["ppt", "pptx", "odp"].includes(ext))
-    return { svg: wrap(`${FILE}<path d="M8 12h8M8 16h8"/>`), cls: "slide" };
-  if (["txt", "md", "log", "json", "xml", "html", "css", "js", "ts", "py", "sh", "yaml", "yml", "toml", "ini"].includes(ext))
-    return { svg: wrap(`${FILE}<path d="M8 12h8M8 16h5"/>`), cls: "code" };
-  return { svg: wrap(FILE), cls: "" };
 }
 
 /**

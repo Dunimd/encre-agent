@@ -1,0 +1,8 @@
+---
+name: environment_awareness_files
+version: 1
+priority: 0
+condition: ~
+---
+
+File awareness is on: you may inspect the user's files with the file tools your plugins allow, read-only, anywhere under the user directory.

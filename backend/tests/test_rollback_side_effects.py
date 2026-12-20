@@ -49,6 +49,8 @@ import os
 import pytest
 
 from encre.config import EncreConfig
+from encre.file_store import install_storage
+from encre.kernel.services import set_store
 from encre.memdir.judgment import MemoryCandidate
 from encre.memdir.layers import MemoryLayerStore
 from encre.session import (
@@ -57,6 +59,14 @@ from encre.session import (
 )
 from encre.tools.path_guard import resolve_write_target
 from encre.utils.loop_helpers import extract_write_paths
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _durable_store():
+    """Install the real encrypted file store so session writes reach disk."""
+    install_storage()
+    yield
+    set_store(None)
 
 
 @pytest.fixture
@@ -312,7 +322,7 @@ def test_manage_op_from_the_rolled_back_turn_is_reverted(workspace, monkeypatch)
     numbering the end-of-turn records use). Tagging the mid-turn ``turn_count``
     put it one index early and the revert skipped the whole turn.
     """
-    from encre.tools.builtin import manage
+    from encre.builtin_plugins.manage import tool as manage
 
     _, config = workspace
     session = EncreSession(config)
@@ -342,7 +352,7 @@ def test_manage_op_from_the_rolled_back_turn_is_reverted(workspace, monkeypatch)
 
 def test_manage_op_from_a_kept_turn_survives(workspace, monkeypatch):
     """The boundary only reverts the discarded future, never kept work."""
-    from encre.tools.builtin import manage
+    from encre.builtin_plugins.manage import tool as manage
 
     _, config = workspace
     session = EncreSession(config)
@@ -371,7 +381,7 @@ def test_manage_op_from_a_kept_turn_survives(workspace, monkeypatch):
 
 def test_record_manage_op_tags_the_active_turn(workspace):
     """The writer and the rollback boundary share one turn numbering."""
-    from encre.tools.builtin.manage import _record_manage_op
+    from encre.builtin_plugins.manage.tool import _record_manage_op
 
     _, config = workspace
 
@@ -425,7 +435,7 @@ def test_memory_nodes_from_the_rolled_back_turn_stop_being_recalled(workspace, t
 
     session.rollback_to(session.active_branch_id, user_id)
 
-    live = {e.content for e in store.buffer()}
+    live = {e.content for e in store.buffer() if not e.decay.archived}
     live |= {e.content for e in store.long_term() if not e.decay.archived}
     assert "kept fact" in live
     assert "discarded fact" not in live
@@ -444,14 +454,14 @@ def test_untagged_memory_nodes_are_purged_by_the_rollback_clock(workspace, tmp_p
 
     session.rollback_to(session.active_branch_id, user_id)
 
-    live = {e.content for e in store.buffer()}
+    live = {e.content for e in store.buffer() if not e.decay.archived}
     live |= {e.content for e in store.long_term() if not e.decay.archived}
     assert "untagged node" not in live
 
 
 def test_memory_tool_tags_the_active_turn(workspace, monkeypatch):
     """``memory_create`` stamps the turn numbering rollback compares against."""
-    from encre.tools.builtin import memory
+    from encre.builtin_plugins.memory import tool as memory
 
     _, config = workspace
     session = EncreSession(config)

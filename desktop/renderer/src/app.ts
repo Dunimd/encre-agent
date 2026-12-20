@@ -25,7 +25,7 @@ console.log("[perf] app.js eval start epoch=" + Date.now());
 import { connect, send, sendRetry, sendSwitchBranch, sendRollback, abortConnect } from "./core/ws.js";
 import { appendChipWithCaret, moveChipToFront, removeChipWithSeparator, wireChipClose, isChipSeparator, buildChip, ensureChipSeparator, chipLeadingSentinel, ensureChipSentinels } from "./ui/chip.js";
 import { mcpMarkHtml } from "./ui/icons.js";
-import { lucideIcon, modelFormRow, subagentGlyph } from "./ui/primitives.js";
+import { lucideIcon, modelFormRow, subagentGlyph, isCustomIcon } from "./ui/primitives.js";
 import { handleEvent, init as streamInit, onAutomationShowResult, setRequestedSessionId, onAutomationStreamEvent, refreshAllData, pullBootData, holdNonCriticalPlanes, releaseNonCriticalPlanes, sessionsArrived } from "./core/stream.js";
 import { installUiErrorBoundaries, reportUiFault } from "./core/ui_boundary.js";
 import { initMotionPolicy, noteMotionLoad, playEnterAnim } from "./core/motion.js";
@@ -70,7 +70,7 @@ import {
 } from "./core/state.js";
 import { Chat, formatAgentLabel, getAgentName } from "./chat/chat.js";
 import { registerQueueSource } from "./chat/queue-panel.js";
-import { isEmberSession, isEmberMode, setEmberMode, EMBER_SESSION_ID, EMBER_DISPLAY_NAME } from "./chat/ember_profile.js";
+import { isFirmianaSession, isFirmianaMode, setFirmianaMode, FIRMIANA_SESSION_ID, FIRMIANA_DISPLAY_NAME } from "./chat/firmiana_profile.js";
 import { initTooltip } from "./ui/tooltip.js";
 import { initDynamicGlass } from "./ui/glass.js";
 import { initScrollbarReveal } from "./ui/scrollbar-reveal.js";
@@ -80,6 +80,7 @@ import { SplashScreen } from "./ui/splash.js";
 import { Tools } from "./features/tools.js";
 import { dispatchBrowserShortcut } from "./features/browser.js";
 import { Settings, type PanelId } from "./settings/settings.js";
+import { resolveLocalAccount } from "./settings/account.js";
 import { Files, getFileIcon, getFolderIcon, attachPlaceholder, buildAttachChip } from "./features/files.js";
 import { terminalIconDataUri } from "./ui/icons.js";
 import { Session, showRenameDialogForSession } from "./session/session.js";
@@ -103,6 +104,7 @@ import { lookupShortcut, augmentTitle, formatShortcut, platformLabel } from "./u
 import { scopeAllows } from "./ui/keybind-scope.js";
 import type { Message } from "./core/types.js";
 import { SLASH_COMMANDS, matchingSlashCommands, parseSlashInput, type SlashCommand } from "./ui/slash-commands.js";
+import { pluginProviderReady, pluginProvides, PLUGIN_STATES_CHANGED } from "./core/plugin_info.js";
 import { FLOAT_MARGIN, showAnchoredDropdown, showContextMenu, renderContextMenuItems, clearContextTargets } from "./ui/context-menu.js";
 import { pluginMenuSpecs } from "./features/plugin_contributions.js";
 import { initDocks, registerDock, registerDockSource, resetDocks, refreshDocks, getActiveDockMode, startModeTicker, setConfirmedMode, type ModeRunState } from "./features/pending-dock.js";
@@ -368,7 +370,7 @@ this.settings = new Settings();
     });
 
     subscribe(() => {
-      // One authority for the send↔stop swap (it also keeps Ember free of the
+      // One authority for the send↔stop swap (it also keeps Firmiana free of the
       // run-state control); this subscription only resets its transient state.
       this.updateSendButton();
       this.btnStop.classList.remove("cancelling");
@@ -403,11 +405,11 @@ this.settings = new Settings();
       this.updateSessionBarName();
     }, ["messages", "subAgentView", "subAgentBreadcrumb", "tempChat", "sessionsList", "sessionId"]);
     subscribe(() => this.updatePlaceholder(), ["workspaceMode", "inputMode"]);
-    // Ember presentation follows the selected session immediately. Waiting
-    // for session_ready left `ember-mode` on while a history/workspace row
-    // loaded, so the ordinary transcript inherited Ember's bubble skin.
+    // Firmiana presentation follows the selected session immediately. Waiting
+    // for session_ready left `firmiana-mode` on while a history/workspace row
+    // loaded, so the ordinary transcript inherited Firmiana's bubble skin.
     subscribe(() => {
-      if (!isEmberSession(getState().sessionId)) setEmberMode(false);
+      if (!isFirmianaSession(getState().sessionId)) setFirmianaMode(false);
     }, ["sessionId"]);
     // The dock row (squares above the composer) registers the execution dock
     // (submit queue today; terminal tabs and scheduled jobs are wired by
@@ -562,9 +564,9 @@ this.settings = new Settings();
     });
 
     const onAnyModeChange = (): void => {
-      // A normal ⇄ workspace switch is a departure from Ember. Clear the
+      // A normal ⇄ workspace switch is a departure from Firmiana. Clear the
       // presentation before the content is rebuilt, never after session_ready.
-      setEmberMode(false);
+      setFirmianaMode(false);
       // Was this switch already carried by the automation panel's own
       // slide? If so the area-level move is the transition, and stacking a
       // second entrance on the content underneath it would just fight the
@@ -761,12 +763,35 @@ this.settings = new Settings();
       const n = typeof v === "number" ? v : parseInt(String(v ?? ""), 10);
       return Number.isFinite(n) ? n : d;
     };
+    // Mirror the app-wide Device Permissions switches to the in-app browser:
+    // location -> geolocation, display -> display-capture, input -> media /
+    // clipboard / pointer lock, system -> notifications.
+    const devicePermissionCategories = [
+      "system", "hardware", "gpu", "display", "network", "location", "sensors", "battery", "input",
+    ] as const;
+    const resolveDevicePermissions = (s: Record<string, any>): Record<string, boolean> => {
+      let raw: any = s.device_permissions;
+      if (typeof raw === "string") {
+        try { raw = JSON.parse(raw); } catch { raw = {}; }
+      }
+      const master = s.device_context_enabled === undefined ? true : isEnabled(s.device_context_enabled);
+      const out: Record<string, boolean> = {};
+      for (const cat of devicePermissionCategories) {
+        const v = raw && typeof raw === "object" ? raw[cat] : undefined;
+        const allowed = v === undefined ? true : typeof v === "string" ? isEnabled(v) : Boolean(v);
+        out[cat] = master && allowed;
+      }
+      return out;
+    };
     let lastBrowserOpts = "";
     subscribe(() => {
       const s = getState().settings;
       const opts = {
         doNotTrack: isEnabled(s.browser_do_not_track),
         denyPermissions: isEnabled(s.browser_deny_site_permissions),
+        ...(s.device_context_enabled === undefined && s.device_permissions === undefined
+          ? {}
+          : { devicePermissions: resolveDevicePermissions(s) }),
         blockThirdPartyCookies: isEnabled(s.browser_block_third_party_cookies),
         downloadDir: typeof s.browser_download_dir === "string" && s.browser_download_dir !== "default"
           ? s.browser_download_dir : "",
@@ -987,7 +1012,14 @@ this.settings = new Settings();
           if (chip) {
             const iconEl = chip.querySelector('.chip-icon') as HTMLElement | null;
             const labelEl = chip.querySelector('span:not(.chip-icon)') as HTMLElement | null;
-            if (iconEl) iconEl.setAttribute('data-lucide', cmd.icon);
+            const iconName = this.resolveIcon(cmd.icon);
+            if (iconEl) {
+              if (isCustomIcon(iconName)) {
+                iconEl.outerHTML = lucideIcon(iconName, "chip-icon", "width:12px;height:12px;");
+              } else {
+                iconEl.setAttribute('data-lucide', cmd.icon);
+              }
+            }
             if (labelEl) labelEl.textContent = cmd.title;
             if ((window as any).lucide) (window as any).lucide.createIcons({ root: chip });
           }
@@ -1085,15 +1117,15 @@ this.settings = new Settings();
 
     const hasMessages = s.messages.length > 0;
     const isSubAgentActive = !!(s.subAgentView || s.subAgentBreadcrumb.length > 0);
-    // The Ember conversation keeps its bar visible from the first turn so the
+    // The Firmiana conversation keeps its bar visible from the first turn so the
     // fixed label is always where the session name lives.
-    const isEmber = isEmberSession(s.sessionId);
-    bar.style.display = (hasMessages || isSubAgentActive || isEmber) ? "" : "none";
+    const isFirmiana = isFirmianaSession(s.sessionId);
+    bar.style.display = (hasMessages || isSubAgentActive || isFirmiana) ? "" : "none";
 
     if (!nameEl) return;
     const isAutomationView = !!(window as any).__isAutomationView;
-    const rootLabel = isEmber
-      ? EMBER_DISPLAY_NAME
+    const rootLabel = isFirmiana
+      ? FIRMIANA_DISPLAY_NAME
       : isAutomationView
       ? t("automation.title")
       : s.tempChat
@@ -1990,31 +2022,31 @@ this.settings = new Settings();
     syncEsdLauncher();
     subscribe(syncEsdLauncher, ["settings"]);
 
-    // ── Sidebar Ember overlay entry ───────────────────────────────────────
-    // Ember is a local direct-send surface. Opening it resets the content area
+    // ── Sidebar Firmiana overlay entry ───────────────────────────────────────
+    // Firmiana is a local direct-send surface. Opening it resets the content area
     // without creating or resuming a backend task session.
-    // Visible only when Settings —General —"ember_sidebar_launcher" is ON
+    // Visible only when Settings —General —"firmiana_sidebar_launcher" is ON
     // (default ON when untouched), fully removed from the flow when OFF.
-    const emberSection = document.getElementById("sidebar-ember-section");
-    window.addEventListener("open-ember-overlay", () => {
+    const firmianaSection = document.getElementById("sidebar-firmiana-section");
+    window.addEventListener("open-firmiana-overlay", () => {
       this.settings.close();
-      this.toggleEmberOverlay();
+      this.toggleFirmianaOverlay();
     });
-    document.getElementById("btn-sidebar-ember")?.addEventListener("click", () => {
+    document.getElementById("btn-sidebar-firmiana")?.addEventListener("click", () => {
       if (this.market?.active) this.market.close();
       if (this.automationPanel.isActive) {
         void this.automationPanel.hide();
       }
-      this.toggleEmberOverlay();
+      this.toggleFirmianaOverlay();
     });
-    const syncEmberLauncher = () => {
+    const syncFirmianaLauncher = () => {
       // Mirror syncEsdLauncher: raw `undefined` (never touched) → show.
-      const raw = getState().settings.ember_sidebar_launcher;
+      const raw = getState().settings.firmiana_sidebar_launcher;
       const enabled = raw === undefined || raw === null || raw === "" || isEnabled(raw);
-      emberSection?.classList.toggle("hidden", !enabled);
+      firmianaSection?.classList.toggle("hidden", !enabled);
     };
-    syncEmberLauncher();
-    subscribe(syncEmberLauncher, ["settings", "sessionId"]);
+    syncFirmianaLauncher();
+    subscribe(syncFirmianaLauncher, ["settings", "sessionId"]);
 
     // ── Prevent computer sleep ──────────────────────────────────────────
     // Forwards Settings · Flow · "prevent_sleep" to the main process, which
@@ -2037,16 +2069,16 @@ this.settings = new Settings();
 
     const newTaskBtn = document.querySelector('.nav-item[data-view="chat"]');
     newTaskBtn?.addEventListener("click", async () => {
-      // Leaving Ember must be immediate; closeEmberOverlay() below only runs
-      // when the Ember session id is already the active one.
-      setEmberMode(false);
+      // Leaving Firmiana must be immediate; closeFirmianaOverlay() below only runs
+      // when the Firmiana session id is already the active one.
+      setFirmianaMode(false);
       // Hide automation view if active (no mode switch - just clean up)
       if (this.automationPanel.isActive) {
         await this.automationPanel.hide();
       }
-      // Closing Ember already resets to a fresh backend-backed task view.
-      if (isEmberSession(getState().sessionId)) {
-        this.closeEmberOverlay();
+      // Closing Firmiana already resets to a fresh backend-backed task view.
+      if (isFirmianaSession(getState().sessionId)) {
+        this.closeFirmianaOverlay();
         return;
       }
       this.exitTempChat();
@@ -2065,8 +2097,8 @@ this.settings = new Settings();
       if (getState().tempChat) return;
       // Temp chat is a normal-mode feature; ignore in workspace mode.
       if (getState().workspaceMode === "workspace") return;
-      // Temp chat starts a new ordinary conversation: leave Ember now.
-      setEmberMode(false);
+      // Temp chat starts a new ordinary conversation: leave Firmiana now.
+      setFirmianaMode(false);
       this.automationPanel.hide();
       this.exitTempChat();
       this.cleanupContentArea({ keepAutomationFlag: false });
@@ -2100,11 +2132,12 @@ this.settings = new Settings();
           // and any commands that arrived after the last render.
           this.renderSlashDropdown();
           // Fresh pulls so every sub-page matches reality on open: the
-          // snapshot (skills, sub-agents), the rules list and the library
-          // tree are re-requested; late replies repaint the open page
-          // through the subscriber bound right below.
+          // snapshot (skills), plugin-provided rules / sub-agents, the library
+          // tree and the gateway connector status are re-requested; late
+          // replies repaint the open page through the subscriber below.
           send({ type: "get_config", session_id: getState().sessionId });
           send({ type: "list_global_rules" });
+          send({ type: "get_gateway_status" });
           send({ type: "library_list" } as any);
           showAnimated(mentionDropdown);
           this.ownEphemeral(mentionDropdown);
@@ -2149,7 +2182,10 @@ this.settings = new Settings();
       const dp = visible.getAttribute("data-page") || "";
       if (dp.startsWith("res-")) this.renderResPage(visible, dp.slice(4));
     };
-    subscribe(repaintOpenResPage, ["skillsList", "subAgents", "globalRules", "projectRules", "libraryTree", "gatewayStatus"]);
+    subscribe(repaintOpenResPage, ["skillsList", "subAgents", "globalRules", "libraryTree", "gatewayStatus", "settings"]);
+    // Plugin enable/disable/uninstall changes which plugin-provided entries
+    // are eligible — repaint the open sub-page as soon as the snapshot lands.
+    window.addEventListener(PLUGIN_STATES_CHANGED, repaintOpenResPage);
 
     // Dropdown item actions
     mentionDropdown?.addEventListener("click", async (e) => {
@@ -2504,8 +2540,8 @@ this.settings = new Settings();
         status: () => t(`dock.mode${id.charAt(0).toUpperCase()}${id.slice(1)}`),
         rows: () => [],
       });
-    modeSource("goal", "goal");
-    modeSource("spec", "clipboard-list");
+    modeSource("goal", "mode-goal");
+    modeSource("spec", "mode-plan");
   }
 
   /**
@@ -2803,7 +2839,7 @@ this.settings = new Settings();
     const label = cmd ? cmd.title : mode;
     // Draft-level close: the inline chip only exists pre-send; ending the
     // persistent mode globally is the toolbar chip ×'s job.
-    const chip = this.buildChipElement("mode-chip", mode, label, this.resolveIcon(cmd ? cmd.icon : "goal"), () => this.removeInlineModeChip());
+    const chip = this.buildChipElement("mode-chip", mode, label, this.resolveIcon(cmd ? cmd.icon : "mode-goal"), () => this.removeInlineModeChip());
     // Appends the chip + separator space and places the caret after it so
     // typing continues off the chip border (see ui/chip.ts).
     appendChipWithCaret(this.input, chip, restText);
@@ -2854,6 +2890,9 @@ this.settings = new Settings();
     // ``command`` is the macOS ⌘glyph —legacy default stored in old
     // configs.  Normalize it to the app-wide skills glyph.
     const candidate = candidateRaw === "command" ? "wand-2" : candidateRaw;
+    // In-house mode glyphs (Plan checklist / Goal crosshair) are not part of
+    // the Lucide registry but are rendered by lucideIcon() as final SVGs.
+    if (isCustomIcon(candidate)) return candidate;
     if ((window as any).lucide && (window as any).lucide.icons) {
       const known = (window as any).lucide.icons as Record<string, unknown>;
       const pascal = candidate
@@ -2966,7 +3005,7 @@ this.settings = new Settings();
       // ── Mode chip: rebuild from the command catalog (steer included).
       const mode = chip.getAttribute("data-mode") ?? "";
       const cmd = SLASH_COMMANDS.find((c) => c.id === mode);
-      const fresh = this.buildChipElement("mode-chip", mode, cmd ? cmd.title : mode, this.resolveIcon(cmd ? cmd.icon : "goal"), () => this.removeInlineModeChip());
+      const fresh = this.buildChipElement("mode-chip", mode, cmd ? cmd.title : mode, this.resolveIcon(cmd ? cmd.icon : "mode-goal"), () => this.removeInlineModeChip());
       chip.replaceWith(fresh);
       ensureChipSeparator(fresh);
       this.refreshIcons(this.input);
@@ -3060,9 +3099,9 @@ this.settings = new Settings();
     const mode = this.getCurrentMode();
     const wsMode = getState().workspaceMode;
 
-    if (isEmberSession(getState().sessionId)) {
-      // Ember speaks in its own voice instead of the generic agent prompt.
-      ph.textContent = t("input.emberPlaceholder");
+    if (isFirmianaSession(getState().sessionId)) {
+      // Firmiana speaks in its own voice instead of the generic agent prompt.
+      ph.textContent = t("input.firmianaPlaceholder");
     } else if (mode) {
       ph.textContent = this.modePlaceholderText(mode);
     } else {
@@ -3088,17 +3127,17 @@ this.settings = new Settings();
     this.updateWelcomeTitle(wsMode);
   }
 
-  /** Paint the welcome title, or hide it entirely on the Ember thread.
+  /** Paint the welcome title, or hide it entirely on the Firmiana thread.
    *
    *  "What can I help you with?" is a fresh-conversation affordance; the
-   *  resident Ember conversation opens without it.
+   *  resident Firmiana conversation opens without it.
    */
   private paintWelcomeTitle(text: string): void {
     const title = document.querySelector(".welcome-title") as HTMLElement | null;
     if (!title) return;
-    const ember = isEmberSession(getState().sessionId);
-    title.textContent = ember ? "" : text;
-    title.classList.toggle("hidden", ember);
+    const firmiana = isFirmianaSession(getState().sessionId);
+    title.textContent = firmiana ? "" : text;
+    title.classList.toggle("hidden", firmiana);
   }
 
   private updateWelcomeTitle(mode: string): void {
@@ -3490,10 +3529,10 @@ this.settings = new Settings();
     // ── 18. Reset session-bar text + btn-session-menu state ───────
     // When sub-agent view is active the session-bar shows a breadcrumb
     // trail; after cleanup we want the plain "New Session" label back.
-    // In the Ember conversation the bar keeps its fixed label, so leave it
-    // alone — updateSessionBarName() re-asserts "Ember" on the next render.
+    // In the Firmiana conversation the bar keeps its fixed label, so leave it
+    // alone — updateSessionBarName() re-asserts "Firmiana" on the next render.
     const sessionBarName = document.getElementById("session-bar-name");
-    if (sessionBarName && !isEmberSession(getState().sessionId)) {
+    if (sessionBarName && !isFirmianaSession(getState().sessionId)) {
       this.setSessionBarName(sessionBarName, t("session.newSession"));
       sessionBarName.removeAttribute("title");
     }
@@ -3856,10 +3895,10 @@ this.settings = new Settings();
   private updateSendButton(): void {
     const hasText = this.getPlainText().length > 0;
     const running = getState().running;
-    // Ember is a chat, not a run monitor: its composer always keeps the send
+    // Firmiana is a chat, not a run monitor: its composer always keeps the send
     // button and never morphs into the run-state stop control (the machine
     // state that a messenger window does not show).
-    const showStop = running && !isEmberMode();
+    const showStop = running && !isFirmianaMode();
     if (hasText) {
       this.btnSend.style.display = "flex";
       this.btnStop.style.display = "none";
@@ -3908,23 +3947,29 @@ this.settings = new Settings();
     };
     const modesPage = document.getElementById("mention-modes");
     if (modesPage) {
-      modesPage.innerHTML = visible.filter(c => c.kind === "mode").map(cmd => `
+      modesPage.innerHTML = visible.filter(c => c.kind === "mode").map(cmd => {
+        const icon = this.resolveIcon(cmd.icon);
+        return `
         <button class="mention-dropdown-item" data-action="${cmd.id}">
-          ${this.resolveIcon(cmd.icon) ? `<i data-lucide="${this.resolveIcon(cmd.icon)}" class="lucide mention-icon-${cmd.id}"></i>` : ""}
+          ${icon ? lucideIcon(icon, `lucide mention-icon-${cmd.id}`) : ""}
           <span>${this.esc(paletteModeLabel(cmd))}</span>
-        </button>`).join("");
+        </button>`;
+      }).join("");
       this.refreshIcons(modesPage);
     }
 
     const items = visible.filter(c => c.kind !== "mode").map(cmd => {
+      const icon = this.resolveIcon(cmd.icon);
       return `
       <button class="mention-dropdown-item" data-action="${cmd.id}" data-slash="${cmd.name}" data-kind="${cmd.kind}">
-        ${this.resolveIcon(cmd.icon) ? `<i data-lucide="${this.resolveIcon(cmd.icon)}" class="lucide mention-icon-${cmd.id}"></i>` : ""}
+        ${icon ? lucideIcon(icon, `lucide mention-icon-${cmd.id}`) : ""}
         <span>${cmd.title}  <span class="mention-hint">/${cmd.name}</span></span>
       </button>`;
     }).join("");
 
-    slashPage.innerHTML = backBtn + items;
+    // The back button is a fixed header OUTSIDE the scroll container: only
+    // `.mention-list` scrolls, so the back row never scrolls out of view.
+    slashPage.innerHTML = `<div class="mention-page-head">${backBtn}</div><div class="mention-list">${items}</div>`;
 
     this.refreshIcons(slashPage as HTMLElement);
   }
@@ -3963,30 +4008,46 @@ this.settings = new Settings();
       : "file-text";
     let items = "";
     if (kind === "agents") {
-      const list = (st.subAgents || []).filter(a => !a.hidden).sort((a: any, b: any) =>
+      // Real, non-hidden plugin sub-agents only: every sub-agent must be
+      // declared under `provides.agents` of an installed, enabled and
+      // activated plugin. Hand-written / legacy entries never appear.
+      const list = (st.subAgents || []).filter(a =>
+        !!a.name && !a.hidden && pluginProvides("agents", a.name) && pluginProviderReady("agents", a.name)
+      ).sort((a: any, b: any) =>
         String(a.name).localeCompare(String(b.name), undefined, { sensitivity: "base", numeric: true }));
       items = list.length
         ? list.map(a => entry("subagent", a.name, a.name, saAgentGlyph, hint(a.description))).join("")
         : empty;
     } else if (kind === "skills") {
-      // The exact list the settings skills panel shows —every registered
-      // skill, including the ones shipped by installed plugins and the ones
-      // the user installed by hand. No extra filter: a skill is a skill.
-      const list = (st.skillsList || []).slice().sort((a: any, b: any) =>
+      // Skills are plugin contributions ("everything is a plugin"): each
+      // entry must be declared under `provides.skills` of an installed,
+      // enabled and activated skill plugin. A legacy hand-written skill no
+      // plugin claims never appears, and neither does a contribution of a
+      // disabled or uninstalled plugin. The per-skill `enabled_skills`
+      // checkbox list is a preferences record — the runtime does not gate
+      // skill availability on it, so an untouched (empty) list must not hide
+      // every installed skill from the picker.
+      const list = (st.skillsList || []).filter(s =>
+        !!s.name && pluginProvides("skills", s.name) && pluginProviderReady("skills", s.name)
+      ).sort((a: any, b: any) =>
         String(a.name).localeCompare(String(b.name), undefined, { sensitivity: "base", numeric: true }));
       items = list.length
         ? list.map(s => entry("skill", s.name, s.name, lucide("wand-2"), hint(s.description))).join("")
         : empty;
     } else if (kind === "connectors") {
-      // The real gateway connectors —exactly what the settings gateway
-      // panel shows, including its filter: only adapters carrying a
-      // plugin-provided declarative ui spec are IM connectors; built-in
-      // infrastructure adapters carry no ui spec and never appear.  A
-      // connector is managed, not picked: the row deep-links into that
-      // panel instead of injecting a command.
+      // Real connectors only: plugin connectors (declarative ui spec), backed
+      // by an installed + enabled + activated plugin, switched on in the
+      // gateway panel, and actually connected — a disabled or disconnected
+      // connector must not be offered here. A connector is managed, not
+      // picked: the row deep-links into that panel instead of injecting a
+      // command.
+      const s = st.settings || {};
       const list = (st.gatewayStatus?.adapters || []).filter(a => {
         const ui = a.ui || {};
-        return !!ui.name || !!(ui.fields && ui.fields.length);
+        if (!ui.name && !(ui.fields && ui.fields.length)) return false;
+        if (!pluginProvides("gateways", a.name) || !pluginProviderReady("gateways", a.name)) return false;
+        if (!s[`adapter_${a.name}_enabled`]) return false;
+        return a.connected === true;
       }).sort((a: any, b: any) =>
         String(a.ui?.name || a.name).localeCompare(String(b.ui?.name || b.name), undefined, {
           sensitivity: "base",
@@ -3994,7 +4055,7 @@ this.settings = new Settings();
         }));
       items = list.length
         ? list.map(a => {
-            const status = a.connected ? t("settings.adapterStatusConnected") : t("settings.adapterStatusDisconnected");
+            const status = t("settings.adapterStatusConnected");
             return `<button class="mention-dropdown-item" data-action="open-connector">
               ${lucide("cable")}
               <span>${this.esc(a.ui?.name || a.name)}${a.ui?.desc ? ` <span class="mention-hint">${this.esc(hint(a.ui.desc))}</span>` : ""}</span>
@@ -4003,13 +4064,28 @@ this.settings = new Settings();
           }).join("")
         : empty;
     } else if (kind === "rules") {
-      const list = [...(st.globalRules || []), ...(st.projectRules || [])];
+      // Real rule documents contributed by activated plugins only: each rule
+      // must be declared under `provides.rules` of an installed, enabled and
+      // activated plugin. Legacy workspace / global markdown rule files are
+      // no longer read.
+      const seen = new Set<string>();
+      const list = (st.globalRules || []).filter(r => {
+        const name = (r.name || "").trim();
+        if (!name || seen.has(name)) return false;
+        if (!pluginProvides("rules", name) || !pluginProviderReady("rules", name)) return false;
+        seen.add(name);
+        return true;
+      });
       items = list.length
         ? list.map(r => entry("rule", r.name, r.name, lucide("list-checks"))).join("")
         : empty;
     } else if (kind === "library") {
+      // Only ready knowledge-library leaves: structural spaces/folders are not
+      // pickable, and a leaf that is still loading has no content yet.
       const docTypes = new Set(["doc", "sheet", "clip", "md", "attachment"]);
-      const list = (st.libraryTree || []).filter(n => docTypes.has(n.type));
+      const list = (st.libraryTree || []).filter(n =>
+        docTypes.has(n.type) && !!n.name && (n.status || "ready") === "ready"
+      );
       items = list.length
         ? list.map(n => entry("doc", n.name, n.name, lucide(libIcon(n.type)))).join("")
         : empty;
@@ -4040,13 +4116,18 @@ this.settings = new Settings();
       library: t("sidebar.library"),
       attach: t("mention.addAttachment"),
     };
+    // The back button and its divider are a fixed header OUTSIDE the scroll
+    // container: only the concrete `.mention-list` scrolls, so the back row
+    // stays pinned to the top no matter how long the list is.
     page.innerHTML = `
-      <button class="mention-dropdown-item" data-action="back-main">
-        ${lucide("arrow-left")}
-        <span>${this.esc(title[kind] || "")}</span>
-      </button>
-      <div class="mention-dropdown-divider"></div>
-      ${items}`;
+      <div class="mention-page-head">
+        <button class="mention-dropdown-item" data-action="back-main">
+          ${lucide("arrow-left")}
+          <span>${this.esc(title[kind] || "")}</span>
+        </button>
+        <div class="mention-dropdown-divider"></div>
+      </div>
+      <div class="mention-list">${items}</div>`;
 
     this.refreshIcons(page);
   }
@@ -4071,17 +4152,25 @@ this.settings = new Settings();
     let cmd: SlashCommand | undefined;
     if (kind === "skill") {
       const skill = (st.skillsList || []).find(s => s.name === name);
-      if (!skill) return;
+      // Same eligibility as the picker: the skill must be a contribution of
+      // an installed, enabled and activated skill plugin.
+      if (!skill || !pluginProvides("skills", name) || !pluginProviderReady("skills", name)) return;
       cmd = { id: `skill:${skill.name}`, name: skill.name, title: skill.name, description: skill.description, icon: "wand-2", kind: "action", prompt: skill.body || undefined };
     } else if (kind === "subagent") {
-      const agent = (st.subAgents || []).find(a => a.name === name);
-      if (!agent) return;
+      const agent = (st.subAgents || []).find(a => a.name === name && !a.hidden);
+      if (!agent || !pluginProvides("agents", name) || !pluginProviderReady("agents", name)) return;
       cmd = { id: `subagent:${agent.name}`, name: agent.name, title: agent.name, description: agent.description, icon: "bot", kind: "action", prompt: agent.description || agent.system_prompt || undefined };
     } else if (kind === "rule") {
+      const rule = (st.globalRules || []).find(r => r.name === name);
+      if (!rule || !pluginProvides("rules", name) || !pluginProviderReady("rules", name)) return;
       cmd = { id: `rule:${name}`, name, title: name, description: "", icon: "list-checks", kind: "action" };
     } else if (kind === "doc") {
-      const node = (st.libraryTree || []).find(n => n.name === name);
-      cmd = { id: `doc:${name}`, name, title: name, description: "", icon: node ? libIcon(node.type) : "file-text", kind: "action" };
+      const docTypes = new Set(["doc", "sheet", "clip", "md", "attachment"]);
+      const node = (st.libraryTree || []).find(n =>
+        n.name === name && docTypes.has(n.type) && (n.status || "ready") === "ready"
+      );
+      if (!node) return;
+      cmd = { id: `doc:${name}`, name, title: name, description: "", icon: libIcon(node.type), kind: "action" };
     }
     if (cmd) this.activateSlashCommand(cmd);
   }
@@ -4198,7 +4287,7 @@ this.settings = new Settings();
     // (_apply_mode) and re-applies it, which is how a goal session flipped
     // back to spec.  The border still reflects the persistent mode via
     // updateChipState(); the payload simply never re-states it.
-    // Ember is an ordinary conversation: the payload re-states mode exactly like
+    // Firmiana is an ordinary conversation: the payload re-states mode exactly like
     // any other session, so the run follows the same flow.
     const sendMode = this.getCurrentMode() || undefined;
     console.log("[submit] sendMode:", JSON.stringify(sendMode), "hasChip:", this.hasModeChip(), "chipMode:", this._currentChipMode, "persistent:", this._persistentMode);
@@ -4262,8 +4351,8 @@ this.settings = new Settings();
       startAssistantMessage();
       setSessionState("running");
       this.updateUIState(true);
-    } else if (isEmberSession(st.sessionId)) {
-      // Ember is a conversation: a sent message is delivered and painted at once,
+    } else if (isFirmianaSession(st.sessionId)) {
+      // Firmiana is a conversation: a sent message is delivered and painted at once,
       // even while the previous reply is still being written.  The flag lets
       // `queued_run_started` adopt this bubble when its turn comes.
       const echo = addUserMessage(outgoingText, sendMode, fileRefs);
@@ -4413,10 +4502,10 @@ this.settings = new Settings();
 
     const s = getState();
     if (s.running) {
-      // Ember is a person, not a machine: a reply that is already being written
+      // Firmiana is a person, not a machine: a reply that is already being written
       // is never interrupted — no stop button, no Escape cancel. The message
       // the user just sent waits its turn behind it.
-      if (isEmberMode()) return;
+      if (isFirmianaMode()) return;
       this.btnStop.classList.add("cancelling");
       this.btnStop.style.pointerEvents = "none";
       send({ type: "cancel", session_id: s.sessionId });
@@ -4435,7 +4524,7 @@ this.settings = new Settings();
 
   /** Resume an existing session into the regular chat view. */
   private resumeSession(sid: string): void {
-    if (sid !== EMBER_SESSION_ID) setEmberMode(false);
+    if (sid !== FIRMIANA_SESSION_ID) setFirmianaMode(false);
     const requestId = crypto.randomUUID();
     // Opening any session — including a sub-agent chat opened from the
     // automation page — restores the conversation layout.
@@ -4454,9 +4543,9 @@ this.settings = new Settings();
    * session) —that also avoids firing redundant `new_session` round-trips.
    */
   private exitSessionForOverlay(): void {
-    // Automation / plugin market replace the conversation. Leave Ember at the
+    // Automation / plugin market replace the conversation. Leave Firmiana at the
     // click, not when the replacement session's session_ready lands.
-    setEmberMode(false);
+    setFirmianaMode(false);
     const welcome = document.getElementById("welcome-screen");
     if (!welcome || !welcome.classList.contains("hidden")) return;
     this.exitTempChat();
@@ -4468,34 +4557,34 @@ this.settings = new Settings();
   }
 
   /**
-   * Opens the persistent Ember conversation through the ordinary session path.
+   * Opens the persistent Firmiana conversation through the ordinary session path.
    *
-   * Ember is not a separate view: it is a normal conversation whose id is
-   * `ember-main`, so opening it resumes the transcript exactly like clicking any
-   * session in the sidebar. The backend tags it `channel="ember"`, which keeps it
+   * Firmiana is not a separate view: it is a normal conversation whose id is
+   * `firmiana-main`, so opening it resumes the transcript exactly like clicking any
+   * session in the sidebar. The backend tags it `channel="firmiana"`, which keeps it
    * out of the task list while still letting it be loaded and streamed.
    */
-  private openEmberOverlay(): void {
+  private openFirmianaOverlay(): void {
     this.exitTempChat();
     this.cleanupContentArea({ keepAutomationFlag: false });
     resetChat();
-    setSessionId(EMBER_SESSION_ID);
-    setSessionState("idle", EMBER_SESSION_ID);
-    setEmberMode(true);
+    setSessionId(FIRMIANA_SESSION_ID);
+    setSessionState("idle", FIRMIANA_SESSION_ID);
+    setFirmianaMode(true);
     this.updateSessionBarName();
     this.updatePlaceholder();
     this.updateSendButton();
     this.chat.render();
     // Ordinary session open: the backend replays the persisted transcript and
     // answers with session_ready, so the conversation survives a restart and
-    // proactive messages that arrived while Ember was closed are visible.
-    this.resumeSession(EMBER_SESSION_ID);
+    // proactive messages that arrived while Firmiana was closed are visible.
+    this.resumeSession(FIRMIANA_SESSION_ID);
   }
 
-  /** Closes Ember and leaves a fresh backend-backed normal task view. */
-  private closeEmberOverlay(): void {
-    if (getState().sessionId !== EMBER_SESSION_ID) return;
-    setEmberMode(false);
+  /** Closes Firmiana and leaves a fresh backend-backed normal task view. */
+  private closeFirmianaOverlay(): void {
+    if (getState().sessionId !== FIRMIANA_SESSION_ID) return;
+    setFirmianaMode(false);
     this.cleanupContentArea({ keepAutomationFlag: false });
     resetChat();
     this.enterChatMode();
@@ -4505,19 +4594,19 @@ this.settings = new Settings();
   }
 
   /**
-   * Opens Ember from a launcher (sidebar entry / shortcut / tray). Opening is
-   * idempotent: Ember no longer closes on a second activation.
+   * Opens Firmiana from a launcher (sidebar entry / shortcut / tray). Opening is
+   * idempotent: Firmiana no longer closes on a second activation.
    */
-  private toggleEmberOverlay(): void {
-    if (isEmberSession(getState().sessionId)) {
-      if (!isEmberMode()) {
-        setEmberMode(true);
+  private toggleFirmianaOverlay(): void {
+    if (isFirmianaSession(getState().sessionId)) {
+      if (!isFirmianaMode()) {
+        setFirmianaMode(true);
         this.chat.renderForce();
       }
       this.input.focus();
       return;
     }
-    this.openEmberOverlay();
+    this.openFirmianaOverlay();
   }
 
   /**
@@ -4595,6 +4684,11 @@ this.settings = new Settings();
       const action = row.getAttribute("data-action");
       if (action === "notifications") {
         this.showEncreNotifications();
+      } else if (action === "account") {
+        this.closeEncreMenu();
+        this.automationPanel?.hide();
+        this.settings.open();
+        this.settings.switchPanel("account");
       } else if (action === "settings") {
         this.closeEncreMenu();
         this.automationPanel?.hide();
@@ -4616,18 +4710,13 @@ this.settings = new Settings();
 
   private closeEncreMenu(): void {
     const menu = document.getElementById("encre-menu-dropdown");
-    if (!menu) return;
+    if (!menu || menu.classList.contains("closing")) return;
     const backdrop = document.getElementById("encre-menu-backdrop");
-    const cleanup = (): void => {
+    removeAnimated(menu, () => {
       this.notifications.detach();
-      menu.remove();
       backdrop?.remove();
-    };
-    menu.classList.add("closing");
+    }, "closing");
     backdrop?.classList.add("closing");
-    menu.addEventListener("animationend", cleanup, { once: true });
-    // Safety timeout in case animationend never fires
-    setTimeout(cleanup, 600);
   }
 
   /** Switches the menu to the notifications sub-view inside the dropdown. */
@@ -4638,15 +4727,16 @@ this.settings = new Settings();
     const sub = menu.querySelector(".encre-menu-sub") as HTMLElement | null;
     const content = menu.querySelector(".encre-notif-content") as HTMLElement | null;
     if (!main || !sub || !content) return;
-    main.classList.add("hidden");
-    sub.classList.remove("hidden");
+    menu.classList.add("encre-menu-view-switch");
+    hideAnimated(main);
+    showAnimated(sub);
     sub.scrollTop = 0;
     menu.style.width = "480px";
     this.notifications.attach(content, () => {
       this.notifications.resetDetail();
       this.refreshEncreMenu();
-      main.classList.remove("hidden");
-      sub.classList.add("hidden");
+      showAnimated(main);
+      hideAnimated(sub);
       menu.style.width = "";
     });
   }
@@ -4658,7 +4748,20 @@ this.settings = new Settings();
 
   private buildMainMenuInnerHtml(): string {
     const unread = getUnreadCount();
+    const account = resolveLocalAccount(getState().settings);
+    const esc = (value: string): string => this.esc(value);
     return `
+      <button type="button" class="encre-menu-item-row encre-menu-account-row" data-action="account" title="${esc(`${account.displayName} · ${account.subline}`)}">
+        <span class="encre-account-avatar" style="--account-hue:${account.hue}" aria-hidden="true">${esc(account.initials)}</span>
+        <div class="encre-menu-account-info">
+          <div class="encre-menu-account-name">${esc(account.displayName)}</div>
+          <div class="encre-menu-account-sub">${esc(account.subline)}</div>
+        </div>
+        <div class="encre-menu-item-control encre-menu-account-chevron">
+          ${lucideIcon("chevron-right")}
+        </div>
+      </button>
+      <div class="encre-menu-item-divider"></div>
       <button type="button" class="encre-menu-item-row encre-menu-action-row" data-action="notifications">
         <div class="encre-menu-item-info">
           <div class="encre-menu-item-title">
@@ -4847,9 +4950,9 @@ export function updateRunningUI(running: boolean): void {
   const welcomeScreen = document.getElementById("welcome-screen");
   const messageList = document.getElementById("message-list");
 
-  // Ember keeps its plain send button: the run-state stop control is machine
+  // Firmiana keeps its plain send button: the run-state stop control is machine
   // UI and never replaces it in that conversation.
-  const showStop = running && !isEmberMode();
+  const showStop = running && !isFirmianaMode();
   if (btnSend) btnSend.style.display = showStop ? "none" : "flex";
   if (btnStop) btnStop.style.display = showStop ? "flex" : "none";
   if (running && welcomeScreen) hideAnimated(welcomeScreen);

@@ -65,11 +65,48 @@ Public API:
     * :class:`MessageEvent` / :class:`SendResult` / :class:`PlatformEntry`.
 """
 
-from encre.gateway.config import GatewayConfig, Platform, PlatformConfig
-from encre.gateway.platform_registry import PlatformEntry, PlatformRegistry, platform_registry
-from encre.gateway.platforms.base import BasePlatformAdapter, MessageEvent, SendResult
-from encre.gateway.run import GatewayRunner
-from encre.gateway.ws_bridge.protocol import GatewayMessage, GatewayOp
+from encre.pluginapi._resolver import register_sources
+
+# Product-owned backing modules for the frozen plugin API facades.  The
+# harness facades stay free of product imports and resolve through these
+# registrations once the product gateway package is loaded.
+register_sources(
+    "gateway",
+    (
+        "encre.config",
+        "encre.gateway.config",
+        "encre.gateway.platforms.base",
+        "encre.gateway.platforms.helpers",
+        "encre.gateway.platforms._http_client_limits",
+        "encre.gateway.platform_registry",
+        "encre.gateway.status",
+        "encre.gateway.session",
+        "encre.gateway.pairing",
+        "encre.gateway.slash_access",
+        "encre.gateway.channel_directory",
+        "encre.gateway.sticker_cache",
+        "encre.gateway.whatsapp_identity",
+    ),
+)
+register_sources(
+    "system",
+    (
+        "encre.secure_io",
+        "encre.crypto",
+        "encre.secret_prompt",
+        "encre.setup",
+        "encre.provider_catalog",
+        "encre.commands",
+        "encre._subprocess_compat",
+        "encre.slack_cli",
+    ),
+)
+
+from encre.gateway.config import GatewayConfig, Platform, PlatformConfig  # noqa: E402
+from encre.gateway.platform_registry import PlatformEntry, PlatformRegistry, platform_registry  # noqa: E402
+from encre.gateway.platforms.base import BasePlatformAdapter, MessageEvent, SendResult  # noqa: E402
+from encre.gateway.run import GatewayRunner  # noqa: E402
+from encre.gateway.ws_bridge.protocol import GatewayMessage, GatewayOp  # noqa: E402
 
 __all__ = [
     "BasePlatformAdapter",

@@ -29,8 +29,13 @@
  * custom properties per slice because the direction differs per slice and CSS
  * cannot compute an angle.
  *
- * SVG has no `z-index`, so the hovered slice is re-appended to the end of the
- * group to sit on top of its neighbours.
+ * The hovered slice never moves in the document. Its lift is radial (along its
+ * own bisector) and its scale is taken about the chart's centre, so both keep
+ * it inside its own wedge: paint order cannot matter, and the group is left
+ * where it is. Re-appending the hovered group to raise it (SVG has no
+ * `z-index`) re-parents the node under the pointer, which Chromium answers with
+ * a spurious `mouseleave`/`mouseenter` pair — the highlight then flickers and
+ * can stay stuck after the pointer has left.
  */
 
 import type { CategoryCount } from "./types.js";
@@ -145,6 +150,9 @@ export class PieChart {
       this.slices.set(d.id, grp);
     });
 
+    // A rebuild can drop a category (or every byte of one). A hover id without
+    // a slice would leave the chart with no highlight at all, so clear it.
+    if (this.hovered && !this.slices.has(this.hovered)) this.hovered = null;
     this.applyHover();
   }
 
@@ -163,11 +171,6 @@ export class PieChart {
     for (const [key, grp] of this.slices) {
       grp.classList.toggle("is-hover", key === id);
       grp.classList.toggle("is-dim", !!id && key !== id);
-    }
-    if (id) {
-      const grp = this.slices.get(id);
-      // SVG paint order == document order; move to the end to sit on top.
-      if (grp) this.svg.appendChild(grp);
     }
   }
 }

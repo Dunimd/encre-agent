@@ -206,6 +206,37 @@ class PluginResources:
         self._skill_cache = skills
         return skills
 
+    def get_all_rules(self) -> list[dict[str, Any]]:
+        """Return deduplicated rules from every activated plugin.
+
+        Rules are plugin-owned documents (``contributes.rules`` entries on
+        the manifest, or overridden by the plugin's ``get_rules()``).  Only
+        activated plugins contribute; deactivating a plugin withdraws its
+        rules — there is no file-system rule scan beside this.
+        """
+        if self._rule_cache is not None:
+            return self._rule_cache
+        rules: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for name in self.list_activated():
+            if name in self._transports:
+                continue
+            plugin = self._plugins[name]
+            for rule in absorb(
+                plugin.get_rules, default=(), context=f"plugin {name!r} get_rules"
+            ):
+                if not isinstance(rule, dict):
+                    continue
+                rule_name = str(rule.get("name", "") or "").strip()
+                if not rule_name or rule_name in seen:
+                    continue
+                seen.add(rule_name)
+                entry = dict(rule)
+                entry.setdefault("plugin", name)
+                rules.append(entry)
+        self._rule_cache = rules
+        return rules
+
     def get_all_hooks(self) -> dict[str, list[dict[str, Any]]]:
         """Return event_type -> hook descriptors across activated plugins.
 

@@ -43,124 +43,74 @@ from encre.utils.types import (
 
 
 class TestResolveThinkingConfig:
-    """Validate the thinking-config resolution logic for model family and explicit config.
+    """Validate the thinking-config resolution contract.
 
-    This class exercises the resolver across 9 scenarios: explicit config
-    passthrough for EnabledThinking, DisabledThinking, and AdaptiveThinking;
-    adaptive selection for Claude-family models (including the 'claude' and
-    'sonnet' substrings); a disabled fallback for a non-supporting model
-    (GPT-4.1); and adaptive fallback for DeepSeek and Gemini, which declare
-    thinking support. The goal is to ensure the resolver maps model names to
-    the correct ThinkingConfig subtype so downstream code can rely on the
-    enabled flag and budget fields matching the model's real capabilities.
+    The harness owns no model or vendor capability table: an explicit
+    ThinkingConfig is always returned unchanged, and ``None`` resolves to
+    DisabledThinking regardless of the model or backend name.  Provider
+    profiles supply the provider-native thinking parameter separately, so the
+    resolver must never guess from a model name.
     """
-    """Map a model name and optional override to a concrete ThinkingConfig."""
 
     def test_verify_explicit_config_is_returned_unmodified(self):
-        """Validate that an explicitly provided EnabledThinking config is returned unchanged.
-
-        The test passes an explicit config with enabled=True and budget_tokens=5000
-        and asserts result is the same object and its fields are preserved because
-        an explicit config represents a caller override that must not be second-guessed
-        by the resolver, regardless of the model name supplied.
-        """
+        """Validate that an explicitly provided EnabledThinking config is returned unchanged."""
         explicit = EnabledThinking(enabled=True, budget_tokens=5000)
         result = resolve_thinking_config(explicit, "any-model")
         assert result is explicit
         assert result.enabled is True
         assert result.budget_tokens == 5000
 
-    def test_verify_none_config_with_claude_model_resolves_to_adaptive(self):
-        """Validate that None config + a Claude model name resolves to AdaptiveThinking with default bounds.
-
-        The test asserts isinstance(result, AdaptiveThinking), result.enabled is True,
-        result.min_tokens == 1024, and result.max_tokens == 8192 because Claude models
-        declare adaptive thinking support and the resolver must supply sensible default
-        bounds when the caller does not provide an explicit config.
-        """
+    def test_verify_none_config_with_claude_model_resolves_to_disabled(self):
+        """Validate that a model name alone never enables thinking."""
         result = resolve_thinking_config(None, "claude-sonnet-5")
-        assert isinstance(result, AdaptiveThinking)
-        assert result.enabled is True
-        assert result.min_tokens == 1024
-        assert result.max_tokens == 8192
+        assert isinstance(result, DisabledThinking)
+        assert result.enabled is False
 
-    def test_verify_none_config_with_sonnet_substring_resolves_to_adaptive(self):
-        """Validate that None config + a model name containing 'sonnet' resolves to AdaptiveThinking.
-
-        The test asserts isinstance(result, AdaptiveThinking) and result.enabled is True
-        because the resolver uses substring matching on the model name to detect
-        Claude-family models, and 'sonnet' is one of the recognized family markers.
-        """
+    def test_verify_none_config_with_sonnet_substring_resolves_to_disabled(self):
+        """Validate that substring matching is not performed on model names."""
         result = resolve_thinking_config(None, "sonnet-20240229")
-        assert isinstance(result, AdaptiveThinking)
-        assert result.enabled is True
+        assert isinstance(result, DisabledThinking)
+        assert result.enabled is False
 
-    def test_verify_none_config_with_opus_substring_resolves_to_adaptive(self):
-        """Validate that None config + a model name containing 'claude' resolves to AdaptiveThinking.
-
-        The test asserts isinstance(result, AdaptiveThinking) and result.enabled is True
-        because 'claude' is the primary family substring the resolver matches, ensuring
-        all Claude-model variants (sonnet, opus, haiku, etc.) receive adaptive thinking.
-        """
+    def test_verify_none_config_with_opus_substring_resolves_to_disabled(self):
+        """Validate that Claude-family names do not receive adaptive defaults."""
         result = resolve_thinking_config(None, "claude-fable-5")
-        assert isinstance(result, AdaptiveThinking)
-        assert result.enabled is True
+        assert isinstance(result, DisabledThinking)
+        assert result.enabled is False
 
     def test_verify_none_config_with_non_supporting_model_resolves_to_disabled(self):
-        """Validate that None config + a non-supporting model resolves to DisabledThinking.
-
-        The test passes 'gpt-4.1' and asserts isinstance(result, DisabledThinking) and
-        result.enabled is False because models that do not declare thinking capability
-        must fall back to DisabledThinking so the agent loop does not attempt to
-        allocate thinking tokens for an unsupported model.
-        """
+        """Validate that None config resolves to DisabledThinking."""
         result = resolve_thinking_config(None, "gpt-4.1")
         assert isinstance(result, DisabledThinking)
         assert result.enabled is False
 
-    def test_verify_none_config_with_deepseek_model_resolves_to_adaptive(self):
-        """Validate that None config + DeepSeek model resolves to AdaptiveThinking.
-
-        The test asserts isinstance(result, AdaptiveThinking) and result.enabled is True
-        because DeepSeek models declare thinking support in their API and the resolver
-        must recognize them as adaptive-capable rather than falling back to disabled.
-        """
+    def test_verify_none_config_with_deepseek_model_resolves_to_disabled(self):
+        """Validate that DeepSeek model names do not enable thinking implicitly."""
         result = resolve_thinking_config(None, "deepseek-v3")
-        assert isinstance(result, AdaptiveThinking)
-        assert result.enabled is True
+        assert isinstance(result, DisabledThinking)
+        assert result.enabled is False
 
-    def test_verify_none_config_with_gemini_model_resolves_to_adaptive(self):
-        """Validate that None config + Gemini model resolves to AdaptiveThinking.
-
-        The test asserts isinstance(result, AdaptiveThinking) and result.enabled is True
-        because Gemini 2.5 and later declare thinking support and must be mapped to
-        the adaptive branch so the agent can optionally expand its reasoning context.
-        """
+    def test_verify_none_config_with_gemini_model_resolves_to_disabled(self):
+        """Validate that Gemini model names do not enable thinking implicitly."""
         result = resolve_thinking_config(None, "gemini-2.5-pro")
-        assert isinstance(result, AdaptiveThinking)
-        assert result.enabled is True
+        assert isinstance(result, DisabledThinking)
+        assert result.enabled is False
+
+    def test_verify_backend_type_does_not_enable_thinking(self):
+        """Validate that backend_type is accepted for symmetry but never inferred."""
+        result = resolve_thinking_config(None, "any-model", backend_type="anthropic")
+        assert isinstance(result, DisabledThinking)
+        assert result.enabled is False
 
     def test_verify_disabled_config_is_passed_through_unmodified(self):
-        """Validate that an explicit DisabledThinking config is returned unchanged.
-
-        The test passes a DisabledThinking instance and asserts result is the same
-        object and result.enabled is False because an explicit disabled config
-        represents a deliberate caller choice that must not be overridden by
-        model-family heuristics.
-        """
+        """Validate that an explicit DisabledThinking config is returned unchanged."""
         disabled = DisabledThinking()
         result = resolve_thinking_config(disabled, "claude-sonnet-5")
         assert result is disabled
         assert result.enabled is False
 
     def test_verify_adaptive_config_is_passed_through_unmodified(self):
-        """Validate that an explicit AdaptiveThinking config is returned unchanged.
-
-        The test passes an AdaptiveThinking instance with budget_ratio=0.75 and
-        asserts result is the same object and result.budget_ratio == 0.75 because
-        an explicit adaptive config carries caller-tuned parameters that the
-        resolver must preserve rather than replacing with defaults.
-        """
+        """Validate that an explicit AdaptiveThinking config is returned unchanged."""
         adaptive = AdaptiveThinking(enabled=True, budget_ratio=0.75)
         result = resolve_thinking_config(adaptive, "gpt-5.6")
         assert result is adaptive

@@ -138,10 +138,6 @@ class EncreLSPClient:
         }
         self._write_message(message)
 
-    async def stop(self) -> None:
-        """Stop the LSP server. Deprecated: use close() instead."""
-        await self.close()
-
     async def close(self) -> None:
         """Terminate the LSP subprocess, cancel reader task, close pipes."""
         if not self._process or self._process.stdin is None:

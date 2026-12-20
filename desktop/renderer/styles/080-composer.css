@@ -90,7 +90,7 @@ body.composer-ready.session-view .input-wrapper {
 }
 
 /* Composer quote/reply preview — shared by "add to conversation" (normal
-   mode) and "reply" (Ember). Sits above .input-row inside .input-wrapper, so it
+   mode) and "reply" (Firmiana). Sits above .input-row inside .input-wrapper, so it
    never occupies or mutates the contenteditable draft. */
 .composer-quote-preview {
   display: flex;
@@ -202,20 +202,15 @@ body.composer-ready.session-view .input-wrapper {
   width: max-content;
   min-width: 220px;
   max-width: var(--dd-max-w, calc(100vw - 24px));
-  max-height: var(--dd-max-h, 320px);
+  max-height: var(--dd-max-h, var(--dd-cap-h));
   overflow-y: auto;
   z-index: var(--z-header);
   animation: ea-motion-in var(--motion-enter) both;
   
 }
 
-/* The "+" menu never scrolls: it opens at its full content height. The
-   model selector and the action menu reuse this class and keep their own
-   caps on purpose — only the id-scoped menu uncaps. */
-#mention-dropdown.mention-dropdown {
-  max-height: none;
-  overflow: visible;
-}
+/* The "+" menu, model picker and action menu all share the same capped,
+   scrollable surface above; no per-menu uncap. */
 
 .mention-dropdown-divider {
   height: 1px;
@@ -236,6 +231,42 @@ body.composer-ready.session-view .input-wrapper {
 
 .mention-page.hidden {
   display: none;
+}
+
+/* The "+" menu: the dropdown is a fixed-height shell (no scrollbar on the
+   dropdown itself), each page is a flex column whose header (the back row,
+   optional divider) stays put while only `.mention-list` scrolls.  The
+   broader `.mention-dropdown` rules above stay for the model picker and
+   every other menu that owns a single scrolling surface. */
+#mention-dropdown {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#mention-dropdown > .mention-page {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#mention-dropdown > .mention-page.hidden {
+  display: none;
+}
+
+#mention-dropdown .mention-page-head {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+#mention-dropdown .mention-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .mention-dropdown-item {
@@ -289,11 +320,11 @@ body.composer-ready.session-view .input-wrapper {
 }
 
 .mention-icon-goal {
-  color: var(--info);
+  color: #3b82f6;
 }
 
 .mention-icon-spec {
-  color: var(--info);
+  color: #8b5cf6;
 }
 
 .mention-dropdown-item[data-kind="action"] .lucide {
@@ -435,31 +466,6 @@ body.composer-ready.session-view .input-wrapper {
   max-width: 220px;
 }
 
-/* Drag preview chip: the pointer carries the same rounded plate the entry
-   becomes after dropping, instead of the browser's full-width row snapshot. */
-.si-drag-chip {
-  position: fixed;
-  top: -1000px;
-  left: -1000px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 220px;
-  padding: 3px 10px;
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--border-light);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  font-size: 12.5px;
-  font-weight: 600;
-  line-height: 18px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
-  pointer-events: none;
-}
-
 /* Attachment chips ride the composer text line; Chromium centres the caret
    on the text box, while the chip is centred on the x-height, which leaves
    the chip a pixel low.  Lift in place (no layout impact). */
@@ -593,42 +599,6 @@ body.composer-ready.session-view .input-wrapper {
   content: "";
 }
 
-/* Window-wide drop hint for an OS file drag: a dashed rounded plate with a
-   paperclip and the drop instruction.  Purely visual — `pointer-events: none`
-   leaves the real drop target underneath (composer, explorer, …) receiving
-   the event, so the hint never blocks the drop itself. */
-.composer-drop-overlay {
-  position: fixed;
-  inset: 10px;
-  z-index: 2147483000;
-  display: none;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  border: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent);
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
-  backdrop-filter: blur(var(--glass-blur));
-  -webkit-backdrop-filter: blur(var(--glass-blur));
-  pointer-events: none;
-}
-
-.composer-drop-overlay.visible {
-  display: flex;
-}
-
-.composer-drop-overlay .composer-drop-icon {
-  width: 26px;
-  height: 26px;
-  color: var(--text-secondary);
-}
-
-.composer-drop-overlay .composer-drop-text {
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-
 /* Drop feedback: the entire composer (text row + toolbar + attachments) is
    the drop target, not only the editable text band.  A translucent, blurred
    plate mirrors the dialog backdrop so the box reads as a floating surface
@@ -650,9 +620,10 @@ body.composer-ready.session-view .input-wrapper {
   pointer-events: none;
 }
 
-/* In-box drop hint: same paperclip + sentence as the window-wide plate, but
-   centred inside the composer itself so the instruction sits exactly where
-   the files will land.  Sits above the glass plate (z-index 6). */
+/* In-box drop hint: the ONLY file drop feedback.  Centred inside the composer
+   itself so the instruction sits exactly where the files will land; nothing
+   is shown when the drag hovers the content area.  Sits above the glass plate
+   (z-index 6). */
 .composer-drop-inline {
   position: absolute;
   inset: 0;
@@ -660,9 +631,6 @@ body.composer-ready.session-view .input-wrapper {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  color: var(--text-secondary);
-  font-size: 13px;
   pointer-events: none;
   opacity: 0;
   transition: var(--transition-control);
@@ -670,12 +638,6 @@ body.composer-ready.session-view .input-wrapper {
 
 .input-wrapper.drop-target .composer-drop-inline {
   opacity: 1;
-}
-
-.composer-drop-inline .composer-drop-icon {
-  width: 20px;
-  height: 20px;
-  flex-shrink: 0;
 }
 
 /* ── Composer expand/shrink toggle (top-right inside the input box) ── */
@@ -801,8 +763,8 @@ body.composer-ready.session-view .input-wrapper {
    3. The wrapper fills whatever the row was given and the textarea is capped to
       that space, so the content can never overflow the body: no scrollbar, ever.
       A plain dialog's body has no scroll track, so clipping it is width-neutral;
-      a wide dialog's body already reserves a gutter (`scrollbar-gutter: stable`)
-      and keeps `overflow-y: auto` to hold that reservation · constant width.
+      a wide dialog's body keeps `overflow-y: auto` to hold its scroll track.
+      Scrollbars are zero-layout overlay thumbs, so width never changes either.
 
    This contract is PERMANENT · keyed on the mere presence of
    `.input-wrapper--dialog`, not on `.is-expanded` / `.is-expand-anim`.  The
@@ -832,9 +794,9 @@ body.composer-ready.session-view .input-wrapper {
   display: flex;
   flex-direction: column;
 }
-/* A plain dialog's body had no gutter before expansion, so clipping keeps the
-   folded and expanded widths identical.  The wide body is left at its base
-   `overflow-y: auto` + `scrollbar-gutter: stable` on purpose. */
+/* A plain dialog's body had no scroll track before expansion, so clipping keeps
+   the folded and expanded widths identical.  The wide body keeps its base
+   `overflow-y: auto` on purpose. */
 .toast-dialog:not(.dialog-wide):has(.input-wrapper--dialog) .dialog-body {
   overflow: hidden;
 }
@@ -918,23 +880,6 @@ body.composer-ready.session-view .input-wrapper {
 .setting-rich-text--md { min-height: 150px; }
 .setting-rich-text--lg { min-height: 300px; }
 
-/* ── Scrollbar must not eat the field's rounded corners ───────────────────────
-   `::-webkit-scrollbar` is laid out as a square strip inside the border and is
-   NOT clipped by the scroller's own `border-radius`.  The global thumb is
-   `var(--border)` · the very same colour as the field border · so a thumb parked
-   at an end paints a straight bar PAST the 6px corner arc: scrolled to the top
-   the top-right corner flattens out, scrolled to the bottom the bottom-right one
-   does, and the corner reads as "the border got pinched away".
-
-   Shortening the track with `margin` is the only inset Blink actually honours
-   here (`border` + `background-clip` on `::-webkit-scrollbar-thumb` is silently
-   ignored · measured, see tmp/richtext-scrollbar/).  A 5px end margin parks the
-   thumb below/above the arc · whose reach along the thumb's own 4px band is
-   - .7px · and, unlike widening the scrollbar, changes neither the track width
-   nor the field's layout. */
-.setting-rich-text::-webkit-scrollbar-track {
-  margin: 5px 0;
-}
 
 /* ── Dialog input containers (prompt-input style) ────────────── */
 /* Inside a form dialog the wrapper must NOT be its own nested card · that

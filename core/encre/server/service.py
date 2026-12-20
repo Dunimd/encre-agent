@@ -93,6 +93,23 @@ def _setup_logging(log_level: str) -> None:
     # ("rust notify timeout, continuing").  Pin it to INFO so app-level DEBUG
     # stays available without flooding the log file with watcher noise.
     logging.getLogger("watchfiles").setLevel(logging.INFO)
+    # Harness modules log through loguru (``get_logger``), which has no file
+    # sink unless the host supplies one.  A detached daemon discards stderr,
+    # so plugin discovery, integrity and hot-reload diagnostics were invisible
+    # in encre.log.  Attach loguru to the same file (no rotation here: the
+    # stdlib FileHandler above already owns this path).
+    try:
+        from encre.logging_config import setup_logging
+
+        setup_logging(
+            level=log_level,
+            log_file=str(LOG_FILE),
+            rotation=None,
+            retention=None,
+            intercept_stdlib=False,
+        )
+    except Exception:
+        logger.debug("Harness loguru file sink not configured", exc_info=True)
     logger.info("File logging initialized (level=%s, path=%s)", log_level, LOG_FILE)
 
 

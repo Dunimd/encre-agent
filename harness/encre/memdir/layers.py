@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
+# You may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -34,8 +35,10 @@ emits a :class:`~encre.memdir.judgment.MemoryCandidate`.  This module decides
 * A candidate that *recurs* (same content / high similarity) or is *re-used*
   (referenced by a link, hit by retrieval) is deduplicated and **promoted to
   long-term memory**.
-* A one-off, unreferenced candidate is **evicted** when the buffer overflows
-  or its time-to-live expires.  Nothing is written to long-term memory.
+* A one-off, unreferenced candidate is **faded** when the buffer overflows or
+  its time-to-live expires: it is marked archived (hidden from recall) and
+  stays on disk.  Memory is never deleted, only faded; nothing is written to
+  long-term memory.
 
 The graph node kinds (``working`` / ``fact`` / ``preference`` / ``decision`` /
 ``lesson`` / ``entity`` / ``episode``) all share one :class:`MemoryEntry`
@@ -152,6 +155,10 @@ def project_scope(project: str) -> Iterator[None]:
 
 
 __all__ = [
+    "ARCHIVE_DECAY_THRESHOLD",
+    "DECAY_HALF_LIFE_SECONDS",
+    "DECAY_HALF_LIVES",
+    "DURABLE_MEMORY_TYPES",
     "DecayState",
     "LinkRelation",
     "MemoryEntry",
@@ -159,7 +166,9 @@ __all__ = [
     "MemoryLink",
     "MemorySearchHit",
     "MemoryType",
+    "decay_half_life_seconds",
     "project_scope",
+    "retention_reference",
 ]
 
 #: Default short-term buffer capacity (entries).
@@ -169,8 +178,66 @@ DEFAULT_BUFFER_CAPACITY = 64
 #: referenced within this window are evicted).
 DEFAULT_BUFFER_TTL_SECONDS = 3600.0
 
-#: Half-life used by :meth:`MemoryLayerStore._decay_score` (7 days).
-DECAY_HALF_LIFE_SECONDS = 7 * 24 * 3600.0
+#: Fallback half-life (30 days) for a memory type that has no dedicated entry
+#: in :data:`DECAY_HALF_LIVES`.
+DECAY_HALF_LIFE_SECONDS = 30 * 24 * 3600.0
+
+#: Per-type retention half-lives (seconds).  One half-life fits nothing: a
+#: preference or a person note stays true for a year, a decision or lesson for
+#: half a year, a fact for half a year, a commitment for a quarter, and a
+#: lived episode for two weeks.  The table is the single source of the math;
+#: :func:`decay_half_life_seconds` is the only lookup.
+DECAY_HALF_LIVES: dict[str, float] = {
+    MemoryType.PREFERENCE.value: 365 * 24 * 3600.0,
+    MemoryType.ENTITY.value: 365 * 24 * 3600.0,
+    MemoryType.FACT.value: 180 * 24 * 3600.0,
+    MemoryType.DECISION.value: 180 * 24 * 3600.0,
+    MemoryType.LESSON.value: 180 * 24 * 3600.0,
+    MemoryType.COMMITMENT.value: 90 * 24 * 3600.0,
+    MemoryType.EPISODE.value: 14 * 24 * 3600.0,
+}
+
+#: Durable node kinds that decay may *flag* for review but never auto-archive:
+#: retiring a durable belief is a semantic judgement reserved for Firmiana
+#: (``memory_fade``).  Episodes are the only kind an explicit archival sweep
+#: may still retire.
+DURABLE_MEMORY_TYPES = frozenset(
+    {
+        MemoryType.FACT.value,
+        MemoryType.PREFERENCE.value,
+        MemoryType.DECISION.value,
+        MemoryType.LESSON.value,
+        MemoryType.ENTITY.value,
+        MemoryType.COMMITMENT.value,
+    }
+)
+
+#: Maximum fade candidates returned in one measurement batch.
+FADE_CANDIDATE_CAP = 20
+
+#: Seconds in one day (readability for the tables above and reports below).
+_DAY_SECONDS = 24 * 3600.0
+
+
+def decay_half_life_seconds(entry_or_type: Any) -> float:
+    """Return the retention half-life in seconds for an entry or a type."""
+    raw = getattr(entry_or_type, "type", entry_or_type)
+    key = raw.value if isinstance(raw, Enum) else str(raw or "")
+    return DECAY_HALF_LIVES.get(key.strip().lower(), DECAY_HALF_LIFE_SECONDS)
+
+
+def retention_reference(entry: MemoryEntry) -> float:
+    """The wall-clock anchor retention age is measured from.
+
+    Reinforcement time (``last_confirmed``) is the anchor: creation, promotion,
+    explicit rewrite and user confirmation all set it.  Bare retrieval never
+    does, so being surfaced cannot keep a memory fresh.  Legacy records with no
+    ``last_confirmed`` fall back to ``last_access`` / ``created_at``.
+    """
+    confirmed = float(getattr(entry.decay, "last_confirmed", 0.0) or 0.0)
+    if confirmed > 0.0:
+        return confirmed
+    return float(entry.decay.last_access or entry.created_at or 0.0)
 
 #: Confidence added by one *confirming* outcome (a turn that used the memory
 #: and was not corrected).  Confirmation is thin evidence, so the bump is small;
@@ -529,6 +596,47 @@ class MemoryLayerStore:
             body = str(entry.content)
         return body
 
+    def load_details(self, entries: list[MemoryEntry]) -> dict[str, str]:
+        """Load verbatim detail for many entries with one read per detail file.
+
+        Applies the same precedence as :meth:`load_detail` (detail section,
+        ingested source file, node content) but caches each detail document
+        and ingested source file for the whole batch, so a caller processing
+        the entire corpus does not re-read the same file once per entry.
+
+        Args:
+            entries: Nodes whose verbatim detail to load.
+
+        Returns:
+            Mapping of entry id to its full detail text.
+        """
+        documents: dict[Path, dict[str, str]] = {}
+        sources: dict[str, str] = {}
+        result: dict[str, str] = {}
+        for entry in entries:
+            anchor = str(entry.id)
+            ref = entry.detail_ref or f"details/{entry.memory_type.value}.md"
+            file_name = Path(ref.split("#", 1)[0]).name
+            path = self._details_dir / file_name
+            sections = documents.get(path)
+            if sections is None:
+                document = read_text(path)
+                sections = self._split_sections(document) if document else {}
+                documents[path] = sections
+            body = sections.get(anchor, "") or ""
+            source = str(entry.source or "")
+            if source.startswith("md:"):
+                file_body = sources.get(source)
+                if file_body is None:
+                    file_body = self._memory_file_content(str(self._root / source[3:]), None)
+                    sources[source] = file_body
+                if len(file_body) > len(body):
+                    body = file_body
+            if len(entry.content or "") > len(body):
+                body = str(entry.content)
+            result[anchor] = body
+        return result
+
     @staticmethod
     def _coerce_type(memory_type: Any) -> MemoryType:
         """Coerce a type value (or a legacy name) to the canonical enum."""
@@ -580,6 +688,32 @@ class MemoryLayerStore:
                     self._working_entry = None
             else:
                 self._working_entry = None
+
+    def unreadable_layers(self) -> list[str]:
+        """Names whose file holds bytes but yielded no readable record.
+
+        Layer files are encrypted at rest, so a missing ciphertext key (or a
+        corrupt payload) makes every line fail to parse and the store loads
+        empty.  A bare count cannot tell "the user has no memories" from "the
+        memories could not be read"; callers surface the difference instead of
+        a silent zero.  The short-term buffer reports as ``buffer``.
+        """
+        broken: list[str] = []
+        for memory_type in self.LONG_TERM_TYPES:
+            path = self._type_path(memory_type)
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            if size > 0 and self._layer_revisions.get(memory_type.value, 0) == 0:
+                broken.append(memory_type.value)
+        try:
+            buffer_size = self._buffer_path.stat().st_size
+        except OSError:
+            buffer_size = 0
+        if buffer_size > 0 and not self._buffer:
+            broken.append("buffer")
+        return broken
 
     def _read_buffer(self) -> list[MemoryEntry]:
         """Read the short-term buffer back from disk (empty when absent)."""
@@ -776,7 +910,11 @@ class MemoryLayerStore:
             # new candidate for its own layer, not a promotion of another.
             buffered = self._consolidator.find_entry_match(
                 entry,
-                [b for b in self._buffer if str(b.type) == str(entry.type)],
+                [
+                    b
+                    for b in self._buffer
+                    if str(b.type) == str(entry.type) and not b.decay.archived
+                ],
             )
             if buffered is not None:
                 self._hand_over_detail(buffered, entry)
@@ -894,7 +1032,9 @@ class MemoryLayerStore:
             ),
             source="significance_judgment",
             source_refs=list(candidate.source_refs),
-            decay=DecayState(last_access=created_at, observations=1),
+            decay=DecayState(
+                last_access=created_at, last_confirmed=created_at, observations=1
+            ),
             metadata=metadata,
             project=self._current_project(),
         )
@@ -903,12 +1043,19 @@ class MemoryLayerStore:
     # Consolidation: promote or evict
     # ------------------------------------------------------------------
 
-    def consolidate(self, *, now: float | None = None) -> dict[str, Any]:
+    def consolidate(
+        self,
+        *,
+        now: float | None = None,
+        evict_expired: bool = True,
+        enforce_capacity: bool = True,
+    ) -> dict[str, Any]:
         """Run one consolidation cycle over the short-term buffer.
 
         Referenced/repeated entries are promoted to long-term memory; entries
         that expired (time-to-live) or overflowed the buffer capacity are
-        evicted.  Nothing is ever physically deleted from long-term memory.
+        faded: marked archived so they leave active recall while their record
+        stays in the buffer on disk.  Memory is never deleted, only faded.
 
         This is the *buffer* half of memory maintenance: it only ever touches
         short-term proposals.  Long-term forgetting (freshness decay +
@@ -918,65 +1065,79 @@ class MemoryLayerStore:
 
         Args:
             now: Optional clock override (tests).
+            evict_expired: When ``False`` only promotion runs; unconfirmed
+                entries stay in the buffer (model-driven grooming must never
+                silently discard candidate memories).
+            enforce_capacity: When ``False`` buffer overflow is not dropped.
 
         Returns:
-            A summary dict with ``promoted`` / ``evicted`` id lists plus the
+            A summary dict with ``promoted`` / ``faded`` id lists plus the
             resulting ``buffer`` and ``long_term`` counts.
         """
         moment = time.time() if now is None else float(now)
         with self._lock:
             promoted: list[str] = []
-            evicted: list[str] = []
-            remaining: list[MemoryEntry] = []
+            faded: list[str] = []
+            active: list[MemoryEntry] = []
 
             for entry in list(self._buffer):
+                if entry.decay.archived:
+                    continue
                 if entry.decay.user_confirmations >= PROMOTION_CONFIRMATION_THRESHOLD:
                     self._promote(entry, moment, reason="referenced")
                     promoted.append(entry.id)
-                elif (moment - entry.decay.last_access) > self._buffer_ttl:
-                    evicted.append(entry.id)
+                elif evict_expired and (moment - entry.decay.last_access) > self._buffer_ttl:
+                    entry.decay.archived = True
+                    entry.version += 1
+                    entry.metadata["archived_reason"] = "buffer_expired"
+                    faded.append(entry.id)
                 else:
-                    remaining.append(entry)
+                    active.append(entry)
 
-            if len(remaining) > self._buffer_capacity:
-                # Drop the least important first, oldest as the tie-break.
-                remaining.sort(key=lambda e: (e.importance, e.decay.last_access))
-                overflow = len(remaining) - self._buffer_capacity
-                evicted.extend(entry.id for entry in remaining[:overflow])
-                remaining = remaining[overflow:]
+            if enforce_capacity and len(active) > self._buffer_capacity:
+                # Fade the least important first, oldest as the tie-break.
+                active.sort(key=lambda e: (e.importance, e.decay.last_access))
+                overflow = len(active) - self._buffer_capacity
+                for entry in active[:overflow]:
+                    entry.decay.archived = True
+                    entry.version += 1
+                    entry.metadata["archived_reason"] = "buffer_overflow"
+                    faded.append(entry.id)
 
-            self._buffer = remaining
-            self._persist_buffer()
-            self.export_markdown()
+            if faded or promoted:
+                self._persist_buffer()
+                self.export_markdown()
             return {
                 "promoted": promoted,
-                "evicted": evicted,
-                "buffer": len(self._buffer),
+                "faded": faded,
+                "buffer": len([e for e in self._buffer if not e.decay.archived]),
                 "long_term": sum(len(entries) for entries in self._long_term.values()),
             }
 
     def _merge(self, target: MemoryEntry, incoming: MemoryEntry, now: float) -> None:
         """Fold ``incoming`` into ``target`` (dedupe): count the sighting, keep
-        the first timestamp and the longer body.
+        the first timestamp and the incumbent statement.
 
         Evidence discipline is the whole point of this method.  A re-observation
         proves the statement *recurs*; it does not prove it is *right*, so a
         merge never raises ``confidence`` and never inflates ``importance``
         beyond the stronger of the two observations.  Only an outcome -- a
         confirming or contradicting turn (see :meth:`record_access`) -- may
-        move belief.  Content still moves in both directions when the judge
-        restates with more detail (a fresh ``full_content`` payload or a longer
-        re-summary), otherwise the visible title and preview would be frozen at
-        the first sighting forever.  Shorter incoming content is ignored so a
-        tool-written one-liner can never shrink a full-text node.
+        move belief.
+
+        A merge is also never a rewrite: the incumbent wording stays untouched
+        and the absorbed sighting is recorded in provenance (``merged_from``).
+        Semantic rewrites -- folding several statements into one better
+        sentence -- are Firmiana's job through ``memory_merge`` /
+        ``memory_update``, never an arithmetic side effect of token overlap.
         """
-        incoming_content = str(incoming.content or "")
         if self.is_protected(target):
             # Human-authored content and its belief strength belong to the
             # user: a re-observation may refresh usage counters only, never the
             # text, importance or confidence.
             target.decay.observations += 1
             target.decay.last_access = now
+            target.decay.last_confirmed = max(target.decay.last_confirmed, now)
             target.decay.decay_score = self._decay_score(target, now)
             target.version += 1
             self._note_observation(target, incoming)
@@ -987,6 +1148,9 @@ class MemoryLayerStore:
         target.importance = min(1.0, max(target.importance, incoming.importance))
         target.decay.observations += 1
         target.decay.last_access = now
+        # An independent re-sighting is recurrence evidence: it refreshes the
+        # retention anchor (never the confidence -- only outcomes move belief).
+        target.decay.last_confirmed = max(target.decay.last_confirmed, now)
         target.decay.decay_score = self._decay_score(target, now)
         target.version += 1
         target.created_at = min(target.created_at, incoming.created_at)
@@ -994,28 +1158,7 @@ class MemoryLayerStore:
         for ref in incoming.source_refs:
             if ref not in target.source_refs:
                 target.source_refs.append(ref)
-        # Adopt the longer body: only a strictly longer observation rewrites
-        # the node summary.  Equal length keeps the incumbent (stable titles
-        # in the graph); shorter incoming is dropped, so a truncated merge
-        # never truncates the target's already-longer text.
-        if len(incoming_content) > len(str(target.content or "")):
-            target.content = incoming_content
-        # Same rule for the human-readable label: adopt the longer
-        # description, and also stamp ``full_content`` into the target's
-        # metadata so ``_sync_detail`` can materialise the verbatim section
-        # on the next write.  Without this the merged node's detail panel
-        # would still show only the original first-sighting text.
-        incoming_meta = dict(incoming.metadata or {})
         target_meta = dict(target.metadata or {})
-        incoming_desc = str(incoming_meta.get("description", "") or "")
-        target_desc = str(target_meta.get("description", "") or "")
-        if len(incoming_desc) > len(target_desc):
-            target_meta["description"] = incoming_desc
-        if "full_content" in incoming_meta:
-            incoming_full = str(incoming_meta.get("full_content") or "")
-            target_full = str(target_meta.get("full_content") or "")
-            if len(incoming_full) > len(target_full):
-                target_meta["full_content"] = incoming_full
         # Merge provenance: the absorbed observation's identity rides in the
         # target's metadata, so the evolution surface can show real merge
         # activity ("this belief absorbed N re-observations") instead of a
@@ -1053,6 +1196,7 @@ class MemoryLayerStore:
         """Move a buffered entry into its long-term layer."""
         self._buffer = [buffered for buffered in self._buffer if buffered.id != entry.id]
         entry.decay.last_access = now
+        entry.decay.last_confirmed = max(entry.decay.last_confirmed, now)
         entry.decay.decay_score = self._decay_score(entry, now)
         entry.version += 1
         entry.metadata["promoted_by"] = reason
@@ -1067,15 +1211,19 @@ class MemoryLayerStore:
         self._persist_buffer()
 
     def _decay_score(self, entry: MemoryEntry, now: float) -> float:
-        """Cached freshness score: ``importance * 0.5 ** (age / half_life)``.
+        """Cached retention score: ``importance * 0.5 ** (age / half_life)``.
 
-        Age is measured from the last access/reference; an entry that has never
-        been accessed falls back to its creation time so freshness is always
-        defined.
+        ``age`` is measured from :func:`retention_reference` (last
+        reinforcement -- creation, rewrite, promotion, user confirmation), not
+        from bare retrieval: being surfaced is relevance, not evidence.
+        ``half_life`` is type-aware (:data:`DECAY_HALF_LIVES`): preferences and
+        entities keep their freshness for a year, facts/decisions/lessons for
+        half a year, commitments for a quarter and episodes for two weeks.
+        Importance is a stable property of the node and never decays itself.
         """
-        reference = entry.decay.last_access or entry.created_at
+        reference = retention_reference(entry)
         age = max(0.0, now - reference)
-        freshness = 0.5 ** (age / DECAY_HALF_LIFE_SECONDS)
+        freshness = 0.5 ** (age / decay_half_life_seconds(entry))
         return round(float(entry.importance) * freshness, 6)
 
     # ------------------------------------------------------------------
@@ -1177,11 +1325,13 @@ class MemoryLayerStore:
         The three signals are deliberately *not* interchangeable:
 
         * ``retrieve`` -- recall surfaced the node.  Relevance only: it bumps
-          ``retrieval_hits`` and freshness, never belief and never promotion.
+          ``retrieval_hits`` and ``last_access`` (diagnostic), never ``last_confirmed``,
+          never the retention anchor, never belief and never promotion.
           Treating a recall as evidence is what turned noise into conviction.
         * ``confirm`` -- a turn that used the node ended without a correction
           (or an outcome otherwise confirmed it).  This is real, if thin,
-          evidence: it may promote a buffered node and move confidence.
+          evidence: it may promote a buffered node, move confidence and
+          refresh the retention anchor (``last_confirmed``).
         * ``contradict`` -- the user corrected a turn that used the node.  One
           contradiction outweighs several confirmations; two of them retire a
           belief that has fallen below the confidence floor.
@@ -1216,8 +1366,8 @@ class MemoryLayerStore:
                 return None
             moment = time.time() if now is None else float(now)
             entry.decay.last_access = moment
-            entry.decay.decay_score = self._decay_score(entry, moment)
             if signal == "retrieve":
+                entry.decay.decay_score = self._decay_score(entry, moment)
                 entry.decay.retrieval_hits += 1
                 entry.version += 1
                 if self._is_buffered(entry_id):
@@ -1231,12 +1381,14 @@ class MemoryLayerStore:
                 if is_user_outcome:
                     entry.decay.user_confirmations += 1
                     entry.decay.access_count += 1
+                    entry.decay.last_confirmed = max(entry.decay.last_confirmed, moment)
                     if not self._is_human_protected(entry):
                         entry.confidence = min(0.95, entry.confidence + CONFIDENCE_BUMP)
                         entry.importance = min(1.0, entry.importance + IMPORTANCE_BUMP)
                     self._note_belief_history(entry, CONFIDENCE_BUMP, "confirmed")
                 else:
                     entry.decay.autonomy_confirmations += 1
+                entry.decay.decay_score = self._decay_score(entry, moment)
                 entry.version += 1
                 if (
                     is_user_outcome
@@ -1265,6 +1417,7 @@ class MemoryLayerStore:
                 entry.importance = max(0.05, entry.importance - IMPORTANCE_PENALTY)
                 moved = entry.confidence - before
             self._note_belief_history(entry, moved, "contradicted")
+            entry.decay.decay_score = self._decay_score(entry, moment)
             entry.version += 1
             if (
                 not self._is_human_protected(entry)
@@ -1446,13 +1599,32 @@ class MemoryLayerStore:
         """
         entries = self.long_term() + self.buffer()
         by_id = {entry.id: entry for entry in entries}
+        memo: dict[str, bool] = {}
+
+        def lineage_alive(entry_id: str, seen: frozenset[str]) -> bool:
+            if entry_id in memo:
+                return memo[entry_id]
+            if entry_id in seen:
+                return False
+            target = by_id.get(entry_id)
+            if target is None or target.decay.archived:
+                memo[entry_id] = False
+                return False
+            successor = str(getattr(target, "superseded_by", "") or "")
+            if not successor:
+                memo[entry_id] = True
+                return True
+            result = lineage_alive(successor, seen | {entry_id})
+            memo[entry_id] = result
+            return result
+
         return [
             entry
             for entry in entries
             if (include_archived or not entry.decay.archived)
             and (
                 not entry.superseded_by
-                or not self._lineage_alive(entry.superseded_by, by_id, frozenset({entry.id}))
+                or not lineage_alive(entry.superseded_by, frozenset({entry.id}))
             )
         ]
 
@@ -1647,6 +1819,7 @@ class MemoryLayerStore:
                     self._invalidate_search()
                     changed += 1
                     continue
+                now = time.time()
                 node = MemoryEntry(
                     id=self._ingest_entry_id(source),
                     content=content,
@@ -1655,7 +1828,7 @@ class MemoryLayerStore:
                     confidence=0.5,
                     source=source,
                     metadata=metadata,
-                    decay=DecayState(last_access=time.time(), observations=1),
+                    decay=DecayState(last_access=now, last_confirmed=now, observations=1),
                     project=self._current_project(),
                 )
                 # The transcript *is* the whole memory: skip the detail layer so
@@ -1808,9 +1981,10 @@ class MemoryLayerStore:
         Tagged entries take precedence: a tagged entry is never judged by
         the timestamp rule.
 
-        Long-term entries are archived (the append-only audit trail is
-        preserved); short-term buffer entries are dropped.  Entries with
-        neither a turn tag nor a passing timestamp are never touched.
+        Long-term entries are faded (archived; the append-only audit trail is
+        preserved); short-term buffer entries are faded in place.  Nothing is
+        deleted -- memory is only faded.  Entries with neither a turn tag nor
+        a passing timestamp are never touched.
 
         Args:
             session_id: Session whose nodes are eligible.
@@ -1854,10 +2028,16 @@ class MemoryLayerStore:
                     entry.metadata["archived_reason"] = "session_rollback"
                     self._persist_entry(entry)
                     purged += 1
-            kept = [entry for entry in self._buffer if not _matches(entry)]
-            if len(kept) != len(self._buffer):
-                purged += len(self._buffer) - len(kept)
-                self._buffer = kept
+            changed = False
+            for entry in self._buffer:
+                if entry.decay.archived or not _matches(entry):
+                    continue
+                entry.decay.archived = True
+                entry.version += 1
+                entry.metadata["archived_reason"] = "session_rollback"
+                purged += 1
+                changed = True
+            if changed:
                 self._persist_buffer()
         return purged
 
@@ -2007,7 +2187,12 @@ class MemoryLayerStore:
                     entry.metadata["model_keywords"] = cleaned[:8]
             if metadata_patch:
                 entry.metadata.update(dict(metadata_patch))
-            entry.metadata["updated_at"] = time.time()
+            now = time.time()
+            entry.metadata["updated_at"] = now
+            # An explicit rewrite is reinforcement: the new statement starts
+            # its retention clock now instead of inheriting the old one.
+            entry.decay.last_confirmed = max(entry.decay.last_confirmed, now)
+            entry.decay.decay_score = self._decay_score(entry, now)
             entry.version += 1
             self._persist_source(entry)
             self._invalidate_search()
@@ -2097,42 +2282,97 @@ class MemoryLayerStore:
             and contradictions == 0
         )
 
+    def _fade_candidate_record(
+        self,
+        entry: MemoryEntry,
+        moment: float,
+        score: float | None = None,
+    ) -> dict[str, Any]:
+        """Explainable measurement of one fading candidate (read-only)."""
+        value = self._decay_score(entry, moment) if score is None else float(score)
+        reference = retention_reference(entry)
+        age_days = max(0.0, moment - reference) / _DAY_SECONDS
+        half_life = decay_half_life_seconds(entry)
+        return {
+            "id": entry.id,
+            "type": str(entry.type),
+            "content": str(entry.content or "")[:160],
+            "importance": round(float(entry.importance), 3),
+            "confidence": round(float(entry.confidence), 3),
+            "decay_score": round(value, 6),
+            "age_days": round(age_days, 1),
+            "half_life_days": round(half_life / _DAY_SECONDS, 1),
+            "protected": bool(self.is_protected(entry)),
+            "durable": str(entry.type) in DURABLE_MEMORY_TYPES,
+        }
+
+    def fade_candidates(
+        self,
+        *,
+        now: float | None = None,
+        threshold: float = ARCHIVE_DECAY_THRESHOLD,
+        limit: int = FADE_CANDIDATE_CAP,
+    ) -> list[dict[str, Any]]:
+        """Read-only: long-term entries whose retention score fell below ``threshold``.
+
+        This is the measurement half of forgetting -- pure math over
+        :meth:`_decay_score`, never a mutation.  Fading itself is Firmiana's
+        call through ``memory_fade``; durable kinds are reported with
+        ``durable=True`` as review hints, never as instructions.
+        """
+        moment = time.time() if now is None else float(now)
+        with self._lock:
+            records: list[dict[str, Any]] = []
+            for memory_type in self.LONG_TERM_TYPES:
+                for entry in self._long_term[memory_type.value]:
+                    if entry.decay.archived:
+                        continue
+                    if (entry.metadata or {}).get(SESSION_EPISODE_KEY):
+                        continue
+                    score = self._decay_score(entry, moment)
+                    if score < threshold:
+                        records.append(self._fade_candidate_record(entry, moment, score))
+            records.sort(key=lambda item: (item["decay_score"], item["id"]))
+            return records[: max(0, int(limit))]
+
     def apply_decay(
         self,
         *,
         now: float | None = None,
         threshold: float = ARCHIVE_DECAY_THRESHOLD,
         force: bool = False,
+        archive: bool = False,
     ) -> dict[str, Any]:
-        """Recompute long-term freshness and archive what has faded.
+        """Recompute long-term retention scores and surface fade candidates.
 
-        This is the forgetting half of Task 5, and it deliberately reuses the
-        one :meth:`_decay_score` the rest of the store already uses: freshness
-        is ``importance * 0.5 ** (age / half_life)``, so a memory that is never
-        retrieved or referenced loses score over time while important memories
-        fade far more slowly.  Entries whose score drops below ``threshold``
-        are marked :attr:`DecayState.archived` -- they vanish from recall but
-        remain fully auditable.
+        The score is ``importance * 0.5 ** (age / half_life(type))`` with the
+        age anchored at last reinforcement (see :func:`retention_reference`).
+        This pass is the math half of forgetting: it refreshes scores and
+        returns an explainable ``fade_candidates`` list (id, type, score, age,
+        half-life, protected, durable) so Firmiana can decide what to fade.
 
-        Nothing is ever removed: the updated entries are appended as a new
-        revision to their layer file (last record wins on reload), so the audit
-        trail and the original records survive.
+        ``archive`` defaults to ``False`` -- no memory is hidden automatically.
+        Even with ``archive=True`` (explicit system sweep) durable kinds
+        (:data:`DURABLE_MEMORY_TYPES`) and protected nodes are never retired;
+        only unprotected ephemeral kinds (episodes) may be archived.  ``force``
+        bypasses that guard for system rollback only.
 
-        Args:
-            now: Optional clock override (tests).
-            threshold: Decay score below which an entry is archived.
-            force: Bypass the protection rule (system rollback only).
+        Nothing is ever removed: updated entries are appended as a new revision
+        to their layer file, so the audit trail survives.
 
         Returns:
-            A summary dict with ``scanned`` / ``archived`` (newly archived ids)
-            / ``already_archived`` / ``protected`` / ``long_term`` counts.
+            ``scanned`` / ``archived`` / ``already_archived`` / ``protected`` /
+            ``durable_skipped`` / ``long_term`` / ``fade_candidate_count`` and
+            the capped ``fade_candidates`` records.
         """
         moment = time.time() if now is None else float(now)
         with self._lock:
             newly_archived: list[str] = []
             already_archived = 0
             protected = 0
+            durable_skipped = 0
             scanned = 0
+            candidates: list[dict[str, Any]] = []
             for memory_type in self.LONG_TERM_TYPES:
                 for entry in self._long_term[memory_type.value]:
                     scanned += 1
@@ -2146,21 +2386,31 @@ class MemoryLayerStore:
                     if entry.decay.archived:
                         already_archived += 1
                     elif score < threshold:
-                        if not force and self.is_protected(entry):
-                            protected += 1
-                        else:
-                            entry.decay.archived = True
-                            newly_archived.append(entry.id)
-                            changed = True
+                        record = self._fade_candidate_record(entry, moment, score)
+                        candidates.append(record)
+                        if archive:
+                            if not force and record["protected"]:
+                                protected += 1
+                            elif not force and record["durable"]:
+                                durable_skipped += 1
+                            else:
+                                entry.decay.archived = True
+                                entry.metadata["archived_reason"] = "decay_threshold"
+                                newly_archived.append(entry.id)
+                                changed = True
                     if changed:
                         entry.version += 1
                         self._persist_entry(entry)
+            candidates.sort(key=lambda item: (item["decay_score"], item["id"]))
             return {
                 "scanned": scanned,
                 "archived": newly_archived,
                 "already_archived": already_archived,
                 "protected": protected,
+                "durable_skipped": durable_skipped,
                 "long_term": sum(len(entries) for entries in self._long_term.values()),
+                "fade_candidate_count": len(candidates),
+                "fade_candidates": candidates[:FADE_CANDIDATE_CAP],
             }
 
     def archived(self) -> list[MemoryEntry]:
@@ -2278,7 +2528,7 @@ class MemoryLayerStore:
                 created_at=now,
                 importance=0.5,
                 source="working_memory",
-                decay=DecayState(last_access=now, observations=1),
+                decay=DecayState(last_access=now, last_confirmed=now, observations=1),
                 metadata={"working": working.to_dict()},
                 project=self._current_project(),
             )

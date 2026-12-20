@@ -51,17 +51,19 @@ from encre.backends.adaptive import (
     compute_plan,
     tool_intent_fallback,
 )
-from encre.backends.local import LocalBackend
-from encre.backends.ollama import OllamaBackend
-from encre.backends.registry import resolve_model_info
+from encre.backends.provider_local import LocalBackend
+from encre.backends.provider_ollama import OllamaBackend
+from encre.backends.registry import REGISTRY, ModelInfo, resolve_model_info
 from encre.events.ledger import EventSourcedBus, LedgerEvent
 from encre.memdir.judgment import MemoryCandidate
 from encre.memdir.layers import LinkRelation, MemoryEntry, MemoryLayerStore
 from encre.memdir.recall import RecallEngine
-from encre.secure_io import read_json, read_jsonl
-from encre.tools.builtin.file_edit import file_edit_tool
-from encre.tools.builtin.file_read import file_read_tool
-from encre.tools.builtin.file_write import file_write_tool
+from encre.file_store import install_storage
+from encre.kernel.services import set_store
+from encre.storage.io import read_json, read_jsonl
+from encre.builtin_plugins.file_edit import file_edit_tool
+from encre.builtin_plugins.file_read import file_read_tool
+from encre.builtin_plugins.file_write import file_write_tool
 from encre.tools.discovery import ToolDiscovery
 from encre.tools.registry import ToolRegistry
 
@@ -75,6 +77,55 @@ def _isolated_data_dir(tmp_path, monkeypatch):
     """Point ENCRE_DATA_DIR at a temporary directory so tests are isolated and order-independent."""
     monkeypatch.setenv("ENCRE_DATA_DIR", str(tmp_path / "encre-data"))
     return tmp_path
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _durable_store():
+    """Bind the encrypted filesystem store so ledger/buffer writes reach disk."""
+    install_storage()
+    yield
+    set_store(None)
+
+
+# The base ships no built-in model catalog; model metadata is user-supplied.
+# Register the acceptance models explicitly so capability planning exercises
+# the same registry path the product layer uses.
+_ACCEPTANCE_MODELS = (
+    ModelInfo(
+        name="gpt-4.1", provider="openai", supports_thinking=True,
+        supports_images=True, supports_prompt_caching=True,
+    ),
+    ModelInfo(
+        name="claude-sonnet-4.6", provider="anthropic", supports_thinking=True,
+        supports_images=True, supports_prompt_caching=True,
+    ),
+    ModelInfo(
+        name="deepseek-v4-pro", provider="deepseek", supports_thinking=True,
+        supports_images=False, supports_prompt_caching=True,
+    ),
+    ModelInfo(
+        name="gemini-2.5-pro", provider="google", supports_thinking=True,
+        supports_images=True, supports_prompt_caching=False,
+    ),
+    ModelInfo(
+        name="qwen2.5:7b", provider="ollama", supports_tools=False,
+        supports_images=False, supports_prompt_caching=False,
+    ),
+    ModelInfo(
+        name="hf-model", provider="local", supports_tools=False,
+        supports_images=False, supports_prompt_caching=False,
+    ),
+)
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _acceptance_models():
+    """Register the acceptance model metadata for this module and clean up after it."""
+    for info in _ACCEPTANCE_MODELS:
+        REGISTRY.register(info)
+    yield
+    for info in _ACCEPTANCE_MODELS:
+        REGISTRY.unregister(info.name)
 
 
 def _snapshot(event: LedgerEvent) -> tuple:

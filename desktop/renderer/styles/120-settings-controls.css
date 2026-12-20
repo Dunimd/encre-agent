@@ -9,17 +9,6 @@
   opacity: 0.65;
 }
 
-.doc-loading-spinner {
-  display: inline-block;
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--border);
-  border-top-color: var(--text-tertiary);
-  border-radius: 50%;
-  animation: spin var(--loop-spin) linear infinite;
-  vertical-align: middle;
-}
-
 .library-shell {
   display: flex;
   min-height: 480px;
@@ -39,7 +28,7 @@
   flex: 1;
   overflow-y: auto;
   padding: 12px 8px;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: auto;
 }
 
 .lib-tree-item {
@@ -61,11 +50,6 @@
 .lib-tree-item.selected {
   background: var(--accent-light);
   color: var(--text-primary);
-}
-
-.lib-tree-item.lib-drop-hover {
-  outline: 1.5px dashed var(--focus-ring);
-  outline-offset: -2px;
 }
 
 .lib-twist {
@@ -139,7 +123,7 @@
   min-height: 0;
   overflow-y: auto;
   padding: 16px;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: auto;
 }
 
 .lib-pane-list {
@@ -320,7 +304,7 @@
   min-height: 0;
   margin: 0;
   padding: 16px 24px;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: auto;
 }
 
 .toast-dialog.dialog-wide .dialog-footer {
@@ -400,8 +384,10 @@
    view container instead of <body>, cover ONLY that container · the dialog
    then belongs to the view (hidden with it) instead of the whole app.
    - #automation-view: the automation create/edit task dialog.
-   - #main-content: the workspace manager dialog (session-scoped). */
+   - #market-view: workspace manager / page overlays opened over the market.
+   - #main-content: workspace manager dialog (session/settings-scoped). */
 #automation-view > .toast-overlay,
+#market-view > .toast-overlay,
 #main-content > .toast-overlay {
   position: absolute;
   z-index: 40;
@@ -544,7 +530,7 @@
   overflow-y: auto;
   margin: 0;
   padding: 16px 24px;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: auto;
 }
 
 /* A card body opens with its first section heading: drop the heading's 24px
@@ -591,7 +577,7 @@
    keeps non-frame hosts (library previews, modal fallback) scrollable too. */
 .md-reader-content {
   overflow-y: auto;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: auto;
 }
 
 .panel-editor .panel-editor-dialog > .dialog-body.md-reader .md-reader-content {
@@ -609,7 +595,7 @@
   padding: 16px 24px;
   max-height: none;
   overflow-y: auto;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: auto;
 }
 
 .toast-input {
@@ -691,6 +677,27 @@
   line-height: 1.5;
 }
 
+/* ── Permission mode glyphs (shared) ───────────────────────────
+   Rendered by permissionModeIconHtml() on every surface that lists the
+   four approval modes (settings pickers, triggers, model switcher).  The
+   full-access tone rides the foundation --icon-color contract so it stays
+   yellow even inside selected/active rows, and --warning retunes itself per
+   skin and light/dark theme. */
+.lucide.permission-mode-icon {
+  width: 16px;
+  height: 16px;
+}
+.permission-mode-icon--warning {
+  --icon-color: var(--warning);
+}
+.auto-perm-mode-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 0;
+}
+
 .settings-item-control {
   flex-shrink: 0;
   display: flex;
@@ -765,22 +772,16 @@
   cursor: progress;
 }
 
-/* Spinner utility for busy buttons (uses the shared `spin` keyframe). */
-.spin {
-  animation: spin var(--loop-spin) linear infinite;
-}
-
 /* ── Settings Dropdown ─────────────────────────────────────────────
-   The dropdown is the single container for every "click to pick one" control. The input area's
-   model / workspace selectors (.input-selector) are its fork; both live in one selector group and
-   share one box model — input-selector overrides only the visible appearance (see the fork block
-   below). Changing padding / border / font-size here moves both forks together */
+   The dropdown is the single container for every "click to pick one" control.
+   Its `.input-selector` variant (the composer's model switcher, the settings →
+   Worktrees workspace picker) is rendered by `renderDropdownImpl(..., "input-selector")`
+   and styled in the one variant block below — never by container tweaks. */
 .settings-dropdown-wrap {
   position: relative;
 }
 
-.settings-dropdown-trigger,
-.input-selector {
+.settings-dropdown-trigger {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -800,11 +801,12 @@
   min-width: 120px;
 }
 
-.settings-dropdown-trigger > span,
-.input-selector-label {
+.settings-dropdown-trigger > span {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .settings-dropdown-trigger:hover {
@@ -823,8 +825,7 @@
   background: var(--bg-hover);
 }
 
-.settings-dropdown-chevron,
-.input-selector-chevron {
+.settings-dropdown-chevron {
   width: 14px;
   height: 14px;
   opacity: 0.5;
@@ -842,23 +843,72 @@
   transform: rotate(180deg);
 }
 
-/* ── Input-area fork (model / workspace selectors) ──────────────
-   Only the visible parts change: border and background become transparent. The border itself keeps
-   its 1px (colour only), so the container height matches the dropdown trigger exactly and the
-   chevron lands at the same vertical position in both. Horizontally it keeps the input area's
-   compact settings (narrower padding, smaller gaps, no min-width), taking no input-box space */
+/* ── Input-selector variant (`.input-selector`) ─────────────────
+   The borderless, chevron-less fork of the dropdown trigger. The ONLY
+   implementation of this variant lives here, and its markup comes from
+   `renderDropdownImpl(..., "input-selector")` (or the matching static button
+   `#input-model-selector` in index.html). Both uses — the composer's model
+   switcher and the settings → Worktrees workspace picker — therefore share
+   one box model and one state treatment; no container overrides it:
+   · 28px tall so it aligns with the `.btn-icon` buttons beside it;
+   · transparent 1px border + background so it sits lightly in any toolbar;
+   · hover / active / open all tint with --bg-hover (open covers both the
+     `.settings-dropdown.open` menus and the composer's `.mention-dropdown`).
+   Label truncation is NOT part of the shared variant: only the model selector
+   opts in below, so the Worktrees picker keeps its full label. */
 .input-selector {
+  display: flex;
+  align-items: center;
   gap: 4px;
-  padding: 7px 10px;
+  height: 28px;
+  padding: 0 10px;
   min-width: 0;
-  font-weight: 500;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
   background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  line-height: 1;
+  cursor: pointer;
+  transition: var(--transition-control);
+  white-space: nowrap;
+}
+
+.input-selector > span,
+.input-selector-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* Model selector only: cap the trigger and ellipsize the label so a long
+   model id / workspace suffix cannot stretch the composer toolbar. Scoped by
+   id so the Worktrees workspace picker keeps its full label. */
+#input-model-selector {
+  max-width: 220px;
+}
+#input-model-selector .input-selector-label {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-dropdown-trigger.input-selector:hover,
+.input-selector:hover,
+.input-selector:active {
+  background: var(--bg-hover);
   border-color: transparent;
 }
 
-.input-selector:hover,
-.input-selector:active {
-  background: transparent;
+.settings-dropdown-wrap:has(.settings-dropdown.open) .settings-dropdown-trigger.input-selector,
+.settings-dropdown-wrap:has(.settings-dropdown.open) .input-selector,
+.settings-dropdown-wrap:has(.mention-dropdown:not(.hidden)) .input-selector {
+  background: var(--bg-hover);
   border-color: transparent;
 }
 
@@ -877,7 +927,7 @@
   padding: 4px;
   z-index: var(--z-overlay);
   display: none;
-  max-height: var(--dd-max-h, 320px);
+  max-height: var(--dd-max-h, var(--dd-cap-h));
   overflow-y: auto;
   /* Same entrance language as every floating surface (.ea-pop / context menu):
      fade + a --motion-travel drop on --motion-enter (base + emphasized
@@ -962,17 +1012,39 @@ html[dir="rtl"] .settings-dropdown {
   background: color-mix(in srgb, var(--text-primary) 8%, transparent);
 }
 
+/* Option row primary label: the left-hand main text.  It always keeps its
+   full natural width (never squeezed by the trailing hint, never ellipsized):
+   truncation belongs to the secondary hint only. */
+.settings-dropdown-item-label {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 /* Trailing explanation inside an option (and its trigger): dimmed and
-   never wrapped, exactly like the provider label next to a model name. */
+   never wrapped, exactly like the provider label next to a model name.
+   This is the ONLY text in the row that truncates: it is capped to a
+   readable width, shrinks before the label when space runs out, and
+   ellipsizes inside the menu / trigger. */
 .settings-dropdown-item-hint {
   margin-inline-start: auto;
   padding-inline-start: 10px;
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: min(360px, 45vw);
   font-size: 11px;
   color: var(--text-muted);
   opacity: 0.9;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  text-align: end;
+}
+
+/* A dropdown whose options carry hints (model + provider, workspace name +
+   path) caps its own width so a long hint truncates instead of stretching
+   the menu across the window; the label keeps its full width. */
+.settings-dropdown:has(.settings-dropdown-item-hint) {
+  max-width: min(420px, var(--dd-max-w, calc(100vw - 24px)));
 }
 
 .settings-dropdown-item.selected {
@@ -1035,7 +1107,7 @@ html[dir="rtl"] .settings-dropdown {
   z-index: var(--z-overlay);
   display: none;
   overflow-y: auto;
-  max-height: var(--dd-max-h, 320px);
+  max-height: var(--dd-max-h, var(--dd-cap-h));
   opacity: 0;
   transform: translate3d(0, calc(-1 * var(--motion-travel)), 0);
   
@@ -1194,7 +1266,7 @@ html[dir="rtl"] .settings-dropdown {
   flex: 1;
   min-width: 0;
   position: relative;
-  max-height: 216px;
+  max-height: var(--dd-max-h, var(--dd-cap-h));
   overflow-y: auto;
   padding: 0;
   scrollbar-width: none;

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -41,11 +42,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from encre.capability_gateway import CapabilityDescriptor, CapabilityGateway
+from encre.contracts.decisions import PolicyDecision
 from encre.contracts.evolution import EvolutionSignal, EvolutionSignalKind
 from encre.logging_config import get_logger
 from encre.loop.phase_api import LoopPhase, PhaseContext, PhaseResult
 from encre.loop.turn_ctx import TurnContext
-from encre.recovery import RecoveryEngine, RetryableExecutor, compute_args_hash
+from encre.recovery import RecoveryEngine, compute_args_hash
 from encre.tools.executor import _is_untrusted_source, _wrap_untrusted_result
 from encre.tools.fault import annotate_tool_fault
 from encre.tools.runtime import reset_progress_emitter, set_progress_emitter
@@ -335,6 +338,54 @@ class UndoStack:
 class PhaseExecuteMixin:
     """Primary tool execution (safe-parallel and unsafe-sequential)."""
 
+    async def _execute_tool_with_timeout(self, tool: Any, args: dict[str, Any]) -> Any:
+        """Run one tool with the configured per-call deadline."""
+        timeout = float(getattr(self.config, "tool_timeout_seconds", 300.0) or 0.0)
+        call = tool.execute(**args)
+        if timeout > 0:
+            return await asyncio.wait_for(call, timeout=timeout)
+        return await call
+
+    async def _run_capability(
+        self,
+        p: dict[str, Any],
+        *,
+        turn_key: str = "",
+        on_retry: Any = None,
+        execute_fn: Any = None,
+    ) -> Any:
+        """Execute one prepared tool through the Capability Gateway.
+
+        The prepare phase already recorded the permission decision in
+        ``p["policy_decision"]``.  Directly constructed prepared records (tests
+        and embedders) still pass through a recorded allow decision so the
+        gateway's admission contract is never bypassed.
+        """
+        gateway = CapabilityGateway(self.recovery_engine, idempotency=self._idempotency)
+        timeout = float(getattr(self.config, "tool_timeout_seconds", 300.0) or 0.0)
+        descriptor = CapabilityDescriptor.from_tool(
+            p["tool"],
+            name=p["name"],
+            args=p["args"],
+            timeout_seconds=timeout,
+        )
+        decision = p.get("policy_decision") or PolicyDecision.allow(
+            "tool call authorized by prepare phase",
+            policy_id="loop.execute.prepared",
+            metadata={"tool": p["name"]},
+        )
+        runner = execute_fn or (lambda args, p=p: p["tool"].execute(**args))
+        return await gateway.execute(
+            descriptor,
+            p["args"],
+            runner,
+            decision=decision,
+            idempotency=self._idempotency,
+            idem_key=self._idem_key_for(p["name"], p["args"]),
+            turn_key=turn_key,
+            on_retry=on_retry,
+        )
+
     def _write_tool_paths(self, name: str, args: dict[str, Any]) -> list[str]:
         """On-disk paths a write tool is about to touch (from its arguments).
 
@@ -529,15 +580,8 @@ class PhaseExecuteMixin:
                     # including interpreting a failure and retrying.  The
                     # post-call collect below stays as a safety net.
                     await self._collect_tool_skill(p["name"])
-                    executor = RetryableExecutor(self.recovery_engine)
-                    state = await executor.execute(
-                        tool_name=p["name"],
-                        tool_args=p["args"],
-                        execute_fn=lambda a, p=p: p["tool"].execute(**a),
-                        idempotency=self._idempotency,
-                        idem_key=self._idem_key_for(p["name"], p["args"]),
-                        turn_key=_turn_key,
-                    )
+                    execution = await self._run_capability(p, turn_key=_turn_key)
+                    state = execution.state
                     if state.succeeded:
                         result = state.final_result
                         sub_agent_messages = None
@@ -870,7 +914,13 @@ class PhaseExecuteMixin:
 
                     async def _run_agent_tool(p=p, agent_args=agent_args, progress_queue=progress_queue) -> Any:
                         try:
-                            return await p["tool"].execute(**agent_args)
+                            return await self._run_capability(
+                                p,
+                                turn_key=_turn_key,
+                                execute_fn=lambda args, p=p, agent_args=agent_args: p["tool"].execute(
+                                    **{**agent_args, **args}
+                                ),
+                            )
                         finally:
                             await progress_queue.put(None)
 
@@ -923,29 +973,40 @@ class PhaseExecuteMixin:
                             if waiter is not None:
                                 waiter.cancel()
                     if not tool_error:
-                        result_obj = await agent_task
-                        if isinstance(result_obj, dict):
-                            sub_agent_messages = result_obj.get("messages")
-                            sub_agent_session_id = result_obj.get("session_id")
-                            sub_agent_references = result_obj.get("references", [])
-                            if sub_agent_messages:
-                                yield create_tool_progress(
-                                    id=p["client_id"],
-                                    tool_name=p["name"],
-                                    status="running",
-                                    sub_agent_messages=sub_agent_messages,
-                                )
-                            result = str(result_obj.get("content", ""))
-                            # Structured handoff consumption via the single
-                            # shared consumer (mirrors the tracked executor path).
-                            from encre.loop.sub_agent import apply_sub_agent_handoff
+                        execution = await agent_task
+                        state = execution.state
+                        if state.succeeded:
+                            result_obj = state.raw_result
+                            if isinstance(result_obj, dict):
+                                sub_agent_messages = result_obj.get("messages")
+                                sub_agent_session_id = result_obj.get("session_id")
+                                sub_agent_references = result_obj.get("references", [])
+                                if sub_agent_messages:
+                                    yield create_tool_progress(
+                                        id=p["client_id"],
+                                        tool_name=p["name"],
+                                        status="running",
+                                        sub_agent_messages=sub_agent_messages,
+                                    )
+                                result = str(result_obj.get("content", ""))
+                                # Structured handoff consumption via the single
+                                # shared consumer (mirrors the tracked executor path).
+                                from encre.loop.sub_agent import apply_sub_agent_handoff
 
-                            # ``self`` is the live EncreLoop here: this mixin
-                            # method runs bound to the loop, not the adapter.
-                            result = apply_sub_agent_handoff(result, result_obj.get("handoff"), sub_agent_session_id, self)
+                                # ``self`` is the live EncreLoop here: this mixin
+                                # method runs bound to the loop, not the adapter.
+                                result = apply_sub_agent_handoff(
+                                    result, result_obj.get("handoff"), sub_agent_session_id, self
+                                )
+                            else:
+                                result = str(result_obj)
+                            result = self.safety.validate_tool_output(p["name"], result)
+                            if state.recovery_history:
+                                _recovery_correction = RecoveryEngine.infer_correction(state)
                         else:
-                            result = str(result_obj)
-                        result = self.safety.validate_tool_output(p["name"], result)
+                            result_obj = None
+                            result = state.final_result
+                            tool_error = True
                     # On cancellation ``result`` is already the tombstone
                     # "[Cancelled by user]" set above; ``result_obj`` is a
                     # sentinel (never awaited) and must stay untouched.
@@ -962,7 +1023,13 @@ class PhaseExecuteMixin:
 
                     async def _run_wf_tool(p=p, wf_args=wf_args, progress_queue=progress_queue) -> Any:
                         try:
-                            return await p["tool"].execute(**wf_args)
+                            return await self._run_capability(
+                                p,
+                                turn_key=_turn_key,
+                                execute_fn=lambda args, p=p, wf_args=wf_args: p["tool"].execute(
+                                    **{**wf_args, **args}
+                                ),
+                            )
                         finally:
                             await progress_queue.put(None)
 
@@ -1036,16 +1103,23 @@ class PhaseExecuteMixin:
                             if waiter is not None:
                                 waiter.cancel()
                     if not tool_error:
-                        result_obj = await wf_task
+                        execution = await wf_task
+                        state = execution.state
                         sub_agent_messages = None
-                        if isinstance(result_obj, dict):
-                            sub_agent_messages = result_obj.get("messages")
-                            result = str(result_obj.get("content", ""))
+                        if state.succeeded:
+                            result_obj = state.raw_result
+                            if isinstance(result_obj, dict):
+                                sub_agent_messages = result_obj.get("messages")
+                                result = str(result_obj.get("content", ""))
+                            else:
+                                result = str(result_obj)
+                            result = self.safety.validate_tool_output(p["name"], result)
+                            if state.recovery_history:
+                                _recovery_correction = RecoveryEngine.infer_correction(state)
                         else:
-                            result = str(result_obj)
-                        result = self.safety.validate_tool_output(p["name"], result)
+                            result = state.final_result
+                            tool_error = True
                 else:
-                    executor = RetryableExecutor(self.recovery_engine)
                     # Wrap execution in a cancel-aware wait so the user's
                     # Stop button takes effect immediately, even if the
                     # tool is mid-execution (e.g. long-running bash command).
@@ -1061,14 +1135,7 @@ class PhaseExecuteMixin:
 
                     _emitter_token = set_progress_emitter(_on_tool_progress)
                     exec_task = asyncio.create_task(
-                        executor.execute(
-                            tool_name=p["name"],
-                            tool_args=p["args"],
-                            execute_fn=lambda args, p=p: p["tool"].execute(**args),
-                            idempotency=self._idempotency,
-                            idem_key=self._idem_key_for(p["name"], p["args"]),
-                            turn_key=_turn_key,
-                        )
+                        self._run_capability(p, turn_key=_turn_key)
                     )
                     cancel_task = asyncio.create_task(self._cancel_event.wait())
                     self._tool_stop_event.clear()
@@ -1122,7 +1189,8 @@ class PhaseExecuteMixin:
                         t.turn_events += 1
                         continue
                     if exec_task in done:
-                        state = exec_task.result()
+                        execution = exec_task.result()
+                        state = execution.state
                     else:
                         # Cancelled: abort the tool execution
                         exec_task.cancel()

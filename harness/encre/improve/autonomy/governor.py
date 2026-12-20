@@ -20,25 +20,25 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""The Ember governor: the ONE heartbeat of the self-evolution system.
+"""The Firmiana governor: the ONE heartbeat of the self-evolution system.
 
 Before the governor there were four uncoordinated triggers -- the loop's
-autonomy heartbeat, the dream's timer thread, the Ember memory-followup poll
+autonomy heartbeat, the dream's timer thread, the Firmiana memory-followup poll
 and the core ``CommitmentWatcher`` scan loop -- each with its own cadence,
 its own gates and its own partial view of the graph.  The governor replaces
-all of them: it is the process-level scheduler Ember owns, and every idle-time
+all of them: it is the process-level scheduler Firmiana owns, and every idle-time
 duty (autonomy self-run, dream consolidation, commitment surfacing, skill
 verification) flows through exactly one tick.
 
 Priority order per tick (the user always wins):
 
-1. **Control-plane requests** -- reflect / verify duties Ember or the user
+1. **Control-plane requests** -- reflect / verify duties Firmiana or the user
    explicitly asked for (the engine's request queue).  Honored even while a
    user turn runs, but executed only when no turn is in flight so the
    request can never interleave with live conversation.
 2. **Commitment scan** -- one pass over due commitments; the stage
    bookkeeping lives here (write-before-announce, so a crash can skip one
-   voice, never spam).  Consumers ride the surface mirror: the Ember trigger
+   voice, never spam).  Consumers ride the surface mirror: the Firmiana trigger
    bus voices the reminder (gated), the core watcher dispatches the wake.
 3. **Dream window** -- :meth:`NightlyConsolidator.maybe_run` carries its
    own nightly-floor and idle-drive gating; the governor only provides the
@@ -65,7 +65,13 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from encre.improve.autonomy.bus import (
+    FIRMIANA_SESSION_ID,
+    emit_firmiana_report,
+    get_firmiana_authority,
+)
 from encre.logging_config import get_logger
+from encre.time_format import local_day_key
 
 logger = get_logger(__name__)
 
@@ -75,8 +81,19 @@ __all__ = ["AutonomyGovernor", "get_shared_autonomy_governor"]
 #: cadence; the governor tick itself is coarser).
 _COMMITMENT_SCAN_MIN_INTERVAL = 60.0
 
-#: Self-run records kept in the Ember work log (newest last, persisted).
-_MAX_RUN_LOG = 20
+#: Self-run records kept in the Firmiana work log (newest last, persisted).
+_MAX_RUN_LOG = 100
+
+#: Work-log kinds that are Firmiana actions rather than autonomous runs.
+_NON_AUTONOMY_RUN_KINDS = frozenset({"wake", "speak", "task", "verify"})
+
+#: The Firmiana scope that authorizes each kind of autonomous plan.  A plan
+#: whose scope is revoked is denied (and audited) instead of silently run.
+_PLAN_SCOPES: dict[str, str] = {
+    "memory_groom": "memory",
+    "commitment": "proactive",
+    "self_directed": "proactive",
+}
 
 
 class AutonomyGovernor:
@@ -94,6 +111,9 @@ class AutonomyGovernor:
         self._stop: asyncio.Event | None = None
         self._last_commitment_scan = 0.0
         self._skill_verifiers: list[Any] = []
+        # Product-layer bridge used by Firmiana to create real scheduled
+        # tasks; wired by the gateway to the automation scheduler.
+        self._task_creator: Any = None
         # Round-robin cursor over execution hosts, so several live
         # workspaces take turns instead of the newest one starving the rest.
         self._loop_cursor = 0
@@ -139,17 +159,207 @@ class AutonomyGovernor:
         """A tiny liveness record for the manage tool and the desktop card."""
         task = self._task
         proactive = getattr(self._engine, "proactive", None)
+        today = local_day_key()
+        runs_today = 0
+        for item in self._runs:
+            if str(item.get("kind") or "") in _NON_AUTONOMY_RUN_KINDS:
+                continue
+            try:
+                stamp = float(item.get("at") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if stamp > 0 and local_day_key(stamp) == today:
+                runs_today += 1
         return {
             "running": bool(task is not None and not task.done()),
             "live_loops": len(self._live_loops()),
             "tick_seconds": getattr(proactive, "tick_seconds", None),
             "last_commitment_scan": self._last_commitment_scan,
             "skill_verifiers": len(self._skill_verifiers),
+            "today": today,
+            "autonomy_runs_today": runs_today,
             "runs": list(self._runs),
         }
 
     # ------------------------------------------------------------------
-    # Work log (what Ember actually did, persisted across restarts)
+    # Firmiana wake / duty control (product layer -> one evolution system)
+    # ------------------------------------------------------------------
+
+    def wake_firmiana(
+        self,
+        *,
+        reason: str = "",
+        source: str = "wake_word",
+        session_id: str = FIRMIANA_SESSION_ID,
+    ) -> dict[str, Any]:
+        """Wake Firmiana: queue a model-driven memory review.
+
+        The wake is a real control request on the shared evolution engine, not
+        a chat message.  The bottom layer never edits memory on its own: it
+        only queues a review self-run where the model decides whether and how
+        to use the ``memory_*`` tools.  Requires the ``memory`` grant; refused
+        wakes are audited.
+        """
+        authority = get_firmiana_authority()
+        if not authority.is_granted("memory"):
+            authority.audit(
+                "wake_denied",
+                reason=str(reason or "")[:300],
+                source=source,
+                missing_scope="memory",
+            )
+            return {
+                "ok": False,
+                "error": "memory scope is not authorized for Firmiana",
+                "grants": authority.grants(),
+            }
+        engine = self._engine
+        queued: dict[str, Any] = {}
+        try:
+            request_review = getattr(engine, "request_memory_review", None)
+            if callable(request_review):
+                queued = dict(request_review(f"Firmiana wake: {reason or source}") or {})
+        except Exception:
+            logger.warning("[autonomy.governor] wake memory review request failed", exc_info=True)
+        self._record_run(
+            kind="wake",
+            reason=str(reason or source)[:300],
+            status="queued" if queued.get("queued") else "ok",
+            session_id=session_id,
+            queued=queued,
+        )
+        authority.audit(
+            "wake",
+            reason=str(reason or "")[:300],
+            source=source,
+            session_id=session_id,
+            queued=queued,
+        )
+        return {
+            "ok": True,
+            "woke": True,
+            "reason": str(reason or "")[:300],
+            "source": source,
+            "queued": queued,
+            "at": time.time(),
+            "grants": authority.grants(),
+        }
+
+    def set_task_creator(self, creator: Any) -> None:
+        """Register the product-layer bridge that creates real scheduled tasks."""
+        self._task_creator = creator
+
+    def firmiana_speak(
+        self,
+        text: str,
+        *,
+        kind: str = "conversation",
+        reason: str = "",
+        evidence: Any = None,
+    ) -> dict[str, Any]:
+        """Initiate a proactive Firmiana conversation on ``firmiana-main``.
+
+        Requires the ``proactive`` scope (granted by default: being able to
+        start a conversation is core to a 24/7 personal agent).  The message
+        is emitted on the Firmiana surface (the gateway broadcasts it and
+        appends it to the persistent ``firmiana-main`` transcript), so the user
+        can reply in the same conversation instead of receiving a one-off
+        notification.
+        """
+        authority = get_firmiana_authority()
+        if not authority.is_granted("proactive"):
+            authority.audit(
+                "speak_denied",
+                kind=kind,
+                reason=str(reason or "")[:300],
+                missing_scope="proactive",
+            )
+            return {"ok": False, "error": "proactive scope is not authorized for Firmiana"}
+        body = str(text or "").strip()
+        if not body:
+            return {"ok": False, "error": "text is required"}
+        payload: dict[str, Any] = {
+            "session_id": FIRMIANA_SESSION_ID,
+            "text": body[:8000],
+            "kind": str(kind or "conversation"),
+            "ts": time.time(),
+            "source": "firmiana",
+        }
+        if evidence is not None:
+            payload["evidence"] = evidence
+        ok = emit_firmiana_report(payload)
+        authority.audit(
+            "speak",
+            kind=payload["kind"],
+            chars=len(body),
+            reason=str(reason or "")[:300],
+        )
+        self._record_run(
+            kind="speak",
+            reason=str(reason or "")[:300],
+            status="ok" if ok else "failed",
+        )
+        if not ok:
+            return {"ok": False, "error": "Firmiana surface emit failed"}
+        return {"ok": True, "payload": payload}
+
+    def firmiana_create_task(
+        self,
+        *,
+        title: str,
+        prompt: str,
+        cron: str = "",
+        fire_at: float | None = None,
+        reason: str = "",
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Create a real task on the user's behalf (requires the ``proactive`` scope)."""
+        authority = get_firmiana_authority()
+        if not authority.is_granted("proactive"):
+            authority.audit(
+                "task_denied",
+                title=str(title or "")[:200],
+                reason=str(reason or "")[:300],
+                missing_scope="proactive",
+            )
+            return {"ok": False, "error": "proactive scope is not authorized for Firmiana"}
+        name = str(title or "").strip()
+        body = str(prompt or "").strip()
+        if not name or not body:
+            return {"ok": False, "error": "title and prompt are required"}
+        creator = self._task_creator
+        if not callable(creator):
+            return {"ok": False, "error": "task creator is not wired"}
+        try:
+            result = creator(
+                title=name,
+                prompt=body,
+                cron=str(cron or ""),
+                fire_at=fire_at,
+                metadata=dict(metadata or {}),
+            )
+        except Exception as exc:
+            logger.warning("[autonomy.governor] Firmiana task creation failed", exc_info=True)
+            return {"ok": False, "error": str(exc)}
+        result = dict(result or {})
+        if result.get("ok"):
+            authority.audit(
+                "task",
+                title=name[:200],
+                job_id=result.get("job_id"),
+                cron=str(cron or ""),
+                reason=str(reason or "")[:300],
+            )
+            self._record_run(
+                kind="task",
+                reason=str(reason or name)[:300],
+                status="scheduled",
+                job_id=result.get("job_id"),
+            )
+        return result
+
+    # ------------------------------------------------------------------
+    # Work log (what Firmiana actually did, persisted across restarts)
     # ------------------------------------------------------------------
 
     def _runs_path(self) -> Path:
@@ -244,7 +454,7 @@ class AutonomyGovernor:
         engine = self._engine
         proactive = engine.proactive
 
-        # 1. Control-plane requests (Ember/user explicit duties first).
+        # 1. Control-plane requests (Firmiana/user explicit duties first).
         for request in engine.drain_control_requests():
             try:
                 await self._execute_control_request(request)
@@ -260,6 +470,19 @@ class AutonomyGovernor:
 
         # 3. Dream window (the consolidator owns its night/idle gates).
         await self._dream_tick()
+
+        # 3b. Memory observation: the environment sampler is a sub-loop of
+        #     evolution and rides the same heartbeat, never a private timer.
+        observer = getattr(engine, "env_observer", None)
+        tick_observer = getattr(observer, "tick", None)
+        if callable(tick_observer):
+            try:
+                await asyncio.to_thread(tick_observer)
+            except Exception:
+                logger.warning(
+                    "[autonomy.governor] environment observation tick failed",
+                    exc_info=True,
+                )
 
         # 4. Autonomy duty -- the user turn always wins, so the gates run
         #    only when every live loop is idle.
@@ -296,13 +519,26 @@ class AutonomyGovernor:
     # ------------------------------------------------------------------
 
     async def _execute_control_request(self, request: dict[str, Any]) -> None:
-        """Run one Ember/user-requested duty (reflect or verify)."""
+        """Run one Firmiana/user-requested duty (reflect or verify)."""
         kind = str(request.get("kind", "") or "")
         reason = str(request.get("reason", "") or "")
         if kind == "reflect":
             scope = str(request.get("scope", "") or "")
             logger.info("[autonomy.governor] reflect requested scope=%s reason=%s", scope, reason)
             self._engine.reflect()
+            return
+        if kind == "memory_review":
+            proactive = getattr(self._engine, "proactive", None)
+            builder = getattr(proactive, "memory_review_plan", None)
+            if callable(builder):
+                plan = builder(
+                    {},
+                    self._memory_groom_assessment(),
+                    reason=reason or "memory review requested",
+                    key="memory-review",
+                )
+                logger.info("[autonomy.governor] memory review requested reason=%s", reason)
+                await self._execute_plan(plan)
             return
         if kind == "verify":
             skill_id = str(request.get("skill_id", "") or "")
@@ -336,7 +572,7 @@ class AutonomyGovernor:
 
         Stage metadata is written BEFORE the announcement so a crash
         between the two can only skip one voice, never spam duplicates.
-        Consumers ride the surface mirror (``commitment_due``): the Ember
+        Consumers ride the surface mirror (``commitment_due``): the Firmiana
         trigger bus voices the reminder and the core watcher dispatches
         the scheduler wake.
         """
@@ -437,7 +673,7 @@ class AutonomyGovernor:
 
         for loop in self._live_loops():
             try:
-                state_machine = getattr(loop, "_state_mgr", None)
+                state_machine = getattr(loop, "state_manager", None)
                 state_machine = getattr(state_machine, "loop_state", None)
                 state = getattr(state_machine, "state", None)
                 if state is not None and state not in (LoopState.IDLE, LoopState.STOPPED):
@@ -487,7 +723,7 @@ class AutonomyGovernor:
                 logger.debug("[autonomy.governor] builtin skill lookup failed", exc_info=True)
         self._engine.notify_surface(
             "verify_result" if found else "verify_unavailable",
-            "ember-main",
+            FIRMIANA_SESSION_ID,
             {
                 "skill_id": skill_id,
                 "reason": reason,
@@ -543,7 +779,6 @@ class AutonomyGovernor:
         rollback stack are never touched.
         """
         from encre.contracts.delegation import DelegationRequest
-        from encre.features import adapters as _features
         from encre.modes.mode_profiles import AgentMode
 
         engine = self._engine
@@ -578,58 +813,67 @@ class AutonomyGovernor:
             run_plan = replace(run_plan, prompt=f"{run_plan.prompt}\n\n{environment_brief}")
         maintenance: dict[str, int] = {}
         drained: dict[str, int] = {}
-        if plan.kind == "memory_groom":
-            layers = getattr(engine, "memory_layers", None)
-            queue = getattr(engine, "arbitration_queue", None)
-            try:
-                if layers is not None and queue is not None:
-                    maintenance = dict(_features.enqueue_memory_groom(layers, queue))
-                curator = getattr(engine, "memory_curator", None)
-                if curator is not None:
-                    curator.curate(autonomy_session_id)
-            except Exception:
-                logger.warning("[autonomy.governor] memory groom preparation failed", exc_info=True)
-            run_plan = replace(
-                run_plan,
-                prompt=(
-                    f"{run_plan.prompt}\nMaintenance summary: {maintenance}. "
-                    "Return a concise read-only audit of what remains."
-                ),
-            )
 
-        longhaul = ""
+        evolution_model = ""
         try:
-            longhaul = str(
-                (_features.load_evolution_config() or {}).get("evolution_longhaul_model") or ""
-            ).strip()
+            from encre.memdir.consolidation import resolve_evolution_model
+
+            evolution_model = resolve_evolution_model()
         except Exception:
-            longhaul = ""
+            evolution_model = ""
+
+        # Firmiana authority gate: autonomous work is deny-by-default *per duty*.
+        # Each plan kind names the scope that authorizes it (memory review ->
+        # memory, commitments / self-directed work -> proactive, everything
+        # else -> evolution).  A memory review keeps its write tools under the
+        # memory scope alone; other plans are downgraded to read-only unless
+        # the broader ``system`` scope is granted.
+        plan_scope = _PLAN_SCOPES.get(plan.kind, "evolution")
+        tool_policy = "all"
+        try:
+            authority = get_firmiana_authority()
+            if not authority.is_granted(plan_scope):
+                authority.audit(
+                    "plan_denied",
+                    plan=plan.kind,
+                    reason=str(plan.reason or "")[:300],
+                    missing_scope=plan_scope,
+                )
+                logger.info(
+                    "[autonomy.governor] %s scope revoked; skipping plan %s",
+                    plan_scope,
+                    plan.kind,
+                )
+                return
+            if plan.kind == "memory_groom" and not authority.is_granted("system"):
+                # Memory scope carries the memory tools, nothing wider.
+                tool_policy = "memory"
+            elif tool_policy == "all" and not authority.is_granted("system"):
+                tool_policy = "readonly"
+                authority.audit(
+                    "tool_policy_downgraded",
+                    plan=plan.kind,
+                    reason="system scope is not authorized",
+                )
+        except Exception:
+            logger.debug("[autonomy.governor] authority check failed", exc_info=True)
+
         result = await loop.delegation.delegate(
             DelegationRequest(
                 prompt=run_plan.prompt,
                 max_turns=plan.max_turns,
                 session_id=autonomy_session_id,
                 origin_metadata=origin_metadata,
-                model=longhaul,
-                tool_policy="readonly" if plan.kind == "memory_groom" else "all",
+                model=evolution_model,
+                tool_policy=tool_policy,
                 mode=AgentMode.IDLE,
             )
         )
-        if plan.kind == "memory_groom":
-            executor = getattr(engine, "arbitration_executor", None)
-            if executor is not None:
-                try:
-                    drained = await executor.drain_async(3)
-                except Exception:
-                    logger.warning(
-                        "[autonomy.governor] groom arbitration drain failed",
-                        exc_info=True,
-                    )
-
+        raw_status = getattr(result, "status", "")
         self._record_run(
             kind=plan.kind,
             reason=plan.reason,
-            status=str(getattr(result, "status", "") or ""),
+            status=str(getattr(raw_status, "value", raw_status) or ""),
             session_id=autonomy_session_id,
             parent_session_id=parent_session_id,
             maintenance=maintenance,
@@ -658,7 +902,7 @@ class AutonomyGovernor:
     def _environment_capability_note(self) -> str:
         """Translate the user's awareness switches into a self-run brief.
 
-        The switches decide whether Ember is *told* it may look at the machine;
+        The switches decide whether Firmiana is *told* it may look at the machine;
         the actual permission still comes from the plugin-owned tool set and
         the safety engine's verdicts, which remain untouched.  When both
         switches are off the brief says so explicitly, so a self-run never
@@ -670,6 +914,7 @@ class AutonomyGovernor:
         """
         try:
             from encre.features import adapters as _features
+            from encre.prompts.loader import PromptLoader
 
             cfg = _features.load_evolution_config() or {}
             file_on = bool(cfg.get("env_file_scan"))
@@ -677,24 +922,14 @@ class AutonomyGovernor:
         except Exception:
             logger.debug("[autonomy.governor] awareness config unavailable", exc_info=True)
             return ""
+        loader = PromptLoader()
         if not file_on and not app_on:
-            return (
-                "Environment awareness is off: do not read the user's files or "
-                "probe running applications during this self-run."
-            )
+            return loader.load("environment_awareness_off", category="evolution")
         parts: list[str] = []
         if file_on:
-            parts.append(
-                "File awareness is on: you may inspect the user's files with the "
-                "file tools your plugins allow, read-only, anywhere under the "
-                "user directory."
-            )
+            parts.append(loader.load("environment_awareness_files", category="evolution"))
         if app_on:
-            parts.append(
-                "Application awareness is on: you may inspect the user's running "
-                "applications and foreground context through the plugin-provided "
-                "system tools."
-            )
+            parts.append(loader.load("environment_awareness_apps", category="evolution"))
         return " ".join(parts)
 
 

@@ -297,8 +297,8 @@ async def decompose_task_with_model(
     """
     from encre.logging_config import get_logger
     from encre.prompts.loader import PromptLoader
+    from encre.model_gateway import ModelGateway
     from encre.utils.backend_clone import thinking_off_clone
-    from encre.utils.types import BackendFinish, BackendText
 
     logger = get_logger(__name__)
     if backend is None or not task.strip():
@@ -317,11 +317,7 @@ async def decompose_task_with_model(
             {"role": "system", "content": prompt},
             {"role": "user", "content": task[:4000]},
         ]
-        async for event in scorer.chat(messages=messages, max_tokens=1200, stream=False):
-            if isinstance(event, BackendText):
-                full_text += event.text
-            elif isinstance(event, BackendFinish):
-                break
+        full_text = await ModelGateway(scorer).complete(messages, max_tokens=1200)
     except Exception:
         logger.warning("[pdr] model decomposition call failed", exc_info=True)
         return None

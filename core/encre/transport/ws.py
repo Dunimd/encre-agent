@@ -73,7 +73,7 @@ from encre.protocol.handlers.automation import AutomationHandlers
 from encre.protocol.handlers.base import HandlerBase
 from encre.protocol.handlers.chat import ChatHandlers
 from encre.protocol.handlers.datacenter import DataCenterHandlers
-from encre.protocol.handlers.ember import EmberHandlers
+from encre.protocol.handlers.firmiana import FirmianaHandlers
 from encre.protocol.handlers.events import EventDispatchMixin
 from encre.protocol.handlers.history import HistoryHandlers
 from encre.protocol.handlers.permissions import PermissionHandlers
@@ -83,6 +83,7 @@ from encre.protocol.handlers.run import RunHandlers
 from encre.protocol.handlers.sessions import SessionsHandlers
 from encre.protocol.handlers.settings import SettingsHandlers
 from encre.protocol.handlers.skills import SkillsHandlers
+from encre.protocol.handlers.documents import DocumentHandlers
 from encre.protocol.handlers.terminal import TerminalHandlers
 from encre.protocol.handlers.workspaces import WorkspacesHandlers
 from encre.server.protocol import (
@@ -113,7 +114,6 @@ from encre.server.protocol import (
     ClientPluginInstallAgent,
     ClientGetPluginReadme,
     ClientMarketInstall,
-    ClientDeleteGlobalRule,
     ClientDeleteMessage,
     ClientDeleteModel,
     ClientDeleteModeHook,
@@ -128,14 +128,17 @@ from encre.server.protocol import (
     ClientDataCenterModule,
     ClientDataCenterSession,
     ClientDataCenterSurvey,
-    ClientEmberStatus,
-    ClientEmberVeto,
+    ClientFirmianaStatus,
+    ClientFirmianaVeto,
+    ClientFirmianaAuthorize,
+    ClientFirmianaWake,
+    ClientMessageFeedback,
     ClientFetchModels,
     ClientGetConfig,
+    ClientGetGatewayStatus,
     ClientGetSessionFilesDir,
     ClientGetGitignore,
     ClientToolStop,
-    ClientGetGlobalRuleContent,
     ClientGetMemoryDetail,
     ClientGetMemoryGraph,
     ClientGetMemoryList,
@@ -160,7 +163,6 @@ from encre.server.protocol import (
     ClientListGlobalRules,
     ClientListModeHooks,
     ClientListModels,
-    ClientListProjectRules,
     ClientListSessions,
     ClientListWorkspaces,
     ClientNewSession,
@@ -186,7 +188,6 @@ from encre.server.protocol import (
     ClientRollbackCheckout,
     ClientRollbackLog,
     ClientRun,
-    ClientSaveGlobalRule,
     ClientSaveModeHook,
     ClientSaveWorkspaceHook,
     ClientSaveWorkspaceConfig,
@@ -204,17 +205,16 @@ from encre.server.protocol import (
     ClientSwitchBranch,
     ClientTerminalKill,
     ClientTerminalListShells,
+    ClientDocumentEdit,
     ClientTerminalResize,
     ClientTerminalSpawn,
     ClientTerminalWrite,
     ClientUnarchiveSession,
     ClientUninstallSkill,
     ClientUpdateAgent,
-    ClientUpdateMCP,
     ClientUpdateProviders,
     ClientUpdateSkill,
     ClientUpdateSkills,
-    ClientUpdateSubAgents,
     ClientUploadWorkspaceIcon,
     ClientValidateModel,
     ClientWechatScan,
@@ -333,10 +333,11 @@ class EncreWSHandler(
     WorkspacesHandlers,
     ProfileHandlers,
     DataCenterHandlers,
-    EmberHandlers,
+    FirmianaHandlers,
     AutomationHandlers,
     PluginHandlers,
     TerminalHandlers,
+    DocumentHandlers,
     SettingsHandlers,
     EventDispatchMixin,
 ):
@@ -443,6 +444,7 @@ class EncreWSHandler(
         ClientSpecApprove: PermissionHandlers._h_spec_approve,
         ClientSpecReject: PermissionHandlers._h_spec_reject,
         ClientGetConfig: SettingsHandlers._h_get_config,
+        ClientGetGatewayStatus: SettingsHandlers._h_get_gateway_status,
         ClientGetSessionFilesDir: SettingsHandlers._h_get_session_files_dir,
         ClientUpdateProviders: SettingsHandlers._h_update_providers,
         ClientSetActiveModel: SettingsHandlers._h_set_active_model,
@@ -456,7 +458,6 @@ class EncreWSHandler(
         ClientInstallSkill: SkillsHandlers._h_install_skill,
         ClientUninstallSkill: SkillsHandlers._h_uninstall_skill,
         ClientUpdateSkill: SkillsHandlers._h_update_skill,
-        ClientUpdateMCP: SettingsHandlers._h_update_mcp,
         ClientUpdateAgent: SettingsHandlers._h_update_agent,
         ClientPluginConfigGet: SettingsHandlers._h_plugin_config_get,
         ClientPluginConfigSet: SettingsHandlers._h_plugin_config_set,
@@ -477,15 +478,17 @@ class EncreWSHandler(
         ClientDataCenterSurvey: DataCenterHandlers._h_data_center_survey,
         ClientDataCenterModule: DataCenterHandlers._h_data_center_module,
         ClientDataCenterSession: DataCenterHandlers._h_data_center_session,
-        ClientEmberStatus: EmberHandlers._h_ember_status,
-        ClientEmberVeto: EmberHandlers._h_ember_veto,
+        ClientFirmianaStatus: FirmianaHandlers._h_firmiana_status,
+        ClientMessageFeedback: FirmianaHandlers._h_message_feedback,
+        ClientFirmianaVeto: FirmianaHandlers._h_firmiana_veto,
+        ClientFirmianaAuthorize: FirmianaHandlers._h_firmiana_authorize,
+        ClientFirmianaWake: FirmianaHandlers._h_firmiana_wake,
         ClientRenameSession: SessionsHandlers._h_rename_session,
         ClientAgentList: SettingsHandlers._h_agent_list,
         ClientAgentCreate: SettingsHandlers._h_agent_create,
         ClientAgentDelete: SettingsHandlers._h_agent_delete,
         ClientAgentUpdate: SettingsHandlers._h_agent_update,
         ClientAgentSetActive: SettingsHandlers._h_agent_set_active,
-        ClientUpdateSubAgents: SettingsHandlers._h_update_sub_agents,
         ClientOpenWorkspace: WorkspacesHandlers._h_open_workspace,
         ClientListWorkspaces: WorkspacesHandlers._h_list_workspaces,
         ClientRemoveWorkspace: WorkspacesHandlers._h_remove_workspace,
@@ -498,16 +501,12 @@ class EncreWSHandler(
         ClientGetMemoryDetail: ProfileHandlers._h_get_memory_detail,
         ClientGetMemoryGraph: ProfileHandlers._h_get_memory_graph,
         ClientListGlobalRules: ProfileHandlers._h_list_global_rules,
-        ClientListProjectRules: ProfileHandlers._h_list_project_rules,
         ClientListModeHooks: SettingsHandlers._h_list_mode_hooks,
         ClientSaveModeHook: SettingsHandlers._h_save_mode_hook,
         ClientDeleteModeHook: SettingsHandlers._h_delete_mode_hook,
         ClientSaveWorkspaceHook: SettingsHandlers._h_save_workspace_hook,
         ClientDeleteWorkspaceHook: SettingsHandlers._h_delete_workspace_hook,
         ClientUpdateWorkspaceHooks: SettingsHandlers._h_update_workspace_hooks,
-        ClientSaveGlobalRule: ProfileHandlers._h_save_global_rule,
-        ClientDeleteGlobalRule: ProfileHandlers._h_delete_global_rule,
-        ClientGetGlobalRuleContent: ProfileHandlers._h_get_global_rule_content,
         ClientGetProfile: ProfileHandlers._h_get_profile,
         ClientGetGitignore: WorkspacesHandlers._h_get_gitignore,
         ClientSetGitignore: WorkspacesHandlers._h_set_gitignore,
@@ -526,6 +525,7 @@ class EncreWSHandler(
         ClientTerminalWrite: TerminalHandlers._h_terminal_write,
         ClientTerminalResize: TerminalHandlers._h_terminal_resize,
         ClientTerminalKill: TerminalHandlers._h_terminal_kill,
+        ClientDocumentEdit: DocumentHandlers._h_document_edit,
         ClientPluginInstall: PluginHandlers._h_plugin_install,
         ClientPluginUninstall: PluginHandlers._h_plugin_uninstall,
         ClientPluginEnable: PluginHandlers._h_plugin_enable,
@@ -713,8 +713,20 @@ class EncreWSHandler(
                             branches=branches_list,
                             active_branch_id=sess.active_branch_id,
                             active_model_index=getattr(resumed.agent.config, "active_model_index", 0),
+                            # The startup/reconnect auto-resume path is a real
+                            # session open: it MUST carry the context usage
+                            # payload like every other session_ready sender.
+                            # Without it the renderer's setSessionId() resets
+                            # the gauge to zero and the context panel stays
+                            # blank until the next turn pushes a fresh frame.
+                            context_usage=self.context_usage_payload(resumed),
                             **self._session_mode_payload(resumed),
                         )
+                        # Mirror the explicit resume handler: push the same
+                        # composition as its own frame too, so clients that
+                        # hydrate from context_usage frames (not session_ready)
+                        # are populated immediately.
+                        await self.push_context_usage(ws, resumed, None)
                         # Surface the persisted mode and command right away so
                         # composer chips reflect reality BEFORE the first run.
                         # Without this, the mode only reached the frontend at

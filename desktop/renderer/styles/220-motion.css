@@ -64,6 +64,31 @@
   position: relative;
 }
 
+/* ── One hover-reveal for floating chrome ──────────────────────────────
+   Small controls that float ON TOP of content are invisible at rest and
+   fade in while the pointer is over their host: the media viewer toolbar,
+   its volume bubble, and the explorer action capsule. Each of the three
+   used to declare its own opacity/visibility/transition triple (with three
+   different timings), so the same gesture looked different on each surface.
+
+   This is the single canonical fade: opacity and the `--motion-travel` lift
+   on `--motion-enter`, `visibility` on the control step (a discrete flip
+   held until the fade ends, so the surface leaves the hit-test and paint
+   tree only after it has faded). Every site keeps its own trigger (the
+   `:hover` of its host) and its own travel vector.
+
+   `:where()` keeps the specificity at zero, so a site that shows its control
+   permanently — `.media-viewer-toolbar--special` — simply overrides these
+   values with its own class instead of needing a more specific selector. */
+:where(.media-viewer-toolbar, .media-volume-slider, .si-editor-head-actions) {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--motion-enter),
+    visibility var(--transition-fast),
+    transform var(--motion-enter);
+}
+
 /* ── Content entrance on an workspace · normal switch ───────────────────
    The automation swap above works because two different panels trade
    places. Workspace and normal do not: they share the same panels, so what
@@ -234,10 +259,6 @@ html[dir="rtl"] .toggle-switch input:checked + .toggle-slider::before {
   transform: translateX(-18px);
 }
 
-html[dir="rtl"] .notification-toast,
-html[dir="rtl"] .notification-toast.removing {
-  transform: translateX(-20px);
-}
 
 /* Sidebar hide/slide transforms are authored for LTR (sidebar on the
    right slides right). Under rtl the sidebar sits on the left, so it

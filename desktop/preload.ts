@@ -45,6 +45,17 @@ try {
 }
 contextBridge.exposeInMainWorld("encreInitialAppearance", encreInitialAppearance);
 
+// Boot-time local-account handshake (OS username + hostname). Read-only
+// identity context for the Account settings page and encre-menu quick card;
+// this is the on-device user identity, not a remote account.
+let encreLocalAccountInfo: { username: string; hostname: string; platform: string };
+try {
+  encreLocalAccountInfo = ipcRenderer.sendSync("local-account:get-sync");
+} catch {
+  encreLocalAccountInfo = { username: "", hostname: "", platform: "" };
+}
+contextBridge.exposeInMainWorld("encreLocalAccountInfo", encreLocalAccountInfo);
+
 // Expose the curated, safe API surface to the renderer under `window.electronAPI`.
 contextBridge.exposeInMainWorld("electronAPI", {
   getServerPort: (): Promise<number> => ipcRenderer.invoke("getServerPort"),
@@ -96,6 +107,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("fs:move", sourcePath, targetDir),
   revealPath: (targetPath: string): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke("fs:reveal", targetPath),
+  openPath: (targetPath: string): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke("fs:open-path", targetPath),
 
   getAppPath: (): Promise<string> => ipcRenderer.invoke("getAppPath"),
 

@@ -41,6 +41,7 @@ from enum import Enum, auto
 from typing import Any
 
 from encre.logging_config import get_logger
+from encre.time_format import format_datetime, resolve_timezone, to_configured_datetime
 
 logger = get_logger("encre.scheduler")
 
@@ -129,8 +130,11 @@ class CronSchedule:
         """
         if from_ts is None:
             from_ts = time.time()
-        t = time.localtime(from_ts)
-        current = list(t[:5])  # (year, month, day, hour, min)
+        # Evaluate cron in the user's configured timezone so e.g. ``0 9 * * *``
+        # fires at 09:00 there regardless of the host's OS timezone.
+        zone = resolve_timezone()
+        lt = to_configured_datetime(from_ts, zone)
+        current = [lt.year, lt.month, lt.day, lt.hour, lt.minute]
         current[4] += 1  # increment minute
 
         # Pre-normalize DOW field -- convert named days to numbers once
@@ -181,7 +185,7 @@ class CronSchedule:
             ):
                 from datetime import datetime
 
-                dt = datetime(year, month, day, hour, minute)
+                dt = datetime(year, month, day, hour, minute, tzinfo=zone)
                 return dt.timestamp()
 
             current[4] += 1  # next minute
@@ -403,7 +407,7 @@ def _build_wake_prompt(
     deadline. The prompt instructs the executor to verify the outcome, close
     the node when done, and report concisely -- in the user's language.
     """
-    deadline_text = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(deadline_ts))
+    deadline_text = format_datetime(deadline_ts, seconds=True)
     stage_text = "pre-deadline warning" if notify_stage <= 1 else "deadline reached or overdue"
     return (
         "You were woken by the resident commitment watcher. A commitment has "

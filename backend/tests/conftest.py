@@ -42,8 +42,27 @@ from pathlib import Path
 
 import pytest
 from encre.config import EncreConfig
+from encre.file_store import install_storage
+from encre.kernel.services import set_store
 from encre.plugins.registry import PluginRegistry
 from encre.tools.registry import ToolRegistry
+
+
+@pytest.fixture(autouse=True)
+def durable_store():
+    """Install the encrypted filesystem store for every backend test.
+
+    The harness default store is in-memory, while backend tests exercise
+    product persistence (safety policies, skill ledgers, memory layers).
+    Installing the product :class:`FileStore` keeps those paths on disk; the
+    store resolves keys dynamically, so per-test ``ENCRE_DATA_DIR`` redirects
+    still isolate writes.
+    """
+    install_storage()
+    try:
+        yield
+    finally:
+        set_store(None)
 
 
 @pytest.fixture

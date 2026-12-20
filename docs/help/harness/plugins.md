@@ -42,7 +42,6 @@ class HelloPlugin(EncrePlugin):
         source=PluginSource.PROJECT,
         tier="user",
         dependencies=[],
-        min_ea_version="0.5.1",
         engines={"encre": ">=0.5"},
         activation="deferred",
         activation_events=[],
@@ -75,7 +74,6 @@ class HelloPlugin(EncrePlugin):
 | **`source`** | 来源枚举 `bundled` / `mandatory` / `installed` / `project` / `user`（必填；JSON 声明固定为 `project`） |
 | **`tier`** | `user`（第三方）/ `system-default` / `mandatory`（必填） |
 | **`dependencies`** | 依赖的其他插件名（必填，可为空列表） |
-| **`min_ea_version`** | 兼容版本下限（必填；`engines` 未设时的引擎门回退值） |
 | **`engines`** | 引擎约束，如 `{"encre": ">=0.5"}`（必填） |
 | **`activation`** | `deferred`（按需加载）/ `core`（工具每轮注入提示词）/ `manual`（等待显式启用）（必填） |
 | **`activation_events`** | 懒激活事件列表（必填，可为空列表） |

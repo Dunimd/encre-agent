@@ -300,12 +300,26 @@ class EncreSkillRegistry:
                 self._load_skill_md(filepath, source)
 
     def _load_skill_md(self, filepath: str, source: SkillSource) -> None:
-        """Parse a SKILL.md file's frontmatter and register it as a skill.
+        """Parse a SKILL.md file's frontmatter and register it as a skill."""
+        skill = self._parse_skill_file(filepath, source)
+        if skill is not None:
+            self.register(skill)
+
+    @staticmethod
+    def _parse_skill_file(
+        filepath: str,
+        source: SkillSource,
+        fallback_name: str = "",
+        fallback_description: str = "",
+    ) -> BundledSkillDefinition | None:
+        """Parse a SKILL.md file into an unregistered skill definition.
 
         Extracts YAML frontmatter (a ``---``-delimited block at the top of
-        the file), validates the required ``name`` field, applies the
-        lifecycle gate for auto-generated skills, and constructs a
-        :class:`BundledSkillDefinition` with all optional fields parsed.
+        the file), applies the lifecycle gate for auto-generated skills, and
+        constructs a :class:`BundledSkillDefinition` with all optional fields
+        parsed.  ``fallback_name`` lets plugin manifests supply the skill
+        identity for a bare (frontmatter-less) markdown file; without it a
+        document must carry a ``name`` field to be a skill.
 
         The ``allowed-tools`` field accepts both space-delimited and
         comma-delimited formats for backwards compatibility with older
@@ -314,16 +328,16 @@ class EncreSkillRegistry:
         """
         content = _read_skill_source(filepath)
         if not content:
-            return
+            return None
 
         # Parse YAML frontmatter -- supports both standards-compliant YAML
         # and our legacy key: value format (via YAML)
         metadata, body = _parse_yaml_frontmatter(content)
-        name = metadata.get("name", "").strip()
+        name = str(metadata.get("name", "") or "").strip() or fallback_name.strip()
         if not name:
             # No name field means this is not a valid skill definition;
             # skip silently to avoid noisy warnings on README-style files.
-            return
+            return None
 
         # Lifecycle gate: auto-generated skills carry an explicit ``status``
         # and only ``active`` ones may be loaded.  Anything else (proposed,
@@ -331,7 +345,7 @@ class EncreSkillRegistry:
         # injected into the prompt.  Skills without a status are unchanged.
         status = str(metadata.get("status", "")).strip().lower()
         if status and status != "active":
-            return
+            return None
 
         # Validate name per spec: lowercase, hyphens, no underscores.
         # Normalising here ensures that skills with inconsistent casing or
@@ -339,6 +353,14 @@ class EncreSkillRegistry:
         _name_validated = name.lower().replace("_", "-")
 
         description = str(metadata.get("description", "")).strip()
+        if not description and fallback_description:
+            description = fallback_description
+        if not description and not metadata:
+            for line in body.splitlines():
+                stripped = line.strip().lstrip("#").strip()
+                if stripped:
+                    description = stripped
+                    break
         license_val = str(metadata.get("license", "")).strip()
         compatibility = str(metadata.get("compatibility", "")).strip()
         when_to_use = str(metadata.get("when_to_use", "")).strip()
@@ -443,11 +465,35 @@ class EncreSkillRegistry:
             compatibility=compatibility,
             metadata=extra_meta,
         )
-        self.register(skill)
+        return skill
 
     def list_all(self) -> list[BundledSkillDefinition]:
         """Return all registered skills."""
         return list(self._skills.values())
+
+
+def load_skill_definition(
+    filepath: str,
+    *,
+    source: SkillSource = SkillSource.MANAGED,
+    fallback_name: str = "",
+    fallback_description: str = "",
+) -> BundledSkillDefinition | None:
+    """Parse one SKILL.md file into a standalone skill definition.
+
+    Used by plugin manifests (``contributes.skills``) so a skill is only
+    owned by the plugin that ships it: the caller resolves the file inside
+    its own package directory and passes the declared name as fallback for
+    frontmatter-less markdown.  Returns ``None`` for unreadable files or
+    documents that do not describe a skill.
+    """
+    try:
+        return EncreSkillRegistry._parse_skill_file(
+            str(filepath), source, fallback_name, fallback_description
+        )
+    except Exception as e:  # pragma: no cover - defensive
+        logger.warning("Failed to load skill file %s: %s", filepath, e)
+        return None
 
 
 def _parse_yaml_frontmatter(content: str) -> tuple[dict[str, Any], str]:

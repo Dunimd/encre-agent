@@ -1,126 +1,126 @@
 {
   "version": 1,
-  "generated_at": "2026-10-25T15:10:06",
+  "generated_at": "2026-12-19T14:27:48",
   "tasks": {
     "text-basic": {
       "passed": true,
       "backend_calls": 1,
       "text_len": 17,
-      "elapsed_ms": 1779
+      "elapsed_ms": 256
     },
     "text-unicode": {
       "passed": true,
       "backend_calls": 1,
       "text_len": 15,
-      "elapsed_ms": 201
+      "elapsed_ms": 69
     },
     "text-empty-recovery": {
       "passed": true,
       "backend_calls": 2,
       "text_len": 9,
-      "elapsed_ms": 259
+      "elapsed_ms": 73
     },
     "text-long": {
       "passed": true,
       "backend_calls": 1,
       "text_len": 55003,
-      "elapsed_ms": 242
+      "elapsed_ms": 73
     },
     "text-multiline": {
       "passed": true,
       "backend_calls": 1,
       "text_len": 62,
-      "elapsed_ms": 243
+      "elapsed_ms": 75
     },
     "text-no-tools": {
       "passed": true,
       "backend_calls": 1,
       "text_len": 26,
-      "elapsed_ms": 241
+      "elapsed_ms": 70
     },
     "tool-single": {
       "passed": true,
       "backend_calls": 2,
       "text_len": 12,
-      "elapsed_ms": 451
+      "elapsed_ms": 90
     },
     "tool-two-turns": {
       "passed": true,
       "backend_calls": 3,
       "text_len": 11,
-      "elapsed_ms": 667
+      "elapsed_ms": 97
     },
     "tool-parallel": {
       "passed": true,
       "backend_calls": 2,
       "text_len": 13,
-      "elapsed_ms": 456
+      "elapsed_ms": 76
     },
     "tool-unknown": {
       "passed": true,
       "backend_calls": 2,
       "text_len": 18,
-      "elapsed_ms": 424
+      "elapsed_ms": 81
     },
     "tool-raises": {
       "passed": true,
       "backend_calls": 2,
       "text_len": 10,
-      "elapsed_ms": 1618
+      "elapsed_ms": 1128
     },
     "tool-bad-args": {
       "passed": true,
       "backend_calls": 2,
       "text_len": 18,
-      "elapsed_ms": 1313
+      "elapsed_ms": 1295
     },
     "tool-big-output": {
       "passed": true,
       "backend_calls": 2,
       "text_len": 19,
-      "elapsed_ms": 466
+      "elapsed_ms": 102
     },
     "recovery-retryable-error": {
       "passed": true,
       "backend_calls": 2,
       "text_len": 11,
-      "elapsed_ms": 248
+      "elapsed_ms": 86
     },
     "recovery-nonretryable-error": {
       "passed": true,
       "backend_calls": 2,
       "text_len": 8,
-      "elapsed_ms": 231
+      "elapsed_ms": 71
     },
     "recovery-tool-then-empty": {
       "passed": true,
       "backend_calls": 3,
       "text_len": 11,
-      "elapsed_ms": 504
+      "elapsed_ms": 91
     },
     "recovery-tool-error-then-tool": {
       "passed": true,
       "backend_calls": 3,
       "text_len": 9,
-      "elapsed_ms": 1862
+      "elapsed_ms": 1350
     },
     "compaction-trigger": {
       "passed": true,
-      "backend_calls": 10,
+      "backend_calls": 5,
       "text_len": 27,
-      "elapsed_ms": 732
+      "elapsed_ms": 112
     },
     "compaction-after-tool": {
       "passed": true,
-      "backend_calls": 7,
+      "backend_calls": 4,
       "text_len": 19,
-      "elapsed_ms": 691
+      "elapsed_ms": 185
     },
     "compaction-multi-turn": {
       "passed": true,
-      "backend_calls": 10,
+      "backend_calls": 5,
       "text_len": 15,
-      "elapsed_ms": 1153
+      "elapsed_ms": 164
     }
   }
 }

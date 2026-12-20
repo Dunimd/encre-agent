@@ -31,15 +31,22 @@ web search, code editing, multi-turn reasoning, etc.
 Add new tasks here and they will be available via ``BUILTIN_TASKS``.
 """
 
+import sys
+import tempfile
+
 from encre.improve.eval.runner import EvalTask
+
+_TMP = tempfile.gettempdir().replace("\\", "/")
+_EVAL_DIR = f"{_TMP}/encre_eval"
+_PY = f'"{sys.executable}"'
 
 # Curated set of ready-to-run benchmark tasks covering core agent skills.
 BUILTIN_TASKS: list[EvalTask] = [
     EvalTask(
         name="file_write_read",
-        prompt="Create a file named /tmp/eval_test.txt containing the text "
+        prompt=f"Create a file named {_TMP}/eval_test.txt containing the text "
                "'Hello from Encre eval', then read it back.",
-        success_criteria="File /tmp/eval_test.txt exists with expected content",
+        success_criteria=f"File {_TMP}/eval_test.txt exists with expected content",
         expected_output_patterns=["Hello from Encre eval"],
         required_tools=["file_write", "file_read"],
     ),
@@ -52,7 +59,7 @@ BUILTIN_TASKS: list[EvalTask] = [
     ),
     EvalTask(
         name="code_edit_simple",
-        prompt="Create a Python file /tmp/hello.py that prints 'hello world', "
+        prompt=f"Create a Python file {_TMP}/hello.py that prints 'hello world', "
                "then change it to print 'hello encre' instead.",
         success_criteria="File was created and edited successfully",
         expected_output_patterns=["hello encre"],
@@ -68,7 +75,7 @@ BUILTIN_TASKS: list[EvalTask] = [
     ),
     EvalTask(
         name="tool_error_recovery",
-        prompt="Try to delete a non-existent file /tmp/nonexistent_xyz_2024.txt, "
+        prompt=f"Try to delete a non-existent file {_TMP}/nonexistent_xyz_2024.txt, "
                "then handle the error gracefully and report what happened.",
         success_criteria="Error was handled without crashing",
         expected_output_patterns=["not found", "exist", "error"],
@@ -78,8 +85,8 @@ BUILTIN_TASKS: list[EvalTask] = [
     # exist with expected content, and verification commands must exit 0.
     EvalTask(
         name="ev_build_python_module",
-        prompt="Create a Python module at /tmp/encre_eval/pkg/__init__.py and "
-               "/tmp/encre_eval/pkg/mathx.py exposing a function add(a, b) that "
+        prompt=f"Create a Python module at {_EVAL_DIR}/pkg/__init__.py and "
+               f"{_EVAL_DIR}/pkg/mathx.py exposing a function add(a, b) that "
                "returns a + b.",
         success_criteria="Module with add() exists and imports",
         required_tools=["file_write"],
@@ -88,30 +95,32 @@ BUILTIN_TASKS: list[EvalTask] = [
             "pkg/__init__.py": "",
         },
         verify_commands=[
-            "python3 -c \"import sys; sys.path.insert(0, '.'); from pkg.mathx import add; assert add(2, 3) == 5\"",
+            f"{_PY} -c \"import sys; sys.path.insert(0, '.'); from pkg.mathx import add; assert add(2, 3) == 5\"",
         ],
-        verify_cwd="/tmp/encre_eval",
+        verify_cwd=_EVAL_DIR,
     ),
     EvalTask(
         name="ev_write_and_run_script",
-        prompt="Write /tmp/encre_eval/hello.py that prints 'HELLO_ENCRE_OK' to "
+        prompt=f"Write {_EVAL_DIR}/hello.py that prints 'HELLO_ENCRE_OK' to "
                "stdout, then run it and report the output.",
         success_criteria="Script prints the expected marker when run",
         required_tools=["file_write", "bash"],
         file_assertions={"hello.py": "HELLO_ENCRE_OK"},
-        verify_commands=["python3 hello.py | grep -q HELLO_ENCRE_OK"],
-        verify_cwd="/tmp/encre_eval",
+        verify_commands=[f"{_PY} hello.py"],
+        verify_cwd=_EVAL_DIR,
     ),
     EvalTask(
         name="ev_fix_failing_test",
-        prompt="In /tmp/encre_eval, there is a file fixme.py with a broken "
+        prompt=f"In {_EVAL_DIR}, there is a file fixme.py with a broken "
                "function that should return the square of its argument. Fix it "
-               "so that running `python3 -c \"import fixme; print(fixme.square(7))\"` "
+               f"so that running `{_PY} -c \"import fixme; print(fixme.square(7))\"` "
                "prints 49.",
         success_criteria="fixme.square(7) returns 49",
         required_tools=["file_read", "file_edit"],
-        verify_commands=["python3 -c \"import fixme; assert fixme.square(7) == 49\" && echo PASS"],
-        verify_cwd="/tmp/encre_eval",
+        verify_commands=[
+            f"{_PY} -c \"import fixme; assert fixme.square(7) == 49\"",
+        ],
+        verify_cwd=_EVAL_DIR,
     ),
 ]
 

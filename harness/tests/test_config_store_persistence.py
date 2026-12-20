@@ -90,5 +90,5 @@ def test_panel_keys_cover_every_restored_setting() -> None:
         "network_proxy_username",
         "network_proxy_password",
         "network_proxy_bypass",
-        "device_context_providers",
+        "device_permissions",
     } <= PANEL_SETTING_KEYS

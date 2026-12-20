@@ -56,6 +56,7 @@ import { send } from "../core/ws.js";
 import { t, onLocaleChange } from "./i18n.js";
 import { escapeAttr as esc } from "../core/text.js";
 import { lucideIcon, emptyState } from "../ui/primitives.js";
+import { runListReorder } from "../ui/drag.js";
 
 /** One button on the right edge of a row. */
 export interface PendingRowAction {
@@ -766,10 +767,7 @@ function renderDock(dockId: string): void {
     });
   });
 
-  if (reorderable) {
-    bindRowDragStarts(dockId, body);
-    bindContainerDrag(dockId, body);
-  }
+  if (reorderable) bindDockReorder(dockId, body);
   lucideIcons(panel);
   updateBarVisibility();
 }
@@ -1110,103 +1108,25 @@ function buildSourceSwitcher(
   });
 }
 
-/* ── Drag-and-drop reorder (scoped per dock: handles die with their rows,
-   container bindings are installed once and read the active source from
-   module scope) ── */
+/* ── Drag-and-drop reorder (one shared list binding per dock body; rows can
+   be repainted freely because the container listener stays installed and
+   the active source is read at drop time) ── */
 
-const dragSrc = new Map<string, number | null>();
-const dropTgt = new Map<string, number | null>();
-const dragBound = new WeakSet<HTMLElement>();
-
-function clearIndicator(body: HTMLElement): void {
-  body.querySelectorAll(".dock-item-row").forEach((el) => el.classList.remove("drop-target"));
-}
-
-function bindRowDragStarts(dockId: string, body: HTMLElement): void {
-  body.querySelectorAll<HTMLElement>(".pending-row-drag").forEach((handle) => {
-    handle.addEventListener("dragstart", (e) => {
-      dragSrc.set(dockId, parseInt(handle.dataset.pendingIndex || "0", 10));
-      const dt = (e as DragEvent).dataTransfer;
-      if (!dt) return;
-      dt.setData("text/plain", String(dragSrc.get(dockId)));
-      dt.effectAllowed = "move";
-      // The browser needs a snapshot of the handle to render as the drag
-      // preview; without this the ghost image is the whole row (buttons and
-      // all), which reads as "we're dragging a card".
-      const svg = handle.querySelector("svg.lucide");
-      if (svg) {
-        try {
-          dt.setDragImage(svg, 8, 14);
-        } catch {
-          /* noop */
-        }
-      }
-    });
-    handle.addEventListener("dragend", () => {
-      body.classList.remove("pending-dragging");
-      clearIndicator(body);
-      dragSrc.set(dockId, null);
-    });
-  });
-}
-
-/**
- * Drop targeting is driven by the pointer's Y relative to each row, so any
- * point inside a row is a valid drop target: landing on the top half of row N
- * means "move to N-1", the bottom half "move to N".
- */
-function bindContainerDrag(dockId: string, body: HTMLElement): void {
-  if (dragBound.has(body)) return;
-  dragBound.add(body);
-
-  body.addEventListener("dragover", (e) => {
-    const src = dragSrc.get(dockId);
-    if (src === undefined || src === null) return;
-    e.preventDefault();
-    const dt = (e as DragEvent).dataTransfer;
-    if (dt) dt.dropEffect = "move";
-    body.classList.add("pending-dragging");
-    const items = Array.from(body.querySelectorAll<HTMLElement>(".dock-item-row"));
-    const targetIdx = items.findIndex((it) => {
-      const r = it.getBoundingClientRect();
-      return e.clientY >= r.top && e.clientY < r.bottom;
-    });
-    if (targetIdx !== dropTgt.get(dockId)) {
-      clearIndicator(body);
-      dropTgt.set(dockId, null);
-      if (targetIdx !== -1 && targetIdx !== src) {
-        items[targetIdx].classList.add("drop-target");
-        dropTgt.set(dockId, targetIdx);
-      }
-    }
-  });
-
-  body.addEventListener("dragleave", (e) => {
-    // Only clear when the pointer actually left the container bounds;
-    // leaving into a child row should not strip the highlight.
-    if (!body.contains((e as DragEvent).relatedTarget as Node | null)) {
-      clearIndicator(body);
-      dropTgt.set(dockId, null);
-    }
-  });
-
-  body.addEventListener("drop", (e) => {
-    e.preventDefault();
-    const src = dragSrc.get(dockId) ?? null;
-    const tgt = dropTgt.get(dockId) ?? null;
-    clearIndicator(body);
-    dropTgt.set(dockId, null);
-    body.classList.remove("pending-dragging");
-    if (src !== null && tgt !== null && src !== tgt) {
+function bindDockReorder(dockId: string, body: HTMLElement): void {
+  runListReorder(body, {
+    itemSelector: ".dock-item-row",
+    handleSelector: ".pending-row-drag",
+    dragKind: "row",
+    mode: "external",
+    onReorder: (from, to) => {
       const active = activeSource.get(dockId);
       const source = (dockSources.get(dockId) || []).find((s) => s.id === active);
-      source?.reorder?.(src, tgt);
+      source?.reorder?.(from, to);
       // Defer the rebuild so the drag source isn't destroyed mid-drop, which
       // can leave the renderer's drag state stuck and the prompt input
       // un-focusable afterwards.
       requestAnimationFrame(refreshDocks);
-    }
-    dragSrc.set(dockId, null);
+    },
   });
 }
 

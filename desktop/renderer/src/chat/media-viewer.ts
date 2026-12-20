@@ -37,6 +37,13 @@ export interface MediaData {
    *  next to copy) on the image toolbar. Only enabled for media rendered by
    *  the info tool card. Default false. */
   openPreview?: boolean;
+  /** Viewer owns its own lifetime instead of the chat transcript's: sidebar
+   *  file-preview tabs and the notification centre keep the instance across
+   *  renders, so `stopAllMedia()` must not destroy it. A transcript rebuild
+   *  runs on every theme/skin switch; tearing these down revoked their blob
+   *  URL and left the preview painted as a solid black panel until restart.
+   *  Default false (chat-inline media, rebuilt with the transcript). */
+  persistent?: boolean;
 }
 
 function resolveUrl(src: string): string {
@@ -59,9 +66,13 @@ function dataUrlFromBase64(data: string, mimeType: string): string {
 
 const _allViewers: MediaViewer[] = [];
 
+/** Tears down transcript-owned viewers (chat media cards). Persistent viewers
+ *  — sidebar preview tabs, notification centre — survive: the transcript
+ *  rebuild that calls this also runs on every theme/skin switch. */
 export function stopAllMedia(): void {
-  _allViewers.forEach(v => v.destroy());
-  _allViewers.length = 0;
+  for (const v of [..._allViewers]) {
+    if (!v.persistent) v.destroy();
+  }
 }
 
 export class MediaViewer {
@@ -72,6 +83,7 @@ export class MediaViewer {
   private toolbarEl: HTMLElement | null = null;
   private blobUrl: string | null = null;
   private blobType = "image/png";
+  private _destroyed = false;
 
   // Image state
   private zoom = 1;
@@ -120,11 +132,39 @@ export class MediaViewer {
     this.applyImgTransform();
   };
 
+  /** Window-level pointer/resize handlers, removed in destroy() so a torn-down
+   *  viewer never keeps panning or measuring a detached element. */
+  private _onMouseMove = (e: MouseEvent): void => {
+    if (!this.dragging) return;
+    this.panX = this.dragPanX + (e.clientX - this.dragStartX) * 0.5;
+    this.panY = this.dragPanY + (e.clientY - this.dragStartY) * 0.5;
+    this.clampPan();
+    this.applyImgTransform();
+  };
+
+  private _onMouseUp = (): void => { this.dragging = false; };
+
+  private _onResize = (): void => { this.measureBase(); this.clampPan(); this.applyImgTransform(); };
+
+  private _onImgLoad = (): void => { this.measureBase(); this.clampPan(); this.applyImgTransform(); };
+
   constructor(el: HTMLElement, media: MediaData) {
     this.el = el;
     this.media = media;
     _allViewers.push(this);
     this.init();
+  }
+
+  /** True when the viewer outlives transcript rebuilds (see
+   *  `MediaData.persistent`). */
+  get persistent(): boolean {
+    return this.media.persistent === true;
+  }
+
+  /** True once destroy() ran: the host element is empty and blob URLs are
+   *  revoked. Owners that cache instances must rebuild instead of reusing. */
+  get destroyed(): boolean {
+    return this._destroyed;
   }
 
   private init(): void {
@@ -199,24 +239,18 @@ export class MediaViewer {
       this.dragPanY = this.panY;
       e.preventDefault();
     });
-    window.addEventListener("mousemove", (e) => {
-      if (!this.dragging) return;
-      this.panX = this.dragPanX + (e.clientX - this.dragStartX) * 0.5;
-      this.panY = this.dragPanY + (e.clientY - this.dragStartY) * 0.5;
-      this.clampPan();
-      this.applyImgTransform();
-    });
-    window.addEventListener("mouseup", () => { this.dragging = false; });
+    window.addEventListener("mousemove", this._onMouseMove);
+    window.addEventListener("mouseup", this._onMouseUp);
 
     // Scroll to zoom (centered on element). Window-level capture listener so
     // it fires regardless of which descendant is under the pointer.
     window.addEventListener("wheel", this._onWheel, { passive: false, capture: true });
 
-    window.addEventListener("resize", () => { this.measureBase(); this.clampPan(); this.applyImgTransform(); });
+    window.addEventListener("resize", this._onResize);
 
     // Measure after image loads
     if (this.imgEl) {
-      this.imgEl.addEventListener("load", () => { this.measureBase(); this.clampPan(); this.applyImgTransform(); });
+      this.imgEl.addEventListener("load", this._onImgLoad);
     }
   }
 
@@ -468,7 +502,15 @@ export class MediaViewer {
   }
 
   destroy(): void {
+    if (this._destroyed) return;
+    this._destroyed = true;
+    const at = _allViewers.indexOf(this);
+    if (at >= 0) _allViewers.splice(at, 1);
     window.removeEventListener("wheel", this._onWheel, { capture: true });
+    window.removeEventListener("mousemove", this._onMouseMove);
+    window.removeEventListener("mouseup", this._onMouseUp);
+    window.removeEventListener("resize", this._onResize);
+    this.imgEl?.removeEventListener("load", this._onImgLoad);
     if (this.videoEl) {
       this.videoEl.pause();
       this.videoEl.removeAttribute("src");

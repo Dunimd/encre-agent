@@ -31,22 +31,24 @@ delegates to :class:`~encre.backends.adapter_registry.AdapterRegistry`.
 
 Covered invariants:
 
-1. every ``backend_type`` the default registry carries resolves to the
-   expected backend class (parametrised over the full type list);
+1. every provider installed by ``encre.provider_catalog`` resolves through
+   the default registry to the expected protocol adapter or profile-driven
+   backend;
 2. an unknown ``backend_type`` raises a ``ValueError`` whose message lists
    the available types;
 3. same-name re-registration replaces the adapter in place and
    ``resolve()`` returns the replacement;
 4. a custom adapter registered through the public
    ``register_backend_adapter`` API is selected with zero core-file
-   changes (the fixture is a real ``BaseBackend`` subclass driving the
-   genuine async-generator streaming path -- no internals mocked);
+   changes;
 5. dispatch precedence is registration order: the first registered match
    wins;
 6. a custom adapter's ``model_info`` enriches ``resolve_model_info`` for
-   models the static registry does not know, and unregistering restores
-   the previous resolution.
+   models the user registry does not know, and unregistering restores the
+   previous resolution.
 """
+
+import asyncio
 
 import pytest
 
@@ -59,84 +61,59 @@ from encre.backends import (  # public drop-in import path (acceptance criterion
 )
 from encre.backends.adapter_api import BackendConfig as _BackendConfigModule
 from encre.backends.adapter_registry import AdapterRegistry, default_registry
-from encre.backends.aigateway import AIGatewayBackend
-from encre.backends.alibaba import AlibabaBackend
 from encre.backends.anthropic import AnthropicBackend
-from encre.backends.arcee import ArceeBackend
 from encre.backends.base import BaseBackend
-from encre.backends.bedrock import BedrockBackend
-from encre.backends.deepseek import DeepSeekBackend
 from encre.backends.failover import FailoverBackend
-from encre.backends.gateway_providers import (
-    AtomicChatBackend,
-    AzureCognitiveBackend,
-    AzureOpenAIBackend,
-    BasetenBackend,
-    CerebrasBackend,
-    CortecsBackend,
-    DeepInfraBackend,
-    FireworksBackend,
-    FrogBotBackend,
-    HeliconeBackend,
-    IONetBackend,
-    LlamaCppBackend,
-    NebiusBackend,
-    OVHCloudBackend,
-    OllamaCloudBackend,
-    OpenAI302Backend,
-    ScalewayBackend,
-    STACKITBackend,
-    TogetherBackend,
-    VeniceBackend,
-    VercelAIGatewayBackend,
-    XAIBackend,
-    ZAIBackend,
-    ZenMuxBackend,
-)
-from encre.backends.github_copilot import GitHubCopilotBackend
-from encre.backends.glm import GLMBackend
-from encre.backends.gmi import GMIBackend
 from encre.backends.google import GoogleBackend
-from encre.backends.groq import GroqBackend
-from encre.backends.huggingface import HuggingFaceBackend
-from encre.backends.kilocode import KiloCodeBackend
-from encre.backends.kimi import KimiBackend
-from encre.backends.lmstudio import LMStudioBackend
-from encre.backends.local import LocalBackend
-from encre.backends.minimax import MiniMaxBackend
-from encre.backends.novita import NovitaBackend
-from encre.backends.ollama import OllamaBackend
 from encre.backends.openai import OpenAIBackend
 from encre.backends.openai_compatible import OpenAICompatibleBackend
-from encre.backends.opencode import OpenCodeGoBackend, OpenCodeZenBackend
-from encre.backends.openrouter import OpenRouterBackend
-from encre.backends.registry import ModelInfo, resolve_model_info
+from encre.backends.provider_bedrock import BedrockBackend
+from encre.backends.provider_copilot import GitHubCopilotBackend
+from encre.backends.provider_local import LocalBackend
+from encre.backends.provider_ollama import OllamaBackend
+from encre.backends.provider_profile import ProfileBackend
+from encre.backends.registry import (
+    REGISTRY,
+    ModelInfo,
+    resolve_model_info,
+)
 from encre.backends.router import RouterBackend
-from encre.backends.tencent import TencentBackend
-from encre.backends.volcengine import VolcengineArkBackend
-from encre.backends.xiaomi import XiaomiBackend
+from encre.provider_catalog import PROFILES, install_providers
 from encre.utils.types import BackendFinish, BackendText
-
-# The exact names (sorted) the default adapter registry carries --
-# the unknown-type error message lists them, so this set is contract.
-# (Gateway providers verified against official docs live in
-# encre.backends.gateway_providers.)
-_HISTORICAL_TYPES = sorted([
-    "openai", "anthropic", "ollama", "deepseek", "google", "groq",
-    "local", "bedrock", "openai_compatible", "failover", "router",
-    "openrouter", "novita", "aigateway", "glm", "kimi", "arcee", "gmi",
-    "minimax", "alibaba", "kilocode", "xiaomi", "tencent", "huggingface",
-    "opencode-zen", "opencode-go", "lmstudio", "github-copilot",
-    "volcengine-ark",
-    "302ai", "atomic-chat", "azure-openai", "azure-cognitive", "baseten",
-    "cerebras", "cortecs", "deep-infra", "fireworks", "frogbot",
-    "helicone", "ionet", "llamacpp", "nebius", "ollama-cloud", "ovhcloud",
-    "scaleway", "stackit", "together", "venice", "vercel", "xai", "zai",
-    "zenmux",
-])
 
 _API_KEY = "sk-adapter-test"
 _BASE_URL = "https://unit-test.invalid/v1"
+
+_BASE_PROTOCOL_TYPES = sorted(
+    [
+        "openai",
+        "anthropic",
+        "google",
+        "openai_compatible",
+        "router",
+        "failover",
+    ]
+)
+
+_SPECIAL_TYPES = {
+    "ollama": OllamaBackend,
+    "local": LocalBackend,
+    "bedrock": BedrockBackend,
+    "github-copilot": GitHubCopilotBackend,
+}
+
+_PROFILE_BY_NAME = {profile.name: profile for profile in PROFILES}
+_ALL_INSTALLED_TYPES = sorted(
+    set(_BASE_PROTOCOL_TYPES)
+    | set(_SPECIAL_TYPES)
+    | set(_PROFILE_BY_NAME)
+)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _install_catalog_providers() -> None:
+    """Install the product-layer provider profiles once for this module."""
+    install_providers()
 
 
 def test_public_dropin_import_path_exposes_the_contract():
@@ -147,108 +124,54 @@ def test_public_dropin_import_path_exposes_the_contract():
     assert hasattr(BackendAdapter, "matches")
     assert hasattr(BackendAdapter, "create")
     assert hasattr(BackendAdapter, "model_info")
-    # Structural protocol: the built-in SimpleBackendAdapter satisfies it.
     openai_adapter = default_registry.get("openai")
     assert isinstance(openai_adapter.name, str)
     assert openai_adapter.matches(BackendConfig(backend_type="openai"))
     assert not openai_adapter.matches(BackendConfig(backend_type="anthropic"))
 
 
+def test_builtin_registry_covers_catalog_provider_set():
+    """Every protocol, profile, and special provider is registered exactly once."""
+    assert sorted(default_registry.names()) == _ALL_INSTALLED_TYPES
+
+
 def _simple_kwargs(backend_type: str) -> dict:
-    """Minimal constructor kwargs per backend type (constructor-compatible)."""
+    """Minimal constructor kwargs per backend type."""
     if backend_type == "local":
-        # LocalBackend forwards extra kwargs to transformers.pipeline.
-        return {}
+        return {"model": "hf-unit/test-model"}
     if backend_type == "openai_compatible":
-        return {"base_url": _BASE_URL, "api_key": _API_KEY}
+        return {"base_url": _BASE_URL, "api_key": _API_KEY, "model": "test-model"}
     if backend_type == "router":
-        child = OpenAIBackend(api_key=_API_KEY)
-        return {"routes": {"code": child}, "default": OpenAIBackend(api_key=_API_KEY)}
+        child = OpenAIBackend(api_key=_API_KEY, model="test-model")
+        default_child = OpenAIBackend(api_key=_API_KEY, model="test-model")
+        return {"routes": {"code": child}, "default": default_child}
     if backend_type == "failover":
-        return {"backends": [("primary", OpenAIBackend(api_key=_API_KEY))]}
-    return {"api_key": _API_KEY}
+        primary = OpenAIBackend(api_key=_API_KEY, model="test-model")
+        return {"backends": [("primary", primary)]}
+    return {"api_key": _API_KEY, "model": "test-model"}
 
 
-_EXPECTED_CLASSES = {
-    "openai": OpenAIBackend,
-    "anthropic": AnthropicBackend,
-    "ollama": OllamaBackend,
-    "deepseek": DeepSeekBackend,
-    "google": GoogleBackend,
-    "groq": GroqBackend,
-    "local": LocalBackend,
-    "bedrock": BedrockBackend,
-    "openai_compatible": OpenAICompatibleBackend,
-    "failover": FailoverBackend,
-    "router": RouterBackend,
-    "openrouter": OpenRouterBackend,
-    "novita": NovitaBackend,
-    "aigateway": AIGatewayBackend,
-    "glm": GLMBackend,
-    "kimi": KimiBackend,
-    "arcee": ArceeBackend,
-    "gmi": GMIBackend,
-    "minimax": MiniMaxBackend,
-    "alibaba": AlibabaBackend,
-    "kilocode": KiloCodeBackend,
-    "xiaomi": XiaomiBackend,
-    "tencent": TencentBackend,
-    "huggingface": HuggingFaceBackend,
-    "opencode-zen": OpenCodeZenBackend,
-    "opencode-go": OpenCodeGoBackend,
-    "lmstudio": LMStudioBackend,
-    "github-copilot": GitHubCopilotBackend,
-    "volcengine-ark": VolcengineArkBackend,
-    "302ai": OpenAI302Backend,
-    "atomic-chat": AtomicChatBackend,
-    "azure-openai": AzureOpenAIBackend,
-    "azure-cognitive": AzureCognitiveBackend,
-    "baseten": BasetenBackend,
-    "cerebras": CerebrasBackend,
-    "cortecs": CortecsBackend,
-    "deep-infra": DeepInfraBackend,
-    "fireworks": FireworksBackend,
-    "frogbot": FrogBotBackend,
-    "helicone": HeliconeBackend,
-    "ionet": IONetBackend,
-    "llamacpp": LlamaCppBackend,
-    "nebius": NebiusBackend,
-    "ollama-cloud": OllamaCloudBackend,
-    "ovhcloud": OVHCloudBackend,
-    "scaleway": ScalewayBackend,
-    "stackit": STACKITBackend,
-    "together": TogetherBackend,
-    "venice": VeniceBackend,
-    "vercel": VercelAIGatewayBackend,
-    "xai": XAIBackend,
-    "zai": ZAIBackend,
-    "zenmux": ZenMuxBackend,
-}
-
-
-# ----------------------------------------------------------------------
-# 1 -- every default backend_type resolves to its expected backend class
-# ----------------------------------------------------------------------
-
-@pytest.mark.parametrize("backend_type", _HISTORICAL_TYPES)
-def test_every_historical_type_resolves_to_same_class(backend_type):
-    """The adapter registry reproduces the expected dispatch one-for-one."""
+@pytest.mark.parametrize("backend_type", _ALL_INSTALLED_TYPES)
+def test_every_installed_type_resolves_to_expected_adapter(backend_type):
+    """Factory dispatch returns the canonical implementation for each type."""
     be = create_backend(backend_type, **_simple_kwargs(backend_type))
     assert isinstance(be, BaseBackend)
-    assert isinstance(be, _EXPECTED_CLASSES[backend_type]), (
-        f"backend_type {backend_type!r} must resolve to "
-        f"{_EXPECTED_CLASSES[backend_type].__name__}, got {type(be).__name__}"
-    )
+    if backend_type in _PROFILE_BY_NAME:
+        assert isinstance(be, ProfileBackend)
+        assert be.profile.name == backend_type
+    elif backend_type in _SPECIAL_TYPES:
+        assert isinstance(be, _SPECIAL_TYPES[backend_type])
+    else:
+        expected = {
+            "openai": OpenAIBackend,
+            "anthropic": AnthropicBackend,
+            "google": GoogleBackend,
+            "openai_compatible": OpenAICompatibleBackend,
+            "router": RouterBackend,
+            "failover": FailoverBackend,
+        }[backend_type]
+        assert isinstance(be, expected)
 
-
-def test_builtin_registry_covers_exact_historical_set():
-    """The default registry carries exactly the expected dispatch names."""
-    assert sorted(default_registry.names()) == _HISTORICAL_TYPES
-
-
-# ----------------------------------------------------------------------
-# 2 -- unknown backend_type raises the standard ValueError
-# ----------------------------------------------------------------------
 
 def test_unknown_backend_type_raises_same_valueerror():
     """Unknown types raise ValueError listing the available backend types."""
@@ -256,13 +179,10 @@ def test_unknown_backend_type_raises_same_valueerror():
         create_backend("nonexistent_backend")
     message = str(excinfo.value)
     assert message == (
-        f"Unknown backend type: nonexistent_backend. Available: {_HISTORICAL_TYPES}"
+        "Unknown backend type: nonexistent_backend. "
+        f"Available: {sorted(default_registry.names())}"
     )
 
-
-# ----------------------------------------------------------------------
-# 3 -- same-name re-registration replaces in place
-# ----------------------------------------------------------------------
 
 class _ReplaceFirstAdapter:
     """First of two adapters sharing a name; creates a backend tagged "first"."""
@@ -278,7 +198,7 @@ class _ReplaceFirstAdapter:
         return OpenAIBackend(api_key="first", model="first-model")
 
     def model_info(self, model_name, config=None):
-        """Decline to describe any model, letting the static registry answer."""
+        """Decline to describe any model, letting the registry answer."""
         return None
 
 
@@ -306,17 +226,8 @@ def test_same_name_reregistration_replaces():
     assert second.model == "second-model"
 
 
-# ----------------------------------------------------------------------
-# 4 -- public drop-in API: custom backend, zero core-file changes
-# ----------------------------------------------------------------------
-
 class _EchoBackend(BaseBackend):
-    """Real minimal ``BaseBackend`` streaming one canned text response.
-
-    Subclassing the genuine ABC (not mocking) keeps the created backend on
-    the authentic streaming path -- the acceptance proof that a third
-    party can ship a working backend with one adapter class.
-    """
+    """Real minimal ``BaseBackend`` streaming one canned text response."""
 
     def __init__(self, model: str = "echo") -> None:
         """Store the model name and reset the chat-call counter."""
@@ -339,10 +250,6 @@ class _EchoBackend(BaseBackend):
         """Report the small fixed window this test backend claims."""
         return 4096
 
-    def supports_prompt_caching(self) -> bool:
-        """Report that the echo backend offers no prompt caching."""
-        return False
-
 
 class _EchoAdapter:
     """Adapter routing ``test-echo`` requests to the canned echo backend."""
@@ -358,7 +265,7 @@ class _EchoAdapter:
         return _EchoBackend(model=config.model)
 
     def model_info(self, model_name, config=None):
-        """Decline to describe models; the static registry must handle them."""
+        """Decline to describe models; the registry must handle them."""
         return None
 
 
@@ -379,7 +286,6 @@ def test_custom_adapter_dropin_via_public_api():
                 chunks.append(event)
             return chunks
 
-        import asyncio
         events = asyncio.run(_drain())
         assert isinstance(events[0], BackendText)
         assert events[0].text == "echo:third-party-model"
@@ -392,10 +298,6 @@ def test_custom_adapter_dropin_via_public_api():
     with pytest.raises(ValueError, match="Unknown backend type"):
         create_backend("test-echo")
 
-
-# ----------------------------------------------------------------------
-# 5 -- precedence: first registered match wins
-# ----------------------------------------------------------------------
 
 class _MatchAllAdapter:
     """Matches every request -- isolates pure registration-order semantics."""
@@ -433,10 +335,6 @@ def test_first_registered_match_wins():
     )
 
 
-# ----------------------------------------------------------------------
-# 6 -- model_info enrichment of resolve_model_info
-# ----------------------------------------------------------------------
-
 class _DescribeAdapter:
     """Adapter that supplies metadata for unknown ``custom-*`` models."""
 
@@ -461,7 +359,7 @@ class _DescribeAdapter:
 
 
 def test_adapter_model_info_enriches_resolution():
-    """A custom adapter can describe models the static registry misses."""
+    """A custom adapter can describe models the user registry misses."""
     try:
         register_backend_adapter(_DescribeAdapter())
         info = resolve_model_info("custom-alpha")
@@ -469,15 +367,23 @@ def test_adapter_model_info_enriches_resolution():
         assert info.context_window == 123456
         assert info.name == "custom-alpha"
 
-        # Static registry entries keep priority over adapters.
-        assert resolve_model_info("gpt-4.1").provider == "openai"
-        # Non-matching model names fall through to provider defaults.
+        # User-registered metadata keeps priority over adapters.
+        REGISTRY.register(
+            ModelInfo(name="custom-alpha", provider="registered-vendor", context_window=999)
+        )
+        registered = resolve_model_info("custom-alpha")
+        assert registered.provider == "registered-vendor"
+        assert registered.context_window == 999
+        REGISTRY.unregister("custom-alpha")
+
+        # Non-matching model names fall through to a neutral record.
         fallback = resolve_model_info("unrelated-model")
-        assert fallback.provider == "openai", (
-            "adapters declining must restore the default resolution"
+        assert fallback.provider == "", (
+            "adapters declining must restore the neutral resolution"
         )
     finally:
         unregister_backend_adapter("test-describe")
+        REGISTRY.unregister("custom-alpha")
 
     after = resolve_model_info("custom-alpha")
-    assert after.provider == "openai", "unregistering must undo the enrichment"
+    assert after.provider == "", "unregistering must undo the enrichment"

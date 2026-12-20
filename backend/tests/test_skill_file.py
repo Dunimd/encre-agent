@@ -63,9 +63,9 @@ def _registry(monkeypatch, skills: dict) -> None:
         monkeypatch: pytest fixture used to replace the registry accessor.
         skills: Mapping of skill name to the object the registry should return.
     """
-    import encre.agent as agent
+    import encre
 
-    monkeypatch.setattr(agent, "_get_shared_skill_registry", lambda: SimpleNamespace(_skills=skills))
+    monkeypatch.setattr(encre, "shared_skill_registry", lambda: SimpleNamespace(_skills=skills))
 
 
 def _skill_dir(root: Path) -> Path:

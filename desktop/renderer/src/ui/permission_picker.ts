@@ -30,10 +30,21 @@
  * with `bindPermissionPicker(root, id, current, options)`.
  */
 
-import { PERMISSION_MODES, guardPermissionMode, dialogPermissionConfirm } from "../core/permission_mode.js";
+import { PERMISSION_MODES, permissionModeIcon, permissionModeTone, guardPermissionMode, dialogPermissionConfirm } from "../core/permission_mode.js";
 import { t } from "../features/i18n.js";
 import { escapeHtml } from "../core/text.js";
 import { lucideIcon } from "./primitives.js";
+
+/**
+ * Shared permission-mode glyph markup for EVERY surface that renders the four
+ * approval modes (settings pickers, model-switcher sub-page, triggers, rows).
+ * Keeping the class + tone wiring here is what keeps the icons identical
+ * everywhere — including the yellow, theme-adaptive "full access" glyph.
+ */
+export function permissionModeIconHtml(mode: string): string {
+  const tone = permissionModeTone(mode) === "warning" ? " permission-mode-icon--warning" : "";
+  return lucideIcon(permissionModeIcon(mode), `lucide permission-mode-icon${tone}`);
+}
 
 /** An extra selectable entry beside the shared modes (e.g. "inherit global"). */
 export interface PermissionPickerExtra {
@@ -54,8 +65,10 @@ export interface PermissionPickerOptions {
 export function permissionPickerHtml(id: string, initial = ""): string {
   return `<div class="settings-dropdown-wrap" id="${id}-wrap">
     <button class="settings-dropdown-trigger" id="${id}-trigger" type="button" data-value="${escapeHtml(initial)}">
-      <span class="auto-perm-mode-icon"></span>
-      <span class="auto-perm-mode-label"></span>
+      <span class="auto-perm-mode-content">
+        <span class="auto-perm-mode-icon"></span>
+        <span class="auto-perm-mode-label"></span>
+      </span>
       ${lucideIcon("chevron-down", "lucide settings-dropdown-chevron")}
     </button>
     <div class="settings-dropdown" id="${id}-dropdown"></div>
@@ -74,12 +87,12 @@ export function bindPermissionPicker(
   if (!trigger || !dropdown) return;
   const extra = options.extra ?? [];
   const entries = [
-    ...extra.map((e) => ({ id: e.id, label: t(e.labelKey), icon: e.icon })),
-    ...PERMISSION_MODES.map((m) => ({ id: m.id, label: t(m.labelKey), icon: m.icon })),
+    ...extra.map((e) => ({ id: e.id, label: t(e.labelKey), iconHtml: lucideIcon(e.icon, "lucide permission-mode-icon") })),
+    ...PERMISSION_MODES.map((m) => ({ id: m.id, label: t(m.labelKey), iconHtml: permissionModeIconHtml(m.id) })),
   ];
   const isExtra = (value: string): boolean => extra.some((e) => e.id === value);
   const wanted = initial || trigger.dataset.value || "";
-  let selected = entries.some((e) => e.id === wanted) ? wanted : (entries[0]?.id || "default");
+  let selected = entries.some((e) => e.id === wanted) ? wanted : "auto";
 
   const labelEl = trigger.querySelector<HTMLElement>(".auto-perm-mode-label");
   const iconEl = trigger.querySelector<HTMLElement>(".auto-perm-mode-icon");
@@ -88,14 +101,14 @@ export function bindPermissionPicker(
     const current = entries.find((e) => e.id === selected);
     if (!current || !labelEl || !iconEl) return;
     labelEl.textContent = current.label;
-    iconEl.innerHTML = lucideIcon(current.icon);
+    iconEl.innerHTML = current.iconHtml;
     (window as any).lucide?.createIcons({ root: iconEl });
   };
   paint();
 
   const build = (): void => {
     dropdown.innerHTML = entries.map((entry) =>
-      `<div class="settings-dropdown-item${entry.id === selected ? " selected" : ""}" data-value="${escapeHtml(entry.id)}">${lucideIcon(entry.icon)}<span>${escapeHtml(entry.label)}</span></div>`
+      `<div class="settings-dropdown-item${entry.id === selected ? " selected" : ""}" data-value="${escapeHtml(entry.id)}">${entry.iconHtml}<span class="permission-mode-label">${escapeHtml(entry.label)}</span></div>`
     ).join("");
     (window as any).lucide?.createIcons({ root: dropdown });
     dropdown.querySelectorAll<HTMLElement>(".settings-dropdown-item").forEach((item) => {
@@ -103,9 +116,10 @@ export function bindPermissionPicker(
         e.stopPropagation();
         const value = item.getAttribute("data-value") || "";
         void (async () => {
-          // Shared guarded path: "bypass" asks for confirmation; extra entries
-          // and non-dangerous modes apply immediately.
-          const applied = isExtra(value) ? value : await guardPermissionMode(value, dialogPermissionConfirm);
+          // Shared guarded path: "bypass" asks for confirmation only when it
+          // is a real switch; extra entries, non-dangerous modes and the mode
+          // already in effect apply immediately.
+          const applied = isExtra(value) ? value : await guardPermissionMode(value, dialogPermissionConfirm, selected);
           dropdown.classList.remove("open");
           if (applied === null) return;
           selected = applied;

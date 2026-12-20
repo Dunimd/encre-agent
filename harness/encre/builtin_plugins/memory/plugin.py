@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
+# You may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -28,8 +29,8 @@ from encre.builtin_plugins.memory.tool import (
     memory_create_tool,
     memory_link_tool,
     memory_merge_tool,
+    memory_fade_tool,
     memory_profile_tool,
-    memory_prune_tool,
     memory_read_tool,
     memory_search_tool,
     memory_status_tool,
@@ -66,7 +67,7 @@ class _MemoryPlugin(EncrePlugin):
             "memory_update",
             "memory_search",
             "memory_link",
-            "memory_prune",
+            "memory_fade",
             "memory_merge",
             "memory_status",
             "memory_profile",
@@ -82,7 +83,7 @@ class _MemoryPlugin(EncrePlugin):
             memory_update_tool,
             memory_search_tool,
             memory_link_tool,
-            memory_prune_tool,
+            memory_fade_tool,
             memory_merge_tool,
             memory_status_tool,
             memory_profile_tool,

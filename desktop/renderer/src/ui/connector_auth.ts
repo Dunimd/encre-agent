@@ -35,15 +35,16 @@
  * LOCKS the surface: backdrop/Esc clicks no longer dismiss — only the
  * explicit Cancel (always) and Save (manual connectors) buttons close it.
  *
- * The overlay is appended to a scoped HOST (defaults to `#main-content`, the
- * settings content region) instead of `document.body`, so it never covers the
- * sidebar/titlebar — it stays inside the connector interface the user is
- * looking at, exactly like the in-panel editors.
+ * The overlay is appended to a scoped HOST (defaults to the active content
+ * view root: chat/settings, automation or market) instead of `document.body`,
+ * so it never covers the sidebar/titlebar — it stays inside the interface the
+ * user is looking at, exactly like the in-panel editors.
  */
 
 import { t } from "../features/i18n.js";
+import { activeContentRoot } from "../core/scope.js";
 import { lucideIcon } from "./primitives.js";
-import { overlayGlyphSvg } from "./icons.js";
+import { overlayGlyphSvg, appMarkHtml } from "./icons.js";
 
 export interface ConnectorAuthPermission {
   /** Lucide icon name, drawn as the row glyph. */
@@ -102,7 +103,8 @@ export interface ConnectorAuthSpec {
   connectorName: string;
   /** Ready-to-use `<img>` markup for the connector's icon tile. */
   connectorIconHtml: string;
-  /** Ready-to-use `<img>` markup for the app's own icon tile. */
+  /** Optional markup override for the app's own icon tile; defaults to the
+   *  shared inline SVG app mark. */
   appIconHtml?: string;
   /** Headline override; defaults to `Connect <connectorName>`. */
   title?: string;
@@ -177,7 +179,7 @@ export function openConnectorAuth(spec: ConnectorAuthSpec): { close: () => void;
     <div class="connector-auth-icons">
       <span class="connector-auth-icon-tile">${spec.connectorIconHtml}</span>
       <span class="connector-auth-flow" aria-hidden="true"><i></i><i></i><i></i></span>
-      <span class="connector-auth-icon-tile connector-auth-icon-app">${spec.appIconHtml ?? ""}</span>
+      <span class="connector-auth-icon-tile connector-auth-icon-app">${spec.appIconHtml ?? appMarkHtml(34)}</span>
     </div>
     <h2 class="connector-auth-title">${spec.title ?? `${t("connector.connect")} ${spec.connectorName}`}</h2>
     ${spec.desc ? `<p class="connector-auth-desc">${spec.desc}</p>` : ""}
@@ -321,9 +323,9 @@ export function openConnectorAuth(spec: ConnectorAuthSpec): { close: () => void;
     enterStage2();
   });
 
-  // Scope to the connector interface: `#main-content` when available, else
-  // the supplied host, else the body (never covers the whole app).
-  const host = spec.host ?? document.getElementById("main-content") ?? document.body;
+  // Scope to the connector interface: the active content view (chat/settings,
+  // automation or market), else the supplied host, else the body.
+  const host = spec.host ?? activeContentRoot();
   host.appendChild(overlay);
   if (typeof (window as any).lucide !== "undefined") {
     (window as any).lucide.createIcons({ root: overlay });

@@ -99,7 +99,15 @@ class _DiffPlugin(EncrePlugin):
         danger_levels={"diff": "safe"},
         provides_skills=["tool-diff"],
         activation_events=[],
-        permissions=['filesystem:read'],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # The tool opens both operands read-only, whether they are files or directory trees.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "file_read": ["**"],
+        },
     )
 
     def get_tools(self) -> list:

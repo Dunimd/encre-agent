@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -1132,6 +1133,9 @@ class EncreSession(SessionPersistence, SessionCheckpoints):
         branch_id: str,
         view_messages: list[dict[str, Any]],
         upto_seq: int,
+        *,
+        reason: str = "unknown",
+        source_count: int = 0,
     ) -> None:
         """Install a compaction result as the model-context overlay.
 
@@ -1142,10 +1146,20 @@ class EncreSession(SessionPersistence, SessionCheckpoints):
         with a higher seq are appended verbatim after the view on every
         request.  Any history rewrite elsewhere invalidates the overlay.
         """
+        boundary = {
+            "boundary_id": f"cmp_{branch_id}_{int(upto_seq)}_{len(view_messages)}",
+            "branch_id": branch_id,
+            "upto": int(upto_seq),
+            "reason": reason or "unknown",
+            "view_count": len(view_messages),
+            "source_count": int(source_count or 0),
+            "created_at": time.time(),
+        }
         self.compacted_view = {
             "branch_id": branch_id,
             "upto": int(upto_seq),
             "messages": list(view_messages),
+            "boundary": boundary,
         }
         self.mark_messages_dirty()
         # Record the overlay so the trajectory stays a faithful replay
@@ -1158,8 +1172,34 @@ class EncreSession(SessionPersistence, SessionCheckpoints):
                     "branch_id": branch_id,
                     "upto": int(upto_seq),
                     "view_count": len(view_messages),
+                    "source_count": int(source_count or 0),
+                    "reason": boundary["reason"],
+                    "boundary_id": boundary["boundary_id"],
                     "branch_count": self._branch_last_seq.get(branch_id, -1) + 1,
                 })
+
+    def compaction_boundary(self) -> dict[str, Any]:
+        """Structured metadata for the active compacted view, or ``{}``.
+
+        Oldly persisted overlays without the explicit ``boundary`` record are
+        normalized on read so callers never have to branch on schema age.
+        """
+        view = self.compacted_view
+        if not isinstance(view, dict):
+            return {}
+        raw = view.get("boundary")
+        if isinstance(raw, dict):
+            return dict(raw)
+        messages = view.get("messages") or []
+        return {
+            "boundary_id": f"cmp_{view.get('branch_id', '')}_{view.get('upto', -1)}_{len(messages)}",
+            "branch_id": str(view.get("branch_id", "")),
+            "upto": int(view.get("upto", -1) or -1),
+            "reason": "unknown",
+            "view_count": len(messages),
+            "source_count": 0,
+            "created_at": 0.0,
+        }
 
     # ── UI notices (compaction / model switch) ─────────────────────
     #

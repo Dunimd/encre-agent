@@ -80,30 +80,26 @@
 
 import { t } from "./i18n.js";
 import { EALoader } from "./ealoader.js";
-import { isDemoMode, demoItemName, demoDescText, demoPreviewText, demoModelName } from "./demo_mode.js";
+import { isDemoMode, demoItemName, demoDescText, demoPreviewText } from "./demo_mode.js";
 import { send } from "../core/ws.js";
 import { getState, showToast } from "../core/state.js";
-import { permissionModeGroup } from "../core/permission_mode.js";
-import { permissionPickerHtml, bindPermissionPicker } from "../ui/permission_picker.js";
-import { modelProviderDisplayNameImpl } from "../app-model-selector.js";
 import { scheduleRender } from "../core/render_scheduler.js";
 import { escapeAttr as esc } from "../core/text.js";
-import { emptyCenter, emptyTitle, emptyState, settingsCard, lucideIcon, modelFormRow, modelFormLabel } from "../ui/primitives.js";
+import { emptyCenter, emptyTitle, emptyState, settingsCard, lucideIcon, subagentGlyph } from "../ui/primitives.js";
 import { guardHtml, safeCreateIcons } from "../core/ui_boundary.js";
 import { renderPluginSlot, PLUGIN_SLOTS } from "../plugin_sdk/slots.js";
-import { renderDropdownImpl, bindDropdownImpl, type DropdownOption } from "../ui/dropdown.js";
 import { runScheduledRenderNow } from "../core/render_scheduler.js";
-import { registerSurface, unregisterSurface } from "../core/scope.js";
-import { hideViewAnimated, removeAnimated, showViewAnimated } from "../ui/animate.js";
+import { activeContentRoot, registerSurface, unregisterSurface } from "../core/scope.js";
+import { hideViewAnimated, showViewAnimated } from "../ui/animate.js";
 import { renderCrumbs } from "../ui/crumbs.js";
 import { mountPanelEditor } from "../ui/panel_editor.js";
+import { openPluginAddEditor, closePluginAddEditor } from "./plugin_add.js";
 import { Dialog } from "../ui/dialog.js";
 import { PROGRESS_HOLD_MS, PROGRESS_WATCHDOG_MS, progressBar } from "../ui/progress.js";
 import { metaFor, toolIconHtml } from "../chat/tool_meta.js";
 import { pluginIconHtml } from "../ui/plugin_assets.js";
 import { openConnectorAuth } from "../ui/connector_auth.js";
-import { platformIconHtml } from "../ui/icons.js";
-import { iconButton } from "../ui/icon-button.js";
+import { platformIconHtml, mcpMarkHtml } from "../ui/icons.js";
 import { handleMarkdownContentClick, renderMarkdown } from "../chat/chat_markdown.js";
 import { pluginStates } from "../core/plugin_info.js";
 import { marketIndex } from "../core/market_index.js";
@@ -167,10 +163,13 @@ interface MarketItem {
  */
 interface PermMeta {
   icon: string;
-  labelKey: string;
+  /** Translation key; absent means the raw token is shown unchanged. */
+  labelKey?: string;
   risk: "low" | "mid" | "high";
 }
 
+// Mirrors the backend permission vocabulary: resource tokens plus every
+// surface token in harness/encre/plugins/context.py SURFACE_PERMISSIONS.
 const PERM_META: Record<string, PermMeta> = {
   "filesystem:read": { icon: "eye", labelKey: "market.permRead", risk: "low" },
   "filesystem:write": { icon: "pencil-line", labelKey: "market.permWrite", risk: "mid" },
@@ -178,17 +177,82 @@ const PERM_META: Record<string, PermMeta> = {
   "network:outbound": { icon: "globe", labelKey: "market.permNetwork", risk: "mid" },
   "process:exec": { icon: "terminal", labelKey: "market.permExec", risk: "high" },
   shell: { icon: "terminal", labelKey: "market.permExec", risk: "high" },
+  "tools:register": { icon: "layout-grid", labelKey: "market.permToolsRegister", risk: "low" },
+  "backends:register": { icon: "cpu", labelKey: "market.permBackendsRegister", risk: "mid" },
+  "loop:intercept": { icon: "iteration-cw", labelKey: "market.permLoopIntercept", risk: "high" },
+  "permissions:register": { icon: "shield-check", labelKey: "market.permPermissionsRegister", risk: "mid" },
+  "commands:register": { icon: "square-terminal", labelKey: "market.permCommandsRegister", risk: "low" },
+  "sub_agents:register": { icon: "subagent", labelKey: "market.permSubAgentsRegister", risk: "mid" },
+  "templates:register": { icon: "layout-template", labelKey: "market.permTemplatesRegister", risk: "low" },
+  "context:register": { icon: "layers", labelKey: "market.permContextRegister", risk: "low" },
+  "ui:register": { icon: "layout-panel-left", labelKey: "market.permUiRegister", risk: "mid" },
+  "gateways:register": { icon: "cable", labelKey: "market.permGatewaysRegister", risk: "mid" },
+  "memory:register": { icon: "brain", labelKey: "market.permMemoryRegister", risk: "low" },
+  "ws:register": { icon: "radio", labelKey: "market.permWsRegister", risk: "mid" },
+  "http:register": { icon: "route", labelKey: "market.permHttpRegister", risk: "mid" },
+  "lifecycle:register": { icon: "refresh-cw", labelKey: "market.permLifecycleRegister", risk: "low" },
+  "*": { icon: "infinity", labelKey: "market.permAll", risk: "high" },
 };
 
+/** Render a permission glyph.  `subagent` is the app's shared sub-agent mark
+ *  (the same glyph the sub-agent panel uses), every other value is a lucide
+ *  icon name. */
+function permIconHtml(icon: string): string {
+  return icon === "subagent" ? subagentGlyph() : lucideIcon(icon);
+}
+
+// Resource grants that may appear in the manifest `permissions` list.  Kept
+// explicit so surface tokens such as `memory:register` are not misread as
+// resource grants by a prefix match.
+const RESOURCE_PERMISSIONS = new Set([
+  "filesystem:read",
+  "filesystem:write",
+  "network",
+  "network:outbound",
+  "process:exec",
+  "shell",
+  "network_listen",
+  "file_read",
+  "file_write",
+  "process_spawn",
+  "environment",
+  "clipboard",
+  "screen",
+  "memory_read",
+  "memory_write",
+  "session_read",
+  "llm_call",
+  "config_read",
+  "config_write",
+  "system_info",
+]);
+
+// Legacy alias tokens carried inside the `permissions` list map onto the
+// engine's canonical resource grant keys, so a plugin declaring both shapes
+// renders one row per capability instead of a duplicate read/write pair.
+const RESOURCE_ALIAS_TARGET: Record<string, string> = {
+  "filesystem:read": "file_read",
+  "filesystem:write": "file_write",
+  "network:outbound": "network",
+  "process:exec": "process_spawn",
+  shell: "process_spawn",
+};
+
+function canonicalResourceKey(key: string): string {
+  const id = (key || "").trim().toLowerCase();
+  return RESOURCE_ALIAS_TARGET[id] || id;
+}
+
 function permMeta(id: string): PermMeta {
-  const key = (id || "").trim().toLowerCase();
+  const raw = (id || "").trim().toLowerCase();
+  const key = raw === "*" ? "*" : raw.replace(/:\*$/, ":register");
   const exact = PERM_META[key];
   if (exact) return exact;
   if (key.startsWith("filesystem:write")) return PERM_META["filesystem:write"];
   if (key.startsWith("filesystem")) return PERM_META["filesystem:read"];
-  if (key.startsWith("network") || key.includes("http")) return PERM_META.network;
+  if (key.startsWith("network")) return PERM_META.network;
   if (key.startsWith("process") || key.startsWith("shell")) return PERM_META["process:exec"];
-  return { icon: "shield", labelKey: "market.permOther", risk: "mid" };
+  return { icon: "shield", risk: "mid" };
 }
 
 /**
@@ -203,6 +267,11 @@ function permMeta(id: string): PermMeta {
  * contributions) — see harness/encre/plugins/types.py.
  */
 const GRANT_ICONS: Record<string, string> = {
+  "filesystem:read": "eye",
+  "filesystem:write": "pencil-line",
+  "network:outbound": "globe",
+  "process:exec": "terminal",
+  shell: "terminal",
   network: "globe",
   network_listen: "radio",
   file_read: "eye",
@@ -227,6 +296,11 @@ const GRANT_ICONS: Record<string, string> = {
 /** Engine grant key → its translated label key.  A key missing here (an
  *  unmapped grant) falls back to showing the raw id. */
 const GRANT_LABELS: Record<string, string> = {
+  "filesystem:read": "market.grantFileRead",
+  "filesystem:write": "market.grantFileWrite",
+  "network:outbound": "market.grantNetwork",
+  "process:exec": "market.grantProcessSpawn",
+  shell: "market.permExec",
   network: "market.grantNetwork",
   network_listen: "market.grantNetworkListen",
   file_read: "market.grantFileRead",
@@ -249,10 +323,11 @@ const GRANT_LABELS: Record<string, string> = {
 };
 
 const GRANT_HIGH = new Set([
-  "file_write", "process_spawn", "memory_write", "config_write", "all",
+  "file_write", "filesystem:write", "process_spawn", "process:exec", "shell",
+  "memory_write", "config_write", "all",
 ]);
 const GRANT_LOW = new Set([
-  "file_read", "memory_read", "system_info", "providers", "tool_meta", "contributions",
+  "file_read", "filesystem:read", "memory_read", "system_info", "providers", "tool_meta", "contributions",
 ]);
 
 function grantMeta(key: string): { icon: string; risk: "low" | "mid" | "high" } {
@@ -292,14 +367,7 @@ const HERO_BRAND: Record<MarketGroup, { label: string; color: string }> = {
   core: { label: "Core", color: "#475569" },
 };
 
-/** Five fixed residents per shelf: bundled plugins whose icons stand for
- *  that store face. Shelves without bundled residents (connectors, agents,
- *  core) show their own items instead — the banner's icons must belong to
- *  the shelf you are standing in, never one shared set for every tab. */
-const HERO_RESIDENTS: Partial<Record<MarketGroup, string[]>> = {
-  skill: ["ea-skill-deep-research", "ea-skill-data-analysis", "ea-skill-audio", "ea-skill-image-generation", "ea-skill-canvas-design"],
-  tool: ["ea-tool-agent", "ea-tool-browser", "ea-tool-image", "ea-tool-database", "ea-tool-email"],
-};
+
 
 /**
  * The shelf a plugin belongs on.  A plugin can declare several surfaces
@@ -309,6 +377,30 @@ const HERO_RESIDENTS: Partial<Record<MarketGroup, string[]>> = {
  * and the mandatory tier is core.  Name prefixes are the last resort for
  * index-only entries whose declaration the index has not published.
  */
+/**
+ * Normalise one plugin's declared capability lists to display names.
+ *
+ * `tools` / `skills` / `hooks` / `backends` / ... arrive as plain strings,
+ * while `mcp` and `agents` arrive as descriptor dicts (`{ name, ... }`).
+ * Every market surface only ever shows the entry's name, so collapse both
+ * shapes to strings once at the merge boundary.
+ */
+function normalizeProvides(raw: Record<string, unknown> | undefined): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [surface, values] of Object.entries(raw || {})) {
+    if (!Array.isArray(values)) continue;
+    const names = values
+      .map((v) => {
+        if (typeof v === "string") return v;
+        if (v && typeof v === "object") return String((v as { name?: unknown }).name ?? "");
+        return String(v ?? "");
+      })
+      .filter((v) => v.length > 0);
+    if (names.length) out[surface] = names;
+  }
+  return out;
+}
+
 function groupOf(a: MarketItem): MarketGroup {
   if (a.local?.tier === "mandatory") return "core";
   const p = a.provides || {};
@@ -413,7 +505,7 @@ export class Market {
    *  moment the bar retires, never in the middle of it. */
   private repaintOwed = false;
   /** Skill texts the backend answered, by skill name. */
-  private skillDetails = new Map<string, { description: string; body: string; files: string[] }>();
+  private skillDetails = new Map<string, { description: string; body: string; files: string[]; error: boolean }>();
   /** Skill text requests already sent, cleared when their reply lands. */
   private skillDetailPending = new Set<string>();
   /** Files of a skill package already read, keyed `skill::path`. */
@@ -433,8 +525,6 @@ export class Market {
   private skillReader: HTMLElement | null = null;
   /** Which skill the reader shows and the files walked into, oldest first. */
   private readerView: { skill: string; trail: string[] } | null = null;
-  /** The Add-plugin editor card (`.panel-editor` on #main-content), while open. */
-  private addEditor: HTMLElement | null = null;
 
   /** The current filtered result — the grouped list drawn on screen. */
   private list: MarketItem[] = [];
@@ -477,9 +567,12 @@ export class Market {
   close(): void {
     if (!this.isOpen) return;
     this.isOpen = false;
-    this.skillReader?.remove();
-    this.skillReader = null;
-    this.closeAddPanel();
+    if (this.skillReader) {
+      unregisterSurface(this.skillReader);
+      this.skillReader.remove();
+      this.skillReader = null;
+    }
+    closePluginAddEditor();
     this.pending.clear();
     this.pendingSince.clear();
     hideViewAnimated(this.el);
@@ -494,361 +587,18 @@ export class Market {
     return this.isOpen;
   }
 
-  // ── Add-plugin editor (`.panel-editor` on #main-content) ───────────
+  // ── Add-plugin editor (shared with the settings panels) ──
 
   /**
-   * Open the Add-plugin editor.  One form, exited through the footer
-   * Cancel/Confirm pair only: a save/cancel main page, so the unified arrow
-   * contract hides the top-bar arrow and leaving with an edited-but-
-   * unsubmitted form asks before discarding.  The first two rows pick
-   * the plugin type (agent / MCP / skill package) and the install method
-   * (manual configuration / ZIP package — the skill package is ZIP-only), and
-   * the body below swaps to the matching form.  Both paths funnel into the
-   * standard-plugin install pipeline: a manual config is turned into a
-   * manifest package by the backend, a ZIP goes through plugin_install.
+   * Open the shared add-plugin editor (see `features/plugin_add.ts`).
+   * Embedded in settings → Plugins it belongs to that panel; on the
+   * standalone market view it is an ephemeral surface.
    */
-  private openAddPanel(): void {
-    if (this.addEditor?.isConnected) return;
-    const host = document.getElementById("main-content");
-    if (!host) return;
-
-    const envRowHtml = (): string => `
-      <div class="mcp-env-row">
-        <input type="text" class="model-form-input mcp-env-key" placeholder="${t("settings.mcpEnvKey")}" />
-        <input type="text" class="model-form-input mcp-env-value" placeholder="${t("settings.mcpEnvValue")}" />
-        ${iconButton({ extraClass: "mcp-env-remove", tooltip: t("settings.remove") })}
-      </div>`;
-
-    // Five plugin kinds the installer covers; each maps to exactly one
-    // install pipeline (see refreshBody / submit) so a kind can never leak
-    // into another's path.
-    const typeOptions: DropdownOption[] = [
-      { id: "agent", label: t("market.addTypeAgent") },
-      { id: "mcp", label: t("market.addTypeMcp") },
-      { id: "skill", label: t("market.addTypeSkill") },
-      { id: "tool", label: t("market.addTypeTool") },
-      { id: "core", label: t("market.addTypeCore") },
-    ];
-    const methodOptionsFull: DropdownOption[] = [
-      { id: "manual", label: t("market.addMethodManual") },
-      { id: "zip", label: t("market.addMethodZip") },
-      { id: "plugin", label: t("market.addMethodPlugin") },
-    ];
-    const transportOptions: DropdownOption[] = [
-      { id: "stdio", label: t("settings.transportTagStdio") },
-      { id: "http", label: t("settings.transportTagHttp") },
-    ];
-    // Execution-model options for the agent form — enabled models only (the
-    // same filter the automation dialog applies), ids are flat modelConfigs
-    // indexes.  The permission picker mirrors the four chat permission modes.
-    const allModels = getState().modelConfigs || [];
-    const enabledModels = allModels.filter((m) => m.enabled !== false);
-    const modelOptions: DropdownOption[] = enabledModels.map((m) => ({
-      id: String(allModels.indexOf(m)),
-      label: isDemoMode() ? demoModelName(m.model_id) : m.name,
-      hint: modelProviderDisplayNameImpl.call(null, allModels.indexOf(m)),
-    }));
-    // The initially selected execution model falls back to the first enabled
-    // one when the active index points at a disabled model.
-    let agentModelIndex = (() => {
-      const idx = getState().activeModelIndex;
-      if (allModels[idx] && allModels[idx].enabled !== false) return idx;
-      const first = allModels.findIndex((m) => m.enabled !== false);
-      return first >= 0 ? first : idx;
-    })();
-    let agentPerm = permissionModeGroup("default");
-
-    const handle = mountPanelEditor(host, {
-      title: t("market.addPlugin"),
-      // Save/cancel main page → the unified contract auto-hides the top-bar
-      // arrow (the footer owns exiting); the custom Cancel/Confirm pair is
-      // wired by the shared shell, and leaving with edits still in the form
-      // asks before discarding them.
-      chrome: {},
-      // The body is styled purely by the stylesheet here (no inline flex).
-      bodyStyle: "",
-      footerButtonsHtml: `
-              <button type="button" class="btn" data-add-cancel>${t("common.cancel")}</button>
-              <button type="button" class="btn btn--primary" data-add-ok>${t("common.confirm")}</button>`,
-      cancelSelector: "[data-add-cancel]",
-      onClose: () => this.closeAddPanel(),
-      bodyHtml: `
-      <div class="model-form-row auto-model-perm-row">
-            <div class="auto-model-perm-col">
-              ${modelFormLabel("")}${t("market.addTypeLabel")}</label>
-              <div class="model-form-dropdown-row">
-                ${renderDropdownImpl("market-add-type-dd", typeOptions, "agent", () => {})}
-              </div>
-            </div>
-            <div class="auto-model-perm-col">
-              ${modelFormLabel("")}${t("market.addMethodLabel")}</label>
-              <div class="model-form-dropdown-row" data-add="method-dd-slot">
-                ${renderDropdownImpl("market-add-method-dd", methodOptionsFull, "manual", () => {})}
-              </div>
-            </div>
-          </div>
-          <div class="market-add-form hidden" data-add-body="agent">
-            ${modelFormRow(`${modelFormLabel("")}<span class="model-form-required">*</span>${t("settings.subAgentName")}</label><input type="text" class="model-form-input" data-add="agent-name" placeholder="${t("settings.subAgentNamePlaceholder")}" />`)}
-            ${modelFormRow(`${modelFormLabel("")}${t("settings.description")}</label><input type="text" class="model-form-input" data-add="agent-desc" placeholder="${t("settings.subAgentDescPlaceholder")}" />`)}
-            <div class="model-form-row auto-model-perm-row">
-              <div class="auto-model-perm-col">
-                ${modelFormLabel("")}${t("automation.modelLabel")}</label>
-                <div class="model-form-dropdown-row">
-                  ${renderDropdownImpl("market-add-agent-model-dd", modelOptions, String(agentModelIndex), () => {})}
-                </div>
-              </div>
-              <div class="auto-model-perm-col">
-                ${modelFormLabel("")}${t("input.permissionMode")}</label>
-                <div class="model-form-dropdown-row">
-                  ${permissionPickerHtml("market-add-agent-perm", agentPerm)}
-                </div>
-              </div>
-            </div>
-            ${modelFormRow(`${modelFormLabel("")}<span class="model-form-required">*</span>${t("settings.systemPrompt")}</label><textarea class="setting-rich-text" data-add="agent-prompt" placeholder="${t("settings.subAgentSystemPromptPlaceholder")}"></textarea>`)}
-          </div>
-          <div class="market-add-form hidden" data-add-body="mcp">
-            ${modelFormRow(`${modelFormLabel("")}<span class="model-form-required">*</span>${t("settings.serverName")}</label><input type="text" class="model-form-input" data-add="mcp-name" placeholder="${t("settings.mcpNamePlaceholder")}" />`)}
-            ${modelFormRow(`${modelFormLabel("")}${t("settings.mcpTransport")}</label><div class="model-form-dropdown-row">
-                ${renderDropdownImpl("market-add-mcp-transport", transportOptions, "stdio", () => {})}
-              </div>`)}
-            <div class="mcp-transport-fields" data-add="mcp-stdio">
-              ${modelFormRow(`${modelFormLabel("")}<span class="model-form-required">*</span>${t("settings.mcpCommand")}</label><input type="text" class="model-form-input" data-add="mcp-command" placeholder="${t("settings.mcpCommandPlaceholder")}" />`)}
-              ${modelFormRow(`${modelFormLabel("")}${t("settings.mcpArgs")}</label><input type="text" class="model-form-input" data-add="mcp-args" placeholder="${t("settings.mcpArgsPlaceholder")}" />`)}
-            </div>
-            <div class="mcp-transport-fields" data-add="mcp-http" style="display:none">
-              ${modelFormRow(`${modelFormLabel("")}<span class="model-form-required">*</span>${t("settings.mcpUrl")}</label><input type="text" class="model-form-input" data-add="mcp-url" placeholder="${t("settings.mcpUrlPlaceholder")}" />`)}
-            </div>
-            <div class="model-form-row" style="flex-direction:column;align-items:stretch">
-              <div class="mcp-env-label-row">
-                ${modelFormLabel("")}${t("settings.mcpEnvVars")}</label>
-                <button type="button" class="btn-icon" data-add="mcp-add-env" data-tooltip="${t("settings.mcpAddEnv")}">
-                  ${lucideIcon("plus")}
-                </button>
-              </div>
-              <div data-add="mcp-env-list"></div>
-            </div>
-          </div>
-          <div class="market-add-form hidden" data-add-body="zip">
-            <div class="market-add-dropzone" data-add-pick>
-              ${lucideIcon("upload")}
-              <span class="market-add-drop-hint">${t("market.addZipHint")}</span>
-              <span class="market-add-drop-file"></span>
-              <input type="file" accept=".zip" class="market-add-file-input" style="display:none" />
-            </div>
-          </div>
-        </div>`,
+  openAddPanel(): void {
+    openPluginAddEditor({
+      panelKey: this.embedded ? "plugins" : undefined,
+      onClosed: () => { if (this.embedded) this.renderBody(); },
     });
-    const editor = handle.editor;
-    editor.dataset.marketAdd = "1";
-    this.addEditor = editor;
-    // The add-editor is a click-away-adjacent floating surface: registering it
-    // as ephemeral means every view switch (leaving the market for settings,
-    // swapping sessions) closes it through the same door as every popup,
-    // instead of it lingering above the view it no longer belongs to.
-    registerSurface(editor, {
-      scope: "ephemeral",
-      onClose: () => { this.addEditor = null; },
-    });
-    // The shared shell already ran lucide over the whole card.
-
-    const body = editor.querySelector(".dialog-body") as HTMLElement;
-    const okBtn = editor.querySelector("[data-add-ok]") as HTMLButtonElement;
-    let addType: "agent" | "mcp" | "skill" | "tool" | "core" = "agent";
-    let method: "manual" | "zip" | "plugin" = "manual";
-    let transport: "stdio" | "http" = "stdio";
-    let file: File | null = null;
-
-    // The gate: every kind maps to ONE pipeline, and every path ends in a
-    // STANDARD plugin package — a self-contained EA Python package.
-    // manual config → packaged by the backend (plugin_install_agent /
-    // plugin_install_mcp convert it into a standard package); a plain zip
-    // → converted through the standard install pipeline (plugin_install);
-    // a plugin package (.whl / .zip) → installed directly (the same
-    // plugin_install door, already standard).  skill / tool / core are
-    // package-only: their method dropdown collapses to the zip choice.
-    const rebuildMethodDd = (): void => {
-      const slot = editor.querySelector("[data-add=\"method-dd-slot\"]") as HTMLElement | null;
-      if (!slot) return;
-      const locked = addType === "skill" || addType === "tool" || addType === "core";
-      if (locked && method !== "zip") method = "zip";
-      const choices = locked ? methodOptionsFull.filter((o) => o.id === "zip") : methodOptionsFull;
-      slot.innerHTML = renderDropdownImpl("market-add-method-dd", choices, method, () => {});
-      bindDropdownImpl("market-add-method-dd", (val) => {
-        method = val as "manual" | "zip" | "plugin";
-        refreshBody();
-      });
-    };
-    const refreshBody = (): void => {
-      const manualView = (addType === "agent" || addType === "mcp") && method === "manual";
-      const next = manualView ? addType : "zip";
-      body.querySelectorAll<HTMLElement>("[data-add-body]").forEach((el) => {
-        el.classList.toggle("hidden", el.dataset.addBody !== next);
-      });
-      // The dropzone names the door: a plain zip is converted to a standard
-      // package on install, a plugin package (.whl / .zip) goes in as-is.
-      const hint = body.querySelector(".market-add-drop-hint") as HTMLElement | null;
-      if (hint) hint.textContent = method === "plugin" ? t("market.addPluginHint") : t("market.addZipHint");
-      const picker = body.querySelector(".market-add-file-input") as HTMLInputElement | null;
-      if (picker) picker.accept = method === "plugin" ? ".whl,.zip" : ".zip";
-      okBtn.textContent = manualView ? t("common.confirm") : t("market.install");
-    };
-    rebuildMethodDd();
-    refreshBody();
-
-    const submit = (): void => {
-      const toastErr = (msg: string): void => showToast(t("market.brand"), msg, "error");
-      // ZIP path: the package goes through the standard plugin install
-      // pipeline (plugin_install) — the same door a manual config's
-      // generated manifest package enters through.  skill / tool / core
-      // packages land here unconditionally.
-      const manualView = (addType === "agent" || addType === "mcp") && method === "manual";
-      if (!manualView) {
-        if (!file) { toastErr(t("market.addNeedFile")); return; }
-        const reader = new FileReader();
-        reader.onload = () => {
-          const data = String(reader.result || "");
-          const b64 = data.includes(",") ? data.slice(data.indexOf(",") + 1) : data;
-          send({ type: "plugin_install", data_b64: b64, filename: file!.name });
-          showToast(t("market.brand"), t("market.install"));
-        };
-        reader.readAsDataURL(file);
-        this.closeAddPanel();
-        return;
-      }
-      if (addType === "mcp") {
-        const name = (body.querySelector("[data-add=\"mcp-name\"]") as HTMLInputElement)?.value?.trim() || "";
-        if (!name) { toastErr(t("settings.mcpNameRequired")); return; }
-        const server: Record<string, unknown> = { type: transport };
-        if (transport === "http") {
-          const url = (body.querySelector("[data-add=\"mcp-url\"]") as HTMLInputElement)?.value?.trim() || "";
-          if (!url) { toastErr(t("settings.mcpUrlRequired")); return; }
-          server.url = url;
-          server.timeout = 60;
-        } else {
-          const command = (body.querySelector("[data-add=\"mcp-command\"]") as HTMLInputElement)?.value?.trim() || "";
-          if (!command) { toastErr(t("settings.mcpCommandRequired")); return; }
-          server.command = command;
-          const argsRaw = (body.querySelector("[data-add=\"mcp-args\"]") as HTMLInputElement)?.value?.trim() || "";
-          server.args = argsRaw ? argsRaw.split(/\s+/) : [];
-        }
-        // A row without a key is dropped (unnamed variables cannot be
-        // addressed); an empty VALUE is kept — an unset variable is meaningful.
-        const env: Record<string, string> = {};
-        body.querySelectorAll<HTMLElement>("[data-add=\"mcp-env-list\"] .mcp-env-row").forEach((row) => {
-          const k = (row.querySelector(".mcp-env-key") as HTMLInputElement)?.value?.trim();
-          const v = (row.querySelector(".mcp-env-value") as HTMLInputElement)?.value || "";
-          if (k) env[k] = v;
-        });
-        if (Object.keys(env).length > 0) server.env = env;
-        send({ type: "plugin_install_mcp", name, server });
-        showToast(t("market.brand"), t("market.install"));
-        this.closeAddPanel();
-        return;
-      }
-      // agent: the SUB-A form verbatim (same fields, same placeholders, same
-      // validation copy as the settings editor) — but gated: the confirmed
-      // config is packaged via plugin_install_agent and never touches the
-      // settings sub-agents list.
-      const name = (body.querySelector("[data-add=\"agent-name\"]") as HTMLInputElement)?.value?.trim() || "";
-      const description = (body.querySelector("[data-add=\"agent-desc\"]") as HTMLInputElement)?.value?.trim() || "";
-      const prompt = (body.querySelector("[data-add=\"agent-prompt\"]") as HTMLTextAreaElement)?.value || "";
-      if (!name) { toastErr(t("settings.subAgentNameRequired")); return; }
-      if (!prompt.trim()) { toastErr(t("settings.subAgentPromptRequired")); return; }
-      send({
-        type: "plugin_install_agent",
-        agent: {
-          name, description, system_prompt: prompt.trim(),
-          model_index: agentModelIndex, permission_mode: agentPerm,
-        },
-      });
-      showToast(t("market.brand"), t("market.install"));
-      this.closeAddPanel();
-    };
-
-    // The shared shell owns the arrow and the cancel wiring (per the unified
-    // contract: leaving with unsaved edits asks before discarding); only the
-    // confirm button is delegated here.  The two dropdowns drive the body;
-    // the MCP transport switch flips its stdio/http field groups.
-    editor.addEventListener("click", (e) => {
-      if ((e.target as HTMLElement).closest("[data-add-ok]")) submit();
-    });
-    bindDropdownImpl("market-add-type-dd", (val) => {
-      addType = (val === "mcp" || val === "skill" || val === "tool" || val === "core") ? val : "agent";
-      // A package-only type collapses the method dropdown to the zip choice
-      // (rebuilt, since the option set itself changes).
-      rebuildMethodDd();
-      refreshBody();
-    });
-
-    // MCP transport switch + env rows.
-    bindDropdownImpl("market-add-mcp-transport", (val) => {
-      transport = (val === "http" ? "http" : "stdio");
-      const stdioEl = body.querySelector("[data-add=\"mcp-stdio\"]") as HTMLElement | null;
-      const httpEl = body.querySelector("[data-add=\"mcp-http\"]") as HTMLElement | null;
-      if (stdioEl) stdioEl.style.display = transport === "http" ? "none" : "";
-      if (httpEl) httpEl.style.display = transport === "http" ? "" : "none";
-    });
-    const envList = body.querySelector("[data-add=\"mcp-env-list\"]") as HTMLElement;
-    body.querySelector("[data-add=\"mcp-add-env\"]")?.addEventListener("click", () => {
-      const row = document.createElement("div");
-      row.innerHTML = envRowHtml();
-      const el = row.firstElementChild as HTMLElement;
-      envList.appendChild(el);
-      el.querySelector<HTMLInputElement>(".mcp-env-key")?.focus();
-      safeCreateIcons(el);
-    });
-    envList.addEventListener("click", (e) => {
-      const btn = (e.target as HTMLElement).closest(".mcp-env-remove");
-      if (btn) (btn.closest(".mcp-env-row") as HTMLElement | null)?.remove();
-    });
-
-    // Archive picker: click to browse, drag & drop to drop.
-    const dropzone = body.querySelector(".market-add-dropzone") as HTMLElement;
-    const fileInput = body.querySelector(".market-add-file-input") as HTMLInputElement;
-    const dropFile = body.querySelector(".market-add-drop-file") as HTMLElement;
-    dropzone.addEventListener("click", () => fileInput.click());
-    fileInput.addEventListener("change", () => {
-      const picked = fileInput.files?.[0] || null;
-      file = picked;
-      dropFile.textContent = picked?.name || "";
-    });
-    dropzone.addEventListener("dragover", (e) => {
-      e.preventDefault();
-      dropzone.classList.add("dragover");
-    });
-    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
-    dropzone.addEventListener("drop", (e) => {
-      e.preventDefault();
-      dropzone.classList.remove("dragover");
-      const dropped = e.dataTransfer?.files?.[0] || null;
-      if (dropped) {
-        file = dropped;
-        dropFile.textContent = dropped.name;
-      }
-    });
-
-    // ── Agent extras: execution model + permission mode ──
-    // The model picker and the permission picker both bind through their
-    // shared components, so this panel matches every other model/permission
-    // surface (same rows, same icons, same guarded "bypass" switch).
-    bindDropdownImpl("market-add-agent-model-dd", (val) => {
-      const idx = parseInt(val);
-      if (!Number.isNaN(idx)) agentModelIndex = idx;
-    });
-    bindPermissionPicker(body, "market-add-agent-perm", agentPerm, {
-      onChange: (value) => { agentPerm = permissionModeGroup(value); },
-    });
-  }
-
-  /** Dismiss the add editor with the unified exit animation. */
-  private closeAddPanel(): void {
-    const editor = this.addEditor;
-    if (!editor) return;
-    this.addEditor = null;
-    // Release the scope ownership first so the view-switch closer can never
-    // run against a panel that is already animating out.
-    unregisterSurface(editor);
-    removeAnimated(editor, undefined, "closing");
   }
 
   // ── Shell & events ────────────────────────────────────────────────
@@ -868,7 +618,8 @@ export class Market {
               ${lucideIcon("search")}
               <input class="market-search-input" type="text" placeholder="${t("market.searchPlaceholder")}" />
             </div>
-            ${this.embedded ? "" : `
+            ${this.embedded ? `
+            <button type="button" class="market-top-btn market-top-btn-primary" data-action="add-plugin">${t("market.addPlugin")}</button>` : `
             <button type="button" class="market-top-btn" data-action="open-installed">${t("market.catInstalled")}</button>
             <button type="button" class="market-top-btn market-top-btn-primary" data-action="add-plugin">${t("market.addPlugin")}</button>`}
           </div>
@@ -916,6 +667,7 @@ export class Market {
         description: d.description || "",
         body: d.error ? "" : (d.body || ""),
         files: d.error ? [] : (d.files || []),
+        error: !!d.error,
       });
       if (this.isOpen && this.detailName) this.renderBody();
     });
@@ -954,11 +706,12 @@ export class Market {
         if (d.type === "market_installed") {
           const entry = (this.states ?? []).find((s) => s.name === d.name);
           const displayName = entry?.display_name || d.name;
+          const gateways = (entry?.provides || {}).gateways || [];
           openConnectorAuth({
             connectorName: displayName,
-            connectorIconHtml: pluginIconHtml(entry?.icon || "", d.name, { emojiClass: "market-emoji" }),
-            // Same app tile as the adapter/MCP cards (one shared grammar).
-            appIconHtml: `<img src="assets/Encre.svg" alt="" width="34" height="34" draggable="false" style="user-select:none" />`,
+            connectorIconHtml: gateways.length
+              ? platformIconHtml(gateways[0], 34)
+              : pluginIconHtml(entry?.icon || "", d.name, { emojiClass: "market-emoji" }),
             permissions: [],
             startAtConfig: true,
             config: {
@@ -1031,6 +784,24 @@ export class Market {
     this.states = states;
     this.itemsCache = null;
     this.statesArrived = true;
+    this.retireSettledOps(states);
+  }
+
+  /** Retire an in-flight operation the moment the snapshot proves it landed.
+   *  The lifecycle ack is the normal trigger, but it travels after the state
+   *  push: if it is late or lost, the card would sit on its progress bar until
+   *  the watchdog fires. The data plane already carries the answer. */
+  private retireSettledOps(states: PluginStateEntry[]): void {
+    if (this.pending.size === 0) return;
+    for (const [name, op] of [...this.pending]) {
+      const entry = states.find((s) => s.name === name);
+      let settled: boolean;
+      if (op === "uninstall") settled = !entry;
+      else if (op === "install") settled = !!entry?.installed;
+      else if (op === "enable") settled = entry?.enabled === true;
+      else settled = entry?.enabled === false;
+      if (settled) this.endOp(name);
+    }
   }
 
   /** Take in one central-index frame. */
@@ -1175,11 +946,11 @@ export class Market {
   }
 
   /** The app's own yes/no card, in the same container every other destructive
-   *  action uses.  Resolves false when the user backs out. */
+   *  action uses.  Default scope keeps it docked in the active content view
+   *  (market page, or the settings panel when embedded). Resolves false when
+   *  the user backs out. */
   private ask(title: string, body: string): Promise<boolean> {
-    return Dialog.confirm(title, body, {
-      scope: "app",
-    });
+    return Dialog.confirm(title, body);
   }
 
   /** Leave the plugin page and show the list again. */
@@ -1225,7 +996,7 @@ export class Market {
         permissions: p.permissions || [],
         resources: p.resources || {},
         uiPermissions: p.ui_permissions || {},
-        provides: p.provides || {},
+        provides: normalizeProvides(p.provides),
         homepage: p.homepage || "",
         repository: p.repository || "",
         docs: p.docs || "",
@@ -1251,7 +1022,7 @@ export class Market {
           permissions: c.permissions || [],
           resources: {},
           uiPermissions: {},
-          provides: c.provides || {},
+          provides: normalizeProvides(c.provides),
           homepage: c.homepage || "",
           repository: c.repository || "",
           docs: c.docs || "",
@@ -1276,7 +1047,7 @@ export class Market {
       it.email = pick(it.email, c.email || "");
       if (!it.tags.length) it.tags = c.tags || [];
       if (!it.permissions.length) it.permissions = c.permissions || [];
-      if (!Object.keys(it.provides).length) it.provides = c.provides || {};
+      if (!Object.keys(it.provides).length) it.provides = normalizeProvides(c.provides);
       it.updatable =
         it.installed && !c.yanked && vcmp(c.version || "", it.local?.version || "") > 0;
     }
@@ -1302,7 +1073,7 @@ export class Market {
   private catDefs(): { key: MarketGroup; label: string; icon: string }[] {
     return [
       { key: "skill", label: t("market.surfaceSkills"), icon: "sparkles" },
-      { key: "mcp", label: t("market.surfaceMcp"), icon: "server" },
+      { key: "mcp", label: t("market.surfaceMcp"), icon: "cable" },
       { key: "agent", label: t("market.catAgent"), icon: "bot" },
       { key: "tool", label: t("market.surfaceTools"), icon: "wrench" },
       { key: "core", label: t("market.catCore"), icon: "package" },
@@ -1393,7 +1164,7 @@ export class Market {
     if (mount) {
       // Keep the market boot loader as compact as the inline detail loader;
       // the full-body mount only supplies the centering area.
-      EALoader.mountCentered(mount, "96px");
+      EALoader.mountCentered(mount);
     }
   }
 
@@ -1433,7 +1204,8 @@ export class Market {
     // category strip is drawn anyway — which shelves exist never depends on
     // data that has not landed yet.
     this.renderCats();
-    if (this.mode === "installed" ? !this.statesArrived : !this.catalogArrived) {
+    const hasItems = (this.mode === "installed" ? this.states.length : this.central.length) > 0;
+    if (!hasItems && (this.mode === "installed" ? !this.statesArrived : !this.catalogArrived)) {
       // Genuinely still booting: this data plane has not spoken yet.  The
       // project's standard loader stands in — no op progress bar here.
       this.paintBodyHtml(
@@ -1498,31 +1270,54 @@ export class Market {
   }
 
   /**
-   * The store's own front page, re-cut for the active category: the headline
-   * names the shelf in its own colour, and the art carries that shelf's own
-   * icons — fixed bundled residents where a shelf has them, the shelf's own
-   * entries where it does not — so each tab's banner belongs to that tab.
+   * The store's front page: the headline names the active shelf in its own
+   * colour, over one shared backdrop picture of generic light/dark tiles.
+   * Every shelf uses the exact same composition — nothing concrete is drawn
+   * into the picture and nothing shifts between tabs.
    */
   private renderHero(): string {
     const brand = HERO_BRAND[this.category];
-    // Residents when the shelf has them; otherwise the shelf's own entries
-    // (a connector shelf's banner shows connectors). Looked up by name in
-    // the merged plane, so each glyph is a plugin's declared icon; a slot
-    // whose icon cannot resolve pads with a plain glyph, never goes empty.
-    const residents = HERO_RESIDENTS[this.category];
-    const items = this.items();
-    const names = residents ?? items
-      .filter((it) => !!it.central && !it.central.yanked && groupOf(it) === this.category)
-      .slice(0, 5).map((it) => it.name);
-    const pads = ["bot", "globe", "image", "database", "mail"];
-    const art = names.map((name, i) => {
-      const icon = this.itemsByName.get(name)?.icon;
-      const html = icon ? pluginIconHtml(icon, name, { emojiClass: "market-emoji" }) : "";
-      return `<span class="market-hero-glyph" data-i="${i}">${html || `${lucideIcon(pads[i])}`}</span>`;
-    }).join("");
     return `<div class="market-hero">
-      <div class="market-hero-title">${t("market.discover")} <span class="market-hero-brand" style="color:${brand.color}">${brand.label}</span></div>
-      <div class="market-hero-art" aria-hidden="true">${art}</div>
+      <svg class="market-hero-backdrop" viewBox="0 0 1000 120" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+        <g class="market-hero-mosaic" transform="translate(630 10) rotate(-11)">
+          <g class="market-hero-tile is-line">
+            <rect x="0" y="0" width="44" height="44" rx="11"/>
+            <rect x="116" y="0" width="44" height="44" rx="11"/>
+            <rect x="232" y="0" width="44" height="44" rx="11"/>
+            <rect x="348" y="0" width="44" height="44" rx="11"/>
+            <rect x="464" y="0" width="44" height="44" rx="11"/>
+            <rect x="58" y="58" width="44" height="44" rx="11"/>
+            <rect x="174" y="58" width="44" height="44" rx="11"/>
+            <rect x="290" y="58" width="44" height="44" rx="11"/>
+            <rect x="406" y="58" width="44" height="44" rx="11"/>
+            <rect x="522" y="58" width="44" height="44" rx="11"/>
+            <rect x="0" y="116" width="44" height="44" rx="11"/>
+            <rect x="116" y="116" width="44" height="44" rx="11"/>
+            <rect x="232" y="116" width="44" height="44" rx="11"/>
+            <rect x="348" y="116" width="44" height="44" rx="11"/>
+            <rect x="464" y="116" width="44" height="44" rx="11"/>
+            <rect x="58" y="174" width="44" height="44" rx="11"/>
+            <rect x="174" y="174" width="44" height="44" rx="11"/>
+            <rect x="290" y="174" width="44" height="44" rx="11"/>
+          </g>
+          <g class="market-hero-tile is-fill">
+            <rect x="58" y="0" width="44" height="44" rx="11"/>
+            <rect x="174" y="0" width="44" height="44" rx="11"/>
+            <rect x="290" y="0" width="44" height="44" rx="11"/>
+            <rect x="406" y="0" width="44" height="44" rx="11"/>
+            <rect x="0" y="58" width="44" height="44" rx="11"/>
+            <rect x="116" y="58" width="44" height="44" rx="11"/>
+            <rect x="232" y="58" width="44" height="44" rx="11"/>
+            <rect x="348" y="58" width="44" height="44" rx="11"/>
+            <rect x="464" y="58" width="44" height="44" rx="11"/>
+            <rect x="58" y="116" width="44" height="44" rx="11"/>
+            <rect x="174" y="116" width="44" height="44" rx="11"/>
+            <rect x="290" y="116" width="44" height="44" rx="11"/>
+            <rect x="406" y="116" width="44" height="44" rx="11"/>
+          </g>
+        </g>
+      </svg>
+      <div class="market-hero-title">${t("market.discover")} <span class="market-hero-brand" style="--market-brand:${brand.color}">${brand.label}</span></div>
     </div>`;
   }
 
@@ -1600,11 +1395,12 @@ export class Market {
    * (a rendered button whose click is currently a no-op), an updatable one
    * shows Update.  The settings-embedded (Installed) shelf shows no row
    * action at all.  While an operation is in flight the control gives way
-   * to the progress bar.
+   * to the progress bar — on every shelf, because enable, disable and
+   * uninstall all start from the Installed list.
    */
   private renderCardAction(a: MarketItem): string {
-    if (this.mode !== "remote") return "";
     if (this.pending.has(a.name)) return progressBar("completing");
+    if (this.mode !== "remote") return "";
     if (a.installed && !a.updatable) {
       return `<button type="button" class="btn" data-action="use" data-name="${esc(a.name)}">${t("market.use")}</button>`;
     }
@@ -1641,6 +1437,7 @@ export class Market {
     const skills = a.provides.skills || [];
     const tools = a.provides.tools || [];
     const mcp = a.provides.mcp || [];
+    const gateways = a.provides.gateways || [];
     // The declared `permissions` list is one field carrying two vocabularies:
     // registration surfaces (``tools:register``, ``loop:intercept``) and
     // resource grants (``filesystem:write``, ``network``).  Filing them by
@@ -1648,13 +1445,20 @@ export class Market {
     // the page honest: a reader sees what may be touched, and separately what
     // the plugin may register into the app.
     const declared = a.permissions || [];
-    const isResourceToken = (p: string) =>
-      /^(filesystem|network|process|shell|clipboard|screen|memory|session|config|environment|system_info|llm_call)/.test(p.trim().toLowerCase());
+    const isResourceToken = (p: string) => {
+      const id = p.trim().toLowerCase();
+      return RESOURCE_PERMISSIONS.has(id) || id.startsWith("filesystem:");
+    };
     const surfaceTokens = declared.filter((p) => !isResourceToken(p));
     const resourceStrings = declared.filter(isResourceToken);
-    const resourceKeys = [...new Set([...Object.keys(a.resources || {}), ...resourceStrings])];
+    const resourceKeys = [
+      ...new Set([
+        ...Object.keys(a.resources || {}),
+        ...resourceStrings.map(canonicalResourceKey),
+      ]),
+    ];
     const otherProvides = Object.entries(a.provides)
-      .filter(([surface, values]) => !["skills", "tools", "mcp"].includes(surface) && (values || []).length > 0)
+      .filter(([surface, values]) => !["skills", "tools", "mcp", "gateways"].includes(surface) && (values || []).length > 0)
       .flatMap(([surface, values]) => (values || []).map((v) => `${surface}: ${v}`));
     // The header column holds only what you can still do to the plugin:
     // Install / Update in the store, and on the settings-embedded shelf the
@@ -1702,8 +1506,9 @@ export class Market {
         ${tools.length && !isToolOnlyPackage(a) ? `
           <div class="market-sec-title">${t("market.surfaceTools")}<span class="market-sec-count">${tools.length}</span></div>
           ${tools.map((s) => this.toolOffer(a.name, s)).join("")}` : ""}
-        ${mcp.length ? `
-          <div class="market-sec-title">${t("market.surfaceMcp")}<span class="market-sec-count">${mcp.length}</span></div>
+        ${gateways.length || mcp.length ? `
+          <div class="market-sec-title">${t("market.surfaceMcp")}<span class="market-sec-count">${gateways.length + mcp.length}</span></div>
+          ${gateways.map((g) => this.gatewayOffer(g)).join("")}
           ${mcp.map((s) => this.mcpOffer(s)).join("")}` : ""}
         ${otherProvides.length ? `
           <div class="market-sec-title">${t("market.capabilities")}<span class="market-sec-count">${otherProvides.length}</span></div>
@@ -1713,9 +1518,7 @@ export class Market {
           ${surfaceTokens.map((p) => this.permRow(p)).join("")}` : ""}
         ${resourceKeys.length ? `
           <div class="market-sec-title">${t("market.detailResourcePerms")}<span class="market-sec-count">${resourceKeys.length}</span></div>
-          ${resourceKeys.map((k) => (k in (a.resources || {})
-            ? this.grantRows({ [k]: (a.resources || {})[k] })
-            : this.permRow(k))).join("")}` : ""}
+          ${resourceKeys.map((k) => this.grantRows({ [k]: true })).join("")}` : ""}
         ${Object.keys(a.uiPermissions).length ? `
           <div class="market-sec-title">${t("market.detailUiPerms")}<span class="market-sec-count">${Object.keys(a.uiPermissions).length}</span></div>
           ${this.grantRows(a.uiPermissions)}` : ""}`;
@@ -1728,11 +1531,15 @@ export class Market {
         </div>
         <div class="market-detail-actions">${action}</div>
       </div>`;
-    // The settings-embedded plugin page is a REAL settings sheet: one toggle
-    // per capability — this skill may run, this tool may be used, this
-    // connector may connect, and each declared grant (registration surface,
-    // engine resource, UI surface) may be exercised.  No README, no store
-    // chrome — settings answer "what may this plugin do", not "what is it".
+    // The settings-embedded plugin page is a REAL settings sheet: skills open
+    // their SKILL.md reader through the ↗ arrow (an installed skill is already
+    // usable, so a switch would claim a choice that does not exist); a tool
+    // likewise belongs to its plugin — enabling the plugin is what makes it
+    // callable — so tools carry no switch either.  Connectors, MCP servers and
+    // every declared grant (registration surface, engine resource, UI surface)
+    // keep one, because each is a decision the user can actually make.
+    // No README, no store chrome — settings answer "what may this plugin do",
+    // not "what is it".
     if (this.embedded) {
       const grantRow = (kind: string, key: string) => {
         const meta = grantMeta(key);
@@ -1746,18 +1553,20 @@ export class Market {
       const body = `
         ${skills.length ? `
           <div class="market-sec-title">${t("market.surfaceSkills")}<span class="market-sec-count">${skills.length}</span></div>
-          ${skills.map((s) => this.settingRow(lucideIcon("wand-2"), s, a.name, "skill", s)).join("")}` : ""}
+          ${skills.map((s) => this.skillOffer(s, centralSkillDesc.get(s) || "")).join("")}` : ""}
         ${tools.length ? `
           <div class="market-sec-title">${t("market.surfaceTools")}<span class="market-sec-count">${tools.length}</span></div>
-          ${tools.map((s) => this.settingRow(toolIconHtml(s), s, a.name, "tool", s)).join("")}` : ""}
-        ${mcp.length ? `
-          <div class="market-sec-title">${t("market.surfaceMcp")}<span class="market-sec-count">${mcp.length}</span></div>
-          ${mcp.map((s) => this.settingRow(lucideIcon("plug"), s, a.name, "mcp", s)).join("")}` : ""}
+          ${tools.map((s) => this.settingRow(toolIconHtml(s) || pluginIconHtml(a.icon, a.name, { emojiClass: "market-emoji" }), s, a.name, "tool", s, false)).join("")}` : ""}
+        ${gateways.length || mcp.length ? `
+          <div class="market-sec-title">${t("market.surfaceMcp")}<span class="market-sec-count">${gateways.length + mcp.length}</span></div>
+          ${gateways.map((g) => this.settingRow(platformIconHtml(g, 22), g, a.name, "connector", g)).join("")}
+          ${mcp.map((s) => this.settingRow(mcpMarkHtml("lucide"), s, a.name, "mcp", s)).join("")}` : ""}
         ${surfaceTokens.length ? `
           <div class="market-sec-title">${t("market.detailPermissions")}<span class="market-sec-count">${surfaceTokens.length}</span></div>
           ${surfaceTokens.map((p) => {
             const meta = permMeta(p);
-            return this.settingRow(lucideIcon(meta.icon), t(meta.labelKey), a.name, "surface", p);
+            const label = meta.labelKey ? t(meta.labelKey) : p.trim();
+            return this.settingRow(permIconHtml(meta.icon), label, a.name, "surface", p);
           }).join("")}` : ""}
         ${resourceKeys.length ? `
           <div class="market-sec-title">${t("market.detailResourcePerms")}<span class="market-sec-count">${resourceKeys.length}</span></div>
@@ -1839,7 +1648,8 @@ export class Market {
     const riskKey = meta.risk === "low"
       ? "market.riskLow"
       : meta.risk === "high" ? "market.riskHigh" : "market.riskMid";
-    return this.grantCard(meta.icon, t(meta.labelKey), meta.risk, `${id.trim()} · ${t(riskKey)}`);
+    const label = meta.labelKey ? t(meta.labelKey) : esc(id.trim());
+    return this.grantCard(meta.icon, label, meta.risk, `${id.trim()} · ${t(riskKey)}`);
   }
 
   /** The engine's grant layers, one line per key: the translated label on
@@ -1861,7 +1671,7 @@ export class Market {
   private grantCard(icon: string, title: string, risk: string, tooltip: string): string {
     return `
       ${settingsCard(` data-tooltip="${esc(tooltip)}"`, " market-offer-row market-grant-row")}
-        <span class="market-offer-icon market-grant-icon-${risk}">${lucideIcon(icon)}</span>
+        <span class="market-offer-icon market-grant-icon-${risk}">${permIconHtml(icon)}</span>
         <span class="market-offer-text">
           <span class="market-offer-title">${title}</span>
         </span>
@@ -1893,19 +1703,33 @@ export class Market {
     this.renderBody();
   }
 
-  /** One toggle row of the settings page: the capability's glyph and name on
-   *  the left, the project's standard switch on the right. */
-  private settingRow(iconHtml: string, title: string, plugin: string, kind: string, key: string): string {
+  /** One row of the settings page: the capability's glyph and name on the
+   *  left, the project's standard switch on the right.
+   *
+   *  *withSwitch* is false for capabilities that carry no separate choice: a
+   *  tool is available exactly while its plugin is enabled, so offering a
+   *  second switch would claim a decision the user does not actually own. */
+  private settingRow(
+    iconHtml: string,
+    title: string,
+    plugin: string,
+    kind: string,
+    key: string,
+    withSwitch = true,
+  ): string {
     const on = this.optionEnabled(plugin, kind, key);
+    const control = withSwitch
+      ? `<label class="toggle-switch toggle-sm" data-action="configure" data-name="${esc(plugin)}" data-kind="${esc(kind)}" data-key="${esc(key)}">
+          <input type="checkbox" ${on ? "checked" : ""} /><span class="toggle-slider"></span>
+        </label>`
+      : "";
     return `
       ${settingsCard("", " market-offer-row")}
         <span class="market-offer-icon">${iconHtml}</span>
         <span class="market-offer-text">
           <span class="market-offer-title">${esc(title)}</span>
         </span>
-        <label class="toggle-switch toggle-sm" data-action="configure" data-name="${esc(plugin)}" data-kind="${esc(kind)}" data-key="${esc(key)}">
-          <input type="checkbox" ${on ? "checked" : ""} /><span class="toggle-slider"></span>
-        </label>
+        ${control}
       </div>`;
   }
 
@@ -1933,6 +1757,7 @@ export class Market {
    */
   private skillOffer(name: string, centralDesc = ""): string {
     const known = this.skillDetails.get(name);
+    const readable = !!known && !known.error;
     const desc = known?.description || centralDesc;
     return `
       ${settingsCard(` data-skill="${esc(name)}"`, " market-offer-row")}
@@ -1941,7 +1766,7 @@ export class Market {
           <span class="market-offer-title">${esc(name)}</span>
           ${desc ? `<span class="market-offer-desc">${esc(desc)}</span>` : ""}
         </span>
-        ${known?.body ? `
+        ${readable ? `
         <button type="button" class="btn-icon" data-action="skill" data-skill="${esc(name)}" data-tooltip="${esc(t("market.viewSkill"))}">
           ${lucideIcon("arrow-up-right")}
         </button>` : ""}
@@ -1997,12 +1822,25 @@ export class Market {
   private toolOffer(plugin: string, name: string): string {
     const meta = metaFor(name);
     const label = meta.label && meta.label !== name ? meta.label : "";
+    const icon = toolIconHtml(name) || pluginIconHtml(this.find(plugin)?.icon || "", plugin, { emojiClass: "market-emoji" });
     return `
       ${settingsCard(" market-offer-row")}
-        <span class="market-offer-icon">${toolIconHtml(name)}</span>
+        <span class="market-offer-icon">${icon}</span>
         <span class="market-offer-text">
           <span class="market-offer-title">${esc(name)}</span>
           ${label ? `<span class="market-offer-desc">${esc(label)}</span>` : ""}
+        </span>
+      </div>`;
+  }
+
+  /** One connector platform the plugin declares (`provides.gateways`), drawn
+   *  with the same platform brand icon the connector settings panel uses. */
+  private gatewayOffer(name: string): string {
+    return `
+      ${settingsCard(" market-offer-row")}
+        <span class="market-offer-icon">${platformIconHtml(name, 22)}</span>
+        <span class="market-offer-text">
+          <span class="market-offer-title">${esc(name)}</span>
         </span>
       </div>`;
   }
@@ -2019,7 +1857,7 @@ export class Market {
     }
     return `
       ${settingsCard(" market-offer-row")}
-        <span class="market-offer-icon">${lucideIcon("plug")}</span>
+        <span class="market-offer-icon">${mcpMarkHtml("lucide")}</span>
         <span class="market-offer-text">
           <span class="market-offer-title">${esc(name)}${srv?.disabled ? ` · ${t("market.disabled")}` : ""}</span>
           ${detail ? `<span class="market-offer-desc">${esc(detail)}</span>` : ""}
@@ -2029,8 +1867,8 @@ export class Market {
 
   /**
    * Read a skill in the app's floating reader card — the same shell and rules
-   * as the memory reader and the settings skill view: the card mounts on
-   * `#main-content`, the document owns the whole body, and there is exactly ONE
+   * as the memory reader and the settings skill view: the card mounts on the
+   * active content view root, the document owns the whole body, and there is exactly ONE
    * exit, the header's back arrow (no footer row, so no second exit competing
    * with it).
    *
@@ -2044,7 +1882,8 @@ export class Market {
    * list that was rebuilt underneath the reader.
    */
   private openSkillReader(name: string, entry?: string): void {
-    if (!this.skillDetails.get(name)?.body) return;
+    const known = this.skillDetails.get(name);
+    if (!known || known.error) return;
     // The trail's bottom is what the back arrow lands on: the entry sheet by
     // default, or the document the reader was opened on directly (a sub-skill
     // card) — one back press then returns to the plugin page.
@@ -2056,7 +1895,7 @@ export class Market {
   /** Put the reader card on the page once; navigation only rewrites its body. */
   private mountSkillReader(): void {
     if (this.skillReader) return;
-    const host = document.getElementById("main-content");
+    const host = activeContentRoot();
     if (!host) return;
     // Sub-page-like reading card: no footer, the arrow is mandatory, and the
     // SAME mark grammar/chrome the settings model-config editor uses (one
@@ -2079,6 +1918,17 @@ export class Market {
     card.querySelector(".dialog-body")?.classList.add("md-reader");
     this.skillReader = card;
     card.addEventListener("click", (e) => this.onSkillReaderClick(e));
+    // Same ownership rule as the add editor: panel-owned in settings (shelved
+    // on panel hops, restored on return), ephemeral on the standalone view.
+    const embedded = this.embedded;
+    registerSurface(card, {
+      scope: embedded ? "panel" : "ephemeral",
+      panelKey: embedded ? "plugins" : undefined,
+      mode: embedded ? "self" : undefined,
+      onHide: embedded ? () => card.classList.add("panel-editor-off") : undefined,
+      onShow: embedded ? () => card.classList.remove("panel-editor-off") : undefined,
+      onClose: () => this.closeSkillReader(),
+    });
     this.renderSkillReader();
   }
 
@@ -2115,8 +1965,14 @@ export class Market {
     // sheet.  The package's markdown documents surface on the plugin detail
     // page as offer cards instead (see :meth:`skillFileOffers`), and links
     // inside a document still walk the package's own tree via the trail.
+    const entryBody = this.skillDetails.get(view.skill)?.body || "";
+    if (!entryBody.trim()) {
+      body.innerHTML = `<div class="market-file-quiet">${esc(t("market.skillEmpty"))}</div>`;
+      this.refreshIcons(body);
+      return;
+    }
     body.innerHTML = `
-      <div class="msg-text md-reader-content">${renderMarkdown(isDemoMode() ? demoPreviewText("skill:" + view.skill) : (this.skillDetails.get(view.skill)?.body || ""))}</div>`;
+      <div class="msg-text md-reader-content">${renderMarkdown(isDemoMode() ? demoPreviewText("skill:" + view.skill) : entryBody)}</div>`;
     this.refreshIcons(body);
   }
 
@@ -2181,6 +2037,7 @@ export class Market {
   /** Take the reader card away and release the held repaint. */
   private closeSkillReader(): void {
     if (!this.skillReader) return;
+    unregisterSurface(this.skillReader);
     this.skillReader.remove();
     this.skillReader = null;
     this.readerView = null;
@@ -2204,7 +2061,8 @@ export class Market {
         // the plugin page — no intermediate entry-sheet hop.
         const skill = target.dataset.skill || "";
         const path = target.dataset.path || "";
-        if (skill && path && this.skillDetails.get(skill)?.body) {
+        const detail = this.skillDetails.get(skill);
+        if (skill && path && detail && !detail.error) {
           this.openSkillReader(skill, path);
         }
         break;
@@ -2277,7 +2135,16 @@ export class Market {
         break;
       }
       case "add-plugin": {
-        this.openAddPanel();
+        if (this.embedded) {
+          this.openAddPanel();
+        } else {
+          // Adding a plugin belongs to settings' Plugins panel (same hand-off
+          // as "Installed"): open that panel first, then bring up the add
+          // editor there so it is hosted inside settings rather than floating
+          // over the market view.
+          (window as any).__encreOpenSettings?.("plugins");
+          (window as any).__encreOpenAddPlugin?.();
+        }
         break;
       }
       case "detail":

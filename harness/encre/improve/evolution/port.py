@@ -48,10 +48,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
-import re
-import shutil
 import time
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -67,13 +64,24 @@ from encre.storage.io import read_json, write_json
 
 logger = get_logger(__name__)
 
-# A snapshot is a full byte copy of the memory root (single-digit MB once the
-# layer ledgers are compacted; it was ~150 MB before compaction existed).
-# Without a ceiling, one snapshot per new agent/rollback process grows the data
-# dir without bound. Existing snapshots are never touched by this constant --
-# only newly created snapshots are pruned.
-_MAX_SNAPSHOTS = 10
-_SNAPSHOT_ID_RE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{8}$")
+from encre.improve.evolution.port_gate import (  # noqa: F401  (re-exported API)
+    _EFFORT_METRICS,
+    _MAX_SNAPSHOTS,
+    _MIN_WINDOW_SAMPLES,
+    _PRIORITY_WEIGHTS,
+    _QUALITY_METRICS,
+    _REGRESSION_EPSILON,
+    _SNAPSHOT_ID_RE,
+    EvolutionWriteGate,
+    ProbationLedger,
+)
+
+#: A tool sequence must be observed this many independent times before it may
+#: crystallise into a skill.  One successful run is an anecdote, not a method;
+#: learning it was how a single lucky trace became a confidently wrong habit.
+_SKILL_CONFIRMATIONS = 2
+#: Where the observation ledger for skill candidates lives (bounded JSON).
+_SKILL_CANDIDATES_PATH = ("memory", "evolution", "skill_candidates.json")
 
 __all__ = [
     "DefaultEvolutionPort",
@@ -85,37 +93,6 @@ __all__ = [
     "StrategyBase",
     "ToolExperienceStrategy",
 ]
-
-#: Metric keys that decide whether a pass may stand.  ``higher_is_better`` is
-#: inverted for effort metrics (fewer corrections / rework is better).
-_EFFORT_METRICS = ("correction_rate", "rework_rounds", "restatement_rate")
-#: Quality is measured by outcome evidence, not by the agent's self-report:
-#: ``confirmation_rate`` is the share of recalled memories that survived the
-#: turn that used them (see ``MemoryLayerStore.evidence``).
-_QUALITY_METRICS = ("first_pass_acceptance", "confirmation_rate")
-
-#: A metric must move by more than this to count as a regression (noise floor).
-_REGRESSION_EPSILON = 0.02
-
-#: Minimum number of *new* scored turns a window must contain before any
-#: comparison is trusted.  Three turns cannot resolve a two-point difference;
-#: judging on them turned noise into commits and rollbacks.
-_MIN_WINDOW_SAMPLES = 8
-
-#: Weight of each candidate priority signal when ordering the dream backlog.
-_PRIORITY_WEIGHTS = {
-    "corrections": 3.0,
-    "failures": 2.0,
-    "conflicts": 2.0,
-    "repeats": 1.0,
-}
-
-#: A tool sequence must be observed this many independent times before it may
-#: crystallise into a skill.  One successful run is an anecdote, not a method;
-#: learning it was how a single lucky trace became a confidently wrong habit.
-_SKILL_CONFIRMATIONS = 2
-#: Where the observation ledger for skill candidates lives (bounded JSON).
-_SKILL_CANDIDATES_PATH = ("memory", "evolution", "skill_candidates.json")
 
 
 class StrategyBase:
@@ -352,307 +329,6 @@ class MemoryDreamStrategy(StrategyBase):
             )
         )
         return report
-
-
-class EvolutionWriteGate:
-    """Snapshot / review / protect: the safety half of self-evolution.
-
-    The gate makes a reflection pass reversible.  A snapshot is a byte copy
-    of the memory root; a restore first snapshots the *current* state, so an
-    undo is itself undoable.  Protected nodes (human-authored files, the
-    user's evolution directives, anything stamped ``protected``) are never a
-    legal machine write target -- the gate exposes that decision so the graph
-    and the strategies agree on one rule.
-    """
-
-    def __init__(
-        self,
-        layers: Any = None,
-        *,
-        memory_root: str | Path | None = None,
-        snapshot_root: str | Path | None = None,
-    ) -> None:
-        self._layers = layers
-        root = memory_root
-        if root is None:
-            root = getattr(layers, "root", None)
-        self._memory_root = (
-            Path(root) if root is not None else get_data_dir("memory", ensure=False)
-        )
-        self._snapshot_root = (
-            Path(snapshot_root)
-            if snapshot_root is not None
-            else get_data_dir("memory", "evolution") / "snapshots"
-        )
-
-    @property
-    def snapshot_root(self) -> Path:
-        """Directory holding every snapshot (diagnostics only)."""
-        return self._snapshot_root
-
-    def _prune_snapshots(self) -> None:
-        """Keep at most ``_MAX_SNAPSHOTS`` newest snapshots; never touch others."""
-        try:
-            entries = [
-                p for p in self._snapshot_root.iterdir()
-                if p.is_dir() and _SNAPSHOT_ID_RE.match(p.name)
-            ]
-            entries.sort(key=lambda p: p.stat().st_mtime_ns)
-            for stale in entries[:-_MAX_SNAPSHOTS]:
-                shutil.rmtree(stale, ignore_errors=True)
-        except Exception:
-            logger.warning("[evolution.gate] snapshot pruning failed", exc_info=True)
-
-    def snapshot(self, label: str = "") -> str:
-        """Copy the memory root into a new snapshot and return its id."""
-        if not self._memory_root.is_dir():
-            return ""
-        snapshot_id = "{0}-{1}".format(
-            time.strftime("%Y%m%d-%H%M%S"), uuid.uuid4().hex[:8]
-        )
-        dest = self._snapshot_root / snapshot_id
-        try:
-            dest.mkdir(parents=True, exist_ok=True)
-            # The snapshot root lives inside the memory root, so copying the
-            # whole tree would embed the snapshots directory in its own
-            # snapshot -- every pass would then duplicate the previous ones and
-            # grow without bound.  Snapshots are derived data, never state.
-            shutil.copytree(
-                self._memory_root,
-                dest / "memory",
-                ignore=shutil.ignore_patterns(self._snapshot_root.name),
-            )
-            write_json(
-                str(dest / "manifest.json"),
-                {
-                    "id": snapshot_id,
-                    "label": str(label or ""),
-                    "created_at": time.time(),
-                    "source": str(self._memory_root),
-                },
-            )
-        except Exception:
-            logger.warning("[evolution.gate] snapshot failed", exc_info=True)
-            return ""
-        self._prune_snapshots()
-        return snapshot_id
-
-    def restore(self, snapshot_id: str) -> bool:
-        """Restore ``snapshot_id`` over the live memory root (undoable)."""
-        if not snapshot_id:
-            return False
-        dest = self._snapshot_root / str(snapshot_id)
-        source = dest / "memory"
-        if not source.is_dir():
-            logger.warning("[evolution.gate] snapshot %s is missing", snapshot_id)
-            return False
-        # The undo must itself be undoable.
-        self.snapshot("pre-restore:{0}".format(snapshot_id))
-        try:
-            if self._memory_root.exists():
-                shutil.rmtree(self._memory_root)
-            shutil.copytree(source, self._memory_root)
-        except Exception:
-            logger.warning("[evolution.gate] restore failed", exc_info=True)
-            return False
-        reload = getattr(self._layers, "reload", None)
-        if callable(reload):
-            with contextlib.suppress(Exception):
-                reload()
-        logger.info("[evolution.gate] restored snapshot %s", snapshot_id)
-        return True
-
-    def protect(self, entry: Any) -> bool:
-        """Whether ``entry`` is a protected (machine-immutable) node."""
-        checker = getattr(self._layers, "is_protected", None)
-        if callable(checker):
-            try:
-                return bool(checker(entry))
-            except Exception:
-                logger.debug("[evolution.gate] protect check failed", exc_info=True)
-        meta = getattr(entry, "metadata", {}) or {}
-        source = str(getattr(entry, "source", "") or "")
-        return (
-            bool(meta.get("protected"))
-            or source.startswith("md:")
-            or str(meta.get("origin", "") or "") == "directive"
-        )
-
-    @staticmethod
-    def prioritize(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Order dream candidates by replay priority, not by recency.
-
-        Corrections outrank failures, failures and contradictions outrank
-        repetition: the pass revisits what proved the current behavior wrong.
-        """
-
-        def _score(candidate: dict[str, Any]) -> float:
-            return sum(
-                _PRIORITY_WEIGHTS.get(key, 0.0) * float(candidate.get(key, 0) or 0)
-                for key in _PRIORITY_WEIGHTS
-            )
-
-        return sorted(candidates, key=_score, reverse=True)
-
-    @staticmethod
-    def _regressed(before: dict[str, float], after: dict[str, float]) -> bool:
-        """Whether effort grew or quality dropped beyond the noise floor."""
-        for key in _EFFORT_METRICS:
-            if float(after.get(key, 0.0)) > float(before.get(key, 0.0)) + _REGRESSION_EPSILON:
-                return True
-        for key in _QUALITY_METRICS:
-            if float(after.get(key, 1.0)) < float(before.get(key, 1.0)) - _REGRESSION_EPSILON:
-                return True
-        return False
-
-    @staticmethod
-    def _improved(before: dict[str, float], after: dict[str, float]) -> bool:
-        """Whether effort fell or quality rose beyond the noise floor."""
-        for key in _EFFORT_METRICS:
-            if float(after.get(key, 0.0)) < float(before.get(key, 0.0)) - _REGRESSION_EPSILON:
-                return True
-        for key in _QUALITY_METRICS:
-            if float(after.get(key, 1.0)) > float(before.get(key, 1.0)) + _REGRESSION_EPSILON:
-                return True
-        return False
-
-    @classmethod
-    def compare(cls, before: dict[str, float], after: dict[str, float]) -> str:
-        """Classify a window as ``degraded`` / ``neutral`` / ``improved``.
-
-        A window that does not contain at least :data:`_MIN_WINDOW_SAMPLES`
-        new scored turns is always ``neutral``: below that, the difference
-        between two rates is indistinguishable from noise, and acting on it
-        produced confidence in random fluctuations.
-        """
-        window = float(after.get("attempts", 0.0) or 0.0) - float(
-            before.get("attempts", 0.0) or 0.0
-        )
-        if window < _MIN_WINDOW_SAMPLES:
-            return "neutral"
-        if cls._regressed(before, after):
-            return "degraded"
-        if cls._improved(before, after):
-            return "improved"
-        return "neutral"
-
-    def review(
-        self,
-        snapshot_id: str,
-        before: dict[str, float],
-        after: dict[str, float],
-    ) -> bool:
-        """Roll the pass back when it regressed; return whether it did."""
-        if not self._regressed(before, after):
-            return False
-        if not snapshot_id:
-            logger.warning("[evolution.gate] regression without a snapshot")
-            return False
-        restored = self.restore(snapshot_id)
-        if restored:
-            logger.info("[evolution.gate] pass rolled back: %s", snapshot_id)
-        return restored
-
-
-class ProbationLedger:
-    """Persistent promise-keeping window for candidate claims.
-
-    A candidate may act before its value is proven, but only for ``window``
-    comparable runs.  Settling with ``degraded`` rolls it back immediately; a
-    window that ends without ``improved`` also rolls back.  State is a plain
-    JSON file so the window survives restarts.
-    """
-
-    #: Comparable runs a claim may act before its value must be proven.  The
-    #: window is per task class: a memory claim needs enough scored turns to
-    #: separate signal from noise, a skill claim needs independent uses.
-    DEFAULT_WINDOW = 8
-    _WINDOW_BY_CLASS = {"memory": 8, "skill": 5}
-
-    def __init__(self, path: str | Path | None = None) -> None:
-        self._path = Path(path) if path is not None else (
-            get_data_dir("memory") / "evolution" / "probation.json"
-        )
-        self._entries: list[dict[str, Any]] = self._load()
-
-    def _load(self) -> list[dict[str, Any]]:
-        try:
-            data = read_json(str(self._path), default=None)
-        except Exception:
-            logger.debug("[evolution.probation] load failed", exc_info=True)
-            return []
-        if isinstance(data, dict) and isinstance(data.get("entries"), list):
-            return [entry for entry in data["entries"] if isinstance(entry, dict)]
-        return []
-
-    def _save(self) -> None:
-        try:
-            write_json(str(self._path), {"entries": self._entries})
-        except Exception:
-            logger.warning("[evolution.probation] save failed", exc_info=True)
-
-    def open(
-        self,
-        *,
-        task_class: str,
-        target: str,
-        snapshot_id: str,
-        window: int | None = None,
-        evidence: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """Register a new probationary claim and return its record."""
-        entry = {
-            "id": uuid.uuid4().hex[:12],
-            "task_class": str(task_class or ""),
-            "target": str(target or ""),
-            "state": "probation",
-            "window": int(
-                window
-                or self._WINDOW_BY_CLASS.get(str(task_class or ""), self.DEFAULT_WINDOW)
-            ),
-            "rounds": 0,
-            "snapshot_id": str(snapshot_id or ""),
-            "evidence": dict(evidence or {}),
-            "created_at": time.time(),
-            "settled_at": 0.0,
-        }
-        self._entries.append(entry)
-        if len(self._entries) > 400:
-            self._entries = self._entries[-400:]
-        self._save()
-        return entry
-
-    def settle(self, task_class: str, outcome: str) -> list[dict[str, Any]]:
-        """Advance the window for ``task_class`` and return settled claims."""
-        settled: list[dict[str, Any]] = []
-        for entry in self._entries:
-            if entry.get("state") != "probation":
-                continue
-            if str(entry.get("task_class", "")) != str(task_class or ""):
-                continue
-            entry["rounds"] = int(entry.get("rounds", 0)) + 1
-            if outcome == "degraded":
-                entry["state"] = "rolled_back"
-            elif outcome == "improved":
-                entry["state"] = "committed"
-            elif entry["rounds"] >= int(entry.get("window", self.DEFAULT_WINDOW)):
-                # The window closed without proof: undo the promise.
-                entry["state"] = "rolled_back"
-            else:
-                continue
-            entry["settled_at"] = time.time()
-            settled.append(dict(entry))
-        if settled:
-            self._save()
-        return settled
-
-    def active(self) -> list[dict[str, Any]]:
-        """Every claim still inside its promise-keeping window."""
-        return [dict(entry) for entry in self._entries if entry.get("state") == "probation"]
-
-    def all(self) -> list[dict[str, Any]]:
-        """Every recorded claim (audit view)."""
-        return [dict(entry) for entry in self._entries]
 
 
 class DefaultEvolutionPort:
@@ -922,11 +598,23 @@ class DefaultEvolutionPort:
                 logger.debug("[evolution.port] competence summary failed", exc_info=True)
         rate = (interventions / attempts) if attempts > 0 else 0.0
         evidence = self.evidence()
+        restatement = evidence.get("restatement_rate")
+        rework = evidence.get("rework_rounds")
+        first_pass = evidence.get("first_pass_acceptance")
         return {
             "correction_rate": round(rate, 4),
-            "rework_rounds": round(rate, 4),
-            "restatement_rate": 0.0,
-            "first_pass_acceptance": round(max(0.0, 1.0 - rate), 4),
+            "rework_rounds": round(
+                float(rework) if rework is not None else rate, 4
+            ),
+            "restatement_rate": round(
+                float(restatement) if restatement is not None else 0.0, 4
+            ),
+            "first_pass_acceptance": round(
+                float(first_pass)
+                if first_pass is not None
+                else max(0.0, 1.0 - rate),
+                4,
+            ),
             "confirmation_rate": round(
                 float(evidence.get("confirmation_rate", 0.0) or 0.0), 4
             ),

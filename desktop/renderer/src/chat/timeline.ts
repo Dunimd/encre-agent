@@ -32,8 +32,8 @@
 import type { Message, ToolCallState, BranchMeta } from "../core/types.js";
 import { getState, toolCallMatchesId } from "../core/state.js";
 import { isToolHidden, metaFor } from "./tool_meta.js";
-import { formatEmberTime, formatEmberTimeFull, isEmberMode, needsTimeSeparator } from "./ember_profile.js";
-import { fmtSize } from "../core/format.js";
+import { formatFirmianaTime, formatFirmianaTimeFull, isFirmianaMode, needsTimeSeparator } from "./firmiana_profile.js";
+import { fmtSize, formatConfiguredDateTime } from "../core/format.js";
 
 /** Per-fork-point branch switcher payload: the sibling branch ids that
  *  alternate at one fork point, and the active branch's index among them. */
@@ -331,21 +331,15 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
         index: userIndex++,
         mode: msg.mode,
         fileRefs: msg.fileRefs,
-        // Ember reads like a messenger: a time divider marks a long silence, the
+        // Firmiana reads like a messenger: a time divider marks a long silence, the
         // same rule WeChat uses (gap >= 5 minutes).
-        timeLabel: isEmberMode() && needsTimeSeparator(msgTs, prevTs) ? formatEmberTime(msgTs) : undefined,
-        timeFull: isEmberMode() && needsTimeSeparator(msgTs, prevTs) ? formatEmberTimeFull(msgTs) : undefined,
+        timeLabel: isFirmianaMode() && needsTimeSeparator(msgTs, prevTs) ? formatFirmianaTime(msgTs) : undefined,
+        timeFull: isFirmianaMode() && needsTimeSeparator(msgTs, prevTs) ? formatFirmianaTimeFull(msgTs) : undefined,
       });
     } else if (msg.role === "assistant") {
       const prevIsAssistant = i > 0 && msgs[i - 1].role === "assistant";
       if (!prevIsAssistant) {
-        const d = new Date(msg.timestamp || Date.now());
-        const y = d.getFullYear();
-        const mo = String(d.getMonth() + 1).padStart(2, "0");
-        const day = String(d.getDate()).padStart(2, "0");
-        const h = String(d.getHours()).padStart(2, "0");
-        const mi = String(d.getMinutes()).padStart(2, "0");
-        const msgTime = `${y}-${mo}-${day} ${h}:${mi}`;
+        const msgTime = formatConfiguredDateTime(msg.timestamp || Date.now());
         items.push({ kind: "ai_header", id: `ah-${msg.id}`, time: msgTime });
       }
       // Use segments ordering to preserve thinking/text/tool interleaving
@@ -428,10 +422,10 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
               // segments are the model's own deltas, so plain concatenation
               // restores the exact text flow) and the seam disappears.
               const prev = items[items.length - 1];
-              // Ember keeps every answer block separate: a turn may hold several
+              // Firmiana keeps every answer block separate: a turn may hold several
               // assistant replies (text → tool → text), and each one is its own
               // bubble there, never re-folded into the previous one.
-              if (!isEmberMode() && prev && prev.kind === "assistant_text" && prev.messageId === msg.id) {
+              if (!isFirmianaMode() && prev && prev.kind === "assistant_text" && prev.messageId === msg.id) {
                 prev.content += seg.text || "";
                 prev.isStreaming = msg.isStreaming;
               } else {
@@ -601,13 +595,13 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
     tailItem.showContinue = true;
   }
 
-  // Ember presentation profile: a messenger thread, not a workbench. The agent
+  // Firmiana presentation profile: a messenger thread, not a workbench. The agent
   // header, its thinking, its tool cards and every hover/turn action row are
   // removed here — at the source — so every render path that consumes
   // `buildTimeline` (full render, appendTimelineTail, incrementalTextUpdate,
   // buildTimelineHTML) and `buildRenderKey` agree automatically. Errors and
   // interruption/continuation cards stay: they are conversation, not machinery.
-  if (isEmberMode()) {
+  if (isFirmianaMode()) {
     items = items.filter(
       (it) => it.kind !== "ai_header" && it.kind !== "thinking" && it.kind !== "tool",
     );
@@ -619,7 +613,7 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
   // call count: a turn that runs ten tools across several model round-trips
   // without ever answering still collapses to one line. Runs with a single
   // tool call stay untouched -- a summary row for one card is pure loss.
-  // Ember mode has already removed thinking/tool above, so no group forms there.
+  // Firmiana mode has already removed thinking/tool above, so no group forms there.
   //
   // "Full" means "no segment at all": the steps render exactly as they did
   // before segments existed, so no summary row is emitted.

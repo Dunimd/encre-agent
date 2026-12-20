@@ -44,8 +44,9 @@ import { nameHue, workspaceIconHtml } from "../chat/session-projection.js";
 import { isDemoMode, demoTaskName } from "../features/demo_mode.js";
 import type { SessionEntryData, SessionSource, WorkspaceEntry } from "../core/types.js";
 import { escapeText as escHtml } from "../core/text.js";
-import { lucideIcon, statusDot } from "../ui/primitives.js";
-import { EMBER_SESSION_ID, setEmberMode } from "../chat/ember_profile.js";
+import { lucideIcon, statusDot, spinnerHtml } from "../ui/primitives.js";
+import { isDataLoading, dataArrived } from "../core/data-load.js";
+import { FIRMIANA_SESSION_ID, setFirmianaMode } from "../chat/firmiana_profile.js";
 
 /** Display name for a session: in demo mode the real title/preview is replaced
  *  with a neutral "Task N" label (stable per session id); real data is kept
@@ -94,6 +95,7 @@ export class Session {
     let lastSid = "";
     let lastListRef = getState().sessionsList;
     let lastWsMode = getState().workspaceMode;
+    let lastSessionsArrived = dataArrived("sessions");
     // Workspace icon data lives in state.workspaces, NOT in sessionsList —so
     // a late-arriving workspaces_list (or an icon upload) must also re-render
     // the rows, otherwise every row rendered before the icons arrived stays
@@ -111,11 +113,14 @@ export class Session {
       // rebuild the list — only a real mode flip (normal <-> workspace) changes
       // which channel's rows belong here.
       const wsChanged = st.workspaceMode !== lastWsMode;
-      if (listChanged || sidChanged || wsChanged || wsListChanged) {
+      const arrivedNow = dataArrived("sessions");
+      const arrivedChanged = arrivedNow !== lastSessionsArrived;
+      if (listChanged || sidChanged || wsChanged || wsListChanged || arrivedChanged) {
         lastListRef = st.sessionsList;
         lastWsListSig = wsListSig;
         lastSid = st.sessionId;
         lastWsMode = st.workspaceMode;
+        lastSessionsArrived = arrivedNow;
         // A different channel is a different list; start its window small
         // again instead of carrying an expanded one over.
         if (wsChanged) this.renderLimit = 80;
@@ -270,10 +275,13 @@ export class Session {
     // what it receives.  Only defence left here: temp-chat sessions are
     // ephemeral and must never appear in the list.
     const filteredSessions = sessions.filter(
-      s => s.session_id !== EMBER_SESSION_ID && !(s.metadata as Record<string, unknown>)?.temp_chat,
+      s => s.session_id !== FIRMIANA_SESSION_ID && !(s.metadata as Record<string, unknown>)?.temp_chat,
     );
 
-    const emptyHtml = `<div class="session-empty si-empty-center">
+    const loading = isDataLoading("sessions", sessions.length > 0);
+    const emptyHtml = loading
+      ? `<div class="session-empty si-empty-center">${spinnerHtml()}</div>`
+      : `<div class="session-empty si-empty-center">
       ${lucideIcon("message-square")}
       <span class="si-empty-title">${t("session.noHistory")}</span>
     </div>`;
@@ -505,11 +513,19 @@ export class Session {
         return;
       }
       if ((e.target as HTMLElement).tagName === "INPUT") return;
+      // A blue "done" light marks a finished session the user has not looked at
+      // yet. Clicking the row — including the already-active row — opens it,
+      // so clear the unread indicator immediately.
+      const stNow = getState();
+      const clickedEntry = stNow.sessionsList.find((s) => s.session_id === sid);
+      if (clickedEntry?.state === "done" || stNow.sessionStore[sid]?.sessionState === "done") {
+        setSessionState("idle", sid);
+      }
       if (sid !== getState().sessionId) {
-        // Leaving Ember is a click-time decision. Waiting for the backend
-        // session_ready keeps `ember-mode` on while the next transcript loads,
-        // which paints an ordinary conversation with Ember bubble styling.
-        if (sid !== EMBER_SESSION_ID) setEmberMode(false);
+        // Leaving Firmiana is a click-time decision. Waiting for the backend
+        // session_ready keeps `firmiana-mode` on while the next transcript loads,
+        // which paints an ordinary conversation with Firmiana bubble styling.
+        if (sid !== FIRMIANA_SESSION_ID) setFirmianaMode(false);
         // Wipe the entire content area BEFORE flipping the session id so
         // every residual widget from the previous session is gone.  The
         // (window as any).__appCleanupContentArea() bridge is set by app.ts
@@ -619,7 +635,7 @@ export class Session {
     if (!sid) return;
     const s = getState().sessionsList.find((x) => x.session_id === sid);
     const name = sessionDisplayName(sid, s?.name || s?.preview || sid.slice(0, 8));
-    if (!(await Dialog.confirm(t("session.confirmArchiveTitle"), t("session.confirmArchive", { name }), { scope: "app" }))) return;
+    if (!(await Dialog.confirm(t("session.confirmArchiveTitle"), t("session.confirmArchive", { name }), { scope: "session" }))) return;
     send({ type: "archive_session", session_id: sid });
     removeSessionById(sid);
     // If the archived session is currently open, clear the chat area so the
@@ -652,7 +668,7 @@ export class Session {
         placeholder: t("session.renamePlaceholder"),
         inputClass: "encre-dialog-input--text",
         defaultValue: currentName,
-        scope: "app",
+        scope: "session",
       },
     ).then((newName) => {
       const trimmed = newName?.trim();
@@ -676,7 +692,7 @@ export class Session {
     const sessions = getState().sessionsList;
     const s = sessions.find((x) => x.session_id === sid);
     const name = sessionDisplayName(sid, s?.name || s?.preview || sid.slice(0, 8));
-    if (await Dialog.confirm(t("session.confirmDeleteTitle"), t("session.confirmDelete", { name }), { scope: "app" })) {
+    if (await Dialog.confirm(t("session.confirmDeleteTitle"), t("session.confirmDelete", { name }), { scope: "session" })) {
       removeSessionById(sid);
       if (getState().sessionId === sid) {
         // Same leave-session teardown as a backend-driven deletion, so the
@@ -726,7 +742,7 @@ export function showRenameDialog(currentName: string, onConfirm: RenameConfirmCa
       placeholder: t("session.renamePlaceholder"),
       inputClass: "encre-dialog-input--text",
       defaultValue: currentName,
-      scope: "app",
+      scope: "session",
     },
   ).then((newName) => {
     const trimmed = newName?.trim();
@@ -789,7 +805,7 @@ export function showSessionContextMenu(
       onClick: async () => {
         const s = getState().sessionsList.find((v) => v.session_id === currentSid);
         const name = sessionDisplayName(currentSid, s?.name || s?.preview || currentSid.slice(0, 8));
-        if (!(await Dialog.confirm(t("session.confirmArchiveTitle"), t("session.confirmArchive", { name }), { scope: "app" }))) return;
+        if (!(await Dialog.confirm(t("session.confirmArchiveTitle"), t("session.confirmArchive", { name }), { scope: "session" }))) return;
         // Hide the conversation from the sidebar immediately; the backend
         // broadcast refreshes the archive manager view.
         send({ type: "archive_session", session_id: currentSid });
@@ -822,7 +838,7 @@ export function showSessionContextMenu(
       const sessions = getState().sessionsList;
       const s = sessions.find((v) => v.session_id === currentSid);
       const name = sessionDisplayName(currentSid, s?.name || s?.preview || currentSid.slice(0, 8));
-      if (await Dialog.confirm(t("session.confirmDeleteTitle"), t("session.confirmDelete", { name }), { scope: "app" })) {
+      if (await Dialog.confirm(t("session.confirmDeleteTitle"), t("session.confirmDelete", { name }), { scope: "session" })) {
         // Optimistically remove the session from the local state immediately,
         // so the UI updates even if the server response is delayed or fails.
         removeSessionById(currentSid);
@@ -864,7 +880,7 @@ export function showRenameDialogForSession(sid: string): void {
       placeholder: t("session.renamePlaceholder"),
       inputClass: "encre-dialog-input--text",
       defaultValue: currentName,
-      scope: "app",
+      scope: "session",
     },
   ).then((newName) => {
     const trimmed = newName?.trim();

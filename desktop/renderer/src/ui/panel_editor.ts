@@ -49,6 +49,7 @@
  */
 
 import { Dialog } from "./dialog.js";
+import type { SurfaceScope } from "../core/scope.js";
 import { t } from "../features/i18n.js";
 import { attachInputExpand } from "./input-expand.js";
 import { escapeHtml } from "../core/text.js";
@@ -73,18 +74,45 @@ export function panelBackVisibility(chrome?: PanelEditorOptions): boolean {
   return isSubPage ? true : chrome?.back !== undefined ? chrome.back : noFooter;
 }
 
+/** Optional probes supplied by editors whose draft state lives outside the
+ *  DOM controls (folded sub-pages, custom pickers rendered as plain divs).
+ *  Each probe returns a stable string; the guard appends them to the DOM
+ *  fingerprint so every exit path sees the same dirty state. */
+const DIRTY_PROBES = new WeakMap<HTMLElement, Array<() => string>>();
+
+/** Attach a custom dirty probe to `root`. Callers normally use the handle's
+ *  `registerDirtyProbe()` so the baseline is re-snapshotted immediately. */
+export function registerPanelEditorDirtyProbe(root: HTMLElement, probe: () => string): void {
+  const list = DIRTY_PROBES.get(root) ?? [];
+  list.push(probe);
+  DIRTY_PROBES.set(root, list);
+}
+
 /** Order-stable fingerprint of every editable control inside an editor.
  *  `querySelectorAll` walks in document order, and adding or removing a row
  *  changes the entry count, so structural edits read as dirty too. */
 export function serializePanelEditorControls(root: HTMLElement): string {
   const parts: string[] = [];
   root.querySelectorAll<HTMLElement>(
-    "input, textarea, [contenteditable], .settings-dropdown-wrap"
+    "input, textarea, [contenteditable], .settings-dropdown-wrap, .auto-push-gw-item, [data-pending-icon]"
   ).forEach((el) => {
     if (el.classList.contains("settings-dropdown-wrap")) {
-      // Custom dropdown: the live selection lives on the item, not the trigger.
+      // Custom dropdowns: the permission picker keeps its current value on
+      // the trigger (`data-value`), including before its option list is first
+      // built; normal dropdowns mark the live item as `.selected`. Reading
+      // both keeps opening a menu (without picking) from reading as dirty.
+      const triggerVal = el.querySelector(".settings-dropdown-trigger")?.getAttribute("data-value");
       const sel = el.querySelector(".settings-dropdown-item.selected");
-      parts.push(`dd:${sel?.getAttribute("data-value") ?? ""}`);
+      parts.push(`dd:${triggerVal !== null ? triggerVal : (sel?.getAttribute("data-value") ?? "")}`);
+    } else if (el.classList.contains("auto-push-gw-item")) {
+      // Shared multi-select rows (model selection / push gateways): the
+      // selection lives in a class, not in a form control.
+      parts.push(`sel:${el.classList.contains("selected") ? "1" : "0"}`);
+    } else if (el.hasAttribute("data-pending-icon")) {
+      // Workspace settings stages a picked icon on this node. Fingerprint a
+      // compact slice so a data URL does not bloat/value every keystroke.
+      const icon = el.getAttribute("data-pending-icon") || "";
+      parts.push(`icon:${icon.length}:${icon.slice(0, 96)}:${icon.slice(-32)}`);
     } else if (el.tagName === "TEXTAREA") {
       parts.push(`v:${(el as HTMLTextAreaElement).value}`);
     } else if (el.tagName === "INPUT") {
@@ -94,7 +122,67 @@ export function serializePanelEditorControls(root: HTMLElement): string {
       parts.push(`v:${el.textContent ?? ""}`);
     }
   });
+  const probes = DIRTY_PROBES.get(root);
+  if (probes && probes.length > 0) {
+    parts.push(`probes:${probes.map((probe) => probe()).join("\u0001")}`);
+  }
   return parts.join("\u0000");
+}
+
+/** Options for {@link createPanelEditorGuard}. */
+export interface PanelEditorGuardOptions {
+  /** Display name used in the discard-confirmation message. */
+  title: string;
+  /** Close callback, run only after the dirty check passes. */
+  onClose(): void;
+  /** `false` disables the prompt (real-time surfaces such as `footer: "none"`). */
+  prompt?: boolean;
+  /** Shared dirty-baseline map (settings feeds one map for all editors). */
+  baselines?: { get(key: HTMLElement): string | undefined; set(key: HTMLElement, value: string): unknown };
+  /** Explicit ownership for the discard confirmation. Omit to inherit the
+   *  default surface scope (settings panel / active content view); custom
+   *  page overlays pass `"session"` so the prompt stays on that page. */
+  scope?: SurfaceScope;
+}
+
+/** Shared dirty-state + discard-confirmation guard for every editable dialog
+ *  (panel editors, settings modal forms, custom overlays). All Cancel/Back
+ *  entry points must go through `requestClose()` so the interception lives in
+ *  one place instead of being re-implemented per dialog. */
+export interface PanelEditorGuard {
+  isDirty(): boolean;
+  rebaseline(): void;
+  registerDirtyProbe(probe: () => string): void;
+  /** Run the dirty check and close when confirmed; resolves `true` when the
+   *  dialog actually closed, `false` when the user chose to stay. */
+  requestClose(): Promise<boolean>;
+}
+
+export function createPanelEditorGuard(root: HTMLElement, opts: PanelEditorGuardOptions): PanelEditorGuard {
+  const baselines = opts.baselines ?? new Map<HTMLElement, string>();
+  baselines.set(root, serializePanelEditorControls(root));
+  const isDirty = (): boolean => serializePanelEditorControls(root) !== baselines.get(root);
+  const rebaseline = (): void => { baselines.set(root, serializePanelEditorControls(root)); };
+  const registerDirtyProbe = (probe: () => string): void => {
+    registerPanelEditorDirtyProbe(root, probe);
+    rebaseline();
+  };
+  const requestClose = async (): Promise<boolean> => {
+    if (opts.prompt !== false && isDirty()) {
+      const ok = await Dialog.confirm(
+        t("sessionInner.closeUnsavedTitle"),
+        t("sessionInner.closeUnsavedMessage", { name: opts.title }),
+        {
+          primary: t("sessionInner.discardChanges"),
+          ...(opts.scope ? { scope: opts.scope } : {}),
+        },
+      );
+      if (!ok) return false;
+    }
+    opts.onClose();
+    return true;
+  };
+  return { isDirty, rebaseline, registerDirtyProbe, requestClose };
 }
 
 
@@ -115,11 +203,14 @@ export interface PanelEditorHandle {
   isDirty(): boolean;
   /** Re-snapshot the baseline (after persisting, restoring a snapshot…). */
   rebaseline(): void;
+  /** Add a custom dirty probe and include its current state in the baseline. */
+  registerDirtyProbe(probe: () => string): void;
   /** Swap the title text (view swaps that keep one card). */
   setTitle(text: string): void;
   /** The unified exit: prompt-if-dirty (only when a footer exists), then
-   *  `onClose`.  Same routine the arrow and cancel button run. */
-  requestClose(): Promise<void>;
+   *  `onClose`. Same routine the arrow and cancel button run. Resolves `true`
+   *  when closed, `false` when the user kept editing. */
+  requestClose(): Promise<boolean>;
   /** Close without any prompt — for Save handlers that already committed. */
   close(): void;
 }
@@ -241,31 +332,28 @@ export function mountPanelEditor(host: HTMLElement, opts: MountPanelEditorOpts):
   // the arrow closes silently — no "discard changes" nag.  (Sub-pages route the
   // arrow through capture listeners BEFORE this handler; the guard here is
   // the editor-level exit, unchanged.)
-  const baselines = opts.baselines ?? new Map<HTMLElement, string>();
-  baselines.set(editor, serializePanelEditorControls(editor));
-  const isDirty = () => serializePanelEditorControls(editor) !== baselines.get(editor);
-  const rebaseline = () => baselines.set(editor, serializePanelEditorControls(editor));
-
-  const close = () => opts.onClose();
-  const requestClose = async () => {
-    if (!noFooter && isDirty()) {
-      const ok = await Dialog.confirm(
-        t("sessionInner.closeUnsavedTitle"),
-        t("sessionInner.closeUnsavedMessage", { name: opts.title }),
-        { primary: t("sessionInner.discardChanges") },
-      );
-      if (!ok) return;
-    }
-    close();
-  };
+  const guard = createPanelEditorGuard(editor, {
+    title: opts.title,
+    prompt: !noFooter,
+    baselines: opts.baselines,
+    onClose: opts.onClose,
+  });
 
   if (opts.wireBack !== false) {
-    backBtn.addEventListener("click", () => { void (opts.onBack ? opts.onBack() : requestClose()); });
+    backBtn.addEventListener("click", () => { void (opts.onBack ? opts.onBack() : guard.requestClose()); });
   }
   if (!noFooter) {
     editor.querySelector(opts.cancelSelector ?? "#dialog-form-cancel")
-      ?.addEventListener("click", () => { void requestClose(); });
+      ?.addEventListener("click", () => { void guard.requestClose(); });
   }
 
-  return { editor, card, titleEl, backBtn, isDirty, rebaseline, setTitle: (text) => { if (titleEl) titleEl.textContent = text; }, requestClose, close };
+  return {
+    editor, card, titleEl, backBtn,
+    isDirty: guard.isDirty,
+    rebaseline: guard.rebaseline,
+    registerDirtyProbe: guard.registerDirtyProbe,
+    setTitle: (text) => { if (titleEl) titleEl.textContent = text; },
+    requestClose: guard.requestClose,
+    close: opts.onClose,
+  };
 }

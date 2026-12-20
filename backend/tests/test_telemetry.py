@@ -24,7 +24,7 @@
 from __future__ import annotations
 
 """Tests for encre.telemetry: EncreTelemetry aggregation, session summaries,
-and the ToolCallRecord, TurnRecord, and RetryRecord dataclasses.
+and the ToolCallRecord, TurnRecord, and RetryObservation dataclasses.
 
 test_security_config.py already covers the basic happy paths for
 record_tool_call, record_turn, record_retry, get_summary, flush, reset, and
@@ -32,16 +32,23 @@ disabled telemetry; this file adds the edge cases, aggregation math,
 reset semantics, and timestamp-ordering invariants.
 """
 
-import os
 import tempfile
 import time
 
-from encre.telemetry import EncreTelemetry, RetryRecord, ToolCallRecord, TurnRecord
+import pytest
+
+from encre.events.retry import RetryObservation
+from encre.telemetry import EncreTelemetry, ToolCallRecord, TurnRecord
 
 # Redirect telemetry data to a temp directory so tests never pollute the
 # real production telemetry directory (~/.dunimd/encre/telemetry/).
 _test_telemetry_dir = tempfile.mkdtemp(prefix="encre_test_telemetry_")
-os.environ["ENCRE_DATA_DIR"] = _test_telemetry_dir
+
+
+@pytest.fixture(autouse=True)
+def _telemetry_data_dir(monkeypatch):
+    """Scope ``ENCRE_DATA_DIR`` to this module without leaking globally."""
+    monkeypatch.setenv("ENCRE_DATA_DIR", _test_telemetry_dir)
 
 # Edge Cases: Empty Telemetry
 
@@ -227,8 +234,8 @@ class TestTurnRecordFields:
 # Retry Records
 
 
-class TestRetryRecordFields:
-    """Validate the RetryRecord default fields and full-record construction.
+class TestRetryObservationFields:
+    """Validate the RetryObservation default fields and full-record construction.
 
     This class exercises auto-generated timestamp and full-field construction
     across 2 scenarios to ensure retry records carry attempt number, error
@@ -237,7 +244,7 @@ class TestRetryRecordFields:
     """
 
     def test_verify_retry_timestamp_is_auto_generated_within_call_bounds(self):
-        """Validate that RetryRecord.timestamp falls between the times recorded before and after construction.
+        """Validate that RetryObservation.timestamp falls between the times recorded before and after construction.
 
         The test records time.time() before and after constructing the record
         and asserts before <= rec.timestamp <= after because retry events
@@ -245,19 +252,19 @@ class TestRetryRecordFields:
         align with real-wall clock measurements rather than monotonic counters.
         """
         before = time.time()
-        rec = RetryRecord(attempt=1, error_type="exception", error_detail="timeout", delay_s=2.0)
+        rec = RetryObservation(attempt=1, error_type="exception", error_detail="timeout", delay_s=2.0)
         after = time.time()
         assert before <= rec.timestamp <= after
 
     def test_verify_full_retry_record_stores_all_fields(self):
-        """Validate that RetryRecord preserves attempt, error_type, error_detail, and delay_s.
+        """Validate that RetryObservation preserves attempt, error_type, error_detail, and delay_s.
 
         The test constructs a record with attempt=3, error_type='http_status',
         error_detail='503 Service Unavailable', delay_s=5.0 and asserts all
         four fields match because retry metadata is the primary input to the
         retry-rate observability dashboard and must be stored verbatim.
         """
-        rec = RetryRecord(
+        rec = RetryObservation(
             attempt=3,
             error_type="http_status",
             error_detail="503 Service Unavailable",

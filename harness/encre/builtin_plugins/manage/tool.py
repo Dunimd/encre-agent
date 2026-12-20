@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
+# You may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -59,7 +60,8 @@ async def _manage_execute(**kwargs: Any) -> str:
             "Choose: discover, activate, install_agent, install_skill, "
             "install_mcp, plugin_list, plugin_install, plugin_activate, "
             "plugin_uninstall, plugin_enable, plugin_disable, plugin_reload, "
-            "plugin_restart, evo_status, evo_reflect, evo_veto"
+            "plugin_restart, evo_status, evo_reflect, evo_veto, "
+            "firmiana_speak, firmiana_task"
         )
 
     loop = _resolve_loop()
@@ -98,13 +100,18 @@ async def _manage_execute(**kwargs: Any) -> str:
         return _evo_reflect(loop, kwargs)
     elif action == "evo_veto":
         return _evo_veto(loop, kwargs)
+    elif action == "firmiana_speak":
+        return _firmiana_speak(loop, kwargs)
+    elif action == "firmiana_task":
+        return _firmiana_task(loop, kwargs)
     else:
         return (
             f"Error: unknown action '{action}'. "
             "Choose: discover, activate, install_agent, install_skill, "
             "install_mcp, plugin_list, plugin_install, plugin_activate, "
             "plugin_uninstall, plugin_enable, plugin_disable, plugin_reload, "
-            "plugin_restart, evo_status, evo_reflect, evo_veto"
+            "plugin_restart, evo_status, evo_reflect, evo_veto, "
+            "firmiana_speak, firmiana_task"
         )
 
 
@@ -190,7 +197,7 @@ def _evo_status(loop: Any, kwargs: dict[str, Any]) -> str:
 
 
 def _evo_reflect(loop: Any, kwargs: dict[str, Any]) -> str:
-    """Queue a reflect (dream consolidation) duty for the Ember governor."""
+    """Queue a reflect (dream consolidation) duty for the Firmiana governor."""
     engine = _evo_engine(loop)
     if engine is None:
         return "Error: no self-evolution engine is bound to this loop."
@@ -218,6 +225,48 @@ def _evo_veto(loop: Any, kwargs: dict[str, Any]) -> str:
         entry_id=entry_id,
         reason=str(kwargs.get("reason") or ""),
         session_id=_session_id(loop),
+    )
+    return dumps(result)
+
+
+def _firmiana_speak(loop: Any, kwargs: dict[str, Any]) -> str:
+    """Let Firmiana initiate a conversation on the ``firmiana-main`` channel."""
+    engine = _evo_engine(loop)
+    governor = getattr(engine, "governor", None) if engine is not None else None
+    if governor is None or not hasattr(governor, "firmiana_speak"):
+        return "Error: no Firmiana governor is bound to this loop."
+    text = str(kwargs.get("text") or kwargs.get("prompt") or "").strip()
+    if not text:
+        return "Error: firmiana_speak requires text."
+    result = governor.firmiana_speak(
+        text,
+        kind=str(kwargs.get("message_kind") or "conversation"),
+        reason=str(kwargs.get("reason") or ""),
+    )
+    return dumps(result)
+
+
+def _firmiana_task(loop: Any, kwargs: dict[str, Any]) -> str:
+    """Let Firmiana create a real scheduled task on the user's behalf."""
+    engine = _evo_engine(loop)
+    governor = getattr(engine, "governor", None) if engine is not None else None
+    if governor is None or not hasattr(governor, "firmiana_create_task"):
+        return "Error: no Firmiana governor is bound to this loop."
+    title = str(kwargs.get("title") or kwargs.get("name") or "").strip()
+    prompt = str(kwargs.get("prompt") or "").strip()
+    if not title or not prompt:
+        return "Error: firmiana_task requires title and prompt."
+    fire_at = kwargs.get("fire_at")
+    try:
+        fire_at = float(fire_at) if fire_at not in (None, "") else None
+    except (TypeError, ValueError):
+        fire_at = None
+    result = governor.firmiana_create_task(
+        title=title,
+        prompt=prompt,
+        cron=str(kwargs.get("cron") or ""),
+        fire_at=fire_at,
+        reason=str(kwargs.get("reason") or ""),
     )
     return dumps(result)
 
@@ -1088,15 +1137,20 @@ manage_tool = build_tool(
         "lazy stay lazy, so this no longer cold-starts the whole catalogue. "
         "No arguments.\n"
         "  evo_status      - Report the self-evolution system's liveness: "
-        "engine, Ember governor, pending arbitration tasks (each with the "
-        "task_id evo_veto aims at) and queued Ember duties. No arguments.\n"
+        "engine, Firmiana governor, pending arbitration tasks (each with the "
+        "task_id evo_veto aims at) and queued Firmiana duties. No arguments.\n"
         "  evo_reflect     - Queue a reflect (memory consolidation) duty the "
-        "Ember governor runs on its next tick. Optional: reason, scope "
+        "Firmiana governor runs on its next tick. Optional: reason, scope "
         "('buffer'/'all').\n"
         "  evo_veto        - Apply the user's veto over one evolution "
         "decision: drop a pending arbitration task before it lands, undo a "
         "landed verdict, or archive/restore a node directly. Requires: "
-        "task_id (from evo_status) or entry_id. Optional: reason."
+        "task_id (from evo_status) or entry_id. Optional: reason.\n"
+        "  firmiana_speak  - Initiate a proactive Firmiana conversation on "
+        "firmiana-main (requires the proactive grant). Requires: text. "
+        "Optional: message_kind, reason.\n"
+        "  firmiana_task   - Create a real scheduled task (requires the proactive "
+        "grant). Requires: title, prompt. Optional: cron, fire_at, reason."
     ),
     input_schema={
         "type": "object",
@@ -1120,6 +1174,8 @@ manage_tool = build_tool(
                     "evo_status",
                     "evo_reflect",
                     "evo_veto",
+                    "firmiana_speak",
+                    "firmiana_task",
                 ],
                 "description": (
                     "What to do: discover (search hidden tools, plugins and "
@@ -1230,13 +1286,37 @@ manage_tool = build_tool(
                 "type": "string",
                 "description": (
                     "Why the action is taken (for evo_reflect and evo_veto); "
-                    "stamped into the audit trail and reported to Ember."
+                    "stamped into the audit trail and reported to Firmiana."
                 ),
             },
             "scope": {
                 "type": "string",
                 "enum": ["buffer", "all"],
                 "description": "Reflect scope hint (for evo_reflect): 'buffer' consolidates recent memory, 'all' runs a full pass.",
+            },
+            "text": {
+                "type": "string",
+                "description": "Message text Firmiana proactively sends (for firmiana_speak).",
+            },
+            "message_kind": {
+                "type": "string",
+                "description": "Firmiana proactive message kind (for firmiana_speak; default conversation).",
+            },
+            "title": {
+                "type": "string",
+                "description": "Task title (for firmiana_task).",
+            },
+            "prompt": {
+                "type": "string",
+                "description": "Task instruction/prompt (for firmiana_task).",
+            },
+            "cron": {
+                "type": "string",
+                "description": "Optional cron expression for a recurring task (for firmiana_task).",
+            },
+            "fire_at": {
+                "type": "number",
+                "description": "Optional Unix timestamp for a one-shot task (for firmiana_task).",
             },
         },
         "required": ["action"],
@@ -1262,6 +1342,9 @@ manage_tool = build_tool(
         "reload plugin",
         "restart plugins",
         "plugin manager",
+        "proactive message",
+        "create task",
+        "schedule task",
     ],
     always_available=True,
     is_concurrency_safe=lambda _: False,

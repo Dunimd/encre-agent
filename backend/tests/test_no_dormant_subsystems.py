@@ -80,7 +80,7 @@ def _callers(needle: str, *, exclude: tuple[str, ...] = ()) -> list[str]:
 def test_recall_engine_has_a_production_caller():
     """``RecallEngine.recall`` is called from production code, not only tests."""
     callers = _callers("recall(")
-    assert "loop_context.py" in callers, (
+    assert "loop/context.py" in callers, (
         "the prompt path must recall memories through RecallEngine; "
         f"production callers found: {callers}"
     )
@@ -92,7 +92,9 @@ def test_recall_engine_has_a_production_caller():
 
 def test_prompt_path_uses_recall_not_the_legacy_facade():
     """The system prompt is enriched by recall, not by the facade's retrieval path."""
-    prompt_phase = (_HARNESS / "loop" / "phases" / "prompt.py").read_text(encoding="utf-8")
+    prompt_phase = (_HARNESS / "loop" / "phases" / "prompt_build.py").read_text(
+        encoding="utf-8"
+    )
     assert "build_recall_prompt(" in prompt_phase
     # The dual-track entry point must not appear in the prompt phase.
     assert "build_memory_prompt" not in prompt_phase

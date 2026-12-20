@@ -14,7 +14,7 @@ Replace an existing memory node with corrected content via supersede arbitration
 
 ## Result Semantics
 
-- `Node '<old-id>' was superseded by '<new-id>' (type: <type>, importance: <n>). The old node is tombstoned: kept for audit, hidden from recall.` -- the correction is live; use `<new-id>` from now on.
+- `Node '<old-id>' was superseded by '<new-id>' (type: <type>, importance: <n>). The old node is faded by lineage: kept for audit, hidden from recall.` -- the correction is live; use `<new-id>` from now on.
 - `Content merged into the existing node '<id>' (<placement>); nothing to supersede.` -- duplicate detection matched the new content with a resident node; no arbitration happened.
 - `Memory node '<ref>' not found in the graph. Use memory_search to locate it.` -- nothing to replace.
 - `Unknown type '<x>'. Valid types: fact, preference, decision, lesson, entity, episode.` -- the type enum is strict.

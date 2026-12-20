@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -145,6 +146,7 @@ class RecoveryState:
     recovery_history: list[RecoveryDecision] = field(default_factory=list)
     succeeded: bool = False
     final_result: str = ""
+    raw_result: Any = None
 
 
 class RecoveryConfig:
@@ -246,6 +248,9 @@ class IdempotencyRecord:
     status: str = "unknown"  # "unknown" | "succeeded" | "failed"
     result_summary: str = ""
     ts: float = field(default_factory=time.time)
+    capability_id: str = ""
+    side_effect: str = ""
+    idempotency: str = ""
 
 
 class IdempotencyLedger:
@@ -303,6 +308,9 @@ class IdempotencyLedger:
                 status=str(data.get("status", "unknown")),
                 result_summary=str(data.get("result_summary", ""))[: self._SUMMARY_LIMIT],
                 ts=float(data.get("ts", 0.0)),
+                capability_id=str(data.get("capability_id", "")),
+                side_effect=str(data.get("side_effect", "")),
+                idempotency=str(data.get("idempotency", "")),
             )
         self._evict_locked()
 
@@ -324,6 +332,9 @@ class IdempotencyLedger:
                     "status": record.status,
                     "result_summary": record.result_summary[: self._SUMMARY_LIMIT],
                     "ts": record.ts,
+                    "capability_id": record.capability_id,
+                    "side_effect": record.side_effect,
+                    "idempotency": record.idempotency,
                 },
                 ensure_ascii=False,
             ).encode("utf-8")
@@ -340,12 +351,30 @@ class IdempotencyLedger:
         with self._lock:
             return self._index.get(key)
 
+    def records(self) -> list[IdempotencyRecord]:
+        """Return a snapshot of all indexed records (oldest to newest)."""
+        with self._lock:
+            return [self._index[k] for k in self._order if k in self._index]
+
+    def unknown_records(self) -> list[IdempotencyRecord]:
+        """Return records left in the in-flight ``unknown`` state."""
+        with self._lock:
+            return [
+                self._index[k]
+                for k in self._order
+                if k in self._index and self._index[k].status == "unknown"
+            ]
+
     def mark_started(
         self,
         key: str,
         tool_name: str,
         args: dict[str, Any],
         turn_key: str = "",
+        *,
+        capability_id: str = "",
+        side_effect: str = "",
+        idempotency: str = "",
     ) -> None:
         """Journal an in-flight attempt (status ``unknown``)."""
         record = IdempotencyRecord(
@@ -353,6 +382,9 @@ class IdempotencyLedger:
             turn_key=turn_key,
             tool_name=tool_name,
             args_hash=compute_args_hash(args),
+            capability_id=capability_id,
+            side_effect=side_effect,
+            idempotency=idempotency,
         )
         with self._lock:
             self._index[key] = record
@@ -378,6 +410,9 @@ class IdempotencyLedger:
                 args_hash=existing.args_hash if existing else "",
                 status=status,
                 result_summary=result_summary[: self._SUMMARY_LIMIT],
+                capability_id=existing.capability_id if existing else "",
+                side_effect=existing.side_effect if existing else "",
+                idempotency=existing.idempotency if existing else "",
             )
             self._index[key] = record
             if key not in self._order:
@@ -923,6 +958,9 @@ class RetryableExecutor:
         idempotency: IdempotencyLedger | None = None,
         idem_key: str = "",
         turn_key: str = "",
+        capability_id: str = "",
+        side_effect: str = "",
+        idempotency_mode: str = "",
     ) -> RecoveryState:
         """Execute a tool with automatic retry/recovery.
 
@@ -964,7 +1002,15 @@ class RetryableExecutor:
                             "externally before re-running"
                         )
                         return state
-                    idempotency.mark_started(idem_key, tool_name, current_args, turn_key)
+                    idempotency.mark_started(
+                        idem_key,
+                        tool_name,
+                        current_args,
+                        turn_key,
+                        capability_id=capability_id or tool_name,
+                        side_effect=side_effect,
+                        idempotency=idempotency_mode,
+                    )
                 elif state.last_category not in _IDEM_SAFE_CODES:
                     state.succeeded = False
                     state.final_result = (
@@ -1034,6 +1080,7 @@ class RetryableExecutor:
                         idempotency.mark_result(idem_key, "failed", result, turn_key)
                     return state
                 state.succeeded = True
+                state.raw_result = result
                 state.final_result = str(result) if result else ""
                 if guarded and idempotency is not None:
                     idempotency.mark_result(idem_key, "succeeded", state.final_result, turn_key)

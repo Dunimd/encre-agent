@@ -37,11 +37,11 @@ renaming or rewriting anything:
 The extracted data is mapped onto Encre's existing concepts instead of
 introducing parallel systems:
 
-* Text instructions go through ``RulesLoader`` and end up in the system prompt.
-* ``agents.<name>`` entries are registered as Encre sub-agents.
-* ``skills.config`` items are registered as Encre skills.
 * ``approval_policy`` is translated into Encre permission settings.
 * ``mcp_servers`` entries are merged into ``EncreConfig.mcp_servers``.
+
+Sub-agents, skills and rules are plugin contributions only; Codex ``agents``
+and ``skills.config`` entries are intentionally not imported anymore.
 """
 
 import logging
@@ -51,9 +51,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from encre.config import SubAgentConfig
-from encre.skills.registry import EncreSkillRegistry
-from encre.skills.types import BundledSkillDefinition, SkillSource
 from encre.tools._encoding import decode_bytes
 
 logger = logging.getLogger(__name__)
@@ -384,108 +381,6 @@ def build_codex_context(
     return ctx
 
 
-def _agent_prompt_from_config_file(
-    agent: CodexAgentConfig,
-    workspace_path: str,
-) -> str:
-    """Resolve an agent's prompt from its optional ``config_file``."""
-    if not agent.config_file:
-        return ""
-    base = Path(workspace_path).resolve()
-    path = base / agent.config_file
-    if not path.is_file():
-        path = _get_codex_home() / agent.config_file
-    if not path.is_file():
-        return ""
-    raw = _load_toml_nested(path)
-    # Codex role layers commonly use ``developer_instructions`` or ``prompt``.
-    for key in ("developer_instructions", "prompt", "system_prompt", "instructions"):
-        value = raw.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return ""
-
-
-def register_codex_agents_as_sub_agents(
-    agent: Any,
-    agents: list[CodexAgentConfig],
-    workspace_path: str,
-) -> int:
-    """Register Codex ``agents.<name>`` entries as Encre sub-agents.
-
-    Codex agents are conceptually delegated workers, so they map onto
-    :class:`SubAgentConfig` instead of skills. The optional ``config_file``
-    is parsed for a ``system_prompt``; if absent the agent's ``description``
-    is used so the sub-agent still has a useful identity.
-    """
-    registered = 0
-    existing_names = {sa.name for sa in getattr(agent.config, "sub_agents", [])}
-    for codex_agent in agents:
-        name = codex_agent.name.lower().replace("_", "-")
-        if not name or name in existing_names:
-            continue
-        prompt = _agent_prompt_from_config_file(codex_agent, workspace_path)
-        if not prompt:
-            prompt = codex_agent.description or f"Codex agent: {codex_agent.name}"
-
-        sub_agent = SubAgentConfig(
-            name=name,
-            description=codex_agent.description or name,
-            system_prompt=prompt,
-            hidden=False,
-            tool_policy="all",
-        )
-        agent.config.sub_agents.append(sub_agent)
-        existing_names.add(name)
-        registered += 1
-    return registered
-
-
-def register_codex_skill_configs(
-    registry: EncreSkillRegistry,
-    configs: list[dict[str, Any]],
-) -> int:
-    """Register items from Codex ``skills.config`` as Encre skills.
-
-    We accept the same YAML-frontmatter-style shape used by Encre skills:
-    ``name``, ``description``, ``prompt``/``body`` and optional ``aliases``.
-    """
-    registered = 0
-    for raw in configs:
-        name = str(raw.get("name", "")).strip().lower().replace("_", "-")
-        if not name:
-            continue
-        description = str(raw.get("description", "")).strip()
-        body = str(raw.get("prompt") or raw.get("body") or raw.get("instructions") or "").strip()
-        if not body:
-            body = description or name
-        aliases = _coerce_str_list(raw.get("aliases"))
-
-        async def _get_prompt(
-            args: str | None = None,
-            _ctx: dict[str, Any] | None = None,
-            skill_body: str = body,
-        ) -> str:
-            resolved = skill_body
-            if args is not None:
-                resolved = resolved.replace("{{args}}", args)
-                resolved = resolved.replace("{{arguments}}", args)
-                resolved = resolved.replace("{{user_input}}", args)
-            return resolved
-
-        skill = BundledSkillDefinition(
-            name=name,
-            description=description or name,
-            get_prompt_for_command=_get_prompt,
-            aliases=[a.lower().replace("_", "-") for a in aliases if a],
-            source=SkillSource.PROJECT,
-            body=body,
-        )
-        registry.register(skill)
-        registered += 1
-    return registered
-
-
 def approval_policy_to_permission_settings(approval_policy: Any) -> dict[str, str]:
     """Translate a Codex ``approval_policy`` into Encre permission settings.
 
@@ -581,28 +476,10 @@ def apply_codex_config(
         return
 
     ctx = build_codex_context(workspace_path, cwd=cwd)
-    has_any = (
-        ctx.instructions
-        or ctx.agents
-        or ctx.skill_configs
-        or ctx.mcp_servers
-        or ctx.approval_policy is not None
-    )
-    if not has_any:
+    # Agents / skills / instructions from Codex are no longer imported: they
+    # are plugin contributions only.  Only migration-relevant settings remain.
+    if not ctx.mcp_servers and ctx.approval_policy is None:
         return
-
-    # Codex agents become Encre sub-agents; skill configs become skills.
-    if ctx.agents:
-        try:
-            register_codex_agents_as_sub_agents(agent, ctx.agents, workspace_path)
-        except Exception as e:  # pragma: no cover - defensive
-            logger.warning("Failed to register Codex agents as sub-agents: %s", e)
-
-    if ctx.skill_configs:
-        try:
-            register_codex_skill_configs(agent.skill_registry, ctx.skill_configs)
-        except Exception as e:  # pragma: no cover - defensive
-            logger.warning("Failed to register Codex skill configs: %s", e)
 
     # Approval policy -> permission settings.
     perm_updates = approval_policy_to_permission_settings(ctx.approval_policy)
@@ -623,10 +500,7 @@ def apply_codex_config(
             logger.warning("Failed to merge Codex MCP servers: %s", e)
 
     logger.debug(
-        "Applied Codex config from %s: %d instruction blocks, %d agents, %d skills, %d mcp servers",
+        "Applied Codex config from %s: %d mcp servers",
         ", ".join(ctx.source_paths) or "AGENTS.md chain",
-        len(ctx.instructions),
-        len(ctx.agents),
-        len(ctx.skill_configs),
         len(ctx.mcp_servers),
     )

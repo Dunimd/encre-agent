@@ -1,6 +1,6 @@
 ---
 name: current_datetime
-version: 2
+version: 3
 priority: 9
 condition: ~
 ---
@@ -13,6 +13,14 @@ Today is: **{{date}}**
 an earlier cutoff date, but the actual current date is {{year}}.
 Use this information when the task involves time-sensitive topics,
 news, events, scheduling, or any scenario where recency matters.
+
+Configured timezone: **{{timezone}}**
+Preferred date format: **{{date_format}}**
+Preferred time format: **{{time_format}}**
+
+When you write dates or times in replies, notes, files, or tool output,
+follow the configured timezone and preferred date/time formats above.
 For the current time of day, use a shell tool (e.g. `date`) instead
-of guessing -- the prompt intentionally omits clock time so the static
-prefix stays cacheable across turns.
+of guessing, converting it to the configured timezone if the shell runs
+in a different one. The prompt intentionally omits clock time so the
+static prefix stays cacheable across turns.

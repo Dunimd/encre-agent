@@ -59,7 +59,7 @@ class TestAnthropicBackendConstruction:
         model must be the current sonnet generation for optimal cost-quality balance.
         """
         be = AnthropicBackend(api_key="sk-ant-test")
-        assert be.model == "claude-sonnet-5"
+        assert be.model == ""
         assert be.api_key == "sk-ant-test"
 
     def test_verify_custom_model_is_stored(self):
@@ -97,7 +97,7 @@ class TestAnthropicBackendConstruction:
         """
         be = AnthropicBackend()
         assert be.api_key == ""
-        assert be.model == "claude-sonnet-5"
+        assert be.model == ""
 
     def test_verify_http_client_is_initialized(self):
         """Validate that construction creates an active httpx.AsyncClient.
@@ -214,51 +214,36 @@ class TestAnthropicBackendCapabilities:
 
 
 class TestAnthropicBackendContextWindow:
-    """Engineered to validate context-window sizes for all Claude model tiers.
+    """Validate ``context_window_size()`` against the canonical registry contract.
 
-    This test class exercises ``context_window_size()`` across 4 scenarios
-    covering opus, sonnet, haiku, and a positivity check. The design ensures
-    the agent loop can truncate conversations to the correct per-model limit
-    so that API requests never exceed Anthropic's context cap of 200K tokens.
+    The harness ships no built-in model catalog: an unregistered model gets the
+    neutral 128,000-token default, while explicit metadata (a registered
+    :class:`ModelInfo` or a factory ``context_window`` override) wins.
     """
 
-    def test_verify_context_window_size_opus(self):
-        """Validate that Claude Opus reports a 200,000-token context window.
+    def test_unregistered_model_uses_neutral_default(self):
+        """An unknown model name must not invent a vendor-specific limit."""
+        be = AnthropicBackend(api_key="sk-test", model="claude-sonnet-5")
+        assert be.context_window_size() == 128000
 
-        The test exercises the opus model and asserts 200000 because opus
-        shares the same context budget as the rest of the Claude 4 family.
-        """
-        be = AnthropicBackend(api_key="sk-ant-test", model="claude-opus-4-20250514")
+    def test_registered_model_info_wins(self):
+        """Explicit registry metadata overrides the neutral default."""
+        from encre.backends.registry import REGISTRY, ModelInfo
+
+        info = ModelInfo(name="claude-sonnet-5", provider="anthropic", context_window=200000)
+        REGISTRY.register(info)
+        try:
+            be = AnthropicBackend(api_key="sk-test", model="claude-sonnet-5")
+            assert be.context_window_size() == 200000
+        finally:
+            REGISTRY.unregister("claude-sonnet-5")
+
+    def test_factory_context_window_override_wins(self):
+        """The factory's explicit ``context_window`` wins over every lookup."""
+        from encre.backend import create_backend
+
+        be = create_backend("anthropic", api_key="sk-test", model="claude-sonnet-5", context_window=200000)
         assert be.context_window_size() == 200000
-
-    def test_verify_context_window_size_sonnet(self):
-        """Validate that Claude Sonnet reports a 200,000-token context window.
-
-        The test exercises the sonnet model and asserts 200000 because sonnet
-        supports the full 200K context required for long-document workflows.
-        """
-        be = AnthropicBackend(api_key="sk-ant-test", model="claude-sonnet-4-20250514")
-        assert be.context_window_size() == 200000
-
-    def test_verify_context_window_size_haiku(self):
-        """Validate that Claude Haiku reports a 200,000-token context window.
-
-        The test exercises the haiku model and asserts 200000 because the
-        haiku tier retains the same context capacity as the higher tiers.
-        """
-        be = AnthropicBackend(api_key="sk-ant-test", model="claude-haiku-4-20250514")
-        assert be.context_window_size() == 200000
-
-    def test_verify_context_window_is_positive_integer(self):
-        """Validate that the default model returns a positive integer context size.
-
-        The test exercises the default backend and asserts the result is an
-        ``int`` greater than zero because a non-positive context size would
-        cause the agent loop to discard all conversation history immediately.
-        """
-        be = AnthropicBackend(api_key="sk-ant-test")
-        assert be.context_window_size() > 0
-        assert isinstance(be.context_window_size(), int)
 
 
 # ===========================================================================

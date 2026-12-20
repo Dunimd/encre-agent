@@ -61,9 +61,13 @@
   box-sizing: border-box;
   overflow: hidden;
 }
-.connector-auth-icon-tile img { width: 34px; height: 34px; object-fit: contain; }
-.connector-auth-icon-app { background: var(--bg-primary); }
+.connector-auth-icon-tile img,
+.connector-auth-icon-tile svg { width: 34px; height: 34px; object-fit: contain; display: block; }
+.connector-auth-icon-app { background: var(--bg-primary); color: var(--text-primary); }
 
+/* Icon-connector handoff: three chevrons flowing toward the app icon. This
+   is part of the connector-preview illustration, NOT a loading indicator, so
+   it keeps its own keyframes instead of the unified spinner. */
 .connector-auth-flow { display: flex; gap: 2px; margin: 0 4px; }
 .connector-auth-flow i {
   width: 7px;

@@ -652,6 +652,7 @@ let _browserAutosaveCredentials = true;
 interface BrowserOpts {
   doNotTrack: boolean;
   denyPermissions: boolean;
+  devicePermissions: Record<string, boolean>;
   blockThirdPartyCookies: boolean;
   downloadDir: string;
   forceLightPage: boolean;
@@ -663,6 +664,7 @@ interface BrowserOpts {
 const _browserOpts: BrowserOpts = {
   doNotTrack: false,
   denyPermissions: false,
+  devicePermissions: {},
   blockThirdPartyCookies: false,
   downloadDir: "",
   forceLightPage: true,
@@ -671,6 +673,27 @@ const _browserOpts: BrowserOpts = {
   zoomFactor: 0.75,
   blockPopups: false,
 };
+// Map Electron permission names onto the app-wide Device Permissions
+// categories (Settings -> General -> Device Permissions).  A category set to
+// false refuses the corresponding browser permission even when the general
+// browser permission switch is off.
+const _browserPermissionCategory: Record<string, string> = {
+  geolocation: "location",
+  "display-capture": "display",
+  "clipboard-read": "input",
+  "clipboard-sanitized-write": "input",
+  media: "input",
+  pointerLock: "input",
+  midi: "input",
+  midiSysex: "input",
+  notifications: "system",
+};
+function browserDeviceDenied(permission: string): boolean {
+  const category = _browserPermissionCategory[permission];
+  if (!category) return false;
+  const map = _browserOpts.devicePermissions || {};
+  return map[category] === false;
+}
 // Permissions a page can still get while the deny switch is on.  Everything
 // outside this set is refused outright when it is enabled.
 const _browserPromptablePermissions = new Set([
@@ -1103,6 +1126,10 @@ function setupBrowserSession(): void {
       callback(false);
       return;
     }
+    if (browserDeviceDenied(permission)) {
+      callback(false);
+      return;
+    }
     let origin = "";
     try { origin = new URL(wc.getURL()).origin; } catch {}
     if (origin) {
@@ -1127,6 +1154,9 @@ function setupBrowserSession(): void {
   // rejects immediately with PERMISSION_DENIED instead of hanging.
   bs.setPermissionCheckHandler((_wc, permission, requestingOrigin, _details) => {
     if (_browserOpts.denyPermissions && _browserPromptablePermissions.has(permission)) {
+      return false;
+    }
+    if (browserDeviceDenied(permission)) {
       return false;
     }
     let origin = "";
@@ -3678,6 +3708,21 @@ ipcMain.handle("fs:reveal", async (_event, targetPath: string) => {
   }
 });
 
+// Opens a file with its OS default application.  The Office viewer renders a
+// read-only preview; this is how the user gets to the app where editing
+// actually happens.
+ipcMain.handle("fs:open-path", async (_event, targetPath: string) => {
+  try {
+    if (!targetPath) return { success: false, error: "Missing path" };
+    if (!fs.existsSync(targetPath)) return { success: false, error: "Path does not exist" };
+    const err = await shell.openPath(targetPath);
+    return err ? { success: false, error: err } : { success: true };
+  } catch (err) {
+    console.error("fs:open-path error:", err);
+    return { success: false, error: String(err) };
+  }
+});
+
 // Returns the Encre data directory path.
 ipcMain.handle("getAppPath", () => {
   return getDataDir();
@@ -4317,6 +4362,33 @@ ipcMain.on("appearance:get-sync", (event) => {
     skin: currentTraySkin,
     localeKnown: startupLocaleKnown,
     interfaceSize: hostZoom === HOST_ZOOM_LARGE ? "large" : "medium",
+  };
+});
+
+// Synchronous local-account handshake for the preload script: exposes the
+// operating-system username/hostname BEFORE any page script runs, so the
+// Account settings panel and the encre-menu quick card have a real local
+// identity on first paint. This is never sent to a remote service.
+ipcMain.on("local-account:get-sync", (event) => {
+  let username = "";
+  try {
+    username = os.userInfo().username || "";
+  } catch {
+    // Domain/ADS accounts can fail os.userInfo(); fall back to env below.
+  }
+  if (!username) {
+    username = process.env.USER || process.env.USERNAME || "";
+  }
+  let hostname = "";
+  try {
+    hostname = os.hostname() || "";
+  } catch {
+    // Hostname is optional context; never block the UI on it.
+  }
+  event.returnValue = {
+    username: username.trim(),
+    hostname: hostname.trim(),
+    platform: process.platform,
   };
 });
 
@@ -6033,19 +6105,41 @@ app.on("web-contents-created", (_event, wc) => {
       const hostWc = wc.hostWebContents;
       if (hostWc) hostWc.send("browser-shortcut-relay", action);
     });
-    // Proximity-revealed scrollbars for guest documents.  A webview is its
-    // own document: the host renderer's reveal listener (ui/scrollbar-reveal.ts)
-    // cannot reach it, so the same behaviour is injected here.  The scrollbar
-    // CSS goes through `insertCSS` with user origin (survives page CSP); the
-    // pointer-proximity logic comes from the standalone guest script.
+    // Zero-layout-cost overlay scrollbars for guest documents.  A webview is
+    // its own document: the host renderer's overlay (ui/scrollbar-reveal.ts)
+    // cannot reach it, so the same zero-width native track + floating thumb
+    // behaviour is injected here.  CSS goes through `insertCSS` with user
+    // origin (survives page CSP and author `!important` rules); the pointer /
+    // drag logic comes from the standalone guest script.
     const GUEST_REVEAL_CSS = `
-      ::-webkit-scrollbar { width: 4px; height: 4px; background: transparent; }
-      ::-webkit-scrollbar-button { display: none; }
-      ::-webkit-scrollbar-corner { background: transparent; }
-      ::-webkit-scrollbar-track { background: transparent; }
-      ::-webkit-scrollbar-thumb { background: transparent; border-radius: 10px; }
-      [data-scroll-reveal]::-webkit-scrollbar-thumb { background: rgba(136, 140, 152, 0.55); }
-      [data-scroll-reveal]::-webkit-scrollbar-thumb:hover { background: rgba(110, 114, 126, 0.85); }
+      ::-webkit-scrollbar { width: 0 !important; height: 0 !important; background: transparent !important; }
+      ::-webkit-scrollbar-button { display: none !important; width: 0 !important; height: 0 !important; }
+      ::-webkit-scrollbar-corner { background: transparent !important; }
+      ::-webkit-scrollbar-track { background: transparent !important; }
+      ::-webkit-scrollbar-thumb { background: transparent !important; }
+      .encre-guest-scrollbar-thumb {
+        display: block !important;
+        position: fixed !important;
+        left: 0 !important;
+        top: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        border: 0 !important;
+        box-sizing: border-box !important;
+        z-index: 2147483647 !important;
+        border-radius: 999px !important;
+        background: rgba(136, 140, 152, 0.6) !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+        transition: opacity 140ms ease, background-color 140ms ease !important;
+        will-change: transform, width, height, opacity !important;
+      }
+      .encre-guest-scrollbar-thumb.visible { opacity: 1 !important; pointer-events: auto !important; }
+      .encre-guest-scrollbar-thumb.visible:hover,
+      .encre-guest-scrollbar-thumb.dragging { background: rgba(110, 114, 126, 0.9) !important; }
+      .encre-guest-scrollbar-thumb::before { content: "" !important; position: absolute !important; inset: 0 !important; }
+      .encre-guest-scrollbar-thumb--v::before { left: -5px !important; right: -5px !important; }
+      .encre-guest-scrollbar-thumb--h::before { top: -5px !important; bottom: -5px !important; }
     `;
     let guestRevealJs = "";
     try {

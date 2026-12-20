@@ -34,13 +34,13 @@
 import type { Message, ToolCallState, BranchMeta } from "../core/types.js";
 import { getState, showToast, removeBranchMessages, startAssistantMessage, setSessionState, truncateToUserMessage, rememberRollbackEditTarget, restoreInputModeChip, restoreInputCommandChip, openRoutedLink, isNoticeMode, realUserMessages } from "../core/state.js";
 import { restoreComposerWithChips } from "../features/files.js";
-import { send, sendRollback } from "../core/ws.js";
+import { send, sendRollback, sendMessageFeedback } from "../core/ws.js";
 import { t } from "../features/i18n.js";
 import { Dialog } from "../ui/dialog.js";
 import { flashCopyButton } from "./chat_tool_display.js";
 import { quoteMessage, quoteAuthorFor } from "../ui/selection-action-bar.js";
 import { pickRandomQuote } from "./timeline.js";
-import { isEmberMode } from "./ember_profile.js";
+import { isFirmianaMode } from "./firmiana_profile.js";
 import { pinBodyTails } from "./chat_render_engine.js";
 import { handleCodeCopyClick } from "./chat_markdown.js";
 import { TransitionHelper } from "../ui/transition-helper.js";
@@ -280,7 +280,7 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
     // uses the one shared copy behaviour (clipboard + flash + toast).
     if (handleCodeCopyClick(e)) return;
 
-    const timeSep = target.closest(".ember-time-sep") as HTMLElement | null;
+    const timeSep = target.closest(".firmiana-time-sep") as HTMLElement | null;
     if (timeSep) {
       // WeChat's divider toggles between the clock and the full date.  Both
       // strings are rendered by the timeline (locale-aware Intl), so the click
@@ -296,7 +296,7 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
     const replyBtn = target.closest(".msg-reply-btn");
     if (replyBtn) {
       e.stopPropagation();
-      // Ember's per-bubble action: reuse the selection strip's quote insertion.
+      // Firmiana's per-bubble action: reuse the selection strip's quote insertion.
       // The text is read from the bubble the button belongs to, so no copy of
       // the message is embedded in the markup.
       const row = replyBtn.closest(".user-item, .assistant-text") as HTMLElement | null;
@@ -448,6 +448,47 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
       navigator.clipboard.writeText(text)
         .then(() => flashCopyButton(btn))
         .catch(() => showToast(t("chat.copyFailed"), "", "error", "Chat"));
+      return;
+    }
+
+    const feedbackBtn = target.closest(".assistant-feedback-btn") as HTMLElement | null;
+    if (feedbackBtn) {
+      e.stopPropagation();
+      const rating: "up" | "down" = feedbackBtn.dataset.rating === "down" ? "down" : "up";
+      const turn = feedbackBtn.closest(".turn") as HTMLElement | null;
+      const msgId = feedbackBtn.dataset.messageId
+        || (turn?.querySelector(".assistant-text") as HTMLElement | null)?.dataset.messageId
+        || "";
+      if (!msgId) return;
+      const st = getState();
+      const idx = st.messages.findIndex((m) => m.id === msgId);
+      const msg = idx >= 0 ? st.messages[idx] : undefined;
+      if (msg && msg.feedback === rating) return;
+      if (msg) msg.feedback = rating;
+      if (turn) {
+        turn.querySelectorAll(".assistant-feedback-btn").forEach((btn) => {
+          btn.classList.toggle("is-active", (btn as HTMLElement).dataset.rating === rating);
+        });
+      }
+      let prompt = "";
+      for (let i = idx - 1; i >= 0; i--) {
+        const prev = st.messages[i];
+        if (prev.role === "user" && !isNoticeMode(prev.mode)) {
+          prompt = prev.content;
+          break;
+        }
+      }
+      const content = msg?.content
+        || (turn?.querySelector(".assistant-text .msg-text") as HTMLElement | null)?.textContent
+        || "";
+      sendMessageFeedback({
+        session_id: st.sessionId,
+        message_id: msg?.serverId || msgId,
+        rating,
+        prompt: prompt.slice(0, 8000),
+        content: content.slice(0, 8000),
+      });
+      showToast(t("chat.rateRecorded"), "", "success", "Evolution");
       return;
     }
 
@@ -769,7 +810,7 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
    * Keeps the status bar OUT of #message-list on purpose: fullRender rebuilds
    * that list via innerHTML on every structural streaming change, and moving
    * the bar back in after each rebuild restarted its CSS animation (the
-   * shimmer froze at its first frame).  The bar stays an absolute child of
+   * spinner appeared to stutter).  The bar stays an absolute child of
    * the scroll container and is translated under the latest output by
    * syncStatusBarPosition — same visual spot, but the node (and its running
    * animation) is never touched by list rebuilds.
@@ -869,7 +910,7 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
     if (bar.style.transform !== ty) bar.style.transform = ty;
     // The transcript's text column is the list's CONTENT box (the list carries
     // `padding: 28px 24px 42px`). Spanning the list's BORDER box instead put
-    // the shimmer a full padding-left — 24px — to the left of the assistant
+    // the status row a full padding-left — 24px — to the left of the assistant
     // name and of every message, so the status line never read as the reply's
     // next line no matter how well its vertical offset was measured.
     const padLeft = parseFloat(cs.paddingLeft) || 0;
@@ -903,24 +944,24 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
   }
 
   export function _updateStatusBarImpl(this: Chat, running: boolean): void {
-    // Ember is a conversation, not a run monitor: the shimmering "brain cells…"
+    // Firmiana is a conversation, not a run monitor: the live "brain cells…"
     // line is agent machinery and never belongs in the thread, so the bar is
     // treated as "not running" and hides through the ordinary branch below.
-    if (isEmberMode()) running = false;
+    if (isFirmianaMode()) running = false;
     if (running) {
       this.mountStatusBar();
       if (!this._currentQuote) {
         this._currentQuote = pickRandomQuote();
       }
       const q = this._currentQuote;
-      // Rewrite the span only when the quote actually changes: rebuilding it
-      // on every render frame restarted the shimmer animation over and over,
-      // which read as the shimmer being stuck in place during streaming.
+      // Rewrite the row only when the quote actually changes: rebuilding it
+      // on every render frame would restart the sweep animation and the
+      // entrance transition over and over during streaming.
       const want = t(`chat.${q.textKey}`);
-      const span = this.statusBar.querySelector(".status-shimmer");
+      const span = this.statusBar.querySelector(".status-text");
       if (!span || span.textContent !== want) {
-        this.statusBar.innerHTML = `<span class="status-shimmer"></span>`;
-        this.statusBar.querySelector(".status-shimmer")!.textContent = want;
+        this.statusBar.innerHTML = `<span class="status-text"></span>`;
+        this.statusBar.querySelector(".status-text")!.textContent = want;
       }
       if (this.statusBar.classList.contains("hidden")) {
         this.statusBar.classList.remove("hidden");

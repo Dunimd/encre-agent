@@ -151,7 +151,12 @@ export interface ModuleMeta {
   id: string;
   /** i18n key for the module name. */
   labelKey: string;
-  /** Lucide icon name, kebab-case. */
+  /**
+   * Lucide icon name, kebab-case — with one exception: `subagent` selects the
+   * shared sub-agent glyph (`ui/primitives.ts::subagentGlyph`) instead of a
+   * lucide lookup, so a delegated run wears the same mark as everywhere else
+   * in the app.
+   */
   icon: string;
   /** Set when the module has a table view backed by a core row reader. */
   columns?: ColumnDef[];

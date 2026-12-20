@@ -132,9 +132,10 @@ def _lazy_enabled() -> bool:
 def package_stamp(pkg: Any) -> str:
     """Cheap change stamp for one EA package directory.
 
-    Covers the package metadata plus the entry package's top-level files:
-    pyproject edits (tier, entry point), a redeploy (directory timestamps),
-    and in-place edits of ``plugin.py`` / ``tool.py`` / sibling modules.
+    Covers the package metadata, the ``encre-plugin.sig`` sidecar, plus the
+    entry package's top-level files: pyproject edits (tier, entry point),
+    re-signing, a redeploy (directory timestamps), and in-place edits of
+    ``plugin.py`` / ``tool.py`` / sibling modules.
     A nested helper module edited in place is caught by the hot-reload path
     (which invalidates the entry) or by ``ENCRE_PLUGIN_LAZY=0``.
     """
@@ -151,6 +152,10 @@ def package_stamp(pkg: Any) -> str:
 
     _add(pkg_dir)
     _add(pkg_dir / "pyproject.toml")
+    # A signature sidecar change (re-signing) must invalidate the snapshot:
+    # the lazy replay path trusts captured entries without re-running the
+    # signature check, so a stale stamp would keep serving a rejected shell.
+    _add(pkg_dir / "encre-plugin.sig")
     if module_dir.is_dir():
         _add(module_dir)
         try:

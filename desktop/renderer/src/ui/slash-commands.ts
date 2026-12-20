@@ -25,11 +25,14 @@
  *
  * Defines the built-in and user/project-defined slash commands available in the
  * composer (e.g. `/goal`, `/spec`, `/new`). Commands can originate
- * from three layers — bundled, custom settings, and project-level config — and
- * are merged so that later layers override earlier ones.
+ * from three layers — bundled, custom settings, and project/plugin config — and
+ * are merged so that later layers override earlier ones. Plugin-contributed
+ * commands are only kept while their owning plugin is installed, enabled and
+ * activated.
  */
 
 import { t } from "../features/i18n.js";
+import { PLUGIN_STATES_CHANGED, pluginStates } from "../core/plugin_info.js";
 
 /** Distinguishes persistent "mode" commands from one-shot "action" commands. */
 export type SlashCommandKind = "mode" | "action";
@@ -46,6 +49,8 @@ export interface SlashCommand {
   kind: SlashCommandKind;
   prompt?: string;
   source?: string;
+  /** Owning plugin name for `source: "plugin"` commands (empty otherwise). */
+  plugin?: string;
   /** Session modes this command is available in. Empty/undefined = all modes. */
   availability?: string[];
   /**
@@ -61,8 +66,8 @@ const BUILTIN_SLASH_COMMANDS: SlashCommand[] = [
     name: "goal",
     title: t("slashCommands.goalTitle"),
     description: t("slashCommands.goalDesc"),
-    // Goal glyph: a flag planted on the finished objective.
-    icon: "goal",
+    // Goal glyph: a crosshair ring (in-house SVG, see ui/primitives.ts).
+    icon: "mode-goal",
     kind: "mode",
   },
   {
@@ -70,8 +75,9 @@ const BUILTIN_SLASH_COMMANDS: SlashCommand[] = [
     name: "spec",
     title: t("slashCommands.specTitle"),
     description: t("slashCommands.specDesc"),
-    // Spec sheet/checklist glyph — deliberately unlike goal's target.
-    icon: "clipboard-list",
+    // Plan checklist glyph: check leading the top line + two full lines
+    // (in-house SVG, see ui/primitives.ts) — deliberately unlike goal's crosshair.
+    icon: "mode-plan",
     kind: "mode",
   },
   {
@@ -191,6 +197,7 @@ export interface ServerSlashCommand {
   kind?: string;
   prompt?: string;
   source?: string;
+  plugin?: string;
   availability?: string[];
 }
 
@@ -206,6 +213,7 @@ function normalizeServerCommand(s: ServerSlashCommand): SlashCommand {
     kind,
     prompt: s.prompt,
     source: s.source || "user",
+    plugin: s.plugin || undefined,
     availability: s.availability,
   };
 }
@@ -219,31 +227,45 @@ const DESKTOP_UNSUPPORTED = new Set(["new"]);
  *  names are ignored so the mode's icon and behaviour cannot be swapped. */
 const RESERVED_MODE_IDS = new Set(["goal", "spec"]);
 
-/** Rebuild the active slash command list from builtins, custom settings commands,
- *  and project-level commands. Each source layer overrides the previous one. */
-function rebuildSlashCommands(
-  customCmds: ServerSlashCommand[],
-  projectCmds: ServerSlashCommand[] = [],
-): void {
+/** Custom-settings layer (from `custom_slash_commands`). */
+let _customLayer: ServerSlashCommand[] = [];
+
+/** Project + plugin layer (from the config snapshot's `slash_commands`). */
+let _serverLayer: ServerSlashCommand[] = [];
+
+/** A plugin-contributed command is only real while its owning plugin is
+ *  installed, enabled and activated.  Before the first lifecycle snapshot
+ *  lands there is nothing to check against, so the command is kept. */
+function pluginCommandAvailable(cmd: ServerSlashCommand): boolean {
+  const states = pluginStates();
+  if (states === null) return true;
+  const owner = (cmd.plugin || "").trim();
+  if (!owner) return false;
+  const entry = states.find((e) => e.name === owner);
+  if (!entry) return false;
+  return entry.installed !== false && entry.enabled !== false && entry.state === "activated";
+}
+
+/** Rebuild the active slash command list from the three canonical layers:
+ *  builtins, custom settings commands, then server (project + plugin) commands.
+ *  Each rebuild starts from scratch, so a command removed from a layer (or a
+ *  disabled plugin's command) disappears instead of lingering in the palette. */
+function rebuildSlashCommands(): void {
   const merged = new Map<string, SlashCommand>();
   for (const b of BUILTIN_SLASH_COMMANDS) {
     merged.set(b.id, { ...b, source: "bundled" });
   }
-  for (const s of customCmds) {
-    if (DESKTOP_UNSUPPORTED.has(s.name)) continue;
-    if (RESERVED_MODE_IDS.has(s.name)) continue;
-    // A server dump of the built-ins must not overwrite the local built-in
-    // definitions (their icons/titles are part of the shipped contract).
-    if (s.source === "bundled") continue;
-    const cmd = normalizeServerCommand(s);
-    merged.set(cmd.id, cmd);
-  }
-  for (const s of projectCmds) {
-    if (DESKTOP_UNSUPPORTED.has(s.name)) continue;
-    if (RESERVED_MODE_IDS.has(s.name)) continue;
-    if (s.source === "bundled") continue;
-    const cmd = normalizeServerCommand(s);
-    merged.set(cmd.id, cmd);
+  for (const layer of [_customLayer, _serverLayer]) {
+    for (const s of layer) {
+      if (DESKTOP_UNSUPPORTED.has(s.name)) continue;
+      if (RESERVED_MODE_IDS.has(s.name)) continue;
+      // A server dump of the built-ins must not overwrite the local built-in
+      // definitions (their icons/titles are part of the shipped contract).
+      if (s.source === "bundled") continue;
+      if (s.source === "plugin" && !pluginCommandAvailable(s)) continue;
+      const cmd = normalizeServerCommand(s);
+      merged.set(cmd.id, cmd);
+    }
   }
   SLASH_COMMANDS = Array.from(merged.values());
 }
@@ -251,15 +273,26 @@ function rebuildSlashCommands(
 /** Merge user-defined custom slash commands (from settings) into the active list.
  *  Custom definitions override built-ins; project-level commands are preserved. */
 export function applyServerCommands(serverCmds: ServerSlashCommand[]): void {
-  const project = SLASH_COMMANDS.filter((c) => c.source === "project");
-  rebuildSlashCommands(serverCmds, project);
+  _customLayer = Array.isArray(serverCmds) ? serverCmds : [];
+  rebuildSlashCommands();
 }
 
-/** Merge project-level slash commands (from .encre/commands or .claude/commands)
+/** Merge project-level and plugin slash commands (from the config snapshot)
  *  into the active list. Project definitions override built-ins and custom commands. */
 export function applyProjectCommands(projectCmds: ServerSlashCommand[]): void {
-  const custom = SLASH_COMMANDS.filter((c) => c.source !== "project" && c.source !== "bundled");
-  rebuildSlashCommands(custom, projectCmds);
+  _serverLayer = Array.isArray(projectCmds) ? projectCmds : [];
+  rebuildSlashCommands();
+}
+
+// Plugin enable/disable/uninstall flips a plugin command's availability even
+// when no new config frame carries the change yet; rebuild and notify the
+// palette listeners so the stale entry cannot stay pickable.
+if (typeof window !== "undefined") {
+  window.addEventListener(PLUGIN_STATES_CHANGED, () => {
+    if (_serverLayer.length === 0) return;
+    rebuildSlashCommands();
+    window.dispatchEvent(new CustomEvent("slash-commands-updated"));
+  });
 }
 
 /**

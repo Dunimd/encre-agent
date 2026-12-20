@@ -1,6 +1,6 @@
 ---
 name: post_execution_validation
-version: 3
+version: 4
 priority: 4.5
 condition: ~
 registers: ['work']
@@ -8,32 +8,14 @@ registers: ['work']
 
 ## Post-Execution Validation
 
-Every action must be verified before the turn ends. The Verification Ladder in Tool Execution Discipline tells you **what** to check; this section tells you **how** to structure the check. In an `answer` turn there is no artefact to verify, so this section is not in force — grounding is what carries the burden instead.
+Verify before you deliver:
 
-### Verification Protocol
+1. **Read back** any file you wrote or edited — exit code 0 is not proof the content is right.
+2. **Test** changed code with the project's real test command (from CI config, package scripts, Makefile, README); if none exists, run a compile/syntax/lint smoke check.
+3. **Inspect output** of commands you ran to confirm they did what you expected.
+4. **Map requirements:** each stated requirement has a corresponding deliverable; say so if one is unmet.
+5. **Try to falsify:** ask "what evidence would prove this wrong?" and check it.
 
-After each action (and before delivering the final response), run this checklist:
+Stop and deliver when requirements are met and checks pass; keep fixing if they fail; after a reasonable attempt, report what worked, what didn't, and next steps.
 
-1. **Read-back verification** — After writing or editing a file, read it back with `file_read` to confirm the content is correct. A tool that returned exit code 0 is not proof the file was written correctly.
-2. **Test verification** — After changing code, run the relevant tests. Take the test command from the project itself (CI config, `package.json`/`pyproject.toml` scripts, Makefile, README) instead of guessing a plausible one — a suite you invoked wrongly and that "passed" tells you nothing. If no tests exist, run a smoke check (e.g., compile, syntax check, lint).
-3. **Output verification** — After running a command, inspect the output to confirm it did what you expected. Exit code 0 is not sufficient.
-4. **Requirement mapping** — For each stated requirement in the user's request, confirm there is a corresponding deliverable in your output. If a requirement is unmet, say so.
-5. **Falsification check** — Ask yourself: "What evidence would prove this is wrong?" Then check for that evidence. If you can't think of any, you haven't verified enough.
-
-### When to Stop vs. When to Continue
-
-- **Stop and deliver** if all requirements are met and verification passes.
-- **Continue and fix** if verification finds an issue. Do not deliver broken work.
-- **Report and escalate** if you cannot fix the issue after a reasonable attempt. Say what worked, what didn't, and what you recommend next.
-
-### Verification Before Final Response
-
-Before your final response to the user, verify:
-- Every tool call had a purpose and produced the expected result
-- The user's stated requirements are all addressed
-- No assumptions were left unverified
-- The output format matches the requested format
-
-### Evidence, Not Claims
-
-A completion claim without evidence is unverified by definition. When you report something as done, **attach the proof in the same message**: the test output that passes, the file snippet that shows the change, the command output that confirms the result. If your report contains a success claim and no supporting output, either fetch the evidence or downgrade the claim to "attempted, not yet verified".
+When claiming something is done, attach the evidence in the same message (test output, file snippet, command result). Without evidence, say "attempted, not yet verified".

@@ -44,8 +44,11 @@
 # Download-and-execute chains. PowerShell runs on Linux and macOS too, so the
 #! severity=critical category=remote-exec
 # whole family is shell-independent and belongs here rather than under one OS.
+# NOTE: every alias below must end on a word boundary, never on `\s` -- a
+# command that ends the line (`... | iex`) has no trailing whitespace and used
+# to slip through as SAFE.
 \bInvoke-Expression\b
-\biex\s
+\biex\b
 \bInvoke-WebRequest\s+.*\|.*Invoke-Expression\b
 \bInvoke-RestMethod\s+.*\|.*Invoke-Expression\b
 \biwr\s+.*\|.*iex\b
@@ -53,6 +56,16 @@
 \bNew-Object\s+Net\.WebClient.*\.DownloadString\b
 \b\(New-Object\s+Net\.WebClient\).*\.DownloadFile\b
 \bStart-Process\s+.*\{.*\}.*-ArgumentList\b
+
+# Dynamic command invocation: the command word is a variable / call operator
+# rather than a literal, so no literal pattern can ever see what actually
+# runs (`$c = 'Remove-Item'; & $c -Recurse -Force C:\`).  These are shape
+# rules, so they live in [universal] and force a verdict instead of an allow.
+#! severity=high category=obfuscation
+&\s*\$\{?[A-Za-z_]
+\|\s*\$\{?[A-Za-z_]
+(?:^|[;&|(]\s*)\$\{?[A-Za-z_][A-Za-z0-9_]*\}?\s+[^=\s]
+\b(?:cmd|powershell|pwsh|bash|sh|zsh)\s+(?:/c|-c)\s+.*\$\{?[A-Za-z_]
 
 # Fork bomb -- no platform's binary is required, it is a pure shell shape, and
 # the table had no coverage of it at all.

@@ -35,10 +35,19 @@ import { send } from "../core/ws.js";
 import type { UsageStatsSessionEntry } from "../core/types.js";
 import { t, getLocale, getIntlLocale } from "../features/i18n.js";
 import { isDemoMode, demoModelName } from "../features/demo_mode.js";
-import { lucideIcon, emptyState } from "../ui/primitives.js";
+import { lucideIcon, emptyState, spinnerHtml } from "../ui/primitives.js";
+import { isDataLoading } from "../core/data-load.js";
 import { showTooltipAt, hideTooltip } from "../ui/tooltip.js";
 import { TransitionHelper } from "../ui/transition-helper.js";
 import { Settings } from "./settings.js";
+import {
+  formatConfiguredDate,
+  formatConfiguredTime,
+  formatDayKey,
+  getTimeDisplaySettings,
+  localDateParts,
+  localDayKey,
+} from "../core/format.js";
 
 export async function _renderUsageSectionImpl(this: any): Promise<void> {
     // Reentrancy guard: _renderUsageSection awaits `import("chart.js")`, so
@@ -60,7 +69,7 @@ export async function _renderUsageSectionImpl(this: any): Promise<void> {
       // Nothing visibly changed (same data push, same theme tone, same
       // grouping, same locale) and the panel already carries its rendered
       // state — skip entirely so a mere panel switch never replays the
-      // loading shimmer.
+      // loading state.
       const renderedMarker = stats
         ? el.querySelector("#usage-metrics")
         : el.querySelector("#usage-empty");
@@ -80,8 +89,27 @@ export async function _renderUsageSectionImpl(this: any): Promise<void> {
       // build time, so an in-place text patch would miss the heatmap and
       // the chart.  Wipe the panel once — the empty-state guard and
       // needsShell below then rebuild everything in the new language.
-      if (localeChanged && (el.querySelector("#usage-empty") || el.querySelector("#usage-metrics"))) {
+      if (localeChanged && (el.querySelector("#usage-empty") || el.querySelector("#usage-metrics") || el.querySelector("#usage-loading"))) {
         el.innerHTML = "";
+      }
+
+      if (!stats && isDataLoading("usage")) {
+        if (!el.querySelector("#usage-loading")) {
+          el.innerHTML = `
+            <div class="settings-section-title">
+              ${lucideIcon("chart-column", "lucide section-title-icon")}
+              <span class="section-title-text">${t("settings.usageStats")}</span>
+            </div>
+            <div class="usage-empty" id="usage-loading">${spinnerHtml()}</div>`;
+          if (typeof (window as any).lucide !== "undefined") {
+            (window as any).lucide.createIcons({ root: el });
+          }
+        }
+        this._lastUsageStatsRendered = stats;
+        this._lastUsageMutedRendered = muted;
+        this._lastUsageGroupByRendered = this._usageGroupBy;
+        this._lastUsageLocaleRendered = locale;
+        return;
       }
 
       if (!stats || stats.total_sessions === 0) {
@@ -173,7 +201,7 @@ export async function _renderUsageSectionImpl(this: any): Promise<void> {
       const chartWrap = el.querySelector("#usage-chart-wrap") as HTMLElement | null;
       const canvas = el.querySelector("#usage-bar-chart") as HTMLCanvasElement | null;
 
-      // Show the skeleton shimmer on the data regions while we recompute.
+      // Show the loading ring overlay on the data regions while we recompute.
       metricsEl?.classList.add("is-loading");
       chartWrap?.classList.remove("is-ready");
 
@@ -215,7 +243,7 @@ export async function _renderUsageSectionImpl(this: any): Promise<void> {
               responsive: true,
               maintainAspectRatio: false,
               interaction: { mode: "index", intersect: false },
-              // The shimmer placeholder already conveys "loading"; disable the
+              // The loading ring overlay already conveys "loading"; disable the
               // chart's own entry animation so switching/refreshing doesn't
               // re-flicker the bars.
               animation: false,
@@ -276,7 +304,7 @@ export async function _renderUsageSectionImpl(this: any): Promise<void> {
         this._usageBarChart.update();
       }
 
-      // Reveal the data: drop the shimmer.
+      // Reveal the data: drop the loading overlay.
       metricsEl?.classList.remove("is-loading");
       requestAnimationFrame(() => chartWrap?.classList.add("is-ready"));
       this._lastUsageStatsRendered = stats;
@@ -292,13 +320,13 @@ export async function _renderUsageSectionImpl(this: any): Promise<void> {
     }
 }
 
-/** Build one metric cell (value + label) with a hidden shimmer bar that is
+/** Build one metric cell (value + label) with a hidden spinner that is
  * revealed only while the metrics row is in its loading state. */
 export function _metricHtmlImpl(this: any, id: string, value: string | number, labelKey: string): string {
     return `
           <div class="usage-metric">
             <span class="usage-metric-value" id="${id}">${value}</span>
-            <span class="usage-metric-shimmer" aria-hidden="true"></span>
+            <span class="usage-metric-spinner">${spinnerHtml()}</span>
             <span class="usage-metric-label">${t(labelKey)}</span>
           </div>`;
 }
@@ -456,7 +484,7 @@ export function _applyUsageGroupingImpl(this: any, mode: "model" | "channel"): v
       const legendEl = el.querySelector(".usage-legend") as HTMLElement | null;
 
       // Cross-fade (by-model ⇄ by-channel) instead of a loading flicker: fade
-      // the chart, its title and the legend out (the shimmer stays hidden
+      // the chart, its title and the legend out (the loading ring stays hidden
       // because .is-ready is never removed), swap the data while invisible,
       // then fade the new state back in — a dissolve like the app's
       // mode-switch motion.
@@ -493,10 +521,15 @@ export function _applyUsageGroupingImpl(this: any, mode: "model" | "channel"): v
  * declarative `ui` spec (gateway status payload) is the single source of
  * truth, so uninstalling a plugin removes its label instead of leaving a
  * stale entry behind.  Only execution-mode labels (not adapters) stay
- * local, and unknown channels fall back to their raw id. */
+ * local, and unknown channels fall back to their raw id.
+ *
+ * The two desktop kinds speak the app's canonical mode names -- `mode.normal`
+ * (通用 / General) and `mode.workspace` (工作 / Work).  No surface may show a
+ * raw wire value or a merged "general work" label: a conversation is either
+ * general or work. */
 export function _channelDisplayNameImpl(this: any, channel: string): string {
     const modes: Record<string, string> = {
-      normal: t("settings.modeNormal"),
+      normal: t("mode.normal"),
       workspace: t("mode.workspace"),
       sub_agent: t("settings.modeAutomation"),
     };
@@ -512,11 +545,7 @@ export function _channelDisplayNameImpl(this: any, channel: string): string {
 /** YYYY-MM-DD key for grouping sessions by calendar day (local time). */
 export function _formatDayKeyImpl(this: any, timestamp: number): string {
     if (!timestamp || timestamp <= 0) return "";
-    const d = new Date(timestamp * 1000);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${y}-${m}-${day}`;
+    return localDayKey(timestamp * 1000);
 }
 
 /**
@@ -556,12 +585,7 @@ export function _renderUnifiedDailyBarChartImpl(
         </div>
         <div class="usage-chart-canvas-wrap" id="usage-chart-wrap">
           <canvas id="usage-bar-chart"></canvas>
-          <div class="usage-chart-shimmer" aria-hidden="true">
-            <span class="usage-shimmer-bar bar-1"></span>
-            <span class="usage-shimmer-bar bar-2"></span>
-            <span class="usage-shimmer-bar bar-3"></span>
-            <span class="usage-shimmer-bar bar-4"></span>
-          </div>
+          <div class="usage-chart-loading" aria-hidden="true">${spinnerHtml()}</div>
         </div>
         <div class="usage-legend">${model.legendHtml}</div>
       </div>`;
@@ -570,11 +594,7 @@ export function _renderUnifiedDailyBarChartImpl(
 /** "2026-06-22" -> "Jun 22" for compact X-axis labels. */
 export function _shortDayImpl(this: any, iso: string): string {
     if (!iso) return "";
-    const parts = iso.split("-");
-    if (parts.length !== 3) return iso;
-    const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-    if (isNaN(d.getTime())) return iso;
-    return d.toLocaleDateString(getIntlLocale(), { month: "short", day: "numeric" });
+    return formatDayKey(iso);
 }
 
 /**
@@ -606,11 +626,9 @@ export function _renderUsageHeatmapImpl(this: any, sessions: UsageStatsSessionEn
     for (const s of sessions) {
       const ts = s.last_active || s.first_active;
       if (!ts) continue;
-      const d = new Date(ts * 1000);
-      if (isNaN(d.getTime())) continue;
       const dayKey = this._formatDayKey(ts);
       if (!dayKey) continue;
-      const block = Math.floor(d.getHours() / BLOCK_HOURS);
+      const block = Math.floor(localDateParts(ts * 1000).hour / BLOCK_HOURS);
       cellTokens[`${dayKey}|${block}`] = (cellTokens[`${dayKey}|${block}`] || 0) + (s.total_tokens || 0);
     }
 
@@ -621,24 +639,25 @@ export function _renderUsageHeatmapImpl(this: any, sessions: UsageStatsSessionEn
     const activeTs = sessions.map(s => (s.last_active || s.first_active) * 1000).filter(t => t);
     const latestMs = Math.max(...activeTs);
     const earliestMs = Math.min(...activeTs);
-    const latestDate = new Date(latestMs);
-    const earliestDate = new Date(earliestMs);
+    const utcDay = (ms: number): Date => {
+      const p = localDateParts(ms);
+      return new Date(Date.UTC(p.year, p.month - 1, p.day));
+    };
+    const earliestDate = utcDay(earliestMs);
+    const endDate = utcDay(latestMs);
     let startDate = new Date(earliestDate);
-    startDate.setHours(0, 0, 0, 0);
-    const endDate = new Date(latestDate);
-    endDate.setHours(0, 0, 0, 0);
     const totalDays = Math.round((endDate.getTime() - startDate.getTime()) / 86400000) + 1;
     let numDays = totalDays;
     if (numDays < MIN_DAYS) {
       // Pad backwards so we always show at least MIN_DAYS columns.
       const newStart = new Date(endDate);
-      newStart.setDate(newStart.getDate() - (MIN_DAYS - 1));
+      newStart.setUTCDate(newStart.getUTCDate() - (MIN_DAYS - 1));
       startDate = newStart;
       numDays = MIN_DAYS;
     } else if (numDays > MAX_DAYS) {
       // Crop to the most recent MAX_DAYS so the chart stays readable.
       const newStart = new Date(endDate);
-      newStart.setDate(newStart.getDate() - (MAX_DAYS - 1));
+      newStart.setUTCDate(newStart.getUTCDate() - (MAX_DAYS - 1));
       startDate = newStart;
       numDays = MAX_DAYS;
     }
@@ -716,12 +735,12 @@ export function _renderUsageHeatmapImpl(this: any, sessions: UsageStatsSessionEn
     let lastMonth = -1;
     for (let d = 0; d < numDays; d++) {
       const colDate = new Date(startDate);
-      colDate.setDate(colDate.getDate() + d);
-      const m = colDate.getMonth();
+      colDate.setUTCDate(colDate.getUTCDate() + d);
+      const m = colDate.getUTCMonth();
       if (m !== lastMonth) {
         lastMonth = m;
         const x = PL + d * stride + cellW / 2;
-        const label = colDate.toLocaleDateString(loc, { month: "short" });
+        const label = colDate.toLocaleDateString(loc, { month: "short", timeZone: "UTC" });
         labelInfos.push({ x, label });
       }
     }
@@ -753,11 +772,19 @@ export function _renderUsageHeatmapImpl(this: any, sessions: UsageStatsSessionEn
     // The native SVG <title> is replaced by data-tooltip so our global
     // custom tooltip (tooltip.ts) renders the hover hint instead.
     const cells: string[] = [];
+    const clockFormat = getTimeDisplaySettings().timeFormat;
+    const formatHour = (hour: number): string => {
+      if (clockFormat === "12h") {
+        return `${hour % 12 || 12}:00 ${hour < 12 ? "AM" : "PM"}`;
+      }
+      return `${String(hour).padStart(2, "0")}:00`;
+    };
     for (let d = 0; d < numDays; d++) {
       const colDate = new Date(startDate);
-      colDate.setDate(colDate.getDate() + d);
-      const dayKey = this._formatDayKey(Math.floor(colDate.getTime() / 1000));
+      colDate.setUTCDate(colDate.getUTCDate() + d);
+      const dayKey = `${colDate.getUTCFullYear()}-${String(colDate.getUTCMonth() + 1).padStart(2, "0")}-${String(colDate.getUTCDate()).padStart(2, "0")}`;
       const isToday = dayKey === todayKey;
+      const dayLabel = formatDayKey(dayKey);
       for (let b = 0; b < BLOCKS; b++) {
         const v = cellTokens[`${dayKey}|${b}`] || 0;
         const x = PL + d * stride;
@@ -765,9 +792,10 @@ export function _renderUsageHeatmapImpl(this: any, sessions: UsageStatsSessionEn
         const fill = pickColor(v);
         const startH = b * BLOCK_HOURS;
         const endH = startH + BLOCK_HOURS;
+        const rangeLabel = `${formatHour(startH)}–${formatHour(endH)}`;
         const tooltip = v > 0
-          ? `${dayKey} ${String(startH).padStart(2, "0")}:00–${String(endH).padStart(2, "0")}:00\n${this._formatNumber(v)} tokens`
-          : `${dayKey} ${String(startH).padStart(2, "0")}:00–${String(endH).padStart(2, "0")}:00\n${t("settings.usageNoActivity")}`;
+          ? `${dayLabel} ${rangeLabel}\n${this._formatNumber(v)} tokens`
+          : `${dayLabel} ${rangeLabel}\n${t("settings.usageNoActivity")}`;
         // Empty cells get a hairline border so the grid is visible
         // even on a fully-empty day.  Today's column gets a slightly
         // thicker green ring on the topmost block (b=0) to anchor the
@@ -998,13 +1026,10 @@ export function _renderSvgToolBarImpl(this: any, entries: [string, number][], se
  * @returns Locale-formatted date string, or "" when absent. */
 export function _formatSessionDateImpl(this: any, timestamp: number): string {
     if (!timestamp || timestamp <= 0) return "";
-    const d = new Date(timestamp * 1000);
-    const loc = getIntlLocale();
-    const now = Date.now();
-    if (now - timestamp * 1000 < 86400000) {
-      return d.toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit" });
+    if (Date.now() - timestamp * 1000 < 86400000) {
+      return formatConfiguredTime(timestamp * 1000);
     }
-    return d.toLocaleDateString(loc, { month: "short", day: "numeric" });
+    return formatConfiguredDate(timestamp * 1000);
 }
 
 /** Format a count into a compact human-readable string (e.g. "1.2M", "3.4k").

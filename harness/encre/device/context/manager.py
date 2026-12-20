@@ -80,26 +80,32 @@ class DeviceContextManager:
         self._catalog: str = ""
 
     def _resolve_providers(self) -> list[Any]:
-        """Providers active under the LIVE config (empty whitelist = all on)."""
-        whitelist: list[str] = getattr(self._config, "device_context_providers", []) or []
-        if not whitelist:
-            return list(_DEFAULT_PROVIDERS)
-        return [p for p in _DEFAULT_PROVIDERS if p.name in whitelist]
+        """Providers active under the LIVE device permission settings."""
+        from encre.device.permissions import is_device_provider_allowed
+
+        return [
+            p
+            for p in _DEFAULT_PROVIDERS
+            if is_device_provider_allowed(p.name, self._config)
+        ]
 
     async def build_catalog(self) -> str:
         # Live-read the config so a settings toggle takes effect on the next
         # run: ``self._config`` is the same object the configure handler
         # mutates, so no loop reconstruction is needed.
-        if not getattr(self._config, "device_context_enabled", True):
-            # Drop the in-memory catalog so get_catalog() (and the prompt
-            # block built from it) goes empty immediately.
+        master_on = bool(getattr(self._config, "device_context_enabled", True))
+        providers = self._resolve_providers() if master_on else []
+        if not master_on or not providers:
+            # Master switch off or every category denied: drop the in-memory
+            # catalog so get_catalog() (and the prompt block built from it)
+            # goes empty immediately.
+            self._providers = providers
             self._catalog = ""
             self._cached_data = None
             return ""
-        providers = self._resolve_providers()
         if providers != self._providers:
-            # Whitelist changed since the catalog was built: rebuild from a
-            # fresh collection instead of reusing the stale shape.
+            # Permission map changed since the catalog was built: rebuild from
+            # a fresh collection instead of reusing the stale shape.
             self._providers = providers
             self._catalog = ""
             self._cached_data = None

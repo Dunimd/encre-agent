@@ -76,7 +76,7 @@ from encre.server.protocol import (
     ClientRenameSession,
     ClientUnarchiveSession,
 )
-from encre.server.session_manager import EMBER_SESSION_ID
+from encre.server.session_manager import FIRMIANA_SESSION_ID
 
 logger = logging.getLogger("encre.transport.ws")
 
@@ -226,7 +226,7 @@ class SessionsHandlers:
                     return []
                 candidates: list[tuple[str, str, dict[str, Any], str, dict[str, Any]]] = []
                 for sid, entry in ws_index.items():
-                    if sid == EMBER_SESSION_ID:
+                    if sid == FIRMIANA_SESSION_ID:
                         continue
                     ech = entry.get("channel", "workspace") or "workspace"
                     if ech in ("automation", "sub_agent"):
@@ -295,7 +295,7 @@ class SessionsHandlers:
                     if isinstance(g_index, dict):
                         global_sess_dir = str(get_data_dir("sessions"))
                         for sid, entry in g_index.items():
-                            if sid == EMBER_SESSION_ID:
+                            if sid == FIRMIANA_SESSION_ID:
                                 continue
                             if sid in active_ids:
                                 continue

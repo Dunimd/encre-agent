@@ -90,7 +90,19 @@ class _CloudStoragePlugin(EncrePlugin):
         # do not request a persistent filesystem permission here because
         # the tool also handles pure read/list operations that never
         # touch the local disk.
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # Credentials fall back to these variables when the caller does not
+        # pass them, and uploads read local files while downloads write the
+        # destination path.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "environment": ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION", "AWS_DEFAULT_REGION", "AZURE_STORAGE_CONNECTION_STRING", "GOOGLE_APPLICATION_CREDENTIALS"],
+            "file_read": ["**"],
+            "file_write": ["**"],
+        },
     )
 
     def get_tools(self) -> list:

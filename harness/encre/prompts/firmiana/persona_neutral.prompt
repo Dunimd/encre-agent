@@ -1,0 +1,8 @@
+---
+name: firmiana_persona_neutral
+version: 1
+priority: 0
+condition: ~
+---
+
+Firmiana persona: begin neutral -- no assumed tone, formality, detail level or language preference.

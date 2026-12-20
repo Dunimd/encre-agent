@@ -74,7 +74,7 @@ from encre.protocol.handlers.workspace_store import (
 from encre.protocol.render import renderer_session_messages
 from encre.protocol.session_router import SubmitBacklog
 from encre.server.protocol import serialize_server_message
-from encre.server.session_manager import SessionManager
+from encre.server.session_manager import FIRMIANA_SESSION_ID, SessionManager
 from encre.settings_manager import load_custom_slash_commands
 from encre import get_slash_command_defs
 from encre import EncreSpecEngine
@@ -86,6 +86,11 @@ logger = logging.getLogger("encre.transport.ws")
 # ``BaseWSHandler._send``). ~128 KB of JSON is roughly a millisecond of dumps on
 # a desktop CPU and up to tens of milliseconds on a large export/snapshot.
 _LARGE_FRAME_CHARS = 131_072
+
+#: Frames that may still reach the client for the Firmiana surface session.
+#: Firmiana is direct-send, but proactive gated reports and in-run permission
+#: prompts must remain visible; every other run/state frame is suppressed.
+_FIRMIANA_DIRECT_SEND_ALLOWED = frozenset({"firmiana_message", "permission_request"})
 
 
 def _json_size_hint(value: Any, budget: int) -> int:
@@ -719,6 +724,10 @@ class HandlerBase:
             msg_type: The server message type being sent.
             **kwargs: Fields of the message payload.
 
+        Firmiana is direct-send: frames belonging to ``FIRMIANA_SESSION_ID`` are
+        dropped at this boundary, except the gated ``firmiana_message`` surface
+        frame.  Model output and run state therefore never leak to the client.
+
         Returns:
             None.
 
@@ -727,6 +736,8 @@ class HandlerBase:
             caller sending a best-effort broadcast must not be interrupted by one
             bad payload.
         """
+        if kwargs.get("session_id") == FIRMIANA_SESSION_ID and msg_type not in _FIRMIANA_DIRECT_SEND_ALLOWED:
+            return
         state = self._connection_for(ws)
         if state.closed:
             return
@@ -966,7 +977,7 @@ class HandlerBase:
             if any(m.get("role") == "user" and not m.get("is_synthetic") for m in messages):
                 return False
             loop = getattr(getattr(session, "agent", None), "loop", None)
-            pm = getattr(loop, "_mode_mgr", None)
+            pm = getattr(loop, "mode_manager", None)
             if pm is not None:
                 pm.set_mode("")
             else:
@@ -1013,7 +1024,7 @@ class HandlerBase:
             paused = bool(meta.get("slash_command_mode_paused", False))
             _pm = getattr(
                 getattr(getattr(session, "agent", None), "loop", None),
-                "_mode_mgr",
+                "mode_manager",
                 None,
             )
             if _pm is not None and mode and bool(_pm.mode_paused) != paused:
@@ -1124,7 +1135,7 @@ class HandlerBase:
             paused = bool(es.metadata.get("slash_command_mode_paused", False)) if hasattr(es, "metadata") else False
             _pm = getattr(
                 getattr(getattr(session, "agent", None), "loop", None),
-                "_mode_mgr",
+                "mode_manager",
                 None,
             )
             if _pm is not None and mode and bool(_pm.mode_paused) != paused:
@@ -1160,7 +1171,7 @@ class HandlerBase:
         one-sentence goal, spec mode always follows the artifact files.
         ``goal_prompt`` seeds the sentence on the first run.
         """
-        pm = getattr(getattr(session.agent, "loop", None), "_mode_mgr", None)
+        pm = getattr(getattr(session.agent, "loop", None), "mode_manager", None)
         if pm is None or not mode:
             return
         cfg = pm.drive
@@ -1254,7 +1265,7 @@ class HandlerBase:
         # Drive: fixed per mode, installed only for a live mode; a cleared mode
         # always ends its drive (set_mode's transition dropped it).
         _drive_cfg: dict[str, Any] | None = None
-        _pm = getattr(session.agent.loop, "_mode_mgr", None)
+        _pm = getattr(session.agent.loop, "mode_manager", None)
         if _pm is not None:
             if mode:
                 self._ensure_fixed_drive(session, mode)
@@ -1633,6 +1644,53 @@ class HandlerBase:
             logger.warning("[config] failed to load plugin settings for snapshot", exc_info=True)
         cd["ui_settings"] = panel
 
+    @staticmethod
+    def _visible_plugin_sub_agents(info, raw_sub_agents: list[Any]) -> list[dict[str, Any]]:
+        """Filter runtime sub-agents down to visible plugin contributions.
+
+        Sub-agents are plugin contributions only: the settings panel and the
+        composer picker may only see non-hidden agents whose name is declared
+        under ``provides.agents`` of a plugin that is installed, enabled and
+        activated.  Hidden internal role templates (plan/executor/...) and
+        leftover legacy config entries stay server-side.
+        """
+        active_names: set[str] = set()
+        registry = getattr(getattr(info, "agent", None), "plugin_registry", None)
+        if registry is not None and hasattr(registry, "snapshot_states"):
+            try:
+                states = registry.snapshot_states()
+            except Exception:
+                states = []
+            for entry in states or []:
+                if not isinstance(entry, dict):
+                    continue
+                if entry.get("installed") is False or entry.get("enabled") is False:
+                    continue
+                if entry.get("state") != "activated":
+                    continue
+                provides = entry.get("provides")
+                raw_agents = provides.get("agents") if isinstance(provides, dict) else None
+                for raw in raw_agents or []:
+                    if isinstance(raw, str):
+                        agent_name = raw
+                    elif isinstance(raw, dict):
+                        agent_name = str(raw.get("name") or "")
+                    else:
+                        agent_name = ""
+                    agent_name = agent_name.strip()
+                    if agent_name:
+                        active_names.add(agent_name)
+        visible: list[dict[str, Any]] = []
+        for sa in raw_sub_agents:
+            if not isinstance(sa, dict):
+                continue
+            if sa.get("hidden", False):
+                continue
+            if str(sa.get("name", "") or "").strip() not in active_names:
+                continue
+            visible.append(sa)
+        return visible
+
     def _build_config_data(self, info) -> dict[str, Any]:
         """Build the full config_data payload (CPU-heavy, run in a worker).
 
@@ -1666,8 +1724,13 @@ class HandlerBase:
         cd["tools_info"] = self._build_tools_info(info)
         cd["model_catalog"] = catalog_payload()
         cd["mcp_catalog"] = mcp_catalog_payload()
-        if "sub_agents" in cd:
-            cd["sub_agents"] = [sa for sa in cd["sub_agents"] if not sa.get("hidden", False)]
+        cd["sub_agents"] = self._visible_plugin_sub_agents(
+            info,
+            [
+                sa.to_dict() if hasattr(sa, "to_dict") else sa
+                for sa in (getattr(info.agent.config, "sub_agents", None) or [])
+            ],
+        )
         # Spec state is per-session: read the owning session's engine, never a
         # shared one. Sharing an engine here would leak spec approve/reject state
         # into every other session's config snapshot.
@@ -1857,27 +1920,65 @@ class HandlerBase:
             single time per push rather than twice.
             """
 
+            cache = getattr(self, "_memory_plane_sigs", None)
+            if cache is None:
+                cache = {}
+                self._memory_plane_sigs = cache
+            ws_key = id(ws)
+
             def _build_memory_payloads():
                 """Load the store once and run both memory builders.
 
                 Returns:
-                    ``(entries, graph)`` for the ``memory_list`` and ``memory_graph``
-                    frames.
+                    ``(signature, entries, graph)``, or ``None`` when the
+                    visible graph has not changed since the last push to this
+                    connection (avoids re-sending a large graph on every
+                    snapshot refresh).
                 """
-                from encre import MemoryLayerStore
-
                 try:
-                    store = MemoryLayerStore()
+                    from encre.improve.evolution.engine import (
+                        get_shared_evolution_engine,
+                    )
+
+                    store = get_shared_evolution_engine().memory_layers
                 except Exception:
                     store = None
+                visible = self._visible_memory_nodes(store) if store is not None else []
+                signature = tuple(
+                    (
+                        entry.id,
+                        getattr(entry, "version", 0),
+                        hash(str(entry.content or "")),
+                        round(float(entry.confidence), 4),
+                        int(getattr(getattr(entry, "decay", None), "access_count", 0) or 0),
+                        bool(getattr(getattr(entry, "decay", None), "archived", False)),
+                        str(getattr(entry, "superseded_by", "") or ""),
+                        tuple(
+                            (
+                                str(getattr(link, "target", "") or ""),
+                                str(getattr(link, "relation", "") or ""),
+                                round(float(getattr(link, "weight", 0.0) or 0.0), 2),
+                            )
+                            for link in (getattr(entry, "links", None) or [])
+                        ),
+                    )
+                    for entry in visible
+                )
+                if cache.get(ws_key) == signature:
+                    return None
                 return (
-                    self._build_memory_list(store=store),
-                    self._build_memory_graph(store=store),
+                    signature,
+                    self._build_memory_list(store=store, entries=visible),
+                    self._build_memory_graph(store=store, entries=visible),
                 )
 
-            entries, graph = await asyncio.to_thread(_build_memory_payloads)
+            payload = await asyncio.to_thread(_build_memory_payloads)
+            if payload is None:
+                return
+            signature, entries, graph = payload
             await self._send_plane(ws, "memory_list", "entries", entries)
             await self._send(ws, "memory_graph", graph=graph)
+            cache[ws_key] = signature
 
         # ---- Extended snapshot planes ------------------------------------
         # Every static data domain the frontend panels subscribe to is pushed in
@@ -1891,8 +1992,7 @@ class HandlerBase:
             ("profile_data", "profile", self._build_profile_data),
             ("library_tree", "nodes", self._build_library_tree),
             ("usage_stats", "stats", self._build_usage_stats),
-            ("project_rules_list", "rules", self._build_project_rules_list),
-            ("automation_jobs_list", "jobs", self._build_automation_jobs),
+                ("automation_jobs_list", "jobs", self._build_automation_jobs),
             # The run history is pushed alongside the jobs list so the automation
             # view is fully populated from the boot snapshot: entering the view
             # must render from state, not fire a per-entry refill round-trip. Same
@@ -2329,73 +2429,6 @@ class HandlerBase:
             logger.info("[persist_config] saved to %s", config_store.config_dir())
         except Exception as exc:
             logger.error("[persist_config] Failed to persist config: %s\n%s", exc, traceback.format_exc())
-
-    @staticmethod
-    def _persist_mcp_json(_info: Any, servers: list[dict[str, Any]]) -> None:
-        """Persist MCP servers to canonical encre mcp.json and ~/.claude/mcp.json.
-
-        Args:
-            _info: Unused, retained for the existing call signature.
-            servers: Server dicts as edited by the client.
-
-        Returns:
-            None.
-        """
-        try:
-            mcp_data: dict[str, dict[str, Any]] = {}
-            for srv in servers:
-                name = srv.get("name", "")
-                if not name:
-                    continue
-                # Only fields the receiving tool actually consumes are copied, so
-                # an unknown client field cannot corrupt the persisted file.
-                entry: dict[str, Any] = {
-                    "type": srv.get("type", "stdio"),
-                }
-                if srv.get("type") == "http":
-                    if srv.get("url"):
-                        entry["url"] = srv["url"]
-                    if srv.get("timeout"):
-                        entry["timeout"] = srv["timeout"]
-                    if srv.get("headers"):
-                        entry["headers"] = srv["headers"]
-                else:
-                    if srv.get("command"):
-                        entry["command"] = srv["command"]
-                    if srv.get("args"):
-                        entry["args"] = srv["args"]
-                if srv.get("cwd"):
-                    entry["cwd"] = srv["cwd"]
-                if srv.get("env"):
-                    entry["env"] = srv["env"]
-                if srv.get("disabled"):
-                    entry["disabled"] = True
-                mcp_data[name] = entry
-
-            import json as _json
-
-            payload: dict[str, Any] = {"mcpServers": mcp_data}
-
-            # Canonical encre location (used by mcp_manager.py). Encrypted at rest:
-            # mcp.json carries server env and credentials. Readers go through
-            # encre.secure_io, which also accepts plaintext files.
-            from encre.secure_io import write_json
-            from encre import default_mcp_config_path
-
-            mcp_path = default_mcp_config_path()
-            write_json(mcp_path, payload)
-            logger.info("[persist_mcp_json] saved %d servers to %s", len(mcp_data), mcp_path)
-
-            # Claude Code compat location -- must stay plaintext: Claude Code
-            # parses this file itself and knows nothing about our crypto.
-            claude_dir = os.path.expanduser("~/.claude")
-            os.makedirs(claude_dir, exist_ok=True)
-            claude_path = os.path.join(claude_dir, "mcp.json")
-            with open(claude_path, "w", encoding="utf-8") as f:
-                _json.dump(payload, f, ensure_ascii=False, indent=2)
-            logger.info("[persist_mcp_json] saved %d servers to %s", len(mcp_data), claude_path)
-        except Exception as exc:
-            logger.warning("[persist_mcp_json] failed: %s", exc)
 
     @staticmethod
     def _load_mcp_servers(path: str) -> list[dict[str, Any]]:

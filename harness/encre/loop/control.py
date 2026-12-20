@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -71,6 +72,25 @@ class LoopControlMixin:
     ``AgentEvent`` streams (``__review__`` / ``__spec_data__``) that
     the renderer displays as review cards.
     """
+
+    # ── Public control-surface accessors ───────────────────────
+    # Product and protocol layers use these instead of reaching into the
+    # loop's private ``_state_mgr`` / ``_mode_mgr`` / prompt cache fields.
+
+    @property
+    def state_manager(self) -> Any:
+        """Return the loop's turn-state manager."""
+        return self._state_mgr
+
+    @property
+    def mode_manager(self) -> Any:
+        """Return the loop's mode manager."""
+        return self._mode_mgr
+
+    def clear_prompt_cache(self) -> None:
+        """Drop the cached system prompt so the next turn rebuilds it."""
+        self._sys_prompt_cache = None
+        self._sys_prompt_cache_key = None
 
     # ── ModeManager bridge properties ──────────────────────────
     # External code (executor.py, _run_impl inline sites) accesses

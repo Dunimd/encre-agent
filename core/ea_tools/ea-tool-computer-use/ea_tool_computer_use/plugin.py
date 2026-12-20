@@ -88,7 +88,21 @@ class _ComputerPlugin(EncrePlugin):
         # The tool controls the OS at runtime. Physical input (pointer moves,
         # focus stealing) is opt-in per call through ``headed``; the sandbox
         # layer still confines paths and commands.
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # The binary installer writes into the data root, screenshots are
+        # read back from a temp directory, and both the MCP runner and the
+        # sub-command runner spawn the desktop binary (path overridable via
+        # ``ENCRE_COMPUTER_BINARY``), so the program list stays open.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "environment": ["ENCRE_COMPUTER_BINARY", "ENCRE_DATA_DIR"],
+            "file_read": ["**"],
+            "file_write": ["**"],
+            "process_spawn": ["*"],
+        },
     )
 
     def get_tools(self) -> list:

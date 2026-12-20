@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -51,12 +52,13 @@ from encre.scheduler_models import (
 )
 from encre.storage.io import read_text as read_stored_text
 from encre.storage.io import write_text as write_stored_text
+from encre.time_format import format_datetime
 
 logger = get_logger("encre.scheduler")
 
 
 class CommitmentWatcher:
-    """Core-side consumer of the Ember governor's commitment announcements.
+    """Core-side consumer of the Firmiana governor's commitment announcements.
 
     The governor's single commitment scan (harness side) writes the stage
     metadata and announces each transition as a ``commitment_due`` surface
@@ -360,7 +362,6 @@ class EncreScheduler:
         job.metadata["tag"] = tag
         job.model_index = model_index
         job._agent_config = agent_config
-        job.fail_count = 0
         job.state = JobState.PENDING
         if push_gateways is not None:
             job.push_gateways = push_gateways
@@ -479,12 +480,84 @@ class EncreScheduler:
         self._latest_cache_at = now
         return dict(latest)
 
+    def _failure_streak(self, job_id: str, *, ignore_active: bool = True) -> int:
+        """Count consecutive failed terminal firings for ``job_id``.
+
+        Active firings are skipped when ``ignore_active`` is true so callers
+        inside a running execution see the streak of prior terminal outcomes.
+        """
+        count = 0
+        for entry in self.get_execution_history():
+            if entry.job_id != job_id:
+                continue
+            if entry.state in ("RUNNING", "PENDING"):
+                if ignore_active:
+                    continue
+                break
+            if entry.state == "FAILED":
+                count += 1
+            else:
+                break
+        return count
+
+    def _project_job(
+        self,
+        job: ScheduledJob,
+        history: list[JobExecution] | None = None,
+    ) -> ScheduledJob:
+        """Build the read-only runtime view of one job definition.
+
+        Runtime state, last result, failure streak, session identity and last
+        firing time are derived from durable ``scheduler_run`` records.  The
+        stored definition owns only schedule configuration, the ``CANCELLED``
+        lifecycle flag, and the recurring ``last_fired`` schedule cursor.
+        """
+        entries = history if history is not None else self.get_execution_history()
+        records = [entry for entry in entries if entry.job_id == job.id]
+        latest = records[0] if records else None
+        fail_streak = 0
+        for entry in records:
+            if entry.state == "FAILED":
+                fail_streak += 1
+            elif entry.state in ("COMPLETED", "CANCELLED"):
+                break
+        if job.state == JobState.CANCELLED:
+            state = JobState.CANCELLED
+        elif latest is None:
+            state = JobState.PENDING
+        elif latest.state in ("RUNNING", "PENDING"):
+            state = JobState.RUNNING if latest.state == "RUNNING" else JobState.PENDING
+        elif job.schedule_type == ScheduleType.ONE_SHOT:
+            if latest.state == "COMPLETED":
+                state = JobState.COMPLETED
+            elif latest.state == "CANCELLED":
+                state = JobState.CANCELLED
+            else:
+                state = JobState.FAILED
+        else:
+            state = (
+                JobState.FAILED
+                if latest.state == "FAILED" and fail_streak >= job.max_failures
+                else JobState.PENDING
+            )
+        last_fired = job.last_fired
+        if latest is not None and (last_fired is None or latest.time > last_fired):
+            last_fired = latest.time
+        return replace(
+            job,
+            state=state,
+            last_fired=last_fired,
+            last_result=latest.result if latest is not None else None,
+            fail_count=fail_streak,
+            session_id=latest.session_id if latest is not None else None,
+        )
+
     def projected_job_state(
         self,
         job: ScheduledJob,
         latest: JobExecution | None = None,
     ) -> JobState:
-        """Overlay an active durable firing on the job definition state.
+        """Overlay durable firing projections on the job definition state.
 
         ``RUNNING`` is never persisted as a separate local authority: it is
         derived from the durable firing record. Queued and waiting claims are
@@ -492,16 +565,28 @@ class EncreScheduler:
         label for work that has not produced a terminal result yet.
         """
         if latest is None:
-            latest = self.latest_executions().get(job.id)
-        if latest is not None and latest.state in {"RUNNING", "PENDING"}:
+            return self._project_job(job).state
+        if job.state == JobState.CANCELLED:
+            return JobState.CANCELLED
+        if latest.state in {"RUNNING", "PENDING"}:
             return JobState.RUNNING if latest.state == "RUNNING" else JobState.PENDING
-        return job.state
+        if job.schedule_type == ScheduleType.ONE_SHOT:
+            if latest.state == "COMPLETED":
+                return JobState.COMPLETED
+            if latest.state == "CANCELLED":
+                return JobState.CANCELLED
+            return JobState.FAILED
+        if latest.state == "FAILED" and self._failure_streak(job.id) >= job.max_failures:
+            return JobState.FAILED
+        return JobState.PENDING
 
     def cancel_all(self) -> int:
         """Cancel all jobs. Returns count of cancelled jobs."""
         count = 0
+        history = self.get_execution_history()
         for job in self._jobs.values():
-            if job.state in (JobState.PENDING, JobState.RUNNING):
+            view = self._project_job(job, history)
+            if view.state in (JobState.PENDING, JobState.RUNNING):
                 job.state = JobState.CANCELLED
                 count += 1
         if self._durable_path and count > 0:
@@ -517,7 +602,7 @@ class EncreScheduler:
         job = self._jobs.get(job_id)
         if job is None:
             return None
-        return replace(job, state=self.projected_job_state(job))
+        return self._project_job(job)
 
     def list_jobs(self, state: JobState | None = None, include_finished: bool = False) -> list[ScheduledJob]:
         """List projected job views, optionally filtered by runtime state.
@@ -527,11 +612,8 @@ class EncreScheduler:
         By default, CANCELLED jobs and completed/failed ONE_SHOT jobs are
         excluded to avoid cluttering the UI with stale entries.
         """
-        latest = self.latest_executions()
-        jobs = [
-            replace(job, state=self.projected_job_state(job, latest.get(job.id)))
-            for job in self._jobs.values()
-        ]
+        history = self.get_execution_history()
+        jobs = [self._project_job(job, history) for job in self._jobs.values()]
         if state is not None:
             jobs = [j for j in jobs if j.state == state]
         elif not include_finished:
@@ -593,11 +675,11 @@ class EncreScheduler:
                 # Durable record files are read on a worker thread: a large
                 # history must never stall the shared event loop that also
                 # serves chat streaming.
-                latest = await asyncio.to_thread(self.latest_executions)
+                history = await asyncio.to_thread(self.get_execution_history)
 
                 for job in self._jobs.values():
-                    projected_state = self.projected_job_state(job, latest.get(job.id))
-                    if projected_state is not JobState.PENDING:
+                    view = self._project_job(job, history)
+                    if view.state is not JobState.PENDING:
                         continue
                     if job.suspended:
                         continue
@@ -614,7 +696,8 @@ class EncreScheduler:
                         # "every minute" would return now+60s on every call,
                         # making now >= next_fire *always* false -- the job
                         # would never fire).
-                        next_fire = job.cron.next_fire(job.created_at) if job.last_fired is None else job.cron.next_fire(job.last_fired)
+                        cursor = max(job.last_fired or 0.0, view.last_fired or 0.0)
+                        next_fire = job.cron.next_fire(job.created_at) if cursor <= 0 else job.cron.next_fire(cursor)
                         if next_fire and now >= next_fire:
                             if next_fire >= self._started_at:
                                 # The scheduled occurrence fell within this
@@ -628,15 +711,15 @@ class EncreScheduler:
                                 # process was offline (e.g. the app was
                                 # started after the scheduled time). Never
                                 # fire a missed occurrence on startup: advance
-                                # last_fired past it so the job is armed for
-                                # the next future occurrence instead.
+                                # the durable schedule cursor past it so the
+                                # job is armed for the next future occurrence.
                                 logger.info(
                                     "[scheduler] recurring job {} (name={}) skipped a missed"
                                     " occurrence at {} (scheduler was offline);"
                                     " will wait for the next scheduled time",
                                     job.id,
                                     job.name,
-                                    time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(next_fire)),
+                                    format_datetime(next_fire, seconds=True),
                                 )
                                 job.last_fired = next_fire
                         else:
@@ -645,7 +728,7 @@ class EncreScheduler:
                                 job.id,
                                 next_fire,
                                 now,
-                                job.last_fired,
+                                cursor,
                             )
                     else:
                         logger.debug("[scheduler] job {} skipped: type={} cron={}", job.id, job.schedule_type, job.cron)
@@ -758,6 +841,38 @@ class EncreScheduler:
                 await heartbeat
             self._settle_run_claim(run_claim, status, execution, error)
             self._settle_schedule_claim(schedule_claim, status, error)
+            self._invalidate_execution_cache()
+        await self._notify_finished(job, execution)
+
+    async def _notify_finished(self, job: ScheduledJob, execution: JobExecution) -> None:
+        """Broadcast the settled terminal projection to transport listeners."""
+        projected = self.get_job(job.id) or job
+        if self._on_progress:
+            try:
+                err_code = ""
+                if execution.state == "FAILED":
+                    try:
+                        from encre.errors import classify_error_code
+
+                        err_code = classify_error_code(execution.result or "").value
+                    except Exception:
+                        err_code = "AUTOMATION_EXECUTION_FAILED"
+                await self._on_progress(
+                    projected,
+                    "finish",
+                    {
+                        "state": execution.state,
+                        "result": (execution.result or "")[:2000],
+                        "error_code": err_code,
+                    },
+                )
+            except Exception:
+                logger.warning("[scheduler] progress callback failed for 'finish' event", exc_info=True)
+        if self._on_complete:
+            try:
+                self._on_complete(projected)
+            except Exception:
+                logger.warning("[scheduler] on_complete callback failed for job {}", job.id, exc_info=True)
 
     def _settle_schedule_claim(self, claim: Any, status: ExecutionStatus, error: str) -> None:
         """Close the per-job scheduler mutex under its current fence."""
@@ -864,8 +979,9 @@ class EncreScheduler:
             job.last_fired,
         )
 
-        job.last_fired = exec_entry.time
-        job.session_id = exec_entry.session_id
+        definition = self._jobs.get(job.id)
+        if definition is not None:
+            definition.last_fired = exec_entry.time
         if self._durable_path:
             self._save()
 
@@ -874,7 +990,7 @@ class EncreScheduler:
         # entry appears) without waiting for execution to finish.
         if self._on_complete:
             try:
-                self._on_complete(job)
+                self._on_complete(self.get_job(job.id) or job)
             except Exception:
                 logger.debug("[scheduler] start-state broadcast failed for job {}", job.id, exc_info=True)
 
@@ -965,20 +1081,16 @@ class EncreScheduler:
 
             if job.dag_definition:
                 # DAG path: each node is a sub-agent run.
-                node_session_ids, dag_succeeded = await self._execute_dag_job(
+                node_session_ids, dag_succeeded, dag_summary = await self._execute_dag_job(
                     job,
                     parent_agent,
                     _translate_event,
                     workflow_id=exec_entry.execution_id,
                 )
                 exec_entry.session_id = node_session_ids[0] if node_session_ids else None
-                # The wrapper session is the first node; remaining nodes
-                # are reachable from its context but are also listed
-                # below for the history view.
-                job.session_id = exec_entry.session_id
                 exec_entry.state = "COMPLETED" if dag_succeeded else "FAILED"
-                exec_entry.fail_count = job.fail_count
-                exec_entry.result = (job.last_result or "")[:5000]
+                exec_entry.fail_count = 0 if dag_succeeded else self._failure_streak(job.id) + 1
+                exec_entry.result = dag_summary[:5000]
             else:
                 # Non-DAG path: a single sub-agent run. The sub-agent
                 # owns the session -- we just consume its return value.
@@ -997,7 +1109,6 @@ class EncreScheduler:
 
                 session_id = sub_result.get("session_id")
                 exec_entry.session_id = session_id
-                job.session_id = session_id
 
                 final_content = sub_result.get("content") or ""
                 # A sub-agent can finish with an in-band failure
@@ -1009,74 +1120,22 @@ class EncreScheduler:
                     logger.warning(
                         "[scheduler] sub-agent reported failure: job={} name={} result={:.200s}", job.id, job.name, final_content
                     )
-                    job.fail_count += 1
-                    job.last_result = final_content[:2000]
                     exec_entry.state = "FAILED"
                     exec_entry.result = final_content[:5000]
-                    exec_entry.fail_count = job.fail_count
-                    if job.fail_count >= job.max_failures:
-                        job.state = JobState.FAILED
-                    else:
-                        job.state = JobState.PENDING
+                    exec_entry.fail_count = self._failure_streak(job.id) + 1
                 else:
-                    job.last_result = final_content[:2000]
-                    job.state = JobState.COMPLETED
-                    job.fail_count = 0
-                    job.last_fired = time.time()  # → mark successful execution
                     exec_entry.state = "COMPLETED"
                     exec_entry.result = final_content[:5000]
+                    exec_entry.fail_count = 0
 
         except Exception as e:
             logger.exception("[scheduler] job execution failed: job={} name={} error={}", job.id, job.name, e)
-            job.fail_count += 1
-            job.last_result = f"Error: {e}"
             # This execution is terminal even when the recurring job itself
             # remains pending for a later retry.
             exec_entry.state = "FAILED"
-            exec_entry.result = job.last_result
-            exec_entry.fail_count = job.fail_count
-            if job.fail_count >= job.max_failures:
-                job.state = JobState.FAILED
-            else:
-                job.state = JobState.PENDING
+            exec_entry.result = f"Error: {e}"
+            exec_entry.fail_count = self._failure_streak(job.id) + 1
 
-        # Notify frontend that execution has finished
-        if self._on_progress:
-            try:
-                # Classify the raw result text into the unified error taxonomy
-                # (e.g. rate_limit for a 429, network_timeout for timeouts) so
-                # the UI shows a meaningful code instead of a bare placeholder.
-                err_code = ""
-                if exec_entry.state == "FAILED":
-                    try:
-                        from encre.errors import classify_error_code
-
-                        err_code = classify_error_code(job.last_result or "").value
-                    except Exception:
-                        err_code = "AUTOMATION_EXECUTION_FAILED"
-                await self._on_progress(
-                    job,
-                    "finish",
-                    {
-                        "state": exec_entry.state,
-                        "result": (job.last_result or "")[:2000],
-                        "error_code": err_code,
-                    },
-                )
-            except Exception:
-                logger.warning("[scheduler] progress callback failed for 'finish' event", exc_info=True)
-
-        if self._on_complete:
-            try:
-                self._on_complete(job)
-            except Exception:
-                logger.warning("[scheduler] on_complete callback failed for job {}", job.id, exc_info=True)
-
-        if job.schedule_type == ScheduleType.RECURRING:
-            job.state = JobState.PENDING  # reset for next cycle after notification
-        # ONE_SHOT stays COMPLETED/FAILED
-        if self._durable_path:
-            self._save()
         if exec_entry.state == "COMPLETED":
             return ExecutionStatus.COMPLETED
         if exec_entry.state == "CANCELLED":
@@ -1107,8 +1166,8 @@ class EncreScheduler:
         parent_agent: Any,
         event_callback: Any = None,
         workflow_id: str = "",
-    ) -> tuple[list[str], bool]:
-        """Execute a scheduled DAG and return ``(session_ids, success)``.
+    ) -> tuple[list[str], bool, str]:
+        """Execute a scheduled DAG and return ``(session_ids, success, summary)``.
 
         ``workflow_id`` is stable for one firing. Reusing it after a process
         restart lets :class:`DagExecutor` project already settled nodes instead
@@ -1182,18 +1241,8 @@ class EncreScheduler:
             if nr.error:
                 summary_lines.append(f"    error: {nr.error}")
 
-        job.last_result = "\n".join(summary_lines)[:5000]
         dag_succeeded = bool(dag_result.success)
-        if dag_succeeded:
-            job.fail_count = 0
-            job.state = JobState.COMPLETED
-        else:
-            job.fail_count += 1
-            if job.fail_count >= job.max_failures:
-                job.state = JobState.FAILED
-            else:
-                job.state = JobState.PENDING
-        return node_session_ids, dag_succeeded
+        return node_session_ids, dag_succeeded, "\n".join(summary_lines)[:5000]
 
     async def _run_dag_node_sub_agent(
         self,
@@ -1342,15 +1391,19 @@ class EncreScheduler:
             jobs_changed = False
             for item in data:
                 job = ScheduledJob.from_dict(item)
-                # Recover job definitions left in RUNNING by an older version.
-                # Current firing state is projected from durable run records.
-                if job.state == JobState.RUNNING:
-                    if job.schedule_type == ScheduleType.RECURRING:
-                        job.state = JobState.PENDING
-                    else:
-                        job.state = JobState.FAILED
-                        job.fail_count += 1
+                # Legacy job documents stored runtime state locally. Only the
+                # user-owned CANCELLED flag survives; runtime state, result,
+                # failure streak and session identity are projected from the
+                # durable scheduler_run records below.
+                if job.state is not JobState.CANCELLED:
+                    if job.state is not JobState.PENDING:
+                        jobs_changed = True
+                    job.state = JobState.PENDING
+                if job.last_result is not None or job.fail_count or job.session_id is not None:
                     jobs_changed = True
+                    job.last_result = None
+                    job.fail_count = 0
+                    job.session_id = None
                 self._jobs[job.id] = job
                 raw_executions = item.get("executions") or []
                 for raw_execution in raw_executions:

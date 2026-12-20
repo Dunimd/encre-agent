@@ -49,7 +49,7 @@ import type { TimelineItem, StatusQuote } from "./timeline.js";
 import { normalizeToolTimelineMode } from "./timeline.js";
 import { ChatScrollIndicator } from "./chat_scroll_indicator.js";
 import { renderSpecCardImpl, renderReviewCardImpl, renderWorkflowCardImpl } from "./chat_review_cards.js";
-import { renderItemHTMLImpl, renderAIHeaderImpl, renderModeCardImpl, emberReplyActionImpl, renderUserItemImpl, renderThinkingStripImpl, renderToolCallImpl, renderToolTimelineImpl, renderQuestionCardImpl, renderInfoCardImpl, renderFileCardImpl, renderTerminalCardImpl, renderExpandableStripImpl, renderToolItemSimpleImpl, renderAgentImpl, _agentTaskDividersImpl, renderAssistantTextImpl, renderErrorCardImpl, renderWarningCardImpl, renderBranchSwitcherImpl, renderCompactStartingCardImpl, renderCompactCardImpl, renderCompactNoticeImpl, renderModelSwitchNoticeImpl, renderRetryNoticeImpl, renderSystemMessageImpl } from "./chat_item_render.js";
+import { renderItemHTMLImpl, renderAIHeaderImpl, renderModeCardImpl, firmianaReplyActionImpl, renderUserItemImpl, renderThinkingStripImpl, renderToolCallImpl, renderToolTimelineImpl, renderQuestionCardImpl, renderInfoCardImpl, renderFileCardImpl, renderTerminalCardImpl, renderExpandableStripImpl, renderToolItemSimpleImpl, renderAgentImpl, _agentTaskDividersImpl, renderAssistantTextImpl, renderErrorCardImpl, renderWarningCardImpl, renderBranchSwitcherImpl, renderCompactStartingCardImpl, renderCompactCardImpl, renderCompactNoticeImpl, renderModelSwitchNoticeImpl, renderRetryNoticeImpl, renderSystemMessageImpl } from "./chat_item_render.js";
 import { handleDelegateClickImpl, toggleItemImpl, performRetryImpl, autoScrollImpl, toggleWelcomeImpl, scrollToBottomImpl, scrollToBottomAfterMediaImpl, syncScrollButtonImpl, resetScrollButtonImpl, mountStatusBarImpl, syncStatusBarPositionImpl, startStatusBarFollowImpl, _updateStatusBarImpl } from "./chat_actions.js";
 import { requestRenderImpl, renderForceImpl, renderImpl, renderSubAgentIntoImpl, computeExpandedImpl, activeThinkingIdImpl, applyAutoExpandImpl, buildTimelineHTMLImpl, fullRenderParallelImpl, fullRenderImpl, incrementalTextUpdateImpl, appendTimelineTailImpl, patchToolItemImpl, refreshToolCardsImpl, noteBodyScroll, buildDelegatedPromptBubbleImpl } from "./chat_render_engine.js";
 
@@ -829,7 +829,14 @@ export class Chat {
 
   private _upgradeMarkdownChunk(gen: number): void {
     if (gen !== this._markdownUpgradeGen) return;
-    const nodes = Array.from(this.ml.querySelectorAll(".msg-text--raw")) as HTMLElement[];
+    // The live streaming block is owned by the incremental writer: upgrading
+    // it here would read a half-written textContent snapshot and bake a raw
+    // (or stale) copy into the DOM mid-stream. Exclude it from the sweep.
+    const liveWrapper = getState().running
+      ? (this.ml.querySelector(".turn:last-of-type .assistant-text") as HTMLElement | null)
+      : null;
+    const nodes = (Array.from(this.ml.querySelectorAll(".msg-text--raw")) as HTMLElement[])
+      .filter((n) => !liveWrapper || n.closest(".assistant-text") !== liveWrapper);
     if (nodes.length === 0) {
       this.deferMarkdown = false;
       if (this._markdownUpgradeStartedAt) {
@@ -921,7 +928,7 @@ export class Chat {
     // Continue only while raw blocks near the viewport remain; otherwise wait
     // for the scroll sweep instead of burning idle time on offscreen text.
     const remaining = (Array.from(this.ml.querySelectorAll(".msg-text--raw")) as HTMLElement[])
-      .filter(nearViewport);
+      .filter((n) => nearViewport(n) && (!liveWrapper || n.closest(".assistant-text") !== liveWrapper));
     if (remaining.length === 0) return;
     const ric = (window as any).requestIdleCallback as
       | ((cb: () => void, opts?: { timeout: number }) => number)
@@ -1014,8 +1021,8 @@ export class Chat {
     return renderAIHeaderImpl.call(this, item);
   }
 
-  private emberReplyAction(): string {
-    return emberReplyActionImpl.call(this);
+  private firmianaReplyAction(): string {
+    return firmianaReplyActionImpl.call(this);
   }
 
   private renderModeCard(icon: string, label: string, summary?: string): string {

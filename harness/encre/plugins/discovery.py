@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
@@ -38,6 +37,7 @@ import importlib.metadata
 import importlib.util
 import os
 import sys
+import threading
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -59,12 +59,76 @@ logger = get_logger("encre.plugins")
 _ENTRY_POINT_GROUP = "encre.plugins"
 _EA_ENTRY_POINT_GROUP = "ea.plugins"
 
+#: Serialises EA package imports.  Discovery imports packages on a thread
+#: pool, but ``sys.modules`` purging plus ``importlib.invalidate_caches()`` is
+#: process-global state: one thread clearing it while another imports makes
+#: the path importer raise ``KeyError`` on a ``sys.path`` entry.
+_IMPORT_LOCK = threading.RLock()
+
 #: Directory-name prefixes owned by the EA package scanner
 #: (:mod:`encre.plugins.ea_scan`).  Whatever the install root holds under one
 #: of these names is discovered by :meth:`PluginDiscovery._discover_ea_packages`
 #: (bundled tiers eagerly, third-party ones as PENDING shells), never by the
 #: generic directory scan.
 _EA_PACKAGE_DIR_PREFIXES = ("ea-tool-", "ea-skill-", "ea-plugin-", "ea-connector-")
+
+
+def _attach_packaged_contributions(manifest: PluginManifest, pkg: Any) -> None:
+    """Mirror packaged ``skills/`` and ``rules/`` trees into *manifest*.
+
+    Discovery is the only place that knows the package layout; recording the
+    relative file paths in ``contributes`` lets the plugin itself load its
+    skills/rules through ``get_skills()`` / ``get_rules()`` when activated.
+    ``provides_skills`` / ``provides_rules`` are kept as the flat capability
+    name lists the lifecycle snapshot and the market display advertise.
+    """
+    from encre.plugins.ea_scan import packaged_rules, packaged_skill_entries, packaged_skills
+
+    packaged = packaged_skills(pkg)
+    if packaged:
+        manifest.provides_skills = list(dict.fromkeys(
+            [*(manifest.provides_skills or []), *packaged]))
+    elif not manifest.provides_skills:
+        manifest.provides_skills = []
+
+    contributes = dict(manifest.contributes or {})
+    skill_entries = packaged_skill_entries(pkg)
+    if skill_entries:
+        existing = list(contributes.get("skills") or [])
+        seen_paths = {
+            str(e.get("path", "")) if isinstance(e, dict) else str(e)
+            for e in existing
+        }
+        for entry in skill_entries:
+            if entry["path"] not in seen_paths:
+                existing.append(entry)
+                seen_paths.add(entry["path"])
+        contributes["skills"] = existing
+
+    rule_entries = packaged_rules(pkg)
+    if rule_entries:
+        existing_rules = list(contributes.get("rules") or [])
+        seen_rules = {
+            str(e.get("path", "")) if isinstance(e, dict) else str(e)
+            for e in existing_rules
+        }
+        for entry in rule_entries:
+            if entry["path"] not in seen_rules:
+                existing_rules.append(entry)
+                seen_rules.add(entry["path"])
+        contributes["rules"] = existing_rules
+    manifest.contributes = contributes
+
+    declared_rule_names = [
+        (e.get("name") or Path(str(e.get("path", ""))).stem)
+        if isinstance(e, dict)
+        else Path(str(e)).stem
+        for e in (contributes.get("rules") or [])
+        if isinstance(e, dict) or isinstance(e, str)
+    ]
+    all_rule_names = [*(manifest.provides_rules or []), *declared_rule_names]
+    if all_rule_names:
+        manifest.provides_rules = list(dict.fromkeys(n for n in all_rule_names if n))
 
 
 class _PendingPlugin(EncrePlugin):
@@ -83,6 +147,22 @@ class _PendingPlugin(EncrePlugin):
 
     def get_skills(self) -> list[Any]:
         return []
+
+    def get_rules(self) -> list[dict[str, Any]]:
+        return []
+
+
+def _is_product_generated(manifest: Any) -> bool:
+    """True for a plugin the product itself wrote for a user-configured MCP server.
+
+    ``encre`` generates these packages when a server is added in settings
+    (``kind = "mcp"``, ``tags = ["mcp", "source:model", "generated"]``).  The
+    user already approved the server by configuring it, so a second activation
+    dialog would be a bug -- the built-in web search is exactly such a plugin,
+    and it must be usable out of the box.
+    """
+    tags = {str(tag).strip().lower() for tag in (getattr(manifest, "tags", None) or [])}
+    return "generated" in tags and bool(getattr(manifest, "provides_mcp", None))
 
 
 def _entry_points_in(group: str) -> list[Any]:
@@ -187,6 +267,10 @@ class PluginDiscovery:
             and (
                 plugin.manifest.source == PluginSource.MANDATORY
                 or getattr(plugin.manifest, "tier", "user") in ("mandatory", "system-default")
+                # A generated MCP plugin is approved by the settings entry that
+                # created it; asking again leaves the built-in web search
+                # unusable behind a confirmation dialog.
+                or _is_product_generated(plugin.manifest)
             )
             # Disabled (installed.json ledger) bundled plugins stay dormant.
             # Plugins shipped inside the harness (source=MANDATORY) are the
@@ -206,7 +290,11 @@ class PluginDiscovery:
             self._run_activation_wave(wave, auto_host)
         queued, self._reactivate_queue = self._reactivate_queue, set()
         for name in queued:
-            if name in self._plugins and self._states.get(name) != PluginState.ACTIVATED and self.activate(name, host=auto_host):
+            if (
+                name in self._plugins
+                and self._states.get(name) != PluginState.ACTIVATED
+                and self.activate(name, host=auto_host)
+            ):
                 logger.info("Re-activated plugin '%s' after hot reload", name)
 
     def _discover_builtin_plugins(self) -> None:
@@ -302,8 +390,12 @@ class PluginDiscovery:
             # leaves scheduling room for the event loop.
             workers = int(os.environ.get("ENCRE_PLUGIN_IMPORT_WORKERS", "0")) or 4
             if workers > 1 and len(eager) > 1:
-                with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ea-import") as pool:
-                    futures = [(pkg, pool.submit(self._instantiate_ea_plugin, pkg)) for pkg in eager]
+                with ThreadPoolExecutor(
+                    max_workers=workers, thread_name_prefix="ea-import"
+                ) as pool:
+                    futures = [
+                        (pkg, pool.submit(self._instantiate_ea_plugin, pkg)) for pkg in eager
+                    ]
                     for pkg, future in futures:
                         try:
                             outcomes[pkg.name] = future.result()
@@ -343,7 +435,12 @@ class PluginDiscovery:
             entry = discovery_cache.capture_entry(outcome, pkg, stamps[pkg.name])
             if entry is not None:
                 captured[pkg.name] = entry
-            logger.info(f"Discovered EA plugin '{outcome.manifest.name}' (tier={pkg.tier}) via directory scan of {pkg.pkg_dir}")
+            logger.info(
+                "Discovered EA plugin '%s' (tier=%s) via directory scan of %s",
+                outcome.manifest.name,
+                pkg.tier,
+                pkg.pkg_dir,
+            )
 
         if captured:
             snapshot.update(captured)
@@ -384,14 +481,15 @@ class PluginDiscovery:
             "activation_events",
             "provides_tools",
             "provides_skills",
+            "provides_rules",
             "provides_hooks",
             "provides_backends",
+            "provides_mcp",
+            "provides_agent",
             "activation",
             "danger_levels",
             "resources",
             "ui_permissions",
-            "provides_mcp",
-            "provides_agent",
             # The packaged declaration wins over whatever the factory's own
             # manifest literal says: ``[tool.ea]`` is also what the central
             # index publishes and what a pip-free install re-renders, so an
@@ -406,19 +504,6 @@ class PluginDiscovery:
             value = tool_ea.get(key)
             if value not in (None, "") and hasattr(plugin.manifest, key):
                 setattr(plugin.manifest, key, value)
-        # Skills the package ships on disk always count as provided, even when
-        # ``[tool.ea]`` declares a shorter list (a package can add a skill
-        # without editing its manifest).  Union, declared order first: a
-        # manifest that under-declared used to hide the extra skills from the
-        # market's capability section.
-        from encre.plugins.ea_scan import packaged_skills
-
-        packaged = packaged_skills(pkg)
-        if packaged:
-            plugin.manifest.provides_skills = list(dict.fromkeys(
-                [*(plugin.manifest.provides_skills or []), *packaged]))
-        elif not plugin.manifest.provides_skills:
-            plugin.manifest.provides_skills = []
         # Mirror declarative contributions declared directly in [tool.ea]:
         # either a full ``contributes`` table or a top-level
         # ``ui_contributions`` list.  Both are merged into the manifest's
@@ -434,8 +519,14 @@ class PluginDiscovery:
         if isinstance(ea_ui, list) and ea_ui:
             merged = dict(plugin.manifest.contributes or {})
             existing = merged.get("ui_contributions")
-            merged["ui_contributions"] = list(existing) + list(ea_ui) if isinstance(existing, list) else list(ea_ui)
+            merged["ui_contributions"] = (
+                list(existing) + list(ea_ui) if isinstance(existing, list) else list(ea_ui)
+            )
             plugin.manifest.contributes = merged
+        # Skills and rules the package ships on disk are mirrored into the
+        # manifest's ``contributes`` so they load through the plugin itself
+        # (activation-gated) instead of the removed global EA-package scan.
+        _attach_packaged_contributions(plugin.manifest, pkg)
         # S5: verify code integrity for non-trusted tiers.  Re-checked on
         # the confirmation path too, catching tampering between discovery
         # and user approval.
@@ -464,7 +555,6 @@ class PluginDiscovery:
             return
         tool_ea = getattr(pkg, "tool_ea", {}) or {}
         engines_decl = dict(tool_ea.get("engines") or {})
-        min_ea = str(tool_ea.get("min_ea_version") or engines_decl.get("encre") or "0.5.1")
         manifest = PluginManifest(
             name=str(pkg.name),
             version=str(pkg.version),
@@ -477,7 +567,6 @@ class PluginDiscovery:
             source=PluginSource.INSTALLED,
             tier=pkg.tier,
             dependencies=[str(d) for d in (tool_ea.get("dependencies") or [])],
-            min_ea_version=min_ea,
             engines=engines_decl,
             activation=str(tool_ea.get("activation") or "deferred"),
             activation_events=[str(e) for e in (tool_ea.get("activation_events") or [])],
@@ -494,8 +583,11 @@ class PluginDiscovery:
             "activation_events",
             "provides_tools",
             "provides_skills",
+            "provides_rules",
             "provides_hooks",
             "provides_backends",
+            "provides_mcp",
+            "provides_agent",
             "activation",
             "danger_levels",
             "resources",
@@ -504,18 +596,16 @@ class PluginDiscovery:
             value = tool_ea.get(key)
             if value not in (None, "") and hasattr(manifest, key):
                 setattr(manifest, key, value)
-        # A package that ships its skills without declaring them (every
-        # official EA package does this today) still HAS them on disk: read the
-        # names off the real ``skills/`` tree so the market can say what a
-        # plugin provides instead of showing an empty capability section.  The
-        # declared list and the on-disk list are unioned — a manifest may
-        # legitimately declare only some of the skills it ships.
-        from encre.plugins.ea_scan import packaged_skills
-
-        packaged = packaged_skills(pkg)
-        if packaged:
-            manifest.provides_skills = list(dict.fromkeys(
-                [*(manifest.provides_skills or []), *packaged]))
+        ea_contributes = tool_ea.get("contributes")
+        if isinstance(ea_contributes, dict) and ea_contributes:
+            merged = dict(manifest.contributes or {})
+            for ckey, cval in ea_contributes.items():
+                merged.setdefault(ckey, cval)
+            manifest.contributes = merged
+        # Mirror the shipped skills/rules tree into the manifest contributions
+        # so the market can advertise them and post-confirmation activation
+        # loads them through the plugin itself.
+        _attach_packaged_contributions(manifest, pkg)
         # Integrity is file-hash verification — no plugin code runs here.
         if not _verify_integrity(manifest, pkg.pkg_dir):
             logger.warning("Integrity check failed for pending '%s'; skipping", pkg.name)
@@ -527,11 +617,29 @@ class PluginDiscovery:
             # register() rejected the shell (engine gate / higher-priority
             # registration already present).
             return
-        self._states[manifest.name] = PluginState.PENDING
         self._pending[manifest.name] = {
             "loader": lambda pkg=pkg: self._instantiate_ea_plugin(pkg),
             "pkg": pkg,
         }
+        if _is_product_generated(manifest):
+            # Nothing to confirm: the settings entry that created this package
+            # WAS the approval, and a PENDING shell would both pop a
+            # confirmation dialog and leave the built-in web search MCP
+            # unusable.  Load it now so it activates with the other bundled
+            # surfaces.
+            self._pending.pop(manifest.name, None)
+            try:
+                plugin = self._instantiate_ea_plugin(pkg)
+            except Exception as exc:  # noqa: BLE001 - one bad package must not stop discovery
+                logger.warning("Failed to load generated plugin '%s': %s", manifest.name, exc)
+                self._failed[manifest.name] = str(exc)
+                return
+            self._plugins[manifest.name] = plugin
+            self._manifests[manifest.name] = plugin.manifest
+            self._states[manifest.name] = PluginState.DISCOVERED
+            logger.info("Loaded generated plugin '%s' without confirmation", manifest.name)
+            return
+        self._states[manifest.name] = PluginState.PENDING
         logger.info(
             "Third-party EA package '%s' registered as pending confirmation",
             manifest.name,
@@ -564,8 +672,12 @@ class PluginDiscovery:
                 version = str(metadata.get("Version", "") or version)
                 description = str(metadata.get("Summary", "") or "")
                 author = str(metadata.get("Author", "") or metadata.get("Author-email", "") or "")
-                license = str(metadata.get("License", "") or metadata.get("License-Expression", "") or "")
-                homepage = str(metadata.get("Project-URL", "") or metadata.get("Home-page", "") or "")
+                license = str(
+                    metadata.get("License", "") or metadata.get("License-Expression", "") or ""
+                )
+                homepage = str(
+                    metadata.get("Project-URL", "") or metadata.get("Home-page", "") or ""
+                )
             except Exception:
                 pass
         manifest = PluginManifest(
@@ -579,7 +691,6 @@ class PluginDiscovery:
             source=PluginSource.INSTALLED,
             tier="user",
             dependencies=[],
-            min_ea_version="0.5.1",
             engines={},
             activation="deferred",
             activation_events=[],
@@ -603,9 +714,26 @@ class PluginDiscovery:
 
     @staticmethod
     def _instantiate_ea_plugin(pkg: Any) -> Any:
-        """Import an EA package's factory target and instantiate its plugin."""
+        """Import an EA package's factory target and instantiate its plugin.
+
+        Importing is serialised: ``sys.modules`` purging and
+        ``importlib.invalidate_caches()`` from one thread invalidate the path
+        importer cache another thread is using, which surfaced as a spurious
+        ``KeyError`` on a ``sys.path`` string ("Failed to load EA package
+        'ea-tool-glob': 'C:\\Python314\\python314.zip'").  Imports are
+        GIL-bound, so a lock costs nothing measurable.
+        """
         module_path, _, attr = pkg.factory_target.partition(":")
-        module = importlib.import_module(module_path)
+        top = module_path.split(".", 1)[0]
+        with _IMPORT_LOCK:
+            # Only a module already in the cache needs a purge, and only that
+            # purge needs a cache invalidation; skipping both on the common
+            # path keeps the import machinery untouched.
+            if any(n == top or n.startswith(f"{top}.") for n in sys.modules):
+                for cached in [n for n in sys.modules if n == top or n.startswith(f"{top}.")]:
+                    sys.modules.pop(cached, None)
+                importlib.invalidate_caches()
+            module = importlib.import_module(module_path)
         plugin_factory = getattr(module, attr) if attr else module
         return plugin_factory()
 
@@ -619,7 +747,9 @@ class PluginDiscovery:
             try:
                 self._register_pending_entry_point(ep)
             except Exception as e:
-                logger.warning(f"Failed to register pending plugin from entry point '{ep.name}': {e}")
+                logger.warning(
+                    "Failed to register pending plugin from entry point '%s': %s", ep.name, e
+                )
                 self._failed[ep.name] = str(e)
 
     def _discover_ea_entry_points(self) -> None:
@@ -707,11 +837,18 @@ class PluginDiscovery:
                     self._lazy[manifest.name] = (path, source, manifest)
                     self.register(_DeclarativePlugin(manifest, path))
                     self._states[manifest.name] = PluginState.LAZY
-                    logger.info("Lazy plugin '%s' registered (static contributions only)", manifest.name)
+                    logger.info(
+                        "Lazy plugin '%s' registered (static contributions only)", manifest.name
+                    )
                     return
                 # Declarative-only track
                 self.register(_DeclarativePlugin(manifest, path))
-                logger.info("Declarative plugin '%s' loaded from %s/%s", manifest.name, source.value, path.stem)
+                logger.info(
+                    "Declarative plugin '%s' loaded from %s/%s",
+                    manifest.name,
+                    source.value,
+                    path.stem,
+                )
                 return
 
         if plugin_file.exists():
@@ -843,7 +980,15 @@ class PluginDiscovery:
             target.resource_limits = overrides.resource_limits
         if getattr(target, "tier", "user") == "user":
             target.tier = overrides.tier
-        for field in ("provides_tools", "provides_skills", "provides_hooks", "provides_backends", "provides_mcp", "provides_agent"):
+        for field in (
+            "provides_tools",
+            "provides_skills",
+            "provides_rules",
+            "provides_hooks",
+            "provides_backends",
+            "provides_mcp",
+            "provides_agent",
+        ):
             if not getattr(target, field, None):
                 setattr(target, field, getattr(overrides, field, None))
 

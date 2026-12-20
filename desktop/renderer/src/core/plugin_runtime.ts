@@ -125,6 +125,8 @@ function attachPluginDrag(plugin: string, root: ParentNode): void {
     card.style.bottom = "auto";
     card.style.left = `${rect.left}px`;
     card.style.top = `${rect.top}px`;
+    card.classList.add("ea-drag-live");
+    document.body.classList.add("ea-dragging");
     const dx = down.clientX - rect.left;
     const dy = down.clientY - rect.top;
     const move = (ev: PointerEvent): void => {
@@ -137,6 +139,8 @@ function attachPluginDrag(plugin: string, root: ParentNode): void {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
+      card.classList.remove("ea-drag-live");
+      document.body.classList.remove("ea-dragging");
       const r = card.getBoundingClientRect();
       _dragPositions.set(plugin, { x: r.left, y: r.top });
     };

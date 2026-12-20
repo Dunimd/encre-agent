@@ -81,7 +81,7 @@ from encre.server.protocol import (
     ClientRetry,
     ClientRun,
 )
-from encre.server.session_manager import EMBER_SESSION_ID, SessionState
+from encre.server.session_manager import FIRMIANA_SESSION_ID, SessionState
 from encre import TextDelta, ThinkingDelta, ToolResult
 from encre import AssistantBoundary
 
@@ -426,11 +426,11 @@ class RunHandlers:
             if msg.temp_chat:
                 session.agent.session.metadata["temp_chat"] = True
 
-        if session.session_id == EMBER_SESSION_ID:
-            session.metadata["origin"] = "ember"
-            session.metadata["channel"] = "ember"
-            session.agent.session.metadata["origin"] = "ember"
-            session.agent.session.metadata["channel"] = "ember"
+        if session.session_id == FIRMIANA_SESSION_ID:
+            session.metadata["origin"] = "firmiana"
+            session.metadata["channel"] = "firmiana"
+            session.agent.session.metadata["origin"] = "firmiana"
+            session.agent.session.metadata["channel"] = "firmiana"
 
         self._manager.touch(session.session_id)
 
@@ -471,8 +471,7 @@ class RunHandlers:
         # the current run finishes, and mirrors every mutation to the UI through
         # the ``queued_submits`` broadcast. The busy error still goes out so
         # older frontends keep their branch.
-        task_alive = session.agent_task is not None and not session.agent_task.done()
-        if self._manager.is_execution_live(session.session_id) or task_alive:
+        if self._manager.is_execution_live(session.session_id):
             self._ensure_queue_listener()
             entry = {
                 "prompt": msg.prompt,
@@ -725,7 +724,7 @@ class RunHandlers:
         # while the model is still working; the disk write is deferred to a
         # background task so the first token is not delayed by JSON
         # serialization.
-        if not session.agent.session.metadata.get("temp_chat") and session.session_id != EMBER_SESSION_ID:
+        if not session.agent.session.metadata.get("temp_chat") and session.session_id != FIRMIANA_SESSION_ID:
             self._manager._index_add(session)
             self._broadcast_sessions()
             # Persist to disk in the background (does not block).
@@ -742,7 +741,7 @@ class RunHandlers:
         # on-disk index and thus the sidebar.
         if (
             current_name.startswith("New Session")
-            and session.session_id != EMBER_SESSION_ID
+            and session.session_id != FIRMIANA_SESSION_ID
             and sess.turn_count <= 1
             and not sess.metadata.get("temp_chat")
         ):
@@ -810,7 +809,7 @@ class RunHandlers:
                 _loop0 = getattr(session.agent, "loop", None)
                 if _loop0 is not None:
                     with contextlib.suppress(Exception):
-                        _pm0 = getattr(_loop0, "_mode_mgr", None)
+                        _pm0 = getattr(_loop0, "mode_manager", None)
                         _loop0.mode_gate_released = bool(
                             _pm0 is not None and _pm0.goal_implementing
                         )
@@ -934,7 +933,7 @@ class RunHandlers:
                 # carried it. This is the SSM -> MSM edge and applies to clean,
                 # cancelled and failed runs alike.
                 _loop = getattr(session.agent, "loop", None)
-                _pm = getattr(_loop, "_mode_mgr", None) if _loop is not None else None
+                _pm = getattr(_loop, "mode_manager", None) if _loop is not None else None
                 # A run replaced by a newer one no longer owns anything: the SSM
                 # has not really ended, it was handed over. Publishing the stop
                 # here is what made the bar flip back to paused a second after
@@ -1249,25 +1248,24 @@ class RunHandlers:
         # normal-mode sidebar through a channel re-tag; resuming them from
         # global search is read-only.
         sess = session.agent.session
-        if session.session_id == EMBER_SESSION_ID:
-            session.metadata["origin"] = "ember"
-            session.metadata["channel"] = "ember"
-            sess.metadata["origin"] = "ember"
-            sess.metadata["channel"] = "ember"
+        if session.session_id == FIRMIANA_SESSION_ID:
+            session.metadata["origin"] = "firmiana"
+            session.metadata["channel"] = "firmiana"
+            sess.metadata["origin"] = "firmiana"
+            sess.metadata["channel"] = "firmiana"
         existing_channel = sess.metadata.get("channel", "")
         if existing_channel in ("", "normal", "workspace"):
             sess.metadata["channel"] = (
                 "workspace" if self._workspace_path else "normal"
             )
-        # Reconcile state from the actual task state -- a live task means the
-        # session is running even if its ``finally`` block has not run yet, and
-        # the state column would otherwise read STALE "idle" for a session that
-        # is mid-turn. A session parked on a permission prompt is also alive but
-        # must keep its AWAITING_APPROVAL state, otherwise switching back to it
-        # would render "running" and drop the consent indicator.
+        # Reconcile state from the durable execution projection -- a live
+        # execution record means the session is running even if its local
+        # transport task has not observed the claim yet. A session parked on a
+        # permission prompt is also alive but must keep its AWAITING_APPROVAL
+        # state, otherwise switching back to it would render "running" and drop
+        # the consent indicator.
         if (
-            session.agent_task is not None
-            and not session.agent_task.done()
+            self._manager.is_execution_live(session.session_id)
             and session.state != SessionState.AWAITING_APPROVAL
         ):
             self._manager.set_session_state(session.session_id, SessionState.RUNNING)

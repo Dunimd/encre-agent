@@ -1,6 +1,6 @@
 ﻿---
 name: tool-memory-read
-description: "Read one memory-graph node in full: metadata (type, importance, confidence, status, access count, links) plus its verbatim detail layer. Use this when you already have a node id (echoed by every memory tool) and want the complete node. Do NOT use this to discover memories by meaning (use memory_search) or to inspect the user profile (use memory_profile). Tips: notes the user edited by hand can be referenced as filenames too -- they enter the graph through ingestion. Pitfalls: a node whose status says superseded is kept only for audit; follow the status pointer to the live replacement."
+description: "Read one memory-graph node in full: metadata (type, importance, confidence, status, access count, links) plus its verbatim detail layer. Use this when you already have a node id (echoed by every memory tool) and want the complete node. Do NOT use this to discover memories by meaning (use memory_search) or to inspect the user profile (use memory_profile). Tips: notes the user edited by hand can be referenced as filenames too -- they enter the graph through ingestion. Pitfalls: faded and superseded nodes are preserved for audit; use memory_fade action=restore to bring a faded node back."
 hidden: true
 context: inline
 tier: system-default
@@ -10,7 +10,7 @@ version: 0.5.1
 
 # memory_read
 
-Read one memory-graph node in full: metadata (type, importance, confidence, status, access count, links) plus its verbatim detail layer. Use this when you already have a node id (echoed by every memory tool) and want the complete node. Do NOT use this to discover memories by meaning (use memory_search) or to inspect the user profile (use memory_profile). Tips: notes the user edited by hand can be referenced as filenames too -- they enter the graph through ingestion. Pitfalls: a node whose status says superseded is kept only for audit; follow the status pointer to the live replacement.
+Read one memory-graph node in full: metadata (type, importance, confidence, status, access count, links) plus its verbatim detail layer. Use this when you already have a node id (echoed by every memory tool) and want the complete node. Do NOT use this to discover memories by meaning (use memory_search) or to inspect the user profile (use memory_profile). Tips: notes the user edited by hand can be referenced as filenames too -- they enter the graph through ingestion. Pitfalls: faded and superseded nodes are preserved for audit; use memory_fade action=restore to bring a faded node back.
 
 ## Result Semantics
 

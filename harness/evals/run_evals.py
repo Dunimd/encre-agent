@@ -143,8 +143,14 @@ class ScriptedBackend(BaseBackend):
     #: Marker in the memory-importance classifier request (it shares the loop
     #: backend but must answer with a bare decimal, never consume a script step).
     CLASSIFIER_MARKER = "PERSISTENT long-term memory"
-    #: Marker present in the compaction summarisation request.
-    COMPACT_MARKER = "summarising an AI agent conversation"
+    #: Markers present in the compaction summarisation request.  The prompt text
+    #: changed once already; keeping a tuple means a rewording of the summariser
+    #: instruction cannot silently turn a compaction call into a scripted step
+    #: (that is exactly how the compaction tasks regressed).
+    COMPACT_MARKERS = (
+        "CRITICAL: Respond with TEXT ONLY",
+        "summarising an AI agent conversation",
+    )
 
     def __deepcopy__(self, memo: dict[Any, Any]):
         # Any deep copy is a helper request (memory classifier, compaction
@@ -201,7 +207,7 @@ class ScriptedBackend(BaseBackend):
             yield create_backend_finish("stop")
             return
 
-        if self._matches(messages, self.COMPACT_MARKER):
+        if any(self._matches(messages, marker) for marker in self.COMPACT_MARKERS):
             yield create_backend_text(self.compaction_text)
             yield create_backend_finish("stop")
             return
@@ -356,7 +362,7 @@ async def run_task(task: dict[str, Any], *, timeout_s: float = 90.0) -> Result:
     )
     started = time.perf_counter()
     try:
-        cfg = EncreConfig(model="eval-model", backend_type="openai")
+        cfg = EncreConfig(model="eval-model", backend_type="openai", permission_mode="bypass")
         sdk = EncreSDK.from_config(
             cfg,
             tools=ALL_TOOLS,

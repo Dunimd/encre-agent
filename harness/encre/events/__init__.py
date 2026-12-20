@@ -44,6 +44,9 @@ Exports:
   :class:`ConfigReloaded` for a hot reload.
 * Wire projection (:mod:`~encre.events.wire`) -- the single source of truth
   that maps an ``AgentEvent`` onto the frame every transport ships.
+* Retry observations (:mod:`~encre.events.retry`) -- the canonical
+  :class:`RetryObservation` published on the backbone as ``retry``; the wire
+  frame and telemetry retry records are projections of that one record.
 """
 
 from encre.events.ledger import (
@@ -67,17 +70,39 @@ from encre.events.lifecycle import (
     UserMessagePersisted,
 )
 from encre.events.port import BusEventPort
+from encre.events.retry import KIND_RETRY, RetryObservation
 from encre.events.stream import EventStream
-from encre.events.wire import (
-    SessionSnapshot,
-    SnapshotNeed,
-    WireFrame,
-    project_event,
-    session_snapshot_need,
+
+_WIRE_EXPORTS = frozenset(
+    {
+        "SessionSnapshot",
+        "SnapshotNeed",
+        "WireFrame",
+        "project_event",
+        "session_snapshot_need",
+    }
 )
+
+
+def __getattr__(name: str) -> object:
+    """Resolve wire-projection exports on first access.
+
+    ``encre.utils.types`` imports the retry record from this package, while
+    :mod:`encre.events.wire` imports the ``AgentEvent`` types back from
+    ``encre.utils.types``.  Keeping the wire re-exports lazy breaks that
+    import cycle without moving the projection or retry record out of the
+    events package.
+    """
+    if name in _WIRE_EXPORTS:
+        from encre.events import wire
+
+        return getattr(wire, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "KIND_CONFIG_RELOADED",
+    "KIND_RETRY",
     "PHASE_PRE_MODEL_REQUEST",
     "PHASE_SESSION_END",
     "PHASE_SESSION_START",
@@ -89,6 +114,7 @@ __all__ = [
     "EventSourcedBus",
     "EventStream",
     "LedgerEvent",
+    "RetryObservation",
     "SessionEnded",
     "SessionEvent",
     "SessionSnapshot",

@@ -45,6 +45,8 @@ Public API:
 
 import re
 
+from encre.pluginapi.gateway import utf16_len
+
 
 def markdown_to_signal(text: str) -> tuple[str, list[str]]:
     """Lower Markdown-flavoured text into Signal's inline styling model.
@@ -55,8 +57,8 @@ def markdown_to_signal(text: str) -> tuple[str, list[str]]:
     `start:length:STYLE`, and positions are measured in UTF-16 code units, the
     unit the Signal wire protocol uses for string offsets. `len` counts code
     points, so any text with astral-plane characters (emoji, CJK ideographs)
-    would yield silently wrong ranges if measured that way; the UTF-16 helper
-    below is used instead.
+    would yield silently wrong ranges if measured that way; the shared UTF-16
+    helper from the gateway API is used instead.
 
     Conversion order is fixed and load-bearing:
         1. Whitespace runs and edge padding are normalised so every offset later
@@ -89,22 +91,6 @@ def markdown_to_signal(text: str) -> tuple[str, list[str]]:
         `SignalAdapter.send`, which puts a single entry under `textStyle` and
         multiple entries under `textStyles`.
     """
-
-    def _utf16_len(s: str) -> int:
-        """Return the length of *s* measured in UTF-16 code units.
-
-        `bodyRanges` offsets are UTF-16 code units, so the string is encoded as
-        UTF-16 little-endian and the byte length is halved rather than counting
-        Unicode code points directly. This is what keeps astral-plane characters,
-        which occupy two UTF-16 units each, at the correct offsets.
-
-        Args:
-            s: The string whose UTF-16 length should be computed.
-
-        Returns:
-            The number of UTF-16 code units occupied by *s*.
-        """
-        return len(s.encode("utf-16-le")) // 2
 
     def _normalize_bullet_markers(source: str) -> str:
         """Replace Markdown bullet markers with the Unicode bullet character.
@@ -271,8 +257,8 @@ def markdown_to_signal(text: str) -> tuple[str, list[str]]:
         if cp_start < 0 or cp_start + cp_len > len(text):
             continue
         # Convert code-point offsets to UTF-16 code-unit offsets for the wire.
-        u16_start = _utf16_len(text[:cp_start])
-        u16_len = _utf16_len(text[cp_start : cp_start + cp_len])
+        u16_start = utf16_len(text[:cp_start])
+        u16_len = utf16_len(text[cp_start : cp_start + cp_len])
         style_strings.append(f"{u16_start}:{u16_len}:{style_type}")
 
     return text, style_strings

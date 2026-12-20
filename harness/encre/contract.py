@@ -38,7 +38,8 @@ Files written by :func:`save_architecture_contract` live under
 
 import os
 import re
-import time
+
+from encre.time_format import format_datetime
 
 _CONTRACT_DIR_REL = os.path.join(".encre", "contracts")
 # Order matters: later roles override earlier ones for the same sub-area.
@@ -102,7 +103,7 @@ def save_architecture_contract(
     header_parts = [f"# {rel.rsplit('.', 1)[0]} Contract"]
     if parent_task:
         header_parts.append(f"\n> Parent task: {parent_task[:500]}")
-    header_parts.append(f"> Updated: {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+    header_parts.append(f"> Updated: {format_datetime(seconds=True)}\n")
     body = "\n".join(header_parts) + "\n" + content
     try:
         with open(path, "w", encoding="utf-8") as f:

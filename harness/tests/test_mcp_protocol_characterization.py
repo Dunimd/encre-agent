@@ -18,7 +18,6 @@ from encre.tools.mcp import (
     _strip_surrounding_quotes,
 )
 
-
 # ── _make_request / _make_notification ────────────────────────────────
 
 def test_make_request_shape():

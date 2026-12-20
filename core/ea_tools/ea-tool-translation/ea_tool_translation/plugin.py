@@ -89,7 +89,18 @@ class _TranslationPlugin(EncrePlugin):
         provides_tools=['translation'],
         provides_skills=["tool-translation"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # File mode reads the source and writes the translation, and the
+        # providers are the Google Translate and MyMemory endpoints.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "network": ["translate.googleapis.com", "api.mymemory.translated.net"],
+            "file_read": ["**"],
+            "file_write": ["**"],
+        },
     )
 
     def get_tools(self) -> list:

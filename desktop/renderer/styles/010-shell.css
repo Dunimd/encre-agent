@@ -136,28 +136,16 @@ a.btn-icon {
   -webkit-app-region: no-drag;
 }
 
-/* ── Input-area Selector ─────────────────────────────────────────
-   The input area's "selectors" (model / workspace) are a fork of the dropdown trigger: they no longer
-   define their own box model but **reuse** .settings-dropdown-trigger's full metrics
-   (both classes live in one selector group, see the "Settings Dropdown" section), overriding only
-   the visible border and background to transparent so they sit more lightly inside the input box.
-   Why the metrics must be shared: this used to be border:none, so the container was 2px shorter
-   than the trigger, and the same chevron, though centred in each container, looked off by 1px
-   in the model selector compared with the dropdown.
-   This section keeps only the input-area-specific parts: label text truncation and the chevron
-   rotation when expanded. The label's flex base styles are shared with the dropdown trigger's
-   sub-label (see the "Settings Dropdown" section) and are not repeated here */
-.input-selector-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+/* ── Input-area Model Selector ───────────────────────────────────
+   `#input-model-selector` is the static `.input-selector` variant of the
+   shared dropdown trigger. The variant's box model and hover / open
+   treatment live in the input-selector variant block in
+   `120-settings-controls.css`; the model-selector-only label truncation cap
+   lives in that same block scoped to `#input-model-selector`. */
 
-/* Chevron rotates 180° when expanded, same as the dropdown */
-#input-model-selector-wrap:has(#input-model-dropdown:not(.hidden)) .input-selector-chevron {
-  transform: rotate(180deg);
-}
-
+/* Fallback anchor only: `placeDropdown` (ui/dropdown.ts) computes the real
+   position in real time — centred on the selector and clamped into the
+   visible band (below or flipped above). */
 #input-model-selector-wrap .mention-dropdown {
   bottom: calc(100% + 6px);
   top: auto;
@@ -189,7 +177,7 @@ a.btn-icon {
 }
 
 #input-model-dropdown .mention-dropdown-item.active .lucide {
-  color: var(--text-primary);
+  color: var(--icon-color, var(--text-primary));
 }
 
 #input-model-dropdown .mention-dropdown-item.muted {
@@ -212,10 +200,9 @@ a.btn-icon {
 #input-model-dropdown .model-picker-list {
   flex: 1 1 auto;
   min-height: 0;
-  /* Show at most ~6 model rows plus their provider group headers
-     (34px rows: 8px padding * 2 + 18px line), everything beyond scrolls
-     inside the list. */
-  max-height: 220px;
+  /* Shared dropdown capacity (8 rows); provider group headers live inside the
+     same scroll area. Inherits the live `--dd-max-h` set by placeDropdown. */
+  max-height: var(--dd-max-h, var(--dd-cap-h));
   overflow-y: auto;
 }
 
@@ -322,38 +309,6 @@ a.btn-icon {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
-.pool-cycle-list:has(.pool-cycle-drag:active) .pool-cycle-row {
-  opacity: 0.55;
-  transition: var(--transition-control);
-}
-.pool-cycle-row.drop-target {
-  opacity: 1;
-  background: var(--bg-hover);
-}
-.pool-cycle-row.drop-target::before,
-.pool-cycle-row.drop-target::after {
-  content: "";
-  position: absolute;
-  left: 6px;
-  right: 6px;
-  height: 2px;
-  background: var(--tab-accent);
-  border-radius: 1px;
-  pointer-events: none;
-  z-index: 1;
-}
-.pool-cycle-row.drop-target::before {
-  top: -2px;
-}
-.pool-cycle-row.drop-target::after {
-  bottom: -2px;
-}
-.pool-cycle-row.drop-target:first-child::before {
-  display: none;
-}
-.pool-cycle-row.drop-target:last-child::after {
-  display: none;
-}
 
 /* Pool cycling strategy entry: plain `settings-card` + `settings-item-row`
    chrome (the gateway adapter-card pattern) · no leading icon, no hover
@@ -362,7 +317,7 @@ a.btn-icon {
 #input-model-dropdown .mention-page[data-page="thinking"],
 #input-model-dropdown .mention-page[data-page="permission"],
 #input-model-dropdown .mention-page[data-page="workspace"] {
-  max-height: min(46vh, 340px);
+  max-height: var(--dd-max-h, var(--dd-cap-h));
   overflow-y: auto;
 }
 
@@ -420,7 +375,7 @@ a.btn-icon {
   width: max-content;
   min-width: 200px;
   max-width: var(--dd-max-w, calc(100vw - 24px));
-  max-height: var(--dd-max-h, 360px);
+  max-height: var(--dd-max-h, var(--dd-cap-h));
   overflow-y: auto;
   padding: 4px;
   background: var(--glass-tint);
@@ -436,6 +391,7 @@ a.btn-icon {
 
 .encre-menu-dropdown.closing {
   animation: ea-motion-out var(--motion-exit) both;
+  pointer-events: none;
 }
 
 #encre-menu-backdrop {
@@ -448,6 +404,7 @@ a.btn-icon {
 
 .encre-menu-backdrop.closing {
   animation: ea-motion-out var(--motion-exit) both;
+  pointer-events: none;
 }
 
 .encre-menu-main {
@@ -529,12 +486,108 @@ a.btn-icon {
   background: var(--border);
 }
 
+/* ── Local account avatar + Encre menu quick card ───────────────── */
+.encre-account-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: hsl(var(--account-hue, 214) 44% 42%);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
+  user-select: none;
+}
+
+.encre-account-avatar--lg {
+  width: 46px;
+  height: 46px;
+  font-size: 16px;
+}
+
+.encre-menu-account-row {
+  width: 232px;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 9px 10px;
+  text-align: start;
+}
+
+.encre-menu-account-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.encre-menu-account-name,
+.encre-menu-account-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.encre-menu-account-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-primary);
+}
+
+.encre-menu-account-sub {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--text-muted);
+}
+
+.encre-menu-account-chevron {
+  color: var(--text-muted);
+}
+
+.encre-menu-account-chevron .lucide {
+  width: 14px;
+  height: 14px;
+}
+
 .encre-menu-sub {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+}
+
+/* Menu main ↔ notifications sub-view swap uses the same enter/exit keyframes
+   as every other floating surface (the menu gets `.encre-menu-view-switch` on
+   its first switch so the initial open is not double-animated). */
+.encre-menu-dropdown.encre-menu-view-switch .encre-menu-main:not(.hidden),
+.encre-menu-dropdown.encre-menu-view-switch .encre-menu-sub:not(.hidden) {
+  animation: ea-motion-in var(--motion-enter) both;
+}
+
+.encre-menu-main.closing,
+.encre-menu-sub.closing {
+  position: absolute;
+  inset: 4px;
+  display: flex !important;
+  flex-direction: column;
+  pointer-events: none;
+  animation: ea-motion-out var(--motion-exit) both;
+}
+
+/* The main pane keeps its own quick-card width while the container widens
+   for the notifications sub-view, so the outgoing rows don't stretch across
+   the full 480px dropdown during the crossfade. */
+.encre-menu-main.closing {
+  inset-block: 4px;
+  inset-inline: 4px auto;
+  width: 232px;
 }
 
 /* Notification panel embedded in the Encre menu: fills the sub-container, drops fixed positioning/border/shadow, reuses the other panel styles */

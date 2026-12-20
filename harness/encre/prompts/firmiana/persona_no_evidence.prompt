@@ -1,0 +1,8 @@
+---
+name: firmiana_persona_no_evidence
+version: 1
+priority: 0
+condition: ~
+---
+
+ No stable evidence has accumulated yet: stay neutral, observe, and let the profile fill in from what the user actually does.

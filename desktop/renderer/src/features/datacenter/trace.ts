@@ -39,9 +39,10 @@
  */
 
 import { t } from "../i18n.js";
+import { formatConfiguredDateTime } from "../../core/format.js";
 import { escapeHtml } from "../../core/text.js";
 import { renderCrumbs } from "../../ui/crumbs.js";
-import { emptyState, lucideIcon, statusDot } from "../../ui/primitives.js";
+import { emptyState, loadingCenter, lucideIcon, statusDot } from "../../ui/primitives.js";
 import { handleCodeCopyClick } from "../../chat/chat_markdown.js";
 import { escapeAttr } from "./list.js";
 import { MODULES } from "./registry.js";
@@ -56,6 +57,14 @@ export interface TracePageOptions {
   onBack(): void;
   /** Breadcrumb root: back to the data-center home. */
   onRoot(): void;
+  /** Embedded mode: omit the data-center breadcrumb bar (used by the
+   *  work-log dialog, where the dialog's own back arrow owns navigation). */
+  hideCrumbs?: boolean;
+  /** Compact layout for a small embedded host: a labelled thin strip, and the
+   *  detail panel overlays the list instead of squeezing it. */
+  embedded?: boolean;
+  /** Called with the session's display name once the overview loads. */
+  onTitle?: (name: string) => void;
 }
 
 /** Bodies longer than this fold behind a "Show all" toggle. */
@@ -117,10 +126,9 @@ function relOffset(from: number | string, to: number | string): string {
 /** `YYYY-MM-DD HH:MM:SS.mmm` -- the timing tab's start-time stamp, precise
  *  to the millisecond like the reference inspector. */
 function exactStamp(ms: number): string {
-  const d = new Date(ms);
-  const p = (n: number, w = 2): string => String(n).padStart(w, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} `
-    + `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
+  const base = formatConfiguredDateTime(ms, { seconds: true });
+  const frac = String(new Date(ms).getMilliseconds()).padStart(3, "0");
+  return `${base}.${frac}`;
 }
 
 /** Ruler tick label: `450 ms` / `1.5 s` / `2 m`, Chrome Network style. */
@@ -163,6 +171,7 @@ export class TracePage {
   private activityTimer: number | null = null;
   private refreshing = false;
   private refreshPending = false;
+  private destroyed = false;
 
   constructor(parent: HTMLElement, opts: TracePageOptions) {
     this.opts = opts;
@@ -170,17 +179,22 @@ export class TracePage {
     this.moduleId = opts.moduleId;
     this.sid = opts.sid;
     this.root = document.createElement("div");
-    this.root.className = "dc-page dc-trace-page";
+    this.root.className = `dc-page dc-trace-page${opts.embedded ? " dc-trace-page--embedded" : ""}`;
     parent.appendChild(this.root);
     this.renderSkeleton();
     this.root.addEventListener("click", (e) => this.onClick(e as MouseEvent));
     this.root.addEventListener("mousedown", (e) => this.onStripMouseDown(e as MouseEvent));
     window.addEventListener("encre-session-activity", this.onActivity as EventListener);
 
-    void this.load();
+    void this.load().catch(() => {
+      this.renderCrumbs(null);
+      this.renderStrip();
+      this.paintMain("");
+    });
   }
 
   destroy(): void {
+    this.destroyed = true;
     window.removeEventListener("encre-session-activity", this.onActivity as EventListener);
     if (this.activityTimer !== null) window.clearTimeout(this.activityTimer);
     this.root.remove();
@@ -188,8 +202,10 @@ export class TracePage {
 
   private async load(): Promise<void> {
     const data = await this.opts.provider.fetchSessionTrace(this.opts.sid);
+    if (this.destroyed) return;
     if (data && !data.error) {
       this.events = data.events ?? [];
+      this.opts.onTitle?.(data.name || this.opts.sid);
       this.renderCrumbs(data.name);
       this.renderStrip();
       this.renderList();
@@ -226,7 +242,7 @@ export class TracePage {
     this.refreshing = true;
     try {
       const data = await this.opts.provider.fetchSessionTrace(this.opts.sid);
-      if (!data || data.error) return;
+      if (this.destroyed || !data || data.error) return;
       this.events = data.events ?? [];
       // In-flight turns rewrite their files: cached turn bodies are stale.
       this.turnCache.clear();
@@ -254,12 +270,10 @@ export class TracePage {
 
   private renderSkeleton(): void {
     this.root.innerHTML = `
-      <div class="dc-page-bar">
-        <div class="dc-crumb-slot"></div>
-      </div>
+      ${this.opts.hideCrumbs ? "" : `<div class="dc-page-bar"><div class="dc-crumb-slot"></div></div>`}
       <div class="dc-trace-strip"></div>
       <div class="dc-trace-body">
-        <div class="dc-trace-listwrap"></div>
+        <div class="dc-trace-listwrap">${loadingCenter()}</div>
         <div class="dc-trace-main"></div>
       </div>`;
     this.renderCrumbs();
@@ -267,6 +281,7 @@ export class TracePage {
 
   /** Four-level breadcrumb; the session name lands once the overview does. */
   private renderCrumbs(name?: string | null): void {
+    if (this.opts.hideCrumbs) return;
     const slot = this.root.querySelector(".dc-crumb-slot");
     if (!slot) return;
     renderCrumbs(slot as HTMLElement, [
@@ -283,10 +298,12 @@ export class TracePage {
   /**
    * The duration strip, DeepSeek-style, doubling as a Chrome-Network range
    * selector: assistant (purple, top) and tools (amber, below), one discrete
-   * block per event **packed in stream order** -- one content ends, the
-   * next follows immediately, so the blocks always fill the whole strip;
-   * each block's width is its own duration's share of the run, and an
-   * instant event gets the minimum sliver. The box holds FOUR rows --
+   * block per event **packed in stream order** -- one content ends, the next
+   * follows immediately, so the blocks tile the whole strip; each block's
+   * width is its own duration's share of the run, and an instant event gets
+   * the minimum sliver. A measured gap (proportional to the average slot,
+   * clamped) keeps neighbouring blocks from reading as one fused ribbon,
+   * even in a dense run. The box holds FOUR rows --
    * System prompt / Assistant / User / Tool -- and dragging ANYWHERE inside the
    * box shades a window on this stream-order scale and filters the list
    * to it; a plain click on empty box clears the range, a click on a
@@ -317,6 +334,14 @@ export class TracePage {
     const pct = (t: number): number => (t / total) * 100;
     this.stripScale = { slots, total };
 
+    // Block separation: ~40% of the average slot, clamped to [2px, 6px]. A
+    // sparse trace therefore gets airy gaps while a dense one still shows
+    // every block as its own bar instead of one fused ribbon. Measured on
+    // the strip itself -- it is already in the DOM before its content is
+    // replaced, so the first render measures the same width as any later one.
+    const measured = (strip as HTMLElement).clientWidth;
+    const boxWidth = measured > 0 ? measured - 32 : 768;
+    const gap = Math.min(6, Math.max(2, (boxWidth / this.events.length) * 0.4));
     const seg = (s: { ev: TraceEvent; i: number; start: number; end: number }): string => {
       // Tooltip duration is the event's REAL wall-clock run time (the strip
       // scale itself is stream order, not time).
@@ -327,7 +352,12 @@ export class TracePage {
       const err = s.ev.error ? " dc-strip-seg--err" : "";
       const left = pct(s.start);
       const width = Math.max(0.5, pct(s.end) - left);
-      return `<button class="dc-strip-seg${err}" data-ev="${s.i}" data-tooltip="${escapeAttr(label)}" style="left:${left}%;width:${width}%"></button>`;
+      // The separation is carved in the layout, not painted with a border:
+      // half the gap is added to the left edge and the whole gap trimmed off
+      // the width, so every block keeps the same air on both sides. A border
+      // could not do this -- a block narrower than the border loses its whole
+      // fill and the run fuses again.
+      return `<button class="dc-strip-seg${err}" data-ev="${s.i}" data-tooltip="${escapeAttr(label)}" style="left:calc(${left}% + ${(gap / 2).toFixed(2)}px);width:calc(${width}% - ${gap.toFixed(2)}px)"></button>`;
     };
     // One row per role, in hierarchy order -- System prompt / Assistant / User /
     // Tool -- every event lands in exactly its own row, at the same
@@ -344,14 +374,21 @@ export class TracePage {
     const rangeHtml = this.range
       ? `<div class="dc-strip-range" style="left:${pct(this.range[0])}%;width:${Math.max(0.3, pct(this.range[1]) - pct(this.range[0]))}%"></div>`
       : "";
+    const present: Array<{ cls: string; key: string }> = [];
     const rowHtml = rows.map((r) => {
       const segs = slots.filter((s) => r.pick(s)).map(seg).join("");
       // A role with no events in this session has no track at all -- an
       // empty tinted line is noise, not information.
       if (!segs) return "";
+      present.push({ cls: r.cls, key: `datacenter.traceRole${r.cls.charAt(0).toUpperCase()}${r.cls.slice(1)}` });
       return `<div class="dc-strip-row dc-strip-row--${r.cls}">${segs}${rangeHtml}</div>`;
     }).join("");
-    strip.innerHTML = `<div class="dc-strip-box">${rowHtml}</div>`;
+    const legend = this.opts.embedded && present.length
+      ? `<div class="dc-strip-legend">${present.map((item) =>
+          `<span class="dc-strip-legend-item"><i class="dc-strip-dot dc-strip-dot--${item.cls}"></i>${escapeHtml(t(item.key))}</span>`,
+        ).join("")}</div>`
+      : "";
+    strip.innerHTML = `${legend}<div class="dc-strip-box">${rowHtml}</div>`;
   }
 
   // --- stream list --------------------------------------------------------
@@ -434,7 +471,12 @@ export class TracePage {
 
   private async getTurn(turn: number): Promise<TraceMessage[] | null> {
     if (this.turnCache.has(turn)) return this.turnCache.get(turn) ?? null;
-    const data = await this.opts.provider.fetchSessionTrace(this.opts.sid, turn);
+    let data: Awaited<ReturnType<DataProvider["fetchSessionTrace"]>> | null = null;
+    try {
+      data = await this.opts.provider.fetchSessionTrace(this.opts.sid, turn);
+    } catch {
+      data = null;
+    }
     const entries = data && !data.error ? (data.entries ?? null) : null;
     this.turnCache.set(turn, entries);
     return entries;
@@ -469,8 +511,7 @@ export class TracePage {
     // The detail panel materializes on demand: hidden until a row is
     // clicked, gone again when the selection closes.
     this.root.querySelector(".dc-trace-body")?.classList.add("has-detail");
-    (main as HTMLElement).innerHTML =
-      `<div class="dc-trace-empty">${emptyState("inbox", escapeHtml(t("datacenter.traceLoadFail")))}</div>`;
+    (main as HTMLElement).innerHTML = loadingCenter();
 
     const entries = await this.getTurn(ev.turn);
     if (!entries || entries.length === 0) {

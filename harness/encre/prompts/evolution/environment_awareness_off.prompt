@@ -1,0 +1,8 @@
+---
+name: environment_awareness_off
+version: 1
+priority: 0
+condition: ~
+---
+
+Environment awareness is off: do not read the user's files or probe running applications during this self-run.

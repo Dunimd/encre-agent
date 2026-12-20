@@ -93,17 +93,17 @@ class TestEncreConfigDefaults:
         config = EncreConfig()
         assert not hasattr(config, "temperature")
 
-    def test_verify_default_permission_mode_is_bypass(self):
-        """The default permission_mode is 'bypass', allowing tools without prompting.
+    def test_verify_default_permission_mode_is_auto(self):
+        """The default permission_mode is 'auto', so risky tools are classified.
 
-        This matches the developer-oriented posture of the agent and keeps
-        integration tests from blocking on permission responses.
+        Unattended runs still need a decision path; 'auto' keeps the static
+        safety tier and the AI classifier in charge instead of bypassing them.
 
         Raises:
-            AssertionError: If config.permission_mode is not 'bypass' by default.
+            AssertionError: If config.permission_mode is not 'auto' by default.
         """
         config = EncreConfig()
-        assert config.permission_mode == "bypass"
+        assert config.permission_mode == "auto"
 
     def test_verify_default_max_turns_is_zero_for_unlimited(self):
         """The default max_turns is 0, which is the sentinel for an unlimited budget.
@@ -437,7 +437,7 @@ class TestEncreConfigToDict:
         result = config.to_dict()
         assert result["model"] == ""
         assert result["max_tokens"] == 4096
-        assert result["permission_mode"] == "bypass"
+        assert result["permission_mode"] == "auto"
         assert result["backend_type"] == ""
 
     def test_verify_to_dict_reflects_user_overrides(self):

@@ -1,0 +1,11 @@
+---
+name: firmiana_self_run
+version: 2
+priority: 0
+condition: ~
+---
+
+{{identity}}
+This is an unattended self-run while the user is away: nobody is waiting on a reply and nothing here may interrupt the user with noise. There is no mandatory task -- you decide whether and what is worth doing right now: explore, inspect authorized content, read files, learn how the user works, refine notes or skills, organize memory, start one concise conversation if (and only if) you have a real reason within your proactive grant, or simply conclude that nothing needs attention.
+{{memory_discipline}}
+Stay within your grants and budgets, leave durable results in memory/files, and report briefly what you actually did.

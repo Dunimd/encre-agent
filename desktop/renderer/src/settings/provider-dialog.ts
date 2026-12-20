@@ -36,7 +36,8 @@ import { t } from "../features/i18n.js";
 import { Dialog } from "../ui/dialog.js";
 import { iconButton } from "../ui/icon-button.js";
 import type { DropdownOption } from "../ui/dropdown.js";
-import { lucideIcon, settingsCard, settingsItemRow, settingsItemInfo, settingsItemControl, modelFormRow, modelFormLabel, modelFormHelpButton } from "../ui/primitives.js";
+import { runListReorder } from "../ui/drag.js";
+import { lucideIcon, settingsCard, settingsItemRow, settingsItemInfo, settingsItemControl, modelFormRow, modelFormLabel, modelFormHelpButton, spinnerHtml } from "../ui/primitives.js";
 
 /** Wraps an async operation with a loading spinner on the button. */
 export async function withLoading<T>(btn: HTMLButtonElement | null, fn: () => Promise<T>): Promise<T> {
@@ -46,12 +47,9 @@ export async function withLoading<T>(btn: HTMLButtonElement | null, fn: () => Pr
   const origText = btn.innerHTML;
 
   const origDisabled = btn.disabled;
-  btn.innerHTML = `<span class="btn-loading-icon">${lucideIcon("loader", "", "width:14px;height:14px")}</span> ${origText}`;
+  btn.innerHTML = `${spinnerHtml("btn-loading-icon")} ${origText}`;
   btn.classList.add("btn-loading");
   btn.disabled = true;
-  if (typeof (window as any).lucide !== "undefined") {
-    (window as any).lucide.createIcons({ root: btn });
-  }
   try {
     return await fn();
   } finally {
@@ -384,7 +382,7 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
       </div>
       <div id="prov-model-view" style="display:none"></div>`;
 
-  const { overlay, close } = this._showFormDialog(title, bodyHtml, true);
+  const { overlay, close, registerDirtyProbe } = this._showFormDialog(title, bodyHtml, true);
   const okBtn = overlay.querySelector("#dialog-form-ok") as HTMLButtonElement;
   // Two save paths: "Save & Test" (default confirm) runs the live endpoint
   // probes before persisting; "Save Only" persists without probing.  Both
@@ -431,6 +429,14 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
   overlay.querySelectorAll(".prov-model-row").forEach((row: Element, i: number) => {
     (row as any)._detail = initialDetails[i] ?? _defaultModelDetail();
   });
+  // Per-model detail lives on the row (`_detail`), not in the main-view DOM:
+  // once the sub-page flips back to the list those inputs are gone, so include
+  // the folded state in the shared dirty fingerprint as a probe.
+  registerDirtyProbe(() =>
+    (Array.from(overlay.querySelectorAll(".prov-model-row") as NodeListOf<Element>))
+      .map((row) => JSON.stringify(rowDetail(row)))
+      .join("|"),
+  );
 
   // ── Per-model sub-page (workspace-settings style) ───────────────────
   // Same dialog container, swapped views: the model list hides while the
@@ -850,54 +856,17 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
   });
 
   // ── Drag-to-reorder the model rows ──────────────────────────────────
-  // Same HTML5 pattern as the pool cycle list: the grip handle starts the
-  // drag; half-row drop targeting moves the row.  Row order is read back
-  // from the DOM at save time, so nothing is sent here.
-  let modelDragIdx: number | null = null;
-  modelList?.addEventListener("dragstart", (e) => {
-    const handle = (e.target as HTMLElement).closest(".prov-model-drag") as HTMLElement | null;
-    if (!handle) return;
-    modelDragIdx = Array.from(modelList.querySelectorAll<HTMLElement>(".prov-model-row"))
-      .indexOf(handle.closest(".prov-model-row") as HTMLElement);
-    const dt = (e as DragEvent).dataTransfer;
-    if (!dt) return;
-    dt.setData("text/plain", String(modelDragIdx));
-    dt.effectAllowed = "move";
-  });
-  modelList?.addEventListener("dragover", (e) => {
-    if (modelDragIdx === null || !modelList) return;
-    e.preventDefault();
-    const dt = (e as DragEvent).dataTransfer;
-    if (dt) dt.dropEffect = "move";
-    const rows = Array.from(modelList.querySelectorAll<HTMLElement>(".prov-model-row"));
-    const target = rows.findIndex((r) => {
-      const b = r.getBoundingClientRect();
-      return e.clientY >= b.top && e.clientY < b.bottom;
+  // Shared sortable-list binding: the grip starts the drag, the insertion
+  // marker tracks the half-row slot, and the DOM order is read back at save
+  // time, so nothing is sent here.
+  if (modelList) {
+    runListReorder(modelList, {
+      itemSelector: ".prov-model-row",
+      handleSelector: ".prov-model-drag",
+      dragKind: "row",
+      mode: "dom",
     });
-    rows.forEach((r) => r.classList.remove("drop-target"));
-    if (target >= 0 && target !== modelDragIdx) rows[target].classList.add("drop-target");
-  });
-  modelList?.addEventListener("drop", (e) => {
-    if (modelDragIdx === null || !modelList) return;
-    e.preventDefault();
-    const rows = Array.from(modelList.querySelectorAll<HTMLElement>(".prov-model-row"));
-    let target = rows.findIndex((r) => {
-      const b = r.getBoundingClientRect();
-      return e.clientY >= b.top && e.clientY < b.bottom;
-    });
-    if (target < 0) target = rows.length - 1;
-    const from = modelDragIdx;
-    modelDragIdx = null;
-    rows.forEach((r) => r.classList.remove("drop-target"));
-    if (target === from) return;
-    const srcRow = rows[from];
-    if (from < target) rows[target].after(srcRow);
-    else rows[target].before(srcRow);
-  });
-  modelList?.addEventListener("dragend", () => {
-    modelDragIdx = null;
-    modelList?.querySelectorAll(".prov-model-row").forEach((r) => r.classList.remove("drop-target"));
-  });
+  }
   modelList?.addEventListener("click", (e) => {
     const det = (e.target as HTMLElement).closest(".prov-model-detail");
     if (det) {

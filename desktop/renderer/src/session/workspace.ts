@@ -36,7 +36,8 @@ import { send } from "../core/ws.js";
 import { setRequestedSessionId } from "../core/stream.js";
 import { t, LOCALES } from "../features/i18n.js";
 import { Dialog } from "../ui/dialog.js";
-import { emptyState, emptyCenter, emptyTitle, emptySubSpan, lucideIcon, modelEmpty, settingsCard, modelFormRow, modelFormLabel, modelTableCell, modelFormHelpButton } from "../ui/primitives.js";
+import { emptyState, emptyCenter, emptyTitle, emptySubSpan, loadingCenter, lucideIcon, modelEmpty, settingsCard, modelFormRow, modelFormLabel, modelTableCell, modelFormHelpButton } from "../ui/primitives.js";
+import { isDataLoading } from "../core/data-load.js";
 import { iconButton } from "../ui/icon-button.js";
 import { renderDropdownImpl, bindDropdownImpl, type DropdownOption } from "../ui/dropdown.js";
 import { permissionPickerHtml, bindPermissionPicker } from "../ui/permission_picker.js";
@@ -46,7 +47,8 @@ import { pluginMenuSpecs } from "../features/plugin_contributions.js";
 import { hideAnimated, showAnimated } from "../ui/animate.js";
 import { scheduleRender } from "../core/render_scheduler.js";
 import { runRenderPhase } from "../core/render_scheduler.js";
-import { registerSurface, unregisterSurface } from "../core/scope.js";
+import { createPanelEditorGuard, type PanelEditorGuard } from "../ui/panel_editor.js";
+import { activeContentRoot, registerSurface, unregisterSurface } from "../core/scope.js";
 import { workspaceIconHtml } from "../chat/session-projection.js";
 import { bindTargetModelSelection, readTargetModelSelection, readTargetModelSelectionEnabled, renderTargetModelSelection } from "../settings/model-selection.js";
 import type { WorkspaceEntry, WorkspaceConfig, SessionEntryData } from "../core/types.js";
@@ -358,6 +360,10 @@ export class WorkspaceManager {
   /** Signature of the state slices the settings view renders; used to skip
    *  needless re-renders that would wipe the user's unsaved edits. */
   private settingsSig = "";
+  /** Exit guard for the floating manager's in-page settings sub-view (the
+   *  Settings panel hosts its own editor through `_showFormDialog`). Kept
+   *  across async re-renders so preserved edits still read as dirty. */
+  private settingsGuard: PanelEditorGuard | null = null;
 
   /** Per-instance suffix for dropdown DOM ids. The chat-view manager and the
    *  Settings-panel manager can both be mounted, and the shared dropdown
@@ -442,6 +448,7 @@ export class WorkspaceManager {
     this.inline = false;
     this.host = null;
     this.settingsHost = null;
+    this.settingsGuard = null;
     this.view = "list";
     this.editingPath = "";
     if (!this.overlay) this.buildShell();
@@ -457,6 +464,7 @@ export class WorkspaceManager {
     this.inline = true;
     this.host = host;
     this.settingsHost = settingsHost ?? null;
+    this.settingsGuard = null;
     this.view = "list";
     this.editingPath = "";
     if (!this.overlay) this.buildShell(host);
@@ -466,6 +474,7 @@ export class WorkspaceManager {
   /** Tear down an inline instance (called when Settings itself unmounts). */
   detach(): void {
     this.hideContextMenu();
+    this.settingsGuard = null;
     this.unsub?.();
     this.unsub = null;
     document.removeEventListener("click", this.onDocClick);
@@ -540,14 +549,15 @@ export class WorkspaceManager {
       this.host = parent;
       parent.appendChild(overlay);
     } else {
-      // Mount into the content area (not <body>) so the dimmed backdrop covers
-      // the region the manager belongs to. It is WORKSPACE-wide — it manages
-      // every conversation, not the open one — so it declares itself to the
-      // scope host as an APP surface: switching conversations must not shelf it
-      // or leave it repainted over somebody else's chat.
+      // Mount into the active content area (chat/settings, automation or market)
+      // so the dimmed backdrop covers the region the manager belongs to. It is
+      // WORKSPACE-wide — it manages every conversation, not the open one — so
+      // it declares itself to the scope host as an APP surface: switching
+      // conversations must not shelf it or leave it repainted over somebody
+      // else's chat.
       this.inline = false;
       this.host = null;
-      const mount = document.getElementById("main-content") ?? document.body;
+      const mount = activeContentRoot();
       mount.appendChild(overlay);
       registerSurface(overlay, {
         scope: "app",
@@ -583,7 +593,10 @@ export class WorkspaceManager {
     if (this.view === "list") {
       // Inside a panel there is nothing to go back to — stay on the list.
       if (!this.inline) this.close();
+    } else if (this.view === "settings" && this.settingsGuard) {
+      void this.settingsGuard.requestClose();
     } else {
+      this.settingsGuard = null;
       this.view = "list";
       this.editingPath = "";
       this.renderBody();
@@ -625,6 +638,7 @@ export class WorkspaceManager {
       const registered = getState().workspaces.find((w) => w.path === this.editingPath);
       const ws = registered || (this.editingPath ? this.workspaceDraft(this.editingPath) : null);
       if (!ws) {
+        this.settingsGuard = null;
         this.view = "list";
         this.editingPath = "";
         this.renderBody();
@@ -656,6 +670,7 @@ export class WorkspaceManager {
 
   private renderList(): string {
     const workspaces = getState().workspaces;
+    const loading = isDataLoading("workspaces", workspaces.length > 0);
     if (this.inline) {
       // Settings panel: the model-provider page, one for one — section title
       // with the trailing add/archive actions, then the shared
@@ -668,9 +683,11 @@ export class WorkspaceManager {
             </div>
             ${workspaces.map((w) => this.renderWorkspaceRow(w)).join("")}
           </div>`;
-      const content = workspaces.length === 0
-        ? emptyState("folder-open", t("workspace.noWorkspaces"))
-        : settingsCard() + table + "</div>";
+      const content = loading
+        ? loadingCenter()
+        : workspaces.length === 0
+          ? emptyState("folder-open", t("workspace.noWorkspaces"))
+          : settingsCard() + table + "</div>";
       return `<div class="settings-section-title">
           ${lucideIcon("monitor", "lucide section-title-icon")}
           ${this.esc(t("sidebar.workspaces"))}
@@ -682,6 +699,9 @@ export class WorkspaceManager {
           </button>
         </div>
         ${content}`;
+    }
+    if (loading) {
+      return loadingCenter();
     }
     if (workspaces.length === 0) {
       return emptyCenter(lucideIcon("folder-open") + emptyTitle(t("workspace.noWorkspaces")) + emptySubSpan(t("workspace.empty")));
@@ -734,6 +754,7 @@ export class WorkspaceManager {
       item.addEventListener("click", (e) => {
         e.stopPropagation();
         if (!path) return;
+        this.settingsGuard = null;
         this.view = "settings";
         this.editingPath = path;
         this.renderBody();
@@ -762,6 +783,7 @@ export class WorkspaceManager {
           this.openSettingsDialog(path);
           return;
         }
+        this.settingsGuard = null;
         this.view = "settings";
         this.editingPath = path;
         this.renderBody();
@@ -1005,21 +1027,40 @@ export class WorkspaceManager {
     const isNew = this.isDraftWorkspace(path);
     if (typeof host?._showFormDialog !== "function") {
       // No dialog host available — fall back to the inline sub-page.
+      this.settingsGuard = null;
       this.view = "settings";
       this.editingPath = path;
       this.renderBody();
       return;
     }
     this.editingPath = path;
+    let openedOverlay: HTMLElement | null = null;
     const dialog = host._showFormDialog(
       isNew ? t("workspace.newWorkspace") : `${t("workspace.settingsTitle")} : ${ws.name || ws.path}`,
       `<div id="wsmgr-main-view">${this.renderSettings(ws, null)}</div>`,
       true,
-    ) as { overlay: HTMLElement; close: () => void };
+      {
+        onClose: () => {
+          if (this.settingsDialog && this.settingsDialog.overlay === openedOverlay) {
+            this.settingsDialog = null;
+          }
+        },
+      },
+    ) as {
+      overlay: HTMLElement;
+      close: () => void;
+      rebaseline: () => void;
+      requestClose: () => Promise<boolean>;
+    };
     const overlay = dialog.overlay;
+    openedOverlay = overlay;
     const close = dialog.close;
     const container = overlay.querySelector("#wsmgr-main-view") as HTMLElement;
     this.bindSettings(container, ws);
+    // Pickers normalize their initial value while binding (e.g. an unknown
+    // stored mode falls back to the picker default): re-snapshot after wiring
+    // so opening an untouched form does not read as dirty.
+    dialog.rebaseline();
     this.settingsDialog = { overlay, container, close, path };
     const footer = overlay.querySelector<HTMLElement>(".dialog-footer");
     if (footer) {
@@ -1029,7 +1070,7 @@ export class WorkspaceManager {
         <button class="btn btn--primary" id="wsmgr-settings-save">${this.esc(t("common.save"))}</button>`;
       footer.querySelector("#wsmgr-settings-cancel")?.addEventListener("click", (e: Event) => {
         e.stopPropagation();
-        this.closeSettingsDialog();
+        void dialog.requestClose();
       });
       footer.querySelector("#wsmgr-settings-save")?.addEventListener("click", (e: Event) => {
         e.stopPropagation();
@@ -1143,13 +1184,21 @@ export class WorkspaceManager {
   private renderSettingsFooter(container: HTMLElement, w: WorkspaceEntry): void {
     const footer = this.overlay?.querySelector<HTMLElement>("#wsmgr-footer");
     if (!footer) return;
+    if (!this.settingsGuard) {
+      const titleEl = this.overlay?.querySelector<HTMLElement>("#wsmgr-title");
+      this.settingsGuard = createPanelEditorGuard(container, {
+        title: titleEl?.textContent || t("workspace.settingsTitle"),
+        onClose: () => this.backToWorkspaceList(),
+      });
+    }
+    const guard = this.settingsGuard;
     footer.style.display = "flex";
     footer.innerHTML = `
       <button class="btn" id="wsmgr-settings-cancel">${this.esc(t("common.cancel"))}</button>
       <button class="btn btn--primary" id="wsmgr-settings-save">${this.esc(t("common.save"))}</button>`;
     footer.querySelector("#wsmgr-settings-cancel")?.addEventListener("click", (e) => {
       e.stopPropagation();
-      this.backToWorkspaceList();
+      void guard.requestClose();
     });
     footer.querySelector("#wsmgr-settings-save")?.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -1167,7 +1216,7 @@ export class WorkspaceManager {
     const nameInput = container.querySelector<HTMLInputElement>("#wsmgr-name-input");
     const newName = nameInput?.value.trim() || "";
     if (!newName) {
-      void Dialog.alert(t("workspace.nameRequiredTitle"), t("workspace.nameRequired"), { scope: "app" });
+      void Dialog.alert(t("workspace.nameRequiredTitle"), t("workspace.nameRequired"));
       return false;
     }
     // The preview only carries a value when a new icon was picked; uploading
@@ -1184,7 +1233,6 @@ export class WorkspaceManager {
         t("workspace.modelPoolEmptyTitle"),
         t("workspace.modelPoolEmpty"),
         {
-          scope: "app",
           primary: t("workspace.modelPoolCloseAndSave"),
           secondary: t("workspace.modelPoolPickModel"),
         },
@@ -1228,6 +1276,7 @@ export class WorkspaceManager {
 
   /** Navigate back from a sub-view (settings/archive/details) to the list. */
   private backToWorkspaceList(): void {
+    this.settingsGuard = null;
     this.view = "list";
     this.editingPath = "";
     this.renderBody();
@@ -1245,6 +1294,9 @@ export class WorkspaceManager {
    */
   private renderArchive(): string {
     const archived = getState().archivedSessions;
+    if (isDataLoading("archivedSessions", archived.length > 0)) {
+      return loadingCenter();
+    }
     if (archived.length === 0) {
       return emptyState("archive", t("workspace.archiveEmpty"));
     }
@@ -1322,7 +1374,7 @@ export class WorkspaceManager {
   private async handleUnarchive(sid: string): Promise<void> {
     const s = getState().archivedSessions.find((x) => x.session_id === sid);
     const name = s?.name || s?.preview || sid.slice(0, 8);
-    if (!(await Dialog.confirm(t("workspace.confirmUnarchiveTitle"), t("workspace.confirmUnarchive", { name }), { scope: "app" }))) return;
+    if (!(await Dialog.confirm(t("workspace.confirmUnarchiveTitle"), t("workspace.confirmUnarchive", { name })))) return;
     // Optimistically drop the row from the archive view; the backend
     // broadcast re-inserts the session into the workspace history list.
     removeArchivedSessionById(sid);
@@ -1334,7 +1386,7 @@ export class WorkspaceManager {
   private async handleArchiveDelete(sid: string): Promise<void> {
     const s = getState().archivedSessions.find((x) => x.session_id === sid);
     const name = s?.name || s?.preview || sid.slice(0, 8);
-    if (!(await Dialog.confirm(t("session.confirmDeleteTitle"), t("session.confirmDelete", { name }), { scope: "app" }))) return;
+    if (!(await Dialog.confirm(t("session.confirmDeleteTitle"), t("session.confirmDelete", { name })))) return;
     // Optimistically drop the row from the archive view.
     removeArchivedSessionById(sid);
     // If the deleted session is the one currently being viewed, leave it
@@ -1351,7 +1403,7 @@ export class WorkspaceManager {
   private async handleDelete(path: string): Promise<void> {
     const ws = getState().workspaces.find((w) => w.path === path);
     const name = ws?.name || path;
-    const ok = await Dialog.confirm(t("workspace.confirmDeleteOneTitle"), t("workspace.confirmDeleteOne", { name }), { scope: "app" });
+    const ok = await Dialog.confirm(t("workspace.confirmDeleteOneTitle"), t("workspace.confirmDeleteOne", { name }));
     if (!ok) return;
     send({ type: "remove_workspace", path });
     // Backend replies workspace_removed; the state subscription refreshes the list.
@@ -1383,6 +1435,7 @@ export class WorkspaceManager {
         this.openSettingsDialog(path);
         return;
       }
+      this.settingsGuard = null;
       this.view = "settings";
       this.renderBody();
     })();

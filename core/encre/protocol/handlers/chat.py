@@ -183,7 +183,7 @@ class ChatHandlers:
         reporting itself as still running.
         """
         loop = getattr(getattr(session, "agent", None), "loop", None)
-        pm = getattr(loop, "_mode_mgr", None)
+        pm = getattr(loop, "mode_manager", None)
         es = getattr(getattr(session, "agent", None), "session", None)
         meta = getattr(es, "metadata", None) or {}
         if pm is None or not str(meta.get("slash_command_mode") or "") or pm.mode_paused:
@@ -508,15 +508,13 @@ class ChatHandlers:
         """
         session = self._get_or_create_session()
         self._manager.touch(session.session_id)
+        if self._manager.is_execution_live(session.session_id):
+            await self._send(ws, "error", message="Session is running, cannot delete messages", code="busy",
+                             session_id=session.session_id)
+            return
         if session.state != SessionState.IDLE:
-            # Same reconciliation as the run handler: a force-cancel can leave
-            # the flag set with the agent task already dead; without this the
-            # session refuses edits and deletes until a restart.
-            task_alive = session.agent_task is not None and not session.agent_task.done()
-            if task_alive:
-                await self._send(ws, "error", message="Session is running, cannot delete messages", code="busy",
-                                 session_id=session.session_id)
-                return
+            # The durable record has settled; clear the advisory state hint so
+            # a force-cancel cannot leave edits refused until a restart.
             self._manager.set_session_state(session.session_id, SessionState.IDLE)
         try:
             await self._delete_message(session, msg.message_index, msg.message_id)

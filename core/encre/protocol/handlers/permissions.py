@@ -239,7 +239,7 @@ class PermissionHandlers:
         if session is None:
             session = self._get_or_create_session()
         self._manager.touch(session.session_id)
-        _pm = getattr(session.agent.loop, "_mode_mgr", None)
+        _pm = getattr(session.agent.loop, "mode_manager", None)
         if _pm is None:
             return
         _es = getattr(session.agent, "session", None)

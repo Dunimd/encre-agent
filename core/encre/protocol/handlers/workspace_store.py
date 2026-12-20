@@ -63,6 +63,7 @@ import time
 from typing import Any
 
 from encre import get_data_dir
+from encre.session_inventory import count_sessions
 
 logger = logging.getLogger("encre.transport.ws")
 
@@ -665,11 +666,13 @@ def _normalize_workspace_icon(raw: bytes) -> bytes | None:
 def _workspaces_with_session_counts(workspaces: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Annotate workspace records with live counts and icons.
 
-    Each record gets a ``session_count`` derived from the workspace's own
-    session index, excluding automation and sub-agent entries so the number
-    matches what the sidebar actually lists.  The icon is loaded from disk
-    and attached as a ``data:`` URL, so the frontend never touches the
-    filesystem.
+    Each record gets a ``session_count``: how many **real conversations** the
+    workspace holds, counted by :func:`encre.session_inventory.count_sessions`
+    -- the same authority behind the data center's sessions and workspaces
+    modules.  A workspace whose ``sessions`` tree only holds never-used
+    shells therefore reports ``0``, and no two surfaces can disagree.  The
+    icon is loaded from disk and attached as a ``data:`` URL, so the frontend
+    never touches the filesystem.
 
     Enriched values are view-only: they are never persisted back to the
     registry, so the stored records stay free of derived state.
@@ -690,25 +693,6 @@ def _workspaces_with_session_counts(workspaces: list[dict[str, Any]]) -> list[di
         icon_data_url = _read_workspace_icon_data_url(ws_id)
         if icon_data_url:
             entry["icon_data"] = icon_data_url
-        idx_file = os.path.join(_get_workspace_dir(ws_id), "sessions", "index.json")
-        count = 0
-        if os.path.isfile(idx_file):
-            try:
-                with open(idx_file, encoding="utf-8") as f:
-                    raw = f.read().strip()
-                if raw and not raw.startswith("{"):
-                    from encre.crypto import decrypt as _decrypt
-                    with contextlib.suppress(Exception):
-                        raw = _decrypt(raw)
-                idx = json.loads(raw)
-                if isinstance(idx, dict):
-                    count = sum(
-                        1
-                        for e in idx.values()
-                        if isinstance(e, dict) and e.get("channel") not in ("automation", "sub_agent")
-                    )
-            except Exception:
-                count = 0
-        entry["session_count"] = count
+        entry["session_count"] = count_sessions(os.path.join(_get_workspace_dir(ws_id), "sessions"))
         result.append(entry)
     return result

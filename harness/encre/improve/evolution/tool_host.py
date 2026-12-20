@@ -35,13 +35,12 @@ every call:
 
 * **destructive tools: never.**  ``is_destructive(args)`` refuses the call
   outright; no config flag can override this.
-* **read-only by default.**  A tool is admitted only when
-  ``is_readonly(args)`` is ``True`` -- the same predicate the daytime
-  permission engine trusts, so "read-only" has exactly one meaning
-  project-wide.  Side-effect tools require the explicit
-  ``dream_tool_write`` config switch (the user's choice, off by default).
-* **budget-capped.**  ``dream_tool_budget`` calls per dream pass (default
-  12); the counter resets each pass.  A reflection must stay a reflection.
+* **mode-gated.**  ``autonomy_tool_mode`` is ``off`` (no tools),
+  ``readonly`` (default; only ``is_readonly(args)`` tools) or ``write``
+  (also permits non-read-only tools; destructive tools stay blocked).  The
+  read-only predicate is the same one the daytime permission engine trusts.
+* **budget-capped.**  ``autonomy_tool_budget`` calls per pass (default 24);
+  the counter resets each pass.  A reflection must stay a reflection.
 * **fully audited.**  Every call -- admitted or refused -- appends to the
   ``tool_calls.jsonl`` ledger next to the other evolution ledgers.
 
@@ -58,8 +57,11 @@ import os
 import time
 from typing import Any
 
+from encre.capability_gateway import CapabilityDescriptor, CapabilityGateway
+from encre.contracts.decisions import PolicyDecision
 from encre.logging_config import get_logger
 from encre.paths import get_data_dir
+from encre.recovery import IdempotencyLedger
 from encre.storage.io import append_jsonl
 
 logger = get_logger(__name__)
@@ -73,16 +75,10 @@ _MAX_RESULT_CHARS = 4000
 _CALL_TIMEOUT_SECONDS = 60.0
 
 #: Fallback budget when the config does not name one.
-_DEFAULT_BUDGET = 12
+_DEFAULT_BUDGET = 24
 
-#: Deep-exploration default: when the ``deep_exploration`` switch is on the
-#: dream is allowed a much larger per-pass call budget -- it then inspects
-#: the real workspace, which needs dozens of reads, not a handful.  Still
-#: bounded, still audited, still read-only unless ``dream_tool_write``.
-_DEFAULT_DEEP_BUDGET = 60
-
-#: Default master switch (explicit opt-in, like every observation channel).
-_DEFAULT_TOOLS_ENABLED = False
+#: Tool access modes: off (default), read-only tools, or read-write tools.
+_TOOL_MODES = frozenset({"off", "readonly", "write"})
 
 
 def _tool_audit_path() -> str:
@@ -182,6 +178,13 @@ class EvolutionToolHost:
     def __init__(self, registry_getter: Any) -> None:
         self._registry_getter = registry_getter
         self._used: int = 0
+        self._idempotency: IdempotencyLedger | None = None
+
+    def _ledger(self) -> IdempotencyLedger:
+        """Lazily bind the canonical idempotency journal for this host."""
+        if self._idempotency is None:
+            self._idempotency = IdempotencyLedger("evolution/tool_host")
+        return self._idempotency
 
     # -- budget ------------------------------------------------------------
 
@@ -190,18 +193,17 @@ class EvolutionToolHost:
         self._used = 0
 
     def _budget(self, cfg: dict[str, Any]) -> int:
-        """Max calls this pass, from the shared config (hot-read).
-
-        Deep-exploration passes (the ``deep_exploration`` switch) get the
-        larger ``deep_tool_budget``: inspecting a real workspace takes
-        dozens of gated reads, not a handful.
-        """
+        """Max calls this pass, from the shared config (hot-read)."""
         try:
-            if bool(cfg.get("deep_exploration", False)):
-                return max(0, int(cfg.get("deep_tool_budget", _DEFAULT_DEEP_BUDGET)))
-            return max(0, int(cfg.get("dream_tool_budget", _DEFAULT_BUDGET)))
+            return max(0, int(cfg.get("autonomy_tool_budget", _DEFAULT_BUDGET)))
         except (TypeError, ValueError):
             return _DEFAULT_BUDGET
+
+    @staticmethod
+    def _mode(cfg: dict[str, Any]) -> str:
+        """Normalized tool access mode (unknown values fail closed)."""
+        mode = str(cfg.get("autonomy_tool_mode", "off") or "off").strip().lower()
+        return mode if mode in _TOOL_MODES else "off"
 
     def remaining(self) -> int:
         """Calls left in the current pass (config hot-read)."""
@@ -221,7 +223,7 @@ class EvolutionToolHost:
         except Exception:
             return "tool safety probe failed"
         if not readonly and not allow_write:
-            return "non-readonly tool requires the dream_tool_write switch"
+            return "non-readonly tool requires autonomy_tool_mode=write"
         try:
             problem = tool.validate_input(args)
         except Exception:
@@ -240,7 +242,8 @@ class EvolutionToolHost:
         registry unavailable" -- the caller treats it as end-of-inspection.
         """
         cfg = _evolution_config()
-        if not bool(cfg.get("dream_tools_enabled", _DEFAULT_TOOLS_ENABLED)):
+        mode = self._mode(cfg)
+        if mode == "off":
             return None
         if self._used >= self._budget(cfg):
             return None
@@ -250,20 +253,41 @@ class EvolutionToolHost:
         if tool is None:
             self._audit(tool_name, args, "registry-missing", False)
             return None
-        allow_write = bool(cfg.get("dream_tool_write", False))
+        allow_write = mode == "write"
         refusal = self._admit(tool, dict(args or {}), allow_write)
         if refusal:
             self._audit(tool_name, args, refusal, False)
             return {"ok": False, "tool": tool_name, "result": "", "refused": refusal}
         self._used += 1
+        gateway = CapabilityGateway(idempotency=self._ledger())
+        descriptor = CapabilityDescriptor.from_tool(
+            tool,
+            name=tool_name,
+            args=dict(args or {}),
+            timeout_seconds=_CALL_TIMEOUT_SECONDS,
+        )
+        decision = PolicyDecision.allow(
+            "admitted by evolution tool host math gate",
+            policy_id="evolution.tool_host",
+            metadata={"mode": mode, "tool": tool_name},
+        )
         try:
-            result = await asyncio.wait_for(
-                tool.execute(**dict(args or {})), timeout=_CALL_TIMEOUT_SECONDS
+            execution = await gateway.execute(
+                descriptor,
+                dict(args or {}),
+                lambda a: tool.execute(**a),
+                decision=decision,
+                idempotency=self._ledger(),
+                turn_key="evolution.tool_host",
             )
         except Exception as exc:
             self._audit(tool_name, args, f"error: {exc}", False)
             return {"ok": False, "tool": tool_name, "result": "", "refused": str(exc)}
-        text = str(result or "")
+        if not execution.succeeded:
+            reason = execution.final_result or execution.admission.reason
+            self._audit(tool_name, args, f"error: {reason}", False)
+            return {"ok": False, "tool": tool_name, "result": "", "refused": reason}
+        text = str(execution.final_result or "")
         self._audit(tool_name, args, "ok", True, chars=len(text))
         return {
             "ok": True,

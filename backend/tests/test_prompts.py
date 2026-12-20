@@ -262,24 +262,6 @@ class TestEncrePromptBuilder:
         builder = EncrePromptBuilder()
         builder.remove_block("nonexistent")  # Removing a missing block is a no-op.
 
-    def test_verify_prompt_builder_skill_summary_injects_dynamic_catalogue(self):
-        """A provided skill_summary is rendered as a dynamic Skills block."""
-        from encre.prompts.system import EncrePromptBuilder
-
-        builder = EncrePromptBuilder()
-        summary = "- `/travel-flights`: Flight search guidance"
-        prompt = builder.build(skill_summary=summary)
-        assert "## Skills (auto-discovered)" in prompt
-        assert "/travel-flights" in prompt
-
-    def test_verify_prompt_builder_empty_skill_summary_omits_block(self):
-        """No skill_summary means no Skills block is injected."""
-        from encre.prompts.system import EncrePromptBuilder
-
-        builder = EncrePromptBuilder()
-        prompt = builder.build(skill_summary="")
-        assert "## Skills (auto-discovered)" not in prompt
-
     def test_verify_prompt_builder_add_custom_instructions(self):
         """add_custom_instructions registers a high-priority custom block."""
         from encre.prompts.system import EncrePromptBuilder
@@ -792,13 +774,11 @@ class TestResponseRegisters:
         assert meta["registers"] == ["answer", "work"]
 
     def test_verify_system_prompt_is_register_independent(self):
-        """The prefix carries every register section and never varies by turn.
+        """The prefix never carries a register section and is byte-stable.
 
-        This is the cache contract, in three parts: ``build()`` accepts no
-        register argument at all and emits all three register sections; with the
-        specialty supplied per turn (``include_specialty=False``) the prefix is
-        also independent of the detected domain intents; and the same inputs
-        always produce the same bytes.
+        The loop injects only the register that governs the current turn as a
+        per-turn context block, so the static prefix must not vary by register
+        and the same inputs must always produce the same bytes.
         """
         import inspect
 
@@ -807,12 +787,12 @@ class TestResponseRegisters:
         assert "register" not in inspect.signature(EncrePromptBuilder.build).parameters
         tools = [{"function": {"name": "file_read", "description": "Read a file"}}]
         result = EncrePromptBuilder().build(tools=tools)
-        assert "Response Registers" in result
-        assert "Chat Register" in result
-        assert "Answer Register" in result
-        assert "Work Register" in result
-        assert "Deliver Finished Work" in result
-        assert "Available Tools" in result
+        assert "Chat Register" not in result
+        assert "Answer Register" not in result
+        assert "Work Register" not in result
+        assert "## Tool Usage" in result
+        assert result.endswith("__PROMPT_CACHE_BOUNDARY__\n")
+
         # Byte-stable across builds: same inputs, identical prefix.
         assert result == EncrePromptBuilder().build(tools=tools)
 
@@ -827,50 +807,38 @@ class TestResponseRegisters:
         assert "General Domain Guidance" in bare.build(tools=tools, intents=["general"])
         assert "Software Engineering Mode" in bare.build(tools=tools, intents=["coding"])
 
-    def test_verify_live_declaration_only_names_present_sections(self):
-        """The inert list describes this prompt, not the whole blocks directory."""
-        from encre.loop.stability import build_live_register_text
-        from encre.prompts.system import EncrePromptBuilder
+    def test_verify_register_block_text_returns_only_the_active_register(self):
+        """The per-turn register block carries one register and nothing else."""
+        from encre.prompts.system import register_block_text
 
-        tools = [{"function": {"name": "file_read", "description": "Read a file"}}]
-        prefix = EncrePromptBuilder().build(tools=tools, intents=["general"], include_specialty=False)
-        declaration = build_live_register_text("chat", prefix)
-        assert "Task Completion" in declaration
-        assert "Software Engineering Mode" not in declaration
-        assert "Data Analysis Mode" not in declaration
-        assert "Research Mode" not in declaration
-        assert "Skills (auto-discovered)" not in declaration
+        chat = register_block_text("chat")
+        assert "Chat Register" in chat
+        assert "Answer Register" not in chat
+        assert "Work Register" not in chat
 
-    def test_verify_activation_map_matches_the_gated_sections(self):
-        """The activation table is read from frontmatter, not hand-maintained."""
-        from encre.prompts.system import register_activation_map
+        answer = register_block_text("answer")
+        assert "Answer Register" in answer
+        assert "Chat Register" not in answer
 
-        activation = register_activation_map()
-        assert activation["Task Completion"] == ["work"]
-        assert activation["Post-Execution Validation"] == ["work"]
-        assert activation["Chat Register"] == ["chat"]
-        assert activation["MANDATORY Constraints"] == ["answer", "work"]
-        assert activation["Tool Execution Discipline"] == ["answer", "work"]
+        work = register_block_text("work")
+        assert "Work Register" in work
+        assert "Chat Register" not in work
 
-    def test_verify_live_register_declaration_names_the_inert_sections(self):
-        """The per-turn declaration says what governs and what is switched off."""
-        from encre.loop.stability import build_live_register_text
+    def test_verify_register_order_and_fallback(self):
+        """The three registers are ordered and an unknown label falls back to work."""
+        from encre.prompts.system import REGISTER_ORDER, register_block_text
 
-        chat = build_live_register_text("chat")
-        assert "Live Register: chat" in chat
-        assert "conversation itself is the deliverable" in chat
-        assert "Task Completion" in chat
-        assert "Tool Execution Discipline" in chat
-        assert "Chat Register" not in chat
+        assert REGISTER_ORDER == ("chat", "answer", "work")
+        assert register_block_text("nonsense") == register_block_text("work")
+        assert register_block_text("") == register_block_text("work")
 
-        work = build_live_register_text("work")
-        assert "Live Register: work" in work
-        assert "Chat Register" in work
-        assert "Answer Register" in work
-        assert "Task Completion" not in work
+    def test_verify_register_block_text_is_loaded_from_the_blocks_directory(self):
+        """Register bodies are frontmatter-driven prompt blocks, not literals."""
+        from encre.prompts.loader import PromptLoader
+        from encre.prompts.system import register_block_text
 
-        # An unrecognised label falls back to the strictest register.
-        assert "Live Register: work" in build_live_register_text("nonsense")
+        _meta, body = PromptLoader().load_full("register_work", category="blocks")
+        assert register_block_text("work") == body.strip()
 
     def test_verify_no_pause_policy_in_the_prompt(self):
         """The pause policy exists only as the runtime gate and its message.

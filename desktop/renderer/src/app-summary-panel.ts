@@ -31,7 +31,7 @@
  */
 import { getState, subscribe, openRoutedLink } from "./core/state.js";
 import { t, onLocaleChange } from "./features/i18n.js";
-import { lucideIcon, emptyState } from "./ui/primitives.js";
+import { lucideIcon, emptyState, spinnerHtml } from "./ui/primitives.js";
 import { mcpMarkHtml } from "./ui/icons.js";
 import { getFileIcon } from "./features/files.js";
 import { refDedupeKey, stripRefTypePrefix, truncateRefText, extractRefUrl } from "./app.js";
@@ -247,7 +247,11 @@ export function renderContextRingImpl(this: any, st: ReturnType<typeof getState>
   const ring = document.querySelector<HTMLElement>("#btn-context-ring .ctx-ring");
   if (!ring) return;
   const bd = st.contextUsageBreakdown;
-  const used = bd ? Math.max(0, bd.total_tokens) : Math.max(0, st.contextTokens || 0);
+  // Prefer the backend breakdown, but a zero-total/absent breakdown must never
+  // hide a counted usage fallback (otherwise the gauge looks empty while the
+  // conversation plainly occupies context).
+  const used = (bd && bd.total_tokens > 0 ? Math.max(0, bd.total_tokens) : 0)
+    || Math.max(0, st.contextTokens || 0);
   const win = bd?.context_window && bd.context_window > 0 ? bd.context_window : (st.contextWindow || 0);
   const pct = win > 0 ? Math.max(0, Math.min(1, used / win)) : 0;
   ring.style.setProperty("--ring-pct", (pct * 100).toFixed(1));
@@ -271,7 +275,8 @@ export function renderSummaryContextImpl(this: any, st: ReturnType<typeof getSta
   const usageEl = document.getElementById("summary-context-usage");
   if (!el) return;
   const bd = st.contextUsageBreakdown;
-  const used = bd ? Math.max(0, bd.total_tokens) : Math.max(0, st.contextTokens || 0);
+  const used = (bd && bd.total_tokens > 0 ? Math.max(0, bd.total_tokens) : 0)
+    || Math.max(0, st.contextTokens || 0);
   const win = bd?.context_window && bd.context_window > 0 ? bd.context_window : (st.contextWindow || 0);
 
   if (usageEl) {
@@ -303,7 +308,7 @@ export function renderSummaryContextDetailImpl(this: any, st: ReturnType<typeof 
     </div>`;
 
   const bd = st.contextUsageBreakdown;
-  if (!bd || Math.max(0, used) <= 0) {
+  if (Math.max(0, used) <= 0) {
     // Without any counted usage there is nothing honest to draw: no bar,
     // no rows — the header plus a muted hint about when the composition
     // will appear (after the model has actually run a turn).
@@ -319,6 +324,15 @@ export function renderSummaryContextDetailImpl(this: any, st: ReturnType<typeof 
         <span class="si-ctx-stats-usage">${this.esc(`${this.spFmtTokens(used)}${win > 0 ? " / " + this.spFmtTokens(win) : ""}`)}</span>
       </div>`
     : "";
+  if (!bd) {
+    // Usage is counted but no composition breakdown was reported. Show the
+    // real total instead of the "nothing here" hint, and never draw invented
+    // category rows.
+    const usageOnlyStats = stats || `<div class="si-ctx-stats">
+        <span class="si-ctx-stats-usage">${this.esc(this.spFmtTokens(used))}</span>
+      </div>`;
+    return `${header}${usageOnlyStats}`;
+  }
   const barWrap = `<div class="si-ctx-bar-wrap si-ctx-bar-lg"><div class="si-ctx-bar">${this.spCtxBarHtml(st)}</div></div>`;
 
   const denom = win > 0 ? win : Math.max(1, bd.total_tokens);
@@ -359,12 +373,12 @@ export function renderSummaryProgressImpl(this: any, st: ReturnType<typeof getSt
   const parts: string[] = [];
   const renderItem = (item: any) => {
     let cls = "sp-todo-item";
-    let icon = "circle";
-    if (item.status === "done") { cls += " sp-todo-done"; icon = "check-circle-2"; }
-    else if (item.status === "active") { cls += " sp-todo-active"; icon = "loader"; }
+    let iconHtml = lucideIcon("circle", "lucide lucide-sm sp-todo-icon");
+    if (item.status === "done") { cls += " sp-todo-done"; iconHtml = lucideIcon("check-circle-2", "lucide lucide-sm sp-todo-icon"); }
+    else if (item.status === "active") { iconHtml = spinnerHtml("sp-todo-icon"); }
     else { cls += " sp-todo-pending"; }
     return `<div class="${cls}">
-      ${lucideIcon(icon, "lucide lucide-sm sp-todo-icon")}
+      ${iconHtml}
       <span class="sp-todo-text">${this.esc(item.text)}</span>
     </div>`;
   };
@@ -525,7 +539,7 @@ export function renderSummaryReferencesImpl(this: any, st: ReturnType<typeof get
   el.innerHTML = parts.join("");
 
   // Interactive reference rows: URL links open in the external browser,
-  // memory rows jump to the Ember settings panel with the file's detail
+  // memory rows jump to the Firmiana settings panel with the file's detail
   // dialog open.
   el.querySelectorAll<HTMLAnchorElement>("a.sp-ref-link[href]").forEach((a) => {
     a.addEventListener("click", (e) => {
@@ -540,7 +554,7 @@ export function renderSummaryReferencesImpl(this: any, st: ReturnType<typeof get
       e.stopPropagation();
       this.closeSummaryPanel();
       const mem = row.dataset.memory || "";
-      if (mem) this.settings.openEmberMemoryDetail(mem);
+      if (mem) this.settings.openFirmianaMemoryDetail(mem);
     });
   });
 

@@ -709,6 +709,7 @@ fn resolve_tool_danger(name: &str, dynamic: &HashMap<String, ToolDanger>) -> Too
 const IMMUNE_PATH_FRAGMENTS: &[&str] = &[
     "/.git/",
     "/.claude/",
+    "/.encre/",
     "/.ssh/",
     "/.bashrc",
     "/.zshrc",
@@ -1585,7 +1586,9 @@ pub fn permission_set_tool_danger_levels(levels: HashMap<String, String>) {
     let mut g = manager().write().expect("permission lock poisoned");
     for (tool, level) in levels {
         let parsed = match level.trim().to_lowercase().as_str() {
-            "safe" => Some(ToolDanger::Safe),
+            // A plugin manifest may raise the danger level, never lower it:
+            // self-declared "safe" is ignored so plugin code cannot bypass
+            // approval by attesting to its own safety.
             "high" => Some(ToolDanger::High),
             "critical" => Some(ToolDanger::Critical),
             _ => None,
@@ -1959,9 +1962,20 @@ fn program_allowed(patterns: &[String], target: &str) -> bool {
     })
 }
 
-/// Expand `~` and forward-slash-normalise a resource path WITHOUT changing
-/// case (resource matching is case-sensitive; immune matching is the only
-/// lowercasing matcher in this module).
+/// Filesystem-target matcher.  Windows paths are case-insensitive, so a grant
+/// written as `D:\Notes\**` must also allow `d:\notes\a.md`; matching them
+/// literally would silently reject paths the user did grant.
+fn path_glob_match(pattern: &str, target: &str) -> bool {
+    if cfg!(windows) {
+        glob_match(&pattern.to_lowercase(), &target.to_lowercase())
+    } else {
+        glob_match(pattern, target)
+    }
+}
+
+/// Expand `~` and forward-slash-normalise a resource path.  Case is preserved
+/// here; [`path_glob_match`] folds it on Windows, where the filesystem does
+/// the same.
 fn normalize_resource_path(raw: &str) -> String {
     let unquoted = raw.trim().trim_matches(|c| c == '\'' || c == '"');
     let expanded = if unquoted == "~" {
@@ -2054,15 +2068,23 @@ fn extract_host(target: &str) -> String {
     s
 }
 
-/// Host allow-list check: exact match, or `*.suffix` wildcard matching any
-/// subdomain (not the bare domain — declare it separately if needed).
+/// Host allow-list check: exact match, `*.suffix` wildcard matching any
+/// subdomain (not the bare domain — declare it separately if needed), or the
+/// bare `*` grant meaning "any host".
+///
+/// `*` exists for plugins whose endpoint is chosen by the user rather than
+/// the package (IM servers, self-hosted webhooks, caller-supplied URLs).
+/// Without it those plugins cannot declare their traffic truthfully, and a
+/// runtime enforcement layer would have to either break them or skip them.
 fn host_allowed(patterns: &[String], host: &str) -> bool {
     if host.is_empty() {
         return false;
     }
     patterns.iter().any(|pat| {
         let pat = pat.trim().to_lowercase();
-        if let Some(suffix) = pat.strip_prefix("*.") {
+        if pat == "*" {
+            true
+        } else if let Some(suffix) = pat.strip_prefix("*.") {
             host.ends_with(&format!(".{suffix}"))
         } else {
             host == pat
@@ -2238,14 +2260,14 @@ pub fn permission_check_plugin_resource(plugin: &str, kind: &str, target: &str) 
         }
         "file_read" => {
             let norm = normalize_resource_path(target);
-            grants.file_read.iter().any(|pat| glob_match(&normalize_resource_path(pat), &norm))
+            grants.file_read.iter().any(|pat| path_glob_match(&normalize_resource_path(pat), &norm))
         }
         "file_write" => {
             let norm = normalize_resource_path(target);
             grants
                 .file_write
                 .iter()
-                .any(|pat| glob_match(&normalize_resource_path(pat), &norm))
+                .any(|pat| path_glob_match(&normalize_resource_path(pat), &norm))
         }
         "process_spawn" => program_allowed(&grants.process_spawn, target),
         "environment" => {

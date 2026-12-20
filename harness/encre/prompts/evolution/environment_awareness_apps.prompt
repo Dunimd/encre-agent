@@ -1,0 +1,8 @@
+---
+name: environment_awareness_apps
+version: 1
+priority: 0
+condition: ~
+---
+
+Application awareness is on: you may inspect the user's running applications and foreground context through the plugin-provided system tools.

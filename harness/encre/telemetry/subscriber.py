@@ -59,6 +59,7 @@ _PERMISSION_KIND = "permission_decision"
 _CONTEXT_BREAKDOWN_KIND = "context_breakdown"
 _CONTEXT_USAGE_KIND = "context_usage"
 _TURN_KIND = "turn_completed"
+_RETRY_KIND = "retry"
 
 
 def _text(payload: dict[str, Any], key: str, default: str = "") -> str:
@@ -121,6 +122,7 @@ class TelemetrySubscriber:
         bus.subscribe(_CONTEXT_BREAKDOWN_KIND, self._on_context_breakdown)
         bus.subscribe(_CONTEXT_USAGE_KIND, self._on_context_usage)
         bus.subscribe(_TURN_KIND, self._on_turn_completed)
+        bus.subscribe(_RETRY_KIND, self._on_retry)
         self._bus = bus
 
     def detach(self) -> None:
@@ -133,6 +135,7 @@ class TelemetrySubscriber:
         bus.unsubscribe(_CONTEXT_BREAKDOWN_KIND, self._on_context_breakdown)
         bus.unsubscribe(_CONTEXT_USAGE_KIND, self._on_context_usage)
         bus.unsubscribe(_TURN_KIND, self._on_turn_completed)
+        bus.unsubscribe(_RETRY_KIND, self._on_retry)
         self._bus = None
 
     def _on_tool_call(self, event: LedgerEvent) -> None:
@@ -170,6 +173,21 @@ class TelemetrySubscriber:
         usage = event.payload.get("usage")
         if isinstance(usage, dict):
             self._recorder.record_context_usage(usage)
+
+    def _on_retry(self, event: LedgerEvent) -> None:
+        """Record one retry observation from a ``retry`` event."""
+        payload = event.payload
+        error_type = _text(payload, "error_type") or _text(payload, "scope") or "retry"
+        error_detail = _text(payload, "error_detail") or _text(payload, "message")
+        delay_s = _float(payload, "delay_s")
+        if delay_s <= 0.0:
+            delay_s = _float(payload, "delay_ms") / 1000.0
+        self._recorder.record_retry(
+            attempt=_int(payload, "attempt", 1),
+            error_type=error_type,
+            error_detail=error_detail,
+            delay_s=delay_s,
+        )
 
     def _on_turn_completed(self, event: LedgerEvent) -> None:
         """Record one finished turn with its latency, tokens and cost."""

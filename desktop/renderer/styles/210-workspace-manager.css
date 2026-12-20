@@ -355,7 +355,7 @@
   min-height: 0;
   overflow-y: auto;
   padding: 6px;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: auto;
   /* Flex so empty states (si-empty-center) can stretch to fill the body and
      center BOTH horizontally and vertically · a plain min-height:100% inside
      a scroll container can collapse and leave the empty state top-aligned. */

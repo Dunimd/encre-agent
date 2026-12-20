@@ -40,13 +40,13 @@ import { renderPluginSlot, PLUGIN_SLOTS } from "../plugin_sdk/slots.js";
 import { t } from "../features/i18n.js";
 import { findSlashCommand } from "../ui/slash-commands.js";
 import { iconButton } from "../ui/icon-button.js";
-import { lucideIcon, subagentGlyph } from "../ui/primitives.js";
+import { lucideIcon, subagentGlyph, spinnerHtml } from "../ui/primitives.js";
 import { chipBodyHtml } from "../ui/chip.js";
 import { renderMarkdown, escapeHtml } from "./chat_markdown.js";
 import { ATTACH_PLACEHOLDER_RE, decodeAttachName } from "../features/files.js";
 import { getToolSummary, getToolInlineSummary, getToolBodyText, getAgentName, formatAgentLabel } from "./chat_tool_display.js";
 import { iconFor, labelFor, metaFor, isPluginTool, toolSource, toolIconHtml } from "./tool_meta.js";
-import { isEmberMode } from "./ember_profile.js";
+import { isFirmianaMode } from "./firmiana_profile.js";
 import { renderPluginError } from "./plugin_error_card.js";
 import { _fmtTokens, fmtSize } from "./timeline.js";
 
@@ -81,15 +81,15 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     }
   }
 
-  /** Ember's per-bubble action row: reply only, revealed on hover. */
-  export function emberReplyActionImpl(this: Chat): string {
-    return `<div class="ember-msg-actions"><button class="btn-icon btn-icon--msg msg-reply-btn" data-tooltip="${t("chat.reply")}">${lucideIcon("corner-down-left", "lucide lucide-sm")}</button></div>`;
+  /** Firmiana's per-bubble action row: reply only, revealed on hover. */
+  export function firmianaReplyActionImpl(this: Chat): string {
+    return `<div class="firmiana-msg-actions"><button class="btn-icon btn-icon--msg msg-reply-btn" data-tooltip="${t("chat.reply")}">${lucideIcon("corner-down-left", "lucide lucide-sm")}</button></div>`;
   }
 
   export function renderAIHeaderImpl(this: Chat, item: TimelineItem): string {
-    // Ember has no agent header: a messenger thread does not name the responder
+    // Firmiana has no agent header: a messenger thread does not name the responder
     // above every turn.
-    if (isEmberMode()) return "";
+    if (isFirmianaMode()) return "";
     const agentName = t("chat.encreAgent");
     return `<div class="ai-header">
       <span class="ai-name">${agentName}</span>
@@ -134,7 +134,7 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
    */
   function timeSepHtml(short?: string, full?: string): string {
     if (!short) return "";
-    return `<div class="ember-time-sep" data-short="${escapeHtml(short)}" data-full="${escapeHtml(full || short)}" aria-expanded="false">${escapeHtml(short)}</div>`;
+    return `<div class="firmiana-time-sep" data-short="${escapeHtml(short)}" data-full="${escapeHtml(full || short)}" aria-expanded="false">${escapeHtml(short)}</div>`;
   }
 
   export function renderUserItemImpl(this: Chat, item: TimelineItem): string {
@@ -143,7 +143,7 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     const cmdTagMatch = !cmdMatch ? item.content.match(/^<command>(\w[\w-]*)<\/command>$/s) : null;
     const effectiveCmdMatch = cmdMatch || cmdTagMatch;
     const isTerminal = item.mode?.startsWith("terminal:");
-    const modeBadge = item.mode && !isTerminal ? (() => { const c = findSlashCommand(item.mode); const icon = c ? (c.icon || "") : "goal"; return `<span class="mode-chip" data-mode="${item.mode}">${chipBodyHtml(icon, c ? c.title : item.mode)}</span>`; })() : "";
+    const modeBadge = item.mode && !isTerminal ? (() => { const c = findSlashCommand(item.mode); const icon = c ? (c.icon || "") : (item.mode === "spec" ? "mode-plan" : "mode-goal"); return `<span class="mode-chip" data-mode="${item.mode}">${chipBodyHtml(icon, c ? c.title : item.mode)}</span>`; })() : "";
     // Inline attachment placeholders: chips added mid-sentence serialize to
     // `<attach n="name" />` at their exact position, so the bubble renders
     // each chip back where the user placed it.  Refs not covered by any
@@ -200,7 +200,7 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
         : `<span class="mode-chip" data-mode="${cmdName}">${chipBodyHtml("wand-2", escapeHtml(cmdName))}</span>`;
       const bubble = `<div class="user-bubble">${cmdBadge}${modeBadge}${displayContent}</div>`;
       return `${timeSepHtml(item.timeLabel, (item as { timeFull?: string }).timeFull)}<div class="user-item" data-user-idx="${item.index}">
-        ${isEmberMode() ? `<div class="ember-msg-row">${this.emberReplyAction()}${bubble}</div>` : `${bubble}<div class="user-actions">
+        ${isFirmianaMode() ? `<div class="firmiana-msg-row">${this.firmianaReplyAction()}${bubble}</div>` : `${bubble}<div class="user-actions">
           <button class="btn-icon btn-icon--msg msg-copy-btn" data-tooltip="${t("chat.copy")}">
             ${lucideIcon("copy", "lucide lucide-sm")}
           </button>
@@ -223,7 +223,7 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
         : (bodyText.includes("<terminal>") || bodyText.includes("<mode>")) ? "" : escapeHtml(bodyText);
     const bubble = `<div class="user-bubble">${modeBadge}${termCard}${headCards}${quoteHtml}${contentHtml}</div>`;
     return `${timeSepHtml(item.timeLabel, (item as { timeFull?: string }).timeFull)}<div class="user-item" data-user-idx="${item.index}">
-      ${isEmberMode() ? `<div class="ember-msg-row">${this.emberReplyAction()}${bubble}</div>` : `${bubble}<div class="user-actions">
+      ${isFirmianaMode() ? `<div class="firmiana-msg-row">${this.firmianaReplyAction()}${bubble}</div>` : `${bubble}<div class="user-actions">
         <button class="btn-icon btn-icon--msg msg-copy-btn" data-tooltip="${t("chat.copy")}">
           ${lucideIcon("copy", "lucide lucide-sm")}
         </button>
@@ -650,7 +650,7 @@ return `<div class="strip-item agent-strip" id="${id}" data-id="${id}" data-task
     // of layout until real text arrives (see chat_render_engine.ts).
     const empty = !contentHtml.trim();
     return `<div class="assistant-text${errorClass}" data-id="${item.id}" data-message-id="${msgId}"${empty ? ` data-empty="1" style="display:none"` : ""}>
-      <div class="msg-text${raw ? " msg-text--raw" : ""}">${contentHtml}</div>${isEmberMode() ? this.emberReplyAction() : ""}
+      <div class="msg-text${raw ? " msg-text--raw" : ""}">${contentHtml}</div>${isFirmianaMode() ? this.firmianaReplyAction() : ""}
     </div>`;
   }
 
@@ -711,13 +711,12 @@ return `<div class="strip-item agent-strip" id="${id}" data-id="${id}" data-task
 
   export function renderCompactStartingCardImpl(this: Chat, item: TimelineItem): string {
     // Live "compressing" state of the notice line: same frame as the
-    // completed notice, plus the left-to-right shimmer under the text.
+    // completed notice, plus the unified loading ring before the caption.
     // It flips in place (same anchor) when the compaction finishes.
     return `<div class="timeline-notice timeline-notice--compacting" data-id="${item.id}">
       <span class="timeline-notice-line"></span>
-      <span class="timeline-notice-text">${t("chat.compressingContext")}</span>
+      <span class="timeline-notice-text">${spinnerHtml()}<span>${t("chat.compressingContext")}</span></span>
       <span class="timeline-notice-line"></span>
-      <span class="timeline-notice-shimmer" aria-hidden="true"></span>
     </div>`;
   }
 
@@ -821,7 +820,7 @@ return `<div class="strip-item agent-strip" id="${id}" data-id="${id}" data-task
   }
 
   export function renderCompactNoticeImpl(this: Chat, item: TimelineItem): string {
-    // Completed compaction record: plain text (no shimmer), with the
+    // Completed compaction record: plain text (no loading ring), with the
     // before/after token + message counts in the info tooltip.
     const tip = t("chat.compactStats", {
       old: _fmtTokens(item.oldTokens),

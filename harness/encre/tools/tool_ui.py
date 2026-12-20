@@ -336,7 +336,9 @@ BUILTIN_TOOL_UI: dict[str, ToolUi] = {
         keys=("tool", "name", "function"),
         hint="general.selectToolCall",
     ),
-    "agent": ui_dict(icon="ea-tool-agent/assets/icon.svg", label="Agent", card=CARD_AGENT, keys=("prompt", "description", "agent_name")),
+    "agent": ui_dict(
+        icon="subagent", label="Agent", card=CARD_AGENT, keys=("prompt", "description", "agent_name")
+    ),
     "workflow": ui_dict(icon="workflow"),
     # -- code intel -----------------------------------------------------
     "lsp": ui_dict(icon="code", label="LSP", card=CARD_ITEM, hidden=True),

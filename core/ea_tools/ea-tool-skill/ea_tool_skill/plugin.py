@@ -95,7 +95,7 @@ class _SkillPlugin(EncrePlugin):
         provides_tools=['skill'],
         provides_skills=["tool-skill"],
         activation_events=[],
-        permissions=[],
+        permissions=["tools:register"],
     )
 
     def get_tools(self) -> list:

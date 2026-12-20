@@ -1620,6 +1620,19 @@ async def _node_supported(coro: Any) -> str:
         return _probe_error_verdict(exc)
 
 
+def _capability_probe(backend: Any):
+    """Return a predicate that reads an optional backend capability flag."""
+    def may(flag: str) -> bool:
+        method = getattr(backend, flag, None)
+        if method is None:
+            return True
+        try:
+            return bool(method())
+        except Exception:
+            return True
+    return may
+
+
 async def _validate_chat(backend: Any, max_tokens: int) -> None:
     """Fire the minimal connectivity chat used by model validation.
 
@@ -1704,14 +1717,7 @@ async def _probe_openai_nodes(backend: Any, include_multimodal: bool) -> dict[st
     out: dict[str, str] = {name: "unsupported" for name in _ALL_NODES}
     png = base64.b64decode(_probe_png_b64())
 
-    def _may(flag: str) -> bool:
-        method = getattr(backend, flag, None)
-        if method is None:
-            return True
-        try:
-            return bool(method())
-        except Exception:
-            return True
+    _may = _capability_probe(backend)
 
     out[_NODE_CHAT] = await _node_supported(backend._post_json_async("/chat/completions", {
             "model": backend.model,
@@ -1782,14 +1788,7 @@ async def _probe_anthropic_nodes(backend: Any, include_multimodal: bool) -> dict
         return out
     headers = _anthropic_headers(backend)
 
-    def _may(flag: str) -> bool:
-        method = getattr(backend, flag, None)
-        if method is None:
-            return True
-        try:
-            return bool(method())
-        except Exception:
-            return True
+    _may = _capability_probe(backend)
 
     async def _post(path: str, body: dict[str, Any]) -> None:
         resp = await client.post(path, json=body, headers=headers)

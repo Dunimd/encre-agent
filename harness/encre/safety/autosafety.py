@@ -62,6 +62,7 @@ from typing import Any
 from encre.backend import create_backend
 from encre.backends.base import BaseBackend
 from encre.logging_config import get_logger
+from encre.model_gateway import ModelGateway
 from encre.prompts.loader import PromptLoader
 from encre.utils.text import extract_json_object
 from encre.utils.types import BackendText
@@ -213,9 +214,10 @@ class EncreAutoSafetyClassifier:
         The key encodes only *features* that survive between calls of the
         same operation: for ``bash`` the base command plus a SHA-256 of the
         full normalised command (whitespace-collapsed), for ``url`` the
-        parsed domain, for ``path`` the file extension.  Verbatim string
-        values are truncated to 40 characters so a key that would never be
-        reused does not bloat the cache.  Non-string args contribute only
+        parsed domain, for ``path``/``file_path`` a SHA-256 of the full
+        normalised path.  Verbatim string values are truncated to 40
+        characters so a key that would never be reused does not bloat the
+        cache.  Non-string args contribute only
         their type name — the actual value is irrelevant for safety because
         e.g. the ``count`` argument of ``file_edit`` does not change the
         danger of editing a file.
@@ -228,12 +230,12 @@ class EncreAutoSafetyClassifier:
         variations still hit the cache.
         """
         # Extract key features, not full args (which vary per call)
+        import hashlib
         features: list[str] = [tool_name]
         for key in sorted(tool_args.keys()):
             val = tool_args[key]
             if isinstance(val, str):
                 if key in ("command",):
-                    import hashlib
                     normalized = " ".join(val.split())
                     digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
                     base_cmd = normalized.split()[0] if normalized else val[:50]
@@ -247,7 +249,11 @@ class EncreAutoSafetyClassifier:
                         features.append(f"url={val[:60]}")
                 elif key in ("path", "file_path"):
                     import os
-                    features.append(f"ext={os.path.splitext(val)[1]}")
+                    normalized_path = os.path.normcase(os.path.normpath(val)) if val else ""
+                    path_digest = hashlib.sha256(
+                        normalized_path.encode("utf-8", "surrogatepass")
+                    ).hexdigest()
+                    features.append(f"{key}:sha256:{path_digest}")
                 else:
                     features.append(f"{key}={str(val)[:40]}")
             else:
@@ -356,7 +362,8 @@ class EncreAutoSafetyClassifier:
             ]
 
             full_response = ""
-            async for event in backend.chat(
+            gateway = ModelGateway(backend)
+            async for event in gateway.stream(
                 messages=messages, max_tokens=512, temperature=0.0, enable_caching=False,
             ):
                 if isinstance(event, BackendText):
@@ -471,7 +478,8 @@ class EncreAutoSafetyClassifier:
             ]
 
             full_response = ""
-            async for event in backend.chat(
+            gateway = ModelGateway(backend)
+            async for event in gateway.stream(
                 messages=messages, max_tokens=512, temperature=0.0, enable_caching=False,
             ):
                 if isinstance(event, BackendText):
@@ -520,6 +528,18 @@ class EncreAutoSafetyClassifier:
         classifier can only tighten it, never loosen it.
         """
         from encre import native
+
+        # The dangerous-command table lives in the Rust engine and is only
+        # populated when something pushes ``dangerous_commands.txt`` into it.
+        # A bare classifier (used before a safety engine exists, e.g. by the
+        # permission gateway) must still see the blacklist, otherwise every
+        # destructive command classifies as safe.
+        try:
+            from encre.safety.engine import _ensure_danger_table
+
+            _ensure_danger_table()
+        except Exception:  # pragma: no cover - the table ships with the package
+            logger.debug("dangerous-command table preload failed", exc_info=True)
 
         tier, confidence, reason = native.permission_static_verdict(
             tool_name, json.dumps(tool_args or {}, ensure_ascii=False)

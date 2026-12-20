@@ -37,10 +37,10 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import pytest
 
 from encre.backends.base import BaseBackend
 from encre.config import EncreConfig
@@ -51,8 +51,33 @@ from encre.protocol.session_router import SubmitBacklog
 from encre.server.protocol import ClientSetModeRunState
 from encre.server.session_manager import SessionManager
 from encre.tools import runtime as trt
-from encre.tools.builtin import register_builtin_tools
-from encre.utils.types import BackendFinish, BackendText, BackendToolCall, Finish, ToolCallStart
+from encre.builtin_plugins import iter_builtin_plugins
+from encre.tools.builtin import register_control_tools
+from encre.utils.types import BackendFinish, BackendText, BackendToolCall
+
+
+def _sandbox_workspace() -> str:
+    """Small confinement root on the repo volume.
+
+    The first AppContainer spawn grants an inheritable write ACE to the
+    workspace; pointing it at the repository root would propagate that ACE
+    across the whole tree.  A dedicated empty directory keeps the spawn fast
+    while still exercising real OS confinement.
+    """
+    root = Path(__file__).resolve().parents[2] / "tmp" / f"sandbox-ws-pause-{os.getpid()}"
+    root.mkdir(parents=True, exist_ok=True)
+    return str(root)
+
+
+def _register_builtin_tools(registry) -> None:
+    """Register loop control tools plus every built-in plugin tool."""
+    register_control_tools(registry)
+    existing = set(registry.list_tools())
+    for plugin in iter_builtin_plugins():
+        for tool in plugin.get_tools():
+            if tool.name and tool.name not in existing:
+                registry.register(tool)
+                existing.add(tool.name)
 
 
 class _SlowBashBackend(BaseBackend):
@@ -68,7 +93,10 @@ class _SlowBashBackend(BaseBackend):
             yield BackendToolCall(
                 id="call_1",
                 name="bash",
-                arguments=json.dumps({"command": "Start-Sleep -Seconds 60", "timeout": 120}),
+                arguments=json.dumps({
+                    "command": f'"{sys.executable}" -c "import time; time.sleep(5)"',
+                    "timeout": 8,
+                }),
             )
             yield BackendFinish(reason="tool_calls", usage={"input_tokens": 10, "output_tokens": 5})
         else:
@@ -102,6 +130,7 @@ def _make_handler(manager: SessionManager) -> tuple[_HandlerShim, list[tuple[str
     # constructing the connection registry.
     handler._queue_backlog_for = HandlerBase._queue_backlog_for.__get__(handler, _HandlerShim)
     handler._queue_drain_blocked = HandlerBase._queue_drain_blocked.__get__(handler, _HandlerShim)
+    handler._mode_elapsed_sync = HandlerBase._mode_elapsed_sync.__get__(handler, _HandlerShim)
 
     async def _send(_ws, msg_type: str, **kwargs):
         sent.append((msg_type, kwargs))
@@ -116,16 +145,16 @@ async def test_pause_keeps_the_live_turn_and_holds_the_queue(tmp_path, monkeypat
     cfg = EncreConfig(
         model="x", backend_type="openai", permission_mode="bypass",
         max_turns=4, max_tokens=512, log_level="CRITICAL",
+        workspace=_sandbox_workspace(),
     )
     manager = SessionManager(sessions_dir=str(tmp_path / "data" / "sessions"))
     with patch("encre.loop.create_backend") as create_backend:
         create_backend.return_value = _SlowBashBackend()
         info = manager.create_session(config=cfg)
-    register_builtin_tools(info.agent.tool_registry)
-    register_builtin_tools(info.agent.loop.tool_registry)
-    # Pay the plugin-discovery cost before the timed part: the run itself
-    # must reach the shell quickly for the pause assertions to be meaningful.
-    await info.agent.ensure_plugins_loaded()
+    _register_builtin_tools(info.agent.tool_registry)
+    _register_builtin_tools(info.agent.loop.tool_registry)
+    # Built-in tools are registered explicitly above, so the run reaches the
+    # shell without paying for a full plugin-discovery pass first.
     handler, sent = _make_handler(manager)
     handler._current_session_id = info.session_id
 

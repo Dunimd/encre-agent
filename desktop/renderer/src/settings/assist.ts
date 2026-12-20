@@ -33,6 +33,7 @@
  */
 import { getState, showToast, isEnabled } from "../core/state.js";
 import { Dialog } from "../ui/dialog.js";
+import { beginHtml5DragVisual, finishDragVisual } from "../ui/drag.js";
 import { t } from "../features/i18n.js";
 import { renderDropdownImpl, bindDropdownImpl, type DropdownOption } from "../ui/dropdown.js";
 import {
@@ -60,7 +61,7 @@ import { DEFAULT_TERM_WORD_SEPARATORS, Settings, type AssistKind } from "./setti
  * surface (Terminal / Explorer / Review / Browser), copied from the storage
  * page —title + description on the left, a persistent top-right
  * `btn-icon` arrow on the right that opens the surface's editor card.
- * The section header matches every other panel (usage, general, ember—:
+ * The section header matches every other panel (usage, general, firmiana—:
  * section title icon + label, and the gear button on the same row (same
  * spot as the model panel's) opens the home-board tile manager.
  */
@@ -316,17 +317,13 @@ export function _bindAssistTilesControlsImpl(this: any, overlay: HTMLElement): v
   });
   overlay.querySelector("#assist-tiles-reset")?.addEventListener("click", async () => {
     // "Reset to defaults" destroys the whole layout (custom tiles included), so ask
-    // before acting —the same ISOLATED app-scope confirmation every other
-    // destructive settings action uses (Dialog renders app-modal, above the
-    // panel editor, independent of any panel's draft state).  Nothing is
-    // restored until the user confirms.
+    // before acting. It belongs to this settings panel, so the confirmation is
+    // docked in the content area above the panel editor instead of covering
+    // the whole app. Nothing is restored until the user confirms.
     const ok = await Dialog.confirm(
       t("settings.assistTileResetConfirmTitle"),
       t("settings.assistTileResetConfirmDesc"),
-      {
-        priority: "high",
-        scope: "app",
-      },
+      { priority: "high" },
     );
     if (!ok) return;
     this._tileCfg = defaultHomeTiles();
@@ -354,18 +351,18 @@ export function _bindAssistTilesControlsImpl(this: any, overlay: HTMLElement): v
           repaint();
         }
       });
-      // HTML5 drag to move / swap.
+      // HTML5 drag to move / swap — shared floating ghost + drop plate.
       el.addEventListener("dragstart", (e: DragEvent) => {
         dragIdx = idx;
-        el.classList.add("assist-tile--dragging");
         if (e.dataTransfer) {
           e.dataTransfer.setData("text/plain", String(dragIdx));
           e.dataTransfer.effectAllowed = "move";
         }
+        beginHtml5DragVisual(e, el, { kind: "tile" });
       });
       el.addEventListener("dragend", () => {
-        el.classList.remove("assist-tile--dragging");
         this._clearBoardHover(board);
+        overlay.querySelectorAll(".assist-page-dot.ea-drop-target").forEach((dot: Element) => dot.classList.remove("ea-drop-target"));
         dragIdx = -1;
       });
       // Window-style resize without visible handles: hovering near a tile
@@ -427,6 +424,7 @@ export function _bindAssistTilesControlsImpl(this: any, overlay: HTMLElement): v
         el.draggable = false;
         // keep the resize drag from starting a tile move
         resizing = true;
+        el.classList.add("ea-resizing");
         const origArea = el.style.gridArea;
         const r0 = Math.floor(cell0 / 3);
         const c0 = cell0 % 3;
@@ -468,6 +466,7 @@ export function _bindAssistTilesControlsImpl(this: any, overlay: HTMLElement): v
           resizing = false;
           el.draggable = true;
           el.style.cursor = "";
+          el.classList.remove("ea-resizing");
           if (target && this._applyResizeShape(idx, target)) {
             persist();
             repaint();
@@ -497,9 +496,15 @@ export function _bindAssistTilesControlsImpl(this: any, overlay: HTMLElement): v
       const cell = this._boardCellAt(board, e.clientX, e.clientY);
       if (cell < 0) {
         dragIdx = -1;
+        finishDragVisual(null);
         return;
       }
-      if (this._applyBoardDrop(dragIdx, cell)) {
+      const cellEl = board.querySelector<HTMLElement>(`[data-cell="${cell}"]`);
+      const settleRect = cellEl ? cellEl.getBoundingClientRect() : null;
+      const applied = this._applyBoardDrop(dragIdx, cell);
+      dragIdx = -1;
+      finishDragVisual(settleRect);
+      if (applied) {
         // The drop only mutates the working copy (and persists it); the
         // manager board itself must be rebuilt here, or the tile keeps its
         // old grid-area and visually snaps back to where it came from.
@@ -508,7 +513,6 @@ export function _bindAssistTilesControlsImpl(this: any, overlay: HTMLElement): v
       else {
         showToast(t("settings.assistBoardNoFit"), "", "info");
       }
-      dragIdx = -1;
     });
   } // ---- Page dots (multi-page boards) ----
   const dots = overlay.querySelector("#assist-page-dots") as HTMLElement | null;
@@ -517,9 +521,11 @@ export function _bindAssistTilesControlsImpl(this: any, overlay: HTMLElement): v
     const dropOnDot = (dot: HTMLElement) => {
       if (dragIdx < 0) return;
       const page = parseInt(dot.dataset.page || "0", 10);
-      if (!this._applyBoardPageMove(dragIdx, page))
-        showToast(t("settings.assistBoardNoFit"), "", "info");
+      const settleRect = dot.getBoundingClientRect();
+      const applied = this._applyBoardPageMove(dragIdx, page);
       dragIdx = -1;
+      finishDragVisual(settleRect);
+      if (!applied) showToast(t("settings.assistBoardNoFit"), "", "info");
       repaint();
     };
     for (const dot of existingDots) {
@@ -531,12 +537,12 @@ export function _bindAssistTilesControlsImpl(this: any, overlay: HTMLElement): v
         if (dragIdx < 0) return;
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-        dot.classList.add("assist-page-dot--hover");
+        dot.classList.add("ea-drop-target");
       });
-      dot.addEventListener("dragleave", () => dot.classList.remove("assist-page-dot--hover"));
+      dot.addEventListener("dragleave", () => dot.classList.remove("ea-drop-target"));
       dot.addEventListener("drop", (e: DragEvent) => {
         e.preventDefault();
-        dot.classList.remove("assist-page-dot--hover");
+        dot.classList.remove("ea-drop-target");
         dropOnDot(dot);
       });
     } // The trailing plus: dropping a tile onto it moves that tile to a
@@ -564,12 +570,12 @@ export function _bindAssistTilesControlsImpl(this: any, overlay: HTMLElement): v
         if (dragIdx < 0) return;
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-        newDot.classList.add("assist-page-dot--hover");
+        newDot.classList.add("ea-drop-target");
       });
-      newDot.addEventListener("dragleave", () => newDot.classList.remove("assist-page-dot--hover"));
+      newDot.addEventListener("dragleave", () => newDot.classList.remove("ea-drop-target"));
       newDot.addEventListener("drop", (e: DragEvent) => {
         e.preventDefault();
-        newDot.classList.remove("assist-page-dot--hover");
+        newDot.classList.remove("ea-drop-target");
         // Reuse a trailing empty page instead of stacking another one: the
         // plus means "onto a fresh page", and an existing empty one counts.
         if (dragIdx >= 0 && this._tileCfg) {
@@ -686,13 +692,13 @@ export function _highlightBoardCellImpl(this: any, board: HTMLElement, e: DragEv
   this._clearBoardHover(board);
   const cell = this._boardCellAt(board, e.clientX, e.clientY);
   if (cell < 0) return;
-  board.querySelector<HTMLElement>(`[data-cell="${cell}"]`)?.classList.add("assist-drop-hover");
+  board.querySelector<HTMLElement>(`[data-cell="${cell}"]`)?.classList.add("ea-drop-target");
 }
 /**
  * Clear the drop-hover highlight from every cell of the preview board.
  */
 export function _clearBoardHoverImpl(this: any, board: HTMLElement): void {
-  board.querySelectorAll(".assist-drop-hover").forEach((el: Element) => el.classList.remove("assist-drop-hover"));
+  board.querySelectorAll(".ea-drop-target").forEach((el: Element) => el.classList.remove("ea-drop-target"));
 }
 /**
  * Pin every placed tile (hidden ones included —the manager lays them out

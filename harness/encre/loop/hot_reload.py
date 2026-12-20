@@ -91,7 +91,6 @@ traceback -- surfaced, never swallowed silently, never fatal.
 
 import hashlib
 import json
-import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -232,7 +231,9 @@ def apply_config_reload(loop: Any, new_config: Any) -> ReloadReport:
     _step(failures, "thinking", lambda: _refresh_thinking(loop))
     _step(failures, "system_prompt", lambda: _invalidate_system_prompt(loop))
     _step(failures, "rules", lambda: _clear_rule_cache(loop))
-    skills = _step(failures, "skills", lambda: _rescan_skills(loop))
+    # Skills are plugin contributions only; no legacy directory is re-scanned
+    # here (plugin activation reconciles the skill registry itself).
+    skills = 0
     _step(failures, "learned_policies", lambda: _refresh_learned_policies(loop))
 
     report = ReloadReport(
@@ -325,90 +326,6 @@ def _clear_rule_cache(loop: Any) -> None:
     clear = getattr(loader, "clear_cache", None)
     if callable(clear):
         clear()
-
-
-def _rescan_skills(loop: Any) -> int:
-    """Re-scan the project and user skill directories.
-
-    The registry resolves same-name conflicts by *source priority* and refuses
-    to overwrite an entry of equal or higher priority, so simply re-scanning a
-    directory cannot refresh a skill whose ``SKILL.md`` changed.  Definitions
-    that came from the directories being re-scanned are therefore dropped first
-    and restored if the re-scan fails, which makes the step reversible.
-
-    Bundled and EA-package skills are intentionally not re-scanned: they ship
-    with the build (see the module docstring).
-
-    Args:
-        loop: The live loop whose ``skill_registry`` should be refreshed.
-
-    Returns:
-        The number of skill definitions registered by the re-scan.
-    """
-    registry = getattr(loop, "skill_registry", None)
-    if registry is None:
-        return 0
-
-    from encre.config import get_data_dir
-    from encre.kernel.services import (
-        PROJECT_SKILLS_CANDIDATE_DIRS as _PROJECT_SKILLS_CANDIDATE_DIRS,
-    )
-    from encre.skills.types import SkillSource
-
-    workspace = getattr(loop.config, "workspace", "") or ""
-    targets: list[tuple[str, Any]] = []
-    if workspace:
-        for rel in _PROJECT_SKILLS_CANDIDATE_DIRS:
-            full = os.path.join(workspace, rel)
-            if os.path.isdir(full):
-                targets.append((full, SkillSource.PROJECT))
-    try:
-        user_dir = str(get_data_dir() / "skills")
-    except Exception:  # pragma: no cover - defensive
-        user_dir = ""
-    if user_dir and os.path.isdir(user_dir):
-        targets.append((user_dir, SkillSource.USER))
-
-    loaded = 0
-    for path, source in targets:
-        loaded += _reload_skill_dir(registry, path, source)
-    return loaded
-
-
-def _reload_skill_dir(registry: Any, path: str, source: Any) -> int:
-    """Re-scan one skill directory, dropping its previous definitions first."""
-    dropped = _drop_skills_under(registry, path)
-    before = len(registry.list_all())
-    try:
-        registry.load_from_dir(path, source=source)
-    except Exception:
-        for skill in dropped:
-            registry.register(skill)
-        raise
-    return max(len(registry.list_all()) - before, 0)
-
-
-def _drop_skills_under(registry: Any, path: str) -> list[Any]:
-    """Unregister every skill whose definition file lives under *path*.
-
-    Args:
-        registry: The skill registry to prune.
-        path: The directory being re-scanned.
-
-    Returns:
-        The definitions that were removed, newest-first ordering undefined --
-        they are only ever re-registered as a group.
-    """
-    prefix = os.path.normcase(os.path.normpath(path)) + os.sep
-    dropped: list[Any] = []
-    for skill in list(registry.list_all()):
-        file_path = getattr(skill, "file_path", "") or ""
-        if not file_path:
-            continue
-        if os.path.normcase(os.path.normpath(file_path)).startswith(prefix):
-            if registry.unregister(skill.name) is not None:
-                dropped.append(skill)
-    return dropped
 
 
 def _refresh_learned_policies(loop: Any) -> None:

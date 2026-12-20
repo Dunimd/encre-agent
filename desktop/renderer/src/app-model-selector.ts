@@ -36,8 +36,9 @@ import { scheduleRender, runScheduledRenderNow } from "./core/render_scheduler.j
 import { t, onLocaleChange } from "./features/i18n.js";
 import { isDemoMode, demoModelName, demoWorkspaceName, demoProviderName } from "./features/demo_mode.js";
 import { lucideIcon } from "./ui/primitives.js";
-import { PERMISSION_MODES, permissionModeGroup, permissionModeLabel, permissionModeIcon, guardPermissionMode, dialogPermissionConfirm } from "./core/permission_mode.js";
-import { clampIntoViewport } from "./ui/context-menu.js";
+import { PERMISSION_MODES, permissionModeGroup, permissionModeLabel, guardPermissionMode, dialogPermissionConfirm } from "./core/permission_mode.js";
+import { permissionModeIconHtml } from "./ui/permission_picker.js";
+import { placeDropdown } from "./ui/dropdown.js";
 import { hideAnimated, showAnimated } from "./ui/animate.js";
 
 /** Return the display name of the provider that owns the model at `flatIdx`, masked in demo mode. */
@@ -61,7 +62,7 @@ export function modelProviderTooltipTextImpl(this: any, flatIdx: number): string
   if (!name) return "";
   const st = getState();
   const permGroup = permissionModeGroup(
-    (st as any).agentConfig?.permission_mode || "default",
+    (st as any).agentConfig?.permission_mode || "auto",
   );
   return `${name} · ${permissionModeLabel(permGroup)}`;
 }
@@ -76,6 +77,14 @@ export function bindInputModelSelectorImpl(this: any): void {
   const selector = document.getElementById("input-model-selector");
   const dropdown = document.getElementById("input-model-dropdown");
   if (!selector || !dropdown) return;
+
+  /** Centre the open menu on the selector in real time through the shared
+   *  `placeDropdown` (same centred + clamped placement as every dropdown).
+   *  No-op while the menu is hidden. */
+  const positionMenu = (): void => {
+    if (dropdown.classList.contains("hidden")) return;
+    placeDropdown(dropdown, selector);
+  };
 
   const formatLevel = (lvl: string): string => {
     if (!lvl || lvl === "default") return t("settings.thinkingDefault") || "Default";
@@ -172,6 +181,9 @@ export function bindInputModelSelectorImpl(this: any): void {
         el.classList.add("hidden");
       }
     }
+    // Page switches change the menu's height/width, so re-centre it on the
+    // trigger after every page render (no-op while the menu is closed).
+    positionMenu();
   };
 
   const renderMainPage = (mainPage: HTMLElement) => {
@@ -261,10 +273,11 @@ export function bindInputModelSelectorImpl(this: any): void {
 
     // Permission mode entry -- always shown below the thinking entry.
     const currentPermGroup = permissionModeGroup(
-      (st as any).agentConfig?.permission_mode || "default",
+      (st as any).agentConfig?.permission_mode || "auto",
     );
     const permissionEntry = `
       <button class="mention-dropdown-item" data-action="sub-permission">
+        ${permissionModeIconHtml(currentPermGroup)}
         <span>${t("input.permissionMode")}</span>
         <span style="margin-inline-start:auto;color:var(--text-muted);font-size:12px">${this.esc(permissionModeLabel(currentPermGroup))}</span>
         ${lucideIcon("chevron-right")}
@@ -358,6 +371,13 @@ export function bindInputModelSelectorImpl(this: any): void {
       item.addEventListener("click", (e: Event) => {
         e.stopPropagation();
         const idx = parseInt((item as HTMLElement).dataset.idx || "0");
+        // Mirror the pick into the store immediately: the next menu render
+        // (reopening to reach thinking level / permission mode) and the
+        // `update_providers` write-back from the thinking page both read
+        // `activeModelIndex`, so a stale value there snapped the picker back to
+        // the default model. The backend's `models_updated` reply remains the
+        // authoritative confirmation.
+        if (allModels[idx]) setModelConfigs(allModels, idx);
         send({ type: "set_active_model", model_index: idx });
         const lbl = selector.querySelector(".input-selector-label") as HTMLElement | null;
         if (lbl) lbl.textContent = (isDemoMode() && allModels[idx]
@@ -444,14 +464,14 @@ export function bindInputModelSelectorImpl(this: any): void {
   const renderPermissionPage = (permissionPage: HTMLElement) => {
     const st = getState();
     const currentGroup = permissionModeGroup(
-      (st as any).agentConfig?.permission_mode || "default",
+      (st as any).agentConfig?.permission_mode || "auto",
     );
 
     const items = PERMISSION_MODES
       .map((m) => `
         <button class="mention-dropdown-item${m.id === currentGroup ? " active" : ""}" data-perm-mode="${m.id}">
-          ${lucideIcon(m.icon, "lucide", m.id === "bypass" ? "color:var(--warning)" : "")}
-          <span>${this.esc(t(m.labelKey))}</span>
+          ${permissionModeIconHtml(m.id)}
+          <span class="permission-mode-label">${this.esc(t(m.labelKey))}</span>
         </button>`)
       .join("");
 
@@ -467,9 +487,15 @@ export function bindInputModelSelectorImpl(this: any): void {
       item.addEventListener("click", (ev: Event) => {
         ev.stopPropagation();
         void (async () => {
+          // Pass the live current mode so re-picking the mode the session is
+          // already in (including "bypass") never re-prompts.
+          const current = permissionModeGroup(
+            (getState() as any).agentConfig?.permission_mode || "auto",
+          );
           const mode = await guardPermissionMode(
             (item as HTMLElement).dataset.permMode || "default",
             dialogPermissionConfirm,
+            current,
           );
           if (mode === null) { renderPermissionPage(permissionPage); return; }
           const cfg = (getState() as any).agentConfig;
@@ -590,9 +616,9 @@ export function bindInputModelSelectorImpl(this: any): void {
       runScheduledRenderNow("model-menu", () => render(true), 40);
       showAnimated(dropdown);
       this.ownEphemeral(dropdown);
-      // CSS anchors it with `inset-inline-end: 0`, so under rtl it grows
-      // towards the window edge — pull it back when it would overflow.
-      clampIntoViewport(dropdown);
+      // Real-time placement: centred on the selector and clamped into the
+      // visible band, same as every dropdown (render() already placed it).
+      positionMenu();
     } else {
       hideAnimated(dropdown);
     }
@@ -603,6 +629,19 @@ export function bindInputModelSelectorImpl(this: any): void {
       hideAnimated(dropdown);
     }
   });
+
+  // Real-time re-placement while the menu is open: a window resize or any
+  // scroll changes the trigger rect / paint band, so re-centre next frame.
+  let repositionRaf = 0;
+  const scheduleReposition = (): void => {
+    if (repositionRaf || dropdown.classList.contains("hidden")) return;
+    repositionRaf = requestAnimationFrame(() => {
+      repositionRaf = 0;
+      positionMenu();
+    });
+  };
+  window.addEventListener("resize", scheduleReposition);
+  document.addEventListener("scroll", scheduleReposition, true);
 
   onLocaleChange(() => {
     if (!this.summaryPanel.classList.contains("hidden")) this.renderSummaryPanel();

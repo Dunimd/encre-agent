@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
@@ -21,8 +20,6 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-from __future__ import annotations
-
 """Delegation contracts: the data the kernel hands to the delegation engine.
 
 A delegation is one unit of work given to another agent.  Two kinds exist:
@@ -39,6 +36,8 @@ status, cancellation and result normalisation.  Both kinds are mechanisms it
 drives; neither kind may be spawned by callers directly.
 """
 
+from __future__ import annotations
+
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -54,14 +53,14 @@ __all__ = [
 ]
 
 
-class DelegationKind(str, Enum):
+class DelegationKind(str, Enum):  # noqa: UP042
     """What kind of executor a delegation is routed to."""
 
     AGENT = "agent"
     EXTERNAL_CLI = "external_cli"
 
 
-class DelegationStatus(str, Enum):
+class DelegationStatus(str, Enum):  # noqa: UP042
     """Lifecycle state of one delegation handle."""
 
     PENDING = "pending"
@@ -100,6 +99,8 @@ class DelegationRequest:
     #: Per-request agent mode override (``None`` inherits the parent loop).
     #: Used by the diurnal autonomy path to run a child under ``IDLE``.
     mode: Any = None
+    #: Run the child in a temporary worktree so writes cannot touch the parent.
+    isolated: bool = False
     # -- EXTERNAL_CLI only -------------------------------------------------
     name: str = ""
     command: list[str] = field(default_factory=list)
@@ -127,6 +128,7 @@ class DelegationRequest:
             "model_index": self.model_index,
             "origin_metadata": self.origin_metadata,
             "mode": self.mode,
+            "isolated": self.isolated,
         }
 
 

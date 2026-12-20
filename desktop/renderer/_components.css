@@ -172,15 +172,6 @@ html[data-theme="light"] .theme-mark--light { display: inline-block; }
 }
 .sidebar-settings-back-btn .lucide { width: 14px; height: 14px; }
 
-/* Settings sidebar custom marks (no lucide equivalent) fill the same slot. */
-.settings-nav-item .ember-dots {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.settings-nav-item .ember-dots svg { width: 16px; height: 16px; display: block; }
-
 
 /* ── 3. Section titles ────────────────────────────────────────
    Merged from: .sidebar-section-title (L526) / .si-section-title (L1243)
@@ -273,23 +264,23 @@ html[data-theme="light"] .theme-mark--light { display: inline-block; }
 .settings-card { padding: 0; }  /* padding is owned by the child (.settings-item-row) */
 /* `.model-card` base is defined once, in styles.css. */
 
-/* ── Ember console (settings Ember page): identity / stats / duties / auth packs ──
+/* ── Firmiana console (settings Firmiana page): identity / stats / duties / auth packs ──
    The brand mark uses the shared `.theme-mark--*` asset pair above. */
 
-.ember-console {
+.firmiana-console {
   display: flex; flex-direction: column; gap: 10px;
   padding: 14px 16px;
   border: 1px solid var(--border); border-radius: var(--radius-lg);
   background: var(--bg-secondary);
   font-size: 12px;
 }
-.ember-console--idle { opacity: 0.75; }
-.ember-identity { display: flex; align-items: center; gap: 10px; }
-.ember-identity-mark { width: 28px; height: 28px; flex: 0 0 auto; }
-.ember-identity-text { flex: 1 1 auto; min-width: 0; }
-.ember-identity-name { font-size: 14px; font-weight: 620; }
-.ember-identity-sub { font-size: 11.5px; color: var(--text-muted); }
-.ember-badge {
+.firmiana-console--idle { opacity: 0.75; }
+.firmiana-identity { display: flex; align-items: center; gap: 10px; }
+.firmiana-identity-mark { width: 28px; height: 28px; flex: 0 0 auto; }
+.firmiana-identity-text { flex: 1 1 auto; min-width: 0; }
+.firmiana-identity-name { font-size: 14px; font-weight: 620; }
+.firmiana-identity-sub { font-size: 11.5px; color: var(--text-muted); }
+.firmiana-badge {
   flex: 0 0 auto;
   display: inline-flex; align-items: center;
   padding: 1px 8px; border-radius: 999px;
@@ -297,54 +288,54 @@ html[data-theme="light"] .theme-mark--light { display: inline-block; }
   background: var(--bg-primary); color: var(--text-muted);
   border: 1px solid var(--border);
 }
-.ember-badge--on { color: var(--success); border-color: var(--success); }
-.ember-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.ember-stat {
+.firmiana-badge--on { color: var(--success); border-color: var(--success); }
+.firmiana-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.firmiana-stat {
   display: flex; flex-direction: column; gap: 2px;
   padding: 7px 9px; border-radius: var(--radius-sm);
   background: var(--bg-primary); border: 1px solid var(--border);
 }
-.ember-stat b { font-size: 15px; font-weight: 620; }
-.ember-stat span { font-size: 10.5px; color: var(--text-muted); }
-.ember-block-title {
+.firmiana-stat b { font-size: 15px; font-weight: 620; }
+.firmiana-stat span { font-size: 10.5px; color: var(--text-muted); }
+.firmiana-block-title {
   font-size: 10.5px; font-weight: 600; color: var(--text-muted);
   text-transform: uppercase; letter-spacing: 0.03em;
 }
-.ember-muted { color: var(--text-muted); font-size: 11.5px; }
-.ember-tasks { display: flex; flex-direction: column; gap: 4px; }
-.ember-duty-row {
+.firmiana-muted { color: var(--text-muted); font-size: 11.5px; }
+.firmiana-tasks { display: flex; flex-direction: column; gap: 4px; }
+.firmiana-duty-row {
   display: flex; gap: 8px; padding: 4px 6px;
   border-radius: var(--radius-sm); background: var(--bg-primary);
 }
-.ember-duty-kind { flex: 0 0 auto; font-weight: 560; }
-.ember-duty-reason {
+.firmiana-duty-kind { flex: 0 0 auto; font-weight: 560; }
+.firmiana-duty-reason {
   flex: 1 1 auto; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--text-muted);
 }
-.ember-task-row {
+.firmiana-task-row {
   display: flex; align-items: center; gap: 8px;
   padding: 4px 6px; border-radius: var(--radius-sm);
   background: var(--bg-primary);
 }
-.ember-task-kind {
+.firmiana-task-kind {
   flex: 0 0 auto; font-size: 10.5px; font-weight: 600;
   color: var(--text-muted); text-transform: uppercase;
 }
-.ember-task-subject {
+.firmiana-task-subject {
   flex: 1 1 auto; min-width: 0; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap;
 }
-.ember-veto-btn { flex: 0 0 auto; font-size: 11px; padding: 1px 8px; }
-.ember-runs { display: flex; flex-direction: column; gap: 3px; }
-.ember-run-row {
+.firmiana-veto-btn { flex: 0 0 auto; font-size: 11px; padding: 1px 8px; }
+.firmiana-runs { display: flex; flex-direction: column; gap: 3px; }
+.firmiana-run-row {
   display: flex; align-items: baseline; gap: 8px;
   padding: 3px 6px; border-radius: var(--radius-sm);
   background: var(--bg-primary); font-size: 11px;
 }
-.ember-run-time { flex: 0 0 auto; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.ember-run-kind { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ember-run-status { flex: 0 0 auto; color: var(--text-muted); }
+.firmiana-run-time { flex: 0 0 auto; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.firmiana-run-kind { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.firmiana-run-status { flex: 0 0 auto; color: var(--text-muted); }
 
 /* Target-model selector container: reuses the multimodal switch card's background
     (bg-secondary); light and dark themes need no separate handling. */
@@ -672,18 +663,16 @@ html[data-theme="light"] .theme-mark--light { display: inline-block; }
 .encre-dialog-progress-track.is-fail .encre-dialog-progress-fill {
   background: var(--error);
 }
-.encre-dialog-progress-track.is-indeterminate .encre-dialog-progress-fill {
-  width: 35% !important;
-  animation: encreProgressIndet var(--loop-indeterminate) var(--easing-standard) infinite;
-}
-/* The fill is a plain static block (no `position`), so animating `left` was
-   inert — the bar sat frozen at 35% instead of sweeping. `translateX` is both
-   the working property and compositor-friendly (no layout per frame). The
-   percentages are of the fill's own 35% width: -100% parks it just left of
-   the track, 286% carries it just past the right edge. */
-@keyframes encreProgressIndet {
-  0%   { transform: translateX(-100%); }
-  100% { transform: translateX(286%); }
+/* Indeterminate progress dialogs wait with the unified loading ring instead
+   of a sweeping bar. */
+.encre-dialog-progress-track.is-indeterminate {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  background: transparent;
+  overflow: visible;
+  --ea-spinner-size: 18px;
 }
 .encre-dialog-progress-sub {
   margin-top: 8px;
@@ -1020,19 +1009,16 @@ body:has(#app.settings-mode) #mode-seg {
   display: none !important;
 }
 
-/* ── Loading button spinner ──────────────────────────────────── */
+/* Loading button busy state — the spinner itself is the shared .ea-spinner
+   (design-system.css), so buttons turn at the same cadence and look as every
+   other loading indicator; this rule only places it before the label. */
 .btn-loading {
   position: relative;
   pointer-events: none;
   opacity: 0.8;
 }
-/* Reuses the shared `spin` keyframe (design-system) + `--loop-spin`, so every
-   spinner in the app — buttons, loaders, status dots — turns at one speed. */
 .btn-loading-icon {
-  display: inline-block;
-  animation: spin var(--loop-spin) linear infinite;
-  width: 14px;
-  height: 14px;
+  --ea-spinner-size: 14px;
   margin-right: 6px;
   vertical-align: middle;
 }

@@ -277,6 +277,51 @@ class AutomationHandlers:
                     return i, self._build_automation_agent_config(mc, workspace, permission_mode)
         return model_index, None
 
+    def create_automation_job(
+        self,
+        *,
+        name: str,
+        prompt: str,
+        cron: str = "",
+        fire_at: float | None = None,
+        tag: str = "",
+        model_index: int = -1,
+        workspace: str = "",
+        permission_mode: str = "",
+        push_gateways: list[str] | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> str:
+        """Schedule one job on the embedded scheduler (single creation path).
+
+        Shared by the client create handler and the Firmiana task bridge so
+        model resolution, metadata assembly and scheduler invocation live in
+        exactly one place.
+
+        Raises:
+            RuntimeError: when no scheduler is attached.
+        """
+        scheduler = self._scheduler
+        if scheduler is None:
+            raise RuntimeError("Scheduler not available")
+        workspace = (workspace or "").strip()
+        permission_mode = (permission_mode or "").strip()
+        effective_index, agent_config = self._resolve_automation_model(
+            model_index, workspace, permission_mode
+        )
+        meta: dict[str, Any] = dict(metadata or {})
+        if tag:
+            meta["tag"] = tag
+        return scheduler.schedule(
+            name=name,
+            prompt=prompt,
+            cron=cron if cron else "",
+            fire_at=fire_at,
+            metadata=meta,
+            agent_config=agent_config,
+            model_index=effective_index,
+            push_gateways=list(push_gateways or []),
+        )
+
     def _load_sub_agent_messages(self, session_id: str) -> list[dict[str, Any]] | None:
         """Re-read the conversation produced by one automation sub-agent run.
 
@@ -611,16 +656,14 @@ class AutomationHandlers:
             await self._send(ws, "error", message="Scheduler not available", code="no_scheduler")
             return
         try:
-            workspace = (msg.workspace or "").strip()
-            permission_mode = (msg.permission_mode or "").strip()
-            effective_index, agent_config = self._resolve_automation_model(msg.model_index, workspace, permission_mode)
-            job_id = self._scheduler.schedule(
+            job_id = self.create_automation_job(
                 name=msg.name,
                 prompt=msg.prompt,
                 cron=msg.cron if msg.cron else "",
-                metadata={"tag": msg.tag} if msg.tag else {},
-                agent_config=agent_config,
-                model_index=effective_index,
+                tag=msg.tag,
+                model_index=msg.model_index,
+                workspace=msg.workspace or "",
+                permission_mode=msg.permission_mode or "",
                 push_gateways=list(msg.push_gateways),
             )
             await self._send(ws, "automation_job_created", job_id=job_id, name=msg.name)

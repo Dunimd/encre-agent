@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -303,6 +305,20 @@ class EncreMemorySystem:
         branches.sort(key=lambda item: item[0])
         return branches
 
+    def _fade_path(self, name: str, path: str, stamp: int | None = None) -> bool:
+        """Preserve one file's bytes under ``.faded/`` and hide the active copy."""
+        faded_dir = os.path.join(self.auto_memory_path, ".faded")
+        moment = int(time.time() * 1000) if stamp is None else stamp
+        try:
+            raw = get_store().read(path)
+            if raw is not None:
+                get_store().write(os.path.join(faded_dir, f"{moment}-{name}"), raw)
+            get_store().delete(path)
+            return True
+        except Exception:
+            logger.warning("[memdir.system] fade failed for %s", name, exc_info=True)
+            return False
+
     def _write_with_branches(self, base_filename: str, content: str) -> list[str]:
         """Write ``content`` bounded by ``MAX_MEMORY_FILE_CHARS`` via branching.
 
@@ -311,16 +327,21 @@ class EncreMemorySystem:
         frontmatter it carries is preserved, nothing is injected), while
         chunks 2..N are written to ``<base>__2.md``, ``<base>__3.md``, ...
         each prefixed with ``branch_of`` / ``branch_index`` frontmatter so
-        provenance survives.  Stale branches of the base are removed first so
-        an update always rewrites the whole chain from scratch.
+        provenance survives.  Stale branches of the base are faded into
+        ``.faded/`` (never deleted) before the chain is rewritten.
 
         Returns:
             The list of filenames actually written, in branch order.
         """
         base = base_filename[:-3] if base_filename.endswith(".md") else base_filename
         base_file = f"{base}.md"
+        stamp = int(time.time() * 1000)
         for _idx, branch_name in self._list_branches(base):
-            get_store().delete(os.path.join(self.auto_memory_path, branch_name))
+            self._fade_path(
+                branch_name,
+                os.path.join(self.auto_memory_path, branch_name),
+                stamp=stamp,
+            )
         if len(content) <= MAX_MEMORY_FILE_CHARS:
             self._write_encrypted_file(base_file, content)
             return [base_file]
@@ -431,11 +452,15 @@ class EncreMemorySystem:
         self._sync_store()
         return self._summarize_written(written)
 
-    def delete_memory(self, filename: str) -> list[str]:
-        """Delete a memory file and every branch file hanging off it.
+    def fade_memory(self, filename: str) -> list[str]:
+        """Fade a memory file and its branch chain out of active memory.
+
+        Memory is never deleted, only faded: the encrypted file bytes are
+        preserved under ``.faded/`` (hidden from scans and recall) and only
+        the active copy is removed from the memory directory.
 
         Returns:
-            The filenames actually removed (base plus branch files).
+            The filenames faded (base plus branch files).
 
         Raises:
             FileNotFoundError: If the base memory file does not exist.
@@ -444,17 +469,18 @@ class EncreMemorySystem:
         if not get_store().exists(file_path):
             raise FileNotFoundError(f"memory file '{os.path.basename(file_path)}' does not exist")
         base = os.path.basename(file_path)
-        removed = [base]
-        get_store().delete(file_path)
+        faded: list[str] = []
+        stamp = int(time.time() * 1000)
+        targets = [(base, file_path)]
         for _idx, branch_name in self._list_branches(base[:-3]):
-            branch_path = os.path.join(self.auto_memory_path, branch_name)
-            try:
-                get_store().delete(branch_path)
-                removed.append(branch_name)
-            except Exception:
-                logger.debug("exception suppressed", exc_info=True)
+            targets.append(
+                (branch_name, os.path.join(self.auto_memory_path, branch_name))
+            )
+        for name, path in targets:
+            if self._fade_path(name, path, stamp=stamp):
+                faded.append(name)
         self._sync_store()
-        return removed
+        return faded
 
     def _sync_store(self) -> None:
         """Ingest the memory directory into the attached layer store."""

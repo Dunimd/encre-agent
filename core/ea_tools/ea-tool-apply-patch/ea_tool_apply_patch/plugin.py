@@ -80,7 +80,18 @@ class _ApplyPatchPlugin(EncrePlugin):
         provides_tools=["apply_patch"],
         provides_skills=["tool-apply-patch"],
         activation_events=[],
-        permissions=['filesystem:write'],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # The patch engine opens the target file, writes through a temp
+        # sibling, then renames/deletes it, so both directions are needed
+        # for whatever path the caller names.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "file_read": ["**"],
+            "file_write": ["**"],
+        },
     )
 
     def get_tools(self) -> list:

@@ -34,6 +34,7 @@ import { ServerEvent, WorkspaceEntry, BranchUpdated, BranchSwitched, BranchRolle
 import type { PluginPendingEntry, PluginStateEntry } from "./types.js";
 import * as state from "./state.js";
 import { send, getWorkspaceIntent } from "./ws.js";
+import { activeContentRoot } from "./scope.js";
 import { Chat } from "../chat/chat.js";
 import { metaFor } from "../chat/tool_meta.js";
 import { Tools } from "../features/tools.js";
@@ -44,9 +45,16 @@ import { Dialog } from "../ui/dialog.js";
 import { pruneStaleKeybinds } from "../ui/keybind-scope.js";
 import { handleEngineInstallRequest, handleEngineInstallProgress } from "../features/engine_install.js";
 import { setConfirmedMode, getActiveDockMode } from "../features/pending-dock.js";
-import { setEmberMode, EMBER_SESSION_ID, isEmberSession } from "../chat/ember_profile.js";
+import { setFirmianaMode, FIRMIANA_SESSION_ID, isFirmianaSession } from "../chat/firmiana_profile.js";
 import type { WechatScanResultEvent } from "./types.js";
 import { tryParseJson } from "./json.js";
+import { markDataArrived, dataArrived } from "./data-load.js";
+
+/** Marks a domain's first snapshot; wakes views even when the setter deduped
+ *  an identical empty payload. */
+function markArrived(domain: Parameters<typeof markDataArrived>[0]): void {
+  if (markDataArrived(domain)) state.notifyStateRefresh();
+}
 
 let _wechatScanCallback: ((event: WechatScanResultEvent) => void) | null = null;
 let _automationJobsCallback: ((jobs: any[]) => void) | null = null;
@@ -318,6 +326,12 @@ let _toolCallGeneration: Record<string, number> = {};
  *  strip a user takeover that happened in between (the "it steals control
  *  back" bug). Released only at the turn boundary (finish). */
 let _browserControlAnnounced = false;
+
+/** Plugin tool names owned by the Office viewer (ea-tool-document /
+ *  ea-tool-spreadsheet / ea-tool-presentation).  Their tool calls are mirrored
+ *  to `window` as `office-tool-event` so the viewer's side rail can show the
+ *  agent operating on the document in real time. */
+const OFFICE_TOOL_NAMES: ReadonlySet<string> = new Set(["document", "spreadsheet", "presentation"]);
 let _validationPending = new Map<string, { resolve: (v: any) => void; reject: (r: string) => void }>();
 // One-shot waiter for the provider-dialog "fetch models" catalogue probe
 // (`fetch_models` →`models_fetched`).  Only one dialog can be probing at
@@ -325,7 +339,7 @@ let _validationPending = new Map<string, { resolve: (v: any) => void; reject: (r
 let _modelsFetchedPending: { resolve: (v: string[]) => void; reject: (r: string) => void } | null = null;
 
 /**
- * Ember answers arrive whole, never token by token.
+ * Firmiana answers arrive whole, never token by token.
  *
  * A messenger thread must not show the model "typing out" a reply: each
  * assistant block is released only once it is complete. Deltas are therefore
@@ -333,16 +347,16 @@ let _modelsFetchedPending: { resolve: (v: string[]) => void; reject: (r: string)
  * boundary — the next thinking block, the next tool call, or the turn's
  * `finish`. Every other session streams through the ordinary path untouched.
  */
-let _emberPendingText = "";
-let _emberPendingSid = "";
+let _firmianaPendingText = "";
+let _firmianaPendingSid = "";
 
-function _flushEmberPendingText(): void {
-  const text = _emberPendingText;
+function _flushFirmianaPendingText(): void {
+  const text = _firmianaPendingText;
   if (!text) return;
-  const sid = _emberPendingSid;
-  _emberPendingText = "";
-  _emberPendingSid = "";
-  state.appendEmberTextBlock(text, sid);
+  const sid = _firmianaPendingSid;
+  _firmianaPendingText = "";
+  _firmianaPendingSid = "";
+  state.appendFirmianaTextBlock(text, sid);
   if (sid) _syncSessionEntry(sid, state.getState(), true);
   chat?.requestRender();
 }
@@ -370,11 +384,20 @@ function _shouldRejectSessionScopedEvent(event: ServerEvent): boolean {
   // machine, so a frame that lands mid-switch (active sid still outgoing or
   // momentarily empty) must reach setConfirmedMode instead of being dropped.
   if (event.type === "mode_changed") return false;
-  // Ember is a direct-send surface. Proactive Ember messages must reach the app
+  // Firmiana is a direct-send surface. Proactive Firmiana messages must reach the app
   // even when that surface is NOT active (or no session is open), so the
   // frame's session_id is metadata only and never a filter key. Ordinary
-  // ember-main run frames are dropped earlier in handleEvent().
-  if (event.type === "ember_message") return false;
+  // firmiana-main run frames are dropped earlier in handleEvent().
+  if (event.type === "firmiana_message") return false;
+  // Model-list pushes answer a picker action on the connection's CURRENT
+  // session. In the new-task state the renderer has no committed session id
+  // yet (the boot placeholder `session_ready` is deliberately not committed),
+  // so the empty-active guard below would drop the frame and leave the picker
+  // stuck on its previous model whenever the menu re-renders. The
+  // `models_updated` handler itself still ignores a frame whose session_id
+  // names a different active conversation, so this exemption cannot leak a
+  // background session's model into the open one.
+  if (event.type === "models_updated") return false;
   const activeSid = state.getState().sessionId;
   // Normalise: JSON null →undefined so falsy checks work correctly
   const eventSid = ((event as any).session_id as string | undefined) || undefined;
@@ -476,11 +499,11 @@ function _eventSessionId(event: { session_id?: string }): string {
 
 /** Records the requested session id and its matching request id. */
 export function setRequestedSessionId(sid: string, requestId = ""): void {
-  // Every resume/new-session/workspace request funnels through here. Ember
+  // Every resume/new-session/workspace request funnels through here. Firmiana
   // presentation is a property of the session being *requested*, so leave it
   // synchronously — waiting for session_ready leaves the next transcript
-  // rendered with Ember's bubble skin for the whole round-trip.
-  if (sid !== EMBER_SESSION_ID) setEmberMode(false);
+  // rendered with Firmiana's bubble skin for the whole round-trip.
+  if (sid !== FIRMIANA_SESSION_ID) setFirmianaMode(false);
   _requestedSessionId = sid;
   _requestedSessionRequestId = requestId;
   if (sid) {
@@ -529,7 +552,6 @@ export function refreshAllData(): void {
   send({ type: "library_list" } as any);
   send({ type: "get_usage_stats" });
   send({ type: "automation_list_jobs" });
-  send({ type: "list_project_rules" });
   // Hooks live in an encrypted store that outlives the process: pull them at
   // boot so the panel never shows an empty list until it is opened.
   send({ type: "list_mode_hooks" });
@@ -572,7 +594,7 @@ export function pullBootData(): void {
     // list that arrived normally is a complete answer —re-requesting it
     // makes the backend rebuild and re-broadcast the whole listing for
     // nothing (and zero-session users hit this on every single launch).
-    if (!_sessionsArrived) {
+    if (!dataArrived("sessions")) {
       send({ type: "list_sessions" });
       send({ type: "list_all_sessions" });
     }
@@ -687,7 +709,6 @@ const COLD_PLANE_PRIORITY: Readonly<Record<string, number>> = {
   usage_stats: 3,
   profile_data: 3,
   global_rules_list: 4,
-  project_rules_list: 4,
   mode_hooks_list: 4,
   archived_sessions_list: 4,
   memory_detail: 4,
@@ -753,7 +774,6 @@ const BOOT_DEFERRED_EVENTS: ReadonlySet<string> = new Set([
   "memory_graph",
   "library_tree",
   "usage_stats",
-  "project_rules_list",
   "mode_hooks_list",
   "archived_sessions_list",
   "profile_data",
@@ -777,11 +797,9 @@ let _bootGateDraining = false;
  * splash for the full priority-data deadline even though the (empty) session
  * snapshot had long since landed.
  */
-let _sessionsArrived = false;
-
 /** True once a `sessions_list` or `sessions_all` plane has been applied. */
 export function sessionsArrived(): boolean {
-  return _sessionsArrived;
+  return dataArrived("sessions");
 }
 
 /**
@@ -1003,7 +1021,7 @@ function applyConfigSnapshot(cfg: Record<string, unknown>): void {
     state.setAgentConfig({
       system_prompt: (cfg.system_prompt as string) || "",
       specialty: (cfg.default_specialty as string) || "general",
-      permission_mode: (cfg.permission_mode as string) || "default",
+      permission_mode: (cfg.permission_mode as string) || "auto",
       max_turns: (cfg.max_turns as number) ?? 0,
     });
   }
@@ -1239,9 +1257,9 @@ export function handleEvent(event: ServerEvent): void {
       _sessionGeneration++;
       const previousSid = state.getState().sessionId;
       const nextSid = event.session_id || "";
-      // Ember presentation follows the session every path lands on (sidebar,
+      // Firmiana presentation follows the session every path lands on (sidebar,
       // launcher, search, reconnect), so the profile can never be stuck on.
-      setEmberMode(nextSid === EMBER_SESSION_ID);
+      setFirmianaMode(nextSid === FIRMIANA_SESSION_ID);
       // The backend answered the resume: the loading placeholder (if any)
       // can be considered served from here on.
       _pendingResumes.delete(nextSid);
@@ -1387,12 +1405,10 @@ export function handleEvent(event: ServerEvent): void {
       } else {
         _activeStreamSessionId = (event.session_id || "");
       }
-      // Opening a just-finished session must not erase its local blue done
-      // light with the backend's idle snapshot. Live states still win.
-      const keepDoneOnReady = evState === "idle"
-        && state.getState().sessionStore[_eventSessionId(event)]?.sessionState === "done";
+      // Opening a session counts as seeing its result, so the backend's idle
+      // snapshot clears any lingering blue "done" light. Live states still win.
       state.setConnected(true);
-      state.setSessionState(keepDoneOnReady ? "done" : evState, event.session_id);
+      state.setSessionState(evState, event.session_id);
       if (event.messages && event.messages.length > 0) {
         // Tail-first open: the backend ships only the most recent turns in
         // this frame; the absolute user-message ordinal continues where the
@@ -1528,11 +1544,11 @@ export function handleEvent(event: ServerEvent): void {
       const _activeTdSid = state.getState().sessionId;
       if (_tdSid && _activeTdSid && _tdSid !== _activeTdSid) break;
       state.clearRetryNotice(_tdSid || _activeTdSid);
-      // Ember: hold the text until the whole block is ready — a messenger reply
+      // Firmiana: hold the text until the whole block is ready — a messenger reply
       // must appear complete, not grow token by token.
-      if (isEmberSession(_tdSid || _activeTdSid)) {
-        _emberPendingSid = _tdSid || _activeTdSid || "";
-        _emberPendingText += event.text;
+      if (isFirmianaSession(_tdSid || _activeTdSid)) {
+        _firmianaPendingSid = _tdSid || _activeTdSid || "";
+        _firmianaPendingText += event.text;
         break;
       }
       _ensureAssistantMessage(_tdSid);
@@ -1550,10 +1566,10 @@ export function handleEvent(event: ServerEvent): void {
       const _activeThSid = state.getState().sessionId;
       if (_thSid && _activeThSid && _thSid !== _activeThSid) break;
       state.clearRetryNotice(_thSid || _activeThSid);
-      // Ember paints no reasoning blocks: a thinking delta after text means the
+      // Firmiana paints no reasoning blocks: a thinking delta after text means the
       // answer block just ended, so release it and drop the delta itself.
-      if (isEmberSession(_thSid || _activeThSid)) {
-        _flushEmberPendingText();
+      if (isFirmianaSession(_thSid || _activeThSid)) {
+        _flushFirmianaPendingText();
         break;
       }
       _ensureAssistantMessage(_thSid);
@@ -1565,8 +1581,8 @@ export function handleEvent(event: ServerEvent): void {
 
     case "tool_call_start": {
       // A tool call closes the answer block that preceded it, so the buffered
-      // Ember text becomes visible now, complete.
-      _flushEmberPendingText();
+      // Firmiana text becomes visible now, complete.
+      _flushFirmianaPendingText();
       // Track which session generation this tool call belongs to
       _toolCallGeneration[event.id] = _sessionGeneration;
       state.clearRetryNotice(_eventSessionId(event));
@@ -1628,6 +1644,15 @@ export function handleEvent(event: ServerEvent): void {
       if (event.name === "browser") {
         window.dispatchEvent(new CustomEvent("browser-tool-call"));
       }
+      // Office viewer live feed: the three document plugins' tool calls are
+      // broadcast so the open Office panel's side rail can show the agent
+      // working on the file in real time, the same way the browser tab shows
+      // browser tool calls.
+      if (OFFICE_TOOL_NAMES.has(event.name)) {
+        window.dispatchEvent(new CustomEvent("office-tool-event", {
+          detail: { phase: "start", id: event.id, tool: event.name },
+        }));
+      }
       // Announce "Agent is operating" once per turn: the lock engages on the
       // FIRST operating tool call and stays up across every consecutive one.
       // Re-announcing mid-turn would reset a user takeover in main.
@@ -1666,6 +1691,11 @@ export function handleEvent(event: ServerEvent): void {
         const key = event.key;
         tc.params[key] = (tc.params[key] ?? "") + event.value;
         tc.status = "running";
+        if (OFFICE_TOOL_NAMES.has(tc.name)) {
+          window.dispatchEvent(new CustomEvent("office-tool-event", {
+            detail: { phase: "delta", id: event.id, tool: tc.name, key: event.key, value: event.value },
+          }));
+        }
         tools?.requestRender();
         // Param fragments stream just like text tokens —throttle the chat
         // re-render the same way so dense tool_call_delta bursts don't
@@ -1714,6 +1744,11 @@ export function handleEvent(event: ServerEvent): void {
       // structural rebuild.
       if (tc && metaFor(tc.name).card === "question") chat?.renderForce?.();
       else chat?.requestRender();
+      if (tc && OFFICE_TOOL_NAMES.has(tc.name)) {
+        window.dispatchEvent(new CustomEvent("office-tool-event", {
+          detail: { phase: "end", id: event.id, tool: tc.name, params: tc.params },
+        }));
+      }
       break;
     }
 
@@ -1742,6 +1777,14 @@ export function handleEvent(event: ServerEvent): void {
       // Keep the sub-agent view's snapshot in sync with the latest tool
       // call state so the in-progress timeline keeps streaming.
       _syncSubAgentView(event.id);
+      {
+        const curOffice = state.findToolCall(event.id, _eventSessionId(event));
+        if (curOffice && OFFICE_TOOL_NAMES.has(curOffice.name)) {
+          window.dispatchEvent(new CustomEvent("office-tool-event", {
+            detail: { phase: "progress", id: event.id, tool: curOffice.name, status: event.status, content: event.content },
+          }));
+        }
+      }
       tools?.requestRender();
       // Progress ticks can arrive in dense bursts; a full renderForce each
       // time is what stalled animations during tool runs. The plain render
@@ -1774,6 +1817,20 @@ export function handleEvent(event: ServerEvent): void {
       }
       state.updateToolCall(event.id, resultPatch, _eventSessionId(event));
       _syncSubAgentView(event.id);
+      {
+        const curOffice = state.findToolCall(event.id, _eventSessionId(event));
+        if (curOffice && OFFICE_TOOL_NAMES.has(curOffice.name)) {
+          window.dispatchEvent(new CustomEvent("office-tool-event", {
+            detail: {
+              phase: "result",
+              id: event.id,
+              tool: curOffice.name,
+              is_error: event.is_error,
+              content: event.content,
+            },
+          }));
+        }
+      }
       // The auto-opened sub-agent view has served its purpose (live inner
       // process) once its tool call completes: return to the main transcript
       // so its updates paint again.  A user-navigated view is left alone.
@@ -1821,7 +1878,7 @@ export function handleEvent(event: ServerEvent): void {
           // still working on the very tool the user just approved.
           state.setSessionState("running", _eventSessionId(event));
         },
-        document.getElementById("main-content") ?? undefined,
+        activeContentRoot(),
       );
       // Ensure the main chat area updates immediately so users see the
       // tool call card with a "pending" indicator rather than a frozen UI.
@@ -1840,7 +1897,7 @@ export function handleEvent(event: ServerEvent): void {
         body: (event as any).body,
         hint: (event as any).hint,
         options: (event as any).options,
-      }, document.getElementById("main-content") ?? undefined);
+      }, activeContentRoot());
       break;
 
     case "engine_install_progress":
@@ -1855,12 +1912,12 @@ export function handleEvent(event: ServerEvent): void {
         message_args: (event as any).message_args,
         sub_message_code: (event as any).sub_message_code,
         sub_message_args: (event as any).sub_message_args,
-      }, document.getElementById("main-content") ?? undefined);
+      }, activeContentRoot());
       break;
 
     case "finish": {
       // The turn is over: whatever text is still buffered is the final block.
-      _flushEmberPendingText();
+      _flushFirmianaPendingText();
       // Turn boundary —release the browser lock unconditionally, BEFORE any
       // session-scoped early return (a background session finishing must
       // release too, or the overlay would stick). This is the safety net
@@ -1909,7 +1966,9 @@ export function handleEvent(event: ServerEvent): void {
         break;
       }
       _activeStreamSessionId = "";
-      state.setSessionState("done", _eventSessionId(event));
+      // The active session is already in view, so finishing leaves it idle
+      // rather than showing an unread blue dot the user would have to clear.
+      state.setSessionState("idle", _eventSessionId(event));
       // Safety net: an auto-opened sub-agent view must never outlive the
       // run — the main transcript does not paint while it is open, so a
       // lingering view would keep the finished transcript invisible until
@@ -2021,10 +2080,10 @@ export function handleEvent(event: ServerEvent): void {
     case "queued_run_started": {
       // A drained queue entry began running server-side: render the user
       // bubble and switch to the running state exactly like a local send.
-      _flushEmberPendingText();
+      _flushFirmianaPendingText();
       const re = event as QueuedRunStartedEvent;
       if (re.session_id && re.session_id !== state.getState().sessionId) break;
-      // Ember painted this prompt's bubble the moment it was sent; adopt it
+      // Firmiana painted this prompt's bubble the moment it was sent; adopt it
       // (and start the reply right below it) instead of adding a duplicate.
       state.beginQueuedTurn(re.prompt, re.mode || undefined);
       state.setSessionState("running");
@@ -2038,7 +2097,7 @@ export function handleEvent(event: ServerEvent): void {
 
     case "run_started": {
       // A new turn boundary: release any text the previous turn left buffered.
-      _flushEmberPendingText();
+      _flushFirmianaPendingText();
       // The backend just staged this run's user message; it reports the
       // message's server id here so the newest optimistic user bubble can be
       // stamped with it. Without this the just-sent message can only be
@@ -2065,9 +2124,9 @@ export function handleEvent(event: ServerEvent): void {
 
     case "error":
       {
-        // An error ends the run: release whatever the Ember reply had buffered
+        // An error ends the run: release whatever the Firmiana reply had buffered
         // so the partial answer stays next to its error card.
-        _flushEmberPendingText();
+        _flushFirmianaPendingText();
         // A failed resume (e.g. empty model pool) must clear the pending
         // marker, otherwise a later switch to the same session would be
         // treated as "still loading" forever.
@@ -2136,7 +2195,7 @@ export function handleEvent(event: ServerEvent): void {
         state.setSessionState("done", event.session_id);
         break;
       }
-      state.setSessionState("done", _eventSessionId(event));
+      state.setSessionState("idle", _eventSessionId(event));
       // Session/operation-level errors (rollback, branch, retry, capacity,
       // job/execution lookup, parse, etc.) are NOT tied to any single turn —
       // stamping them onto the last assistant message would show an error box
@@ -2223,10 +2282,12 @@ export function handleEvent(event: ServerEvent): void {
       break;
 
     case "usage_stats":
+      markArrived("usage");
       state.setUsageStats(event.stats);
       break;
 
     case "gateway_status":
+      markArrived("gateway");
       state.setGatewayStatus(event.status);
       break;
 
@@ -2252,6 +2313,11 @@ export function handleEvent(event: ServerEvent): void {
         plugins,
         pluginSignature,
       );
+      // Plugin-provided MCP servers / sub-agents may have changed; refresh
+      // the config snapshot so settings panels stay in sync.
+      if (!(event as { cached?: boolean }).cached && changed) {
+        send({ type: "get_config" });
+      }
       break;
     }
 
@@ -2403,7 +2469,7 @@ export function handleEvent(event: ServerEvent): void {
       break;
 
     case "sessions_list": {
-      _sessionsArrived = true;
+      markArrived("sessions");
       const currentChannel = state.getState().workspaceMode === "workspace" ? "workspace" : "normal";
       if (event.channel && event.channel !== currentChannel) {
         // Stash instead of dropping: the frame's channel is authoritative
@@ -2436,9 +2502,10 @@ export function handleEvent(event: ServerEvent): void {
         // local state (e.g. "awaiting_approval" -> "running"/"idle") on every
         // listing broadcast.
         const localState = state.getState().sessionStore[sid]?.sessionState;
-        // Keep a locally-finished run blue: a server "idle" must not erase the
-        // "done" indicator. Any live state (running/awaiting) still wins.
-        const keepDone = localState === "done" && cur?.state === "idle";
+        // Keep a locally-finished background run blue: a server "idle" must not
+        // erase its unread "done" indicator. The active session is on screen,
+        // so its idle listing should clear any stale done mark.
+        const keepDone = sid !== state.getState().sessionId && localState === "done" && cur?.state === "idle";
         if (cur && cur.state && cur.state !== localState && !keepDone) {
           state.setSessionState(cur.state, sid);
         }
@@ -2447,7 +2514,7 @@ export function handleEvent(event: ServerEvent): void {
     }
 
     case "sessions_all": {
-      _sessionsArrived = true;
+      markArrived("sessions");
       const normal = (event as any).normal || [];
       const workspace = (event as any).workspace || [];
       state.setTraySessions(normal, workspace);
@@ -2468,6 +2535,7 @@ export function handleEvent(event: ServerEvent): void {
     case "archived_sessions_list": {
       // Archive manager view (workspace management dialog): replace the
       // archived session list with the authoritative backend snapshot.
+      markArrived("archivedSessions");
       state.setArchivedSessions((event as any).sessions || []);
       break;
     }
@@ -2477,6 +2545,7 @@ export function handleEvent(event: ServerEvent): void {
       // batch each one schedules its own microtask flush; with it the whole
       // plane lands as a single transaction, so subscribers with keys fire at
       // most once and never see a half-applied snapshot.
+      markArrived("config");
       state.batch(() => {
         applyConfigSnapshot(event.config as Record<string, unknown>);
       });
@@ -2568,29 +2637,12 @@ export function handleEvent(event: ServerEvent): void {
       );
       break;
 
-    case "mcp_updated":
-      console.log("[stream] mcp_updated, count:", event.mcp_servers?.length);
-      state.setMcpServers((event.mcp_servers as any[] || []).map(srv => {
-        if (srv.type) return srv;
-        return {
-          name: srv.name,
-          type: srv.transport || "stdio",
-          ...(srv.transport === "http"
-            ? { url: srv.server_url || "", timeout: srv.http_timeout ?? 60, headers: srv.headers || {} }
-            : { command: srv.command || "", args: srv.args || [] }),
-          ...(srv.cwd ? { cwd: srv.cwd } : {}),
-          ...(srv.env ? { env: srv.env } : {}),
-          ...(srv.disabled ? { disabled: true } : {}),
-        };
-      }));
-      break;
-
     case "agent_updated": {
       const ac = event.config as Record<string, unknown>;
       state.setAgentConfig({
         system_prompt: (ac.system_prompt as string) || "",
         specialty: (ac.specialty as string) || "general",
-        permission_mode: (ac.permission_mode as string) || "default",
+        permission_mode: (ac.permission_mode as string) || "auto",
         max_turns: (ac.max_turns as number) ?? 0,
       });
       break;
@@ -2603,10 +2655,12 @@ export function handleEvent(event: ServerEvent): void {
       break;
 
     case "memory_list":
+      markArrived("memory");
       state.setMemoryList(event.entries);
       break;
 
     case "memory_graph":
+      markArrived("memoryGraph");
       state.setMemoryGraph(event.graph);
       break;
 
@@ -2623,8 +2677,8 @@ export function handleEvent(event: ServerEvent): void {
       });
       break;
 
-    case "ember_message": {
-      // A proactive Ember message is an ordinary assistant message for the
+    case "firmiana_message": {
+      // A proactive Firmiana message is an ordinary assistant message for the
       // conversation that produced it: same bubble, same timestamp, same
       // actions.  addMessage applies the normal session scope, so the frame
       // lands live only while its own conversation is open; otherwise the
@@ -2632,7 +2686,7 @@ export function handleEvent(event: ServerEvent): void {
       const text = event.text;
       const ts = event.ts ?? Date.now();
       state.addMessage({
-        id: `ember-msg-${ts}-${crypto.randomUUID()}`,
+        id: `firmiana-msg-${ts}-${crypto.randomUUID()}`,
         role: "assistant",
         content: text,
         segments: [{ kind: "text", text }],
@@ -2644,29 +2698,17 @@ export function handleEvent(event: ServerEvent): void {
     }
 
     case "global_rules_list":
+      markArrived("globalRules");
       state.setGlobalRulesList(event.rules);
-      break;
-
-    case "project_rules_list":
-      state.setProjectRulesList(event.rules);
       break;
 
     case "mode_hooks_list": {
       const ev = event as any;
+      markArrived("hooks");
       state.setModeHooksList(ev.hooks || {});
       state.setModeHooksWorkspaces(ev.workspaces);
       break;
     }
-
-    case "global_rule_saved":
-    case "global_rule_deleted":
-      // The backend pushes the refreshed global_rules_list in the same
-      // operation —nothing to fetch here.
-      break;
-
-    case "global_rule_content":
-      state.setViewingGlobalRule({ name: event.name, content: event.content, error: event.error });
-      break;
 
     case "profile_data":
       state.setProfile(event.profile);
@@ -2677,6 +2719,7 @@ export function handleEvent(event: ServerEvent): void {
       break;
 
     case "library_tree":
+      markArrived("library");
       state.setLibraryTree(event.nodes);
       break;
 
@@ -2703,11 +2746,6 @@ export function handleEvent(event: ServerEvent): void {
       if (event.available_skills) {
         state.setSkillsList(event.available_skills);
       }
-      break;
-
-    case "sub_agents_updated":
-      console.log("[stream] sub_agents_updated, count:", event.sub_agents?.length);
-      state.setSubAgents(event.sub_agents);
       break;
 
     case "memory_detail":
@@ -3167,12 +3205,14 @@ export function handleEvent(event: ServerEvent): void {
       dispatchServerSignal("encre-datacenter-" + event.type.slice("datacenter_".length), event);
       break;
 
-    case "ember_status":
-    case "ember_veto":
-      // One-shot replies to the Ember card's requests, same DOM-signal pattern
-      // as the data-center replies: the Ember provider resolves the pending
+    case "firmiana_status":
+    case "firmiana_veto":
+    case "firmiana_authorize":
+    case "firmiana_wake":
+      // One-shot replies to the Firmiana card's requests, same DOM-signal pattern
+      // as the data-center replies: the Firmiana provider resolves the pending
       // request that asked; every response must reach its waiter.
-      dispatchServerSignal("encre-ember-" + event.type.slice("ember_".length), event);
+      dispatchServerSignal("encre-firmiana-" + event.type.slice("firmiana_".length), event);
       break;
 
     case "session_renamed":
@@ -3215,6 +3255,7 @@ export function handleEvent(event: ServerEvent): void {
     }
 
     case "workspace_opened":
+      markArrived("workspaces");
       state.setWorkspaces(event.workspaces);
       // Stale-open guard: `open_workspace` is answered asynchronously and
       // `workspace_opened` carries no request id. If the user already left
@@ -3279,6 +3320,7 @@ export function handleEvent(event: ServerEvent): void {
       break;
 
     case "workspaces_list":
+      markArrived("workspaces");
       state.setWorkspaces(event.workspaces);
       (window as any).__sessionInner?.requestRender?.();
       break;
@@ -3289,6 +3331,7 @@ export function handleEvent(event: ServerEvent): void {
       break;
 
     case "workspace_removed":
+      markArrived("workspaces");
       state.setWorkspaces(event.workspaces);
       // If the deleted workspace was active, clean up state.  The backend
       // pushes the unified snapshot after removal —nothing to fetch here,
@@ -3367,12 +3410,14 @@ export function handleEvent(event: ServerEvent): void {
     case "automation_jobs_list":
       // Single source of truth: the automation panel reads jobs from state
       // (same as automationHistory) —no separate callback cache.
+      markArrived("automationJobs");
       state.setAutomationJobs(event.jobs);
       break;
 
     case "automation_job_history":
       // Store in global state so automation panel reads from the same
       // data source as general/workspace mode (sessionsList).
+      markArrived("automationHistory");
       state.setAutomationHistory(event.history || []);
       break;
 
@@ -3471,6 +3516,12 @@ export function handleEvent(event: ServerEvent): void {
 
     default:
       break;
+  }
+  // Office viewer edit round-trip: `document_edit_result` is not part of the
+  // chat state, it is a direct reply to one viewer button, so re-broadcast it
+  // as a window event for the mounted office_viewer to match by request_id.
+  if ((event as { type?: string }).type === "document_edit_result") {
+    window.dispatchEvent(new CustomEvent("document-edit-result", { detail: event }));
   }
   // Attribution for the remaining synchronous work (state application and
   // subscribers that run inside this task). Scheduled paints are logged

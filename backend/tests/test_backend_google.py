@@ -54,7 +54,7 @@ class TestGoogleBackendConstruction:
         out of the box against Google's generative-language endpoint.
         """
         be = GoogleBackend(api_key="fake-key")
-        assert be.model == "gemini-3.7-flash"
+        assert be.model == ""
         assert be.api_key == "fake-key"
         assert "generativelanguage.googleapis.com" in be.base_url
 
@@ -108,7 +108,7 @@ class TestGoogleBackendConstruction:
         """
         be = GoogleBackend()
         assert be.api_key == ""
-        assert be.model == "gemini-3.7-flash"
+        assert be.model == ""
 
     def test_verify_http_client_is_initialized(self):
         """Validate that construction creates an active httpx.AsyncClient.
@@ -196,41 +196,36 @@ class TestGoogleBackendCapabilities:
 
 
 class TestGoogleBackendContextWindow:
-    """Validate context-window sizes for Gemini models.
+    """Validate ``context_window_size()`` against the canonical registry contract.
 
-    Exercises ``context_window_size()`` across three scenarios: the
-    default Pro model, the Flash variant, and a positivity check. The
-    agent loop must truncate conversations to the correct 1,048,576
-    token limit so requests never exceed Google's context cap.
+    The harness ships no built-in model catalog: an unregistered model gets the
+    neutral 128,000-token default, while explicit metadata (a registered
+    :class:`ModelInfo` or a factory ``context_window`` override) wins.
     """
 
-    def test_verify_context_window_size_default(self):
-        """Validate that the default Gemini model reports a 1,048,576-token context window.
+    def test_unregistered_model_uses_neutral_default(self):
+        """An unknown model name must not invent a vendor-specific limit."""
+        be = GoogleBackend(api_key="sk-test", model="gemini-2.5-flash")
+        assert be.context_window_size() == 128000
 
-        Gemini 2.5 Pro supports the full million-token context required
-        for long-document analysis workflows.
-        """
-        be = GoogleBackend(api_key="fake-key")
+    def test_registered_model_info_wins(self):
+        """Explicit registry metadata overrides the neutral default."""
+        from encre.backends.registry import REGISTRY, ModelInfo
+
+        info = ModelInfo(name="gemini-2.5-flash", provider="google", context_window=1048576)
+        REGISTRY.register(info)
+        try:
+            be = GoogleBackend(api_key="sk-test", model="gemini-2.5-flash")
+            assert be.context_window_size() == 1048576
+        finally:
+            REGISTRY.unregister("gemini-2.5-flash")
+
+    def test_factory_context_window_override_wins(self):
+        """The factory's explicit ``context_window`` wins over every lookup."""
+        from encre.backend import create_backend
+
+        be = create_backend("google", api_key="sk-test", model="gemini-2.5-flash", context_window=1048576)
         assert be.context_window_size() == 1048576
-
-    def test_verify_context_window_size_flash(self):
-        """Validate that Gemini 2.5 Flash reports a 1,048,576-token context window.
-
-        The Flash tier shares the same million-token context capacity
-        as Pro.
-        """
-        be = GoogleBackend(api_key="fake-key", model="gemini-2.5-flash")
-        assert be.context_window_size() == 1048576
-
-    def test_verify_context_window_is_positive_integer(self):
-        """Validate that the default model returns a positive integer context size.
-
-        A non-positive or non-integer context size would cause the agent
-        loop to discard all conversation history immediately.
-        """
-        be = GoogleBackend(api_key="fake-key")
-        assert be.context_window_size() > 0
-        assert isinstance(be.context_window_size(), int)
 
 
 # ===========================================================================

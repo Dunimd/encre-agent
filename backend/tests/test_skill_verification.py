@@ -44,7 +44,6 @@ from encre.improve.verification import (
     SkillStatus,
     SkillVerifier,
 )
-from encre.loop.skills import SkillManager
 from encre.skills.registry import EncreSkillRegistry
 from encre.skills.types import BundledSkillDefinition, SkillSource
 from encre.tools.base import build_tool
@@ -128,15 +127,22 @@ def _skill_def(
 
 
 def _catalogue(agent: FakeAgent) -> str:
-    """Render the skill catalogue exactly as the main prompt builder would.
+    """Render the names of every registered skill.
+
+    The prompt catalogue is built from the skill registry: a skill that is not
+    registered cannot appear in the model's catalogue.  Rendering the registry
+    directly keeps this assertion independent of the prompt block layout.
 
     Args:
         agent: Agent whose skill registry supplies the rendered skills.
 
     Returns:
-        The rendered catalogue string produced by ``SkillManager``.
+        One ``- name: description`` line per registered skill.
     """
-    return SkillManager(agent.skill_registry).render_skill_catalogue()
+    return "\n".join(
+        f"- {skill.name}: {getattr(skill, 'description', '')}"
+        for skill in agent.skill_registry.list_all()
+    )
 
 
 class TestProposalGate:
@@ -202,7 +208,9 @@ class TestVerification:
         assert verifier.pending() == []
         assert verifier.active() == [artifact]
         # The promoted markdown gains a status line so it reloads as active.
-        md = (tmp_path / f"{artifact.name}.md").read_text(encoding="utf-8")
+        from encre.storage.io import read_text
+
+        md = read_text(tmp_path / f"{artifact.name}.md")
         assert "status: active" in md
 
     def test_verify_skill_referencing_unknown_tool_is_rejected(self, tmp_path):
@@ -529,7 +537,9 @@ class TestLegacyMigration:
         migrated = verifier.migrate_legacy()
 
         assert migrated == 1
-        content = legacy.read_text(encoding="utf-8")
+        from encre.storage.io import read_text
+
+        content = read_text(legacy)
         assert "status: proposed" in content
         # The migrated skill is no longer active and no longer injected.
         assert agent.skill_registry.lookup("auto-bash-deadbeef") is None

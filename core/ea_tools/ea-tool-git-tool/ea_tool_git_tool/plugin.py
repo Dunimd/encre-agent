@@ -76,7 +76,15 @@ class _GitToolPlugin(EncrePlugin):
         provides_tools=['git'],
         provides_skills=["tool-git"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            # ``tool.py`` spawns ``git -C <repo> <command>`` for every action.
+            "process_spawn": ["git"],
+        },
     )
 
     def get_tools(self) -> list:

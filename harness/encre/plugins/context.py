@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -762,7 +763,7 @@ class _ServicesApi(_ApiBase):
 
 
 class _StateApi:
-    """Per-plugin persistent JSON state (``encre.state``).
+    """Per-plugin persistent JSON state (``encre.plugins.state``).
 
     The store is bound to the plugin name and cannot address another
     plugin's keys.  Values must be JSON-serialisable; the store caps total
@@ -822,6 +823,13 @@ class _ResourceApi:
                 "(declare it under [tool.ea.resources])"
             )
 
+    def _device_allowed(self, category: str) -> None:
+        """Refuse a hardware-facing resource when the app-wide permission is off."""
+        from encre.device.permissions import device_denial_message, is_device_permission_allowed
+
+        if not is_device_permission_allowed(category):
+            raise PermissionError(device_denial_message(category))
+
     async def fetch(
         self,
         url: str,
@@ -837,6 +845,10 @@ class _ResourceApi:
         a new host and must pass the grant check on its own.
         """
         self._check("network", str(url))
+        from encre.ssrf import EncreSSRFGuard
+
+        if not EncreSSRFGuard().validate_url(str(url)):
+            raise PermissionError(f"plugin fetch blocked by SSRF policy: {url}")
         import httpx
 
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
@@ -867,6 +879,7 @@ class _ResourceApi:
         """Engine-gated basic system info for a whitelisted *key*."""
         if str(key) not in self.SYSTEM_INFO_KEYS:
             raise PermissionError(f"unknown system-info key '{key}'")
+        self._device_allowed("system")
         self._check("system_info", str(key))
         import platform
         import socket
@@ -957,6 +970,7 @@ class _ResourceApi:
 
     def clipboard_read(self) -> str:
         """Engine-gated clipboard read (requires ``clipboard: read|both``)."""
+        self._device_allowed("input")
         self._check("clipboard_read", "")
         import pyperclip
 
@@ -964,6 +978,7 @@ class _ResourceApi:
 
     def clipboard_write(self, text: str) -> None:
         """Engine-gated clipboard write (requires ``clipboard: write|both``)."""
+        self._device_allowed("input")
         self._check("clipboard_write", "")
         import pyperclip
 
@@ -975,6 +990,7 @@ class _ResourceApi:
         Returns PNG-encoded bytes of *monitor* (0 = all monitors, mss
         indexing applies).
         """
+        self._device_allowed("display")
         self._check("screen", "")
         import io
 
@@ -1087,6 +1103,25 @@ class _ResourceApi:
         data = load_config()
         data[str(key)] = value
         save_config(data)
+
+    def device_permission_allowed(self, category: str) -> bool:
+        """Return whether a device permission category is enabled app-wide.
+
+        Categories: ``system``, ``hardware``, ``gpu``, ``display``,
+        ``network``, ``location``, ``sensors``, ``battery``, ``input``.
+        Providers obtained through ``encre.pluginapi.device`` are already
+        guarded; plugins with their own collectors should consult this
+        before touching hardware/OS APIs.
+        """
+        from encre.device.permissions import is_device_permission_allowed
+
+        return is_device_permission_allowed(str(category))
+
+    def device_permission_snapshot(self) -> dict[str, Any]:
+        """Return the effective master switch and per-category map."""
+        from encre.device.permissions import device_permission_snapshot
+
+        return device_permission_snapshot()
 
     # -- plugin-config (own namespace) -------------------------------------
     #: Keys under ``plugin_config/<this plugin>/…`` are the plugin's private

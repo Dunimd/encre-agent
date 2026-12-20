@@ -6,7 +6,7 @@ These lock the CURRENT behavior of :meth:`CompactEngine.sanitize` and
 """
 from __future__ import annotations
 
-from encre.compact.engine import AUTOCOMPACT_BUFFER_TOKENS, CompactEngine
+from encre.compact.engine import CompactEngine
 
 
 def _assistant_tool_calls(*ids: str) -> dict:

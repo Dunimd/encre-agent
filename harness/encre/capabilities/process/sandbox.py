@@ -51,7 +51,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -74,7 +76,7 @@ except Exception:  # pragma: no cover - standalone use
 
 @dataclass(frozen=True)
 class SandboxDegradedEvent:
-    """Warning event: a spawn had to run without OS confinement."""
+    """Warning event: confinement was unavailable and the spawn failed closed."""
 
     event_type: str = "sandbox_degraded"
     #: First element of the degraded command vector.
@@ -264,7 +266,7 @@ class ConfinedProcess:
     path) or an unconfined ``asyncio`` subprocess (degraded fallback).
     """
 
-    #: Honest isolation level: ``"appcontainer"`` | ``"restricted_token"`` |
+    #: Honest isolation level: ``"appcontainer"`` |
     #: ``"landlock"`` | ``"sandbox_init"`` | ``"job_object"`` | ``"none"``.
     #: Never faked — the value comes from the Rust spawn report.
     isolation: str = "none"
@@ -460,22 +462,82 @@ async def spawn_confined(
         )
         return _NativeConfined(session, level)
 
-    logger.warning(
-        "[sandbox] native extension missing; spawning without OS confinement "
-        "(isolation=none): %s",
-        argv[0] if argv else "?",
-    )
-    # Task 23: surface the isolation loss on the warning stream, not just in
-    # the log file, so taps can alert the user in real time.
+    command = argv[0] if argv else "?"
     if sandbox_events is not None:
         with contextlib.suppress(Exception):
             sandbox_events.publish(
                 SandboxDegradedEvent(
-                    command=argv[0] if argv else "?",
+                    command=command,
                     reason="native extension missing",
                 )
             )
-    return await spawn_plain(argv, cwd=cwd, env=env)
+    raise RuntimeError(
+        "OS confinement is required but the native extension is unavailable; "
+        f"refusing to run {command!r} unconfined"
+    )
+
+
+async def spawn_confined_shell(
+    argv: list[str],
+    cwd: str | None = None,
+    workspace: str | None = None,
+) -> ConfinedProcess:
+    """Spawn a tool shell under the Rust OS confinement, degrading loudly.
+
+    POSIX: :func:`spawn_confined` -- Landlock / Seatbelt rooted at
+    *workspace*; a native spawn failure propagates (fail closed).
+
+    Windows: the same AppContainer spawn.  An AppContainer profile can be
+    refused by a locked-down host (profile service disabled, policy
+    restriction); that is a host limitation rather than a command error, so
+    the shell fails closed: a :class:`SandboxDegradedEvent` is published on
+    the sandbox stream, a warning is logged, and the original exception is
+    re-raised.  The command is never run unconfined.  With no *workspace*
+    there is no confinement root on any platform (the Rust policy is the
+    trusted ``SandboxPolicy::none()``).
+
+    Args:
+        argv: Command vector (executable + arguments).
+        cwd: Working directory for the child.
+        workspace: Confinement root (writable workspace; read-only system).
+    """
+    if not workspace:
+        raise ValueError(
+            "spawn_confined_shell requires a workspace confinement root; "
+            "refusing to run the shell unconfined"
+        )
+    if sys.platform != "win32":
+        return await spawn_confined(argv, cwd=cwd, workspace=workspace)
+
+    try:
+        return await spawn_confined(argv, cwd=cwd, workspace=workspace)
+    except Exception as exc:
+        reason = f"AppContainer spawn failed: {exc}"
+        command = argv[0] if argv else "?"
+        logger.error(
+            "[sandbox] %s; refusing to run the shell unconfined: %s",
+            reason, command,
+        )
+        if sandbox_events is not None:
+            with contextlib.suppress(Exception):
+                sandbox_events.publish(
+                    SandboxDegradedEvent(command=command, reason=reason)
+                )
+        raise
+
+
+_SECRET_ENV_RE = re.compile(
+    r"(?i)(api[_-]?key|token|secret|password|passwd|credential|auth)"
+)
+
+
+def _scrubbed_child_env() -> dict[str, str]:
+    """Copy the parent environment without credential-like variables."""
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if not _SECRET_ENV_RE.search(key)
+    }
 
 
 async def spawn_plain(
@@ -486,10 +548,10 @@ async def spawn_plain(
     """Spawn *argv* without OS confinement, reporting ``isolation="none"``.
 
     Callers that cannot run under the native confinement layer ask for this
-    explicitly instead of pretending to be sandboxed.  The interactive
-    Windows shell is the concrete case: PowerShell's CLR fails to initialise
-    under the restricted-token/job-object spawn (``HRESULT 80004005``), while
-    the same executable runs normally from a plain subprocess.
+    explicitly instead of pretending to be sandboxed.  The concrete case is
+    :func:`spawn_confined_shell`'s Windows fallback when the host refuses an
+    AppContainer profile: the shell still runs, reports ``isolation="none"``
+    and publishes a :class:`SandboxDegradedEvent`.
 
     Args:
         argv: Command vector (executable + arguments).
@@ -498,7 +560,7 @@ async def spawn_plain(
     """
     from encre.capabilities.process.spawn import hidden_subprocess_kwargs
 
-    base_env = os.environ.copy()
+    base_env = _scrubbed_child_env()
     # Prefer UTF-8 output from external tools so the accumulated buffer is
     # decodable regardless of the ANSI code page (mirrors the Rust path).
     base_env.setdefault("PYTHONUTF8", "1")

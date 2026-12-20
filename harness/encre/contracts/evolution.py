@@ -52,7 +52,7 @@ __all__ = [
 ]
 
 
-class EvolutionScope(str, Enum):
+class EvolutionScope(str, Enum):  # noqa: UP042
     """Where a claim applies: this user, this project, this agent, globally."""
 
     USER = "user"
@@ -61,7 +61,7 @@ class EvolutionScope(str, Enum):
     GLOBAL = "global"
 
 
-class EvolutionSignalKind(str, Enum):
+class EvolutionSignalKind(str, Enum):  # noqa: UP042
     """The evidence kinds the loop emits while it works."""
 
     TOOL_SUCCESS = "tool_success"
@@ -70,7 +70,7 @@ class EvolutionSignalKind(str, Enum):
     TURN_END = "turn_end"
 
 
-class EvolutionClaimState(str, Enum):
+class EvolutionClaimState(str, Enum):  # noqa: UP042
     """The single lifecycle every learned claim shares."""
 
     OBSERVED = "observed"

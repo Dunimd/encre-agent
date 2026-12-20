@@ -74,16 +74,14 @@ KERNEL_MODULES = frozenset({"encre.native", "encre._native"})
 KERNEL_NAMES = frozenset({"native", "_native"})
 
 #: Counted at the time the gate was introduced.  Lower is better; raising a
-#: baseline is a deliberate, reviewable change.
-#:
-#: silent_excepts: 149 at first measurement, 150 after the in-flight
-#: ``plugins/state.py`` refactor landed one extra bare ``except: pass``
-#: (plugins/state.py:90) between the snapshot and this verification run.
-#: Recorded rather than fixed: that work is owned elsewhere.
+#: baseline is a deliberate, reviewable change.  These numbers were ratcheted
+#: down to the measured values after the 2026-12 convergence pass
+#: (silent_excepts 150 -> 28, files_over_800_lines 44 -> 42 -> 41,
+#: duplicate_class_names 5 -> 0).
 BASELINES: dict[str, int] = {
-    "silent_excepts": 150,
-    "files_over_800_lines": 44,
-    "duplicate_class_names": 5,
+    "silent_excepts": 28,
+    "files_over_800_lines": 41,
+    "duplicate_class_names": 0,
     "loop_to_agent_imports": 0,
 }
 
@@ -355,7 +353,12 @@ def main(argv: list[str] | None = None) -> int:
     ):
         if counts[key] > BASELINES[key]:
             failures.append(f"{key}: {counts[key]} > baseline {BASELINES[key]}")
-    for key in ("feature_violations", "contract_violations", "surface_violations", "product_kernel"):
+    for key in (
+        "feature_violations",
+        "contract_violations",
+        "surface_violations",
+        "product_kernel",
+    ):
         if report[key]:
             failures.append(f"{key}: {report[key]}")
 

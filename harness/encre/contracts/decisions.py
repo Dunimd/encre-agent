@@ -46,7 +46,7 @@ from typing import Any
 __all__ = ["DecisionKind", "PolicyDecision"]
 
 
-class DecisionKind(str, Enum):
+class DecisionKind(str, Enum):  # noqa: UP042
     """The three exhaustive policy outcomes."""
 
     ALLOW = "allow"

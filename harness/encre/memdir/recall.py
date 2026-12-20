@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
+# You may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -205,6 +206,11 @@ class RecallHit:
             "origin_id": self.origin_id,
             "via_links": [dict(link) for link in self.via_links],
             "backend": self.backend,
+            "detail_text": self.detail_text,
+            "source": self.entry.source,
+            "source_refs": list(self.entry.source_refs),
+            "detail_ref": self.entry.detail_ref,
+            "project": self.entry.project,
         }
 
 
@@ -354,7 +360,7 @@ class RecallEngine:
             return []
         pool_by_id = {entry.id: entry for entry in pool}
 
-        seed_scores = self._seed_scores(text, pool)
+        seed_scores = self._seed_scores(text, pool, include_archived=include_archived)
         if not seed_scores:
             return []
 
@@ -477,13 +483,19 @@ class RecallEngine:
         vanished is healed back into recall instead of silently erasing the
         last live copy of the content.
         """
-        return self._store.visible_entries(include_archived)
+        return self._store.visible_for_project(include_archived)
 
     # ------------------------------------------------------------------
     # Seeds (similarity) -- local by default, native when configured
     # ------------------------------------------------------------------
 
-    def _seed_scores(self, query: str, pool: list[MemoryEntry]) -> dict[str, float]:
+    def _seed_scores(
+        self,
+        query: str,
+        pool: list[MemoryEntry],
+        *,
+        include_archived: bool = False,
+    ) -> dict[str, float]:
         """Score ``query`` against the pool, returning ``{entry_id: score}``."""
         if self._backend is EmbeddingBackend.NATIVE:
             try:
@@ -496,9 +508,15 @@ class RecallEngine:
                 native_scores = None
             if native_scores is not None:
                 return native_scores
-        return self._local_seed_scores(query, pool)
+        return self._local_seed_scores(query, pool, include_archived=include_archived)
 
-    def _local_seed_scores(self, query: str, pool: list[MemoryEntry]) -> dict[str, float]:
+    def _local_seed_scores(
+        self,
+        query: str,
+        pool: list[MemoryEntry],
+        *,
+        include_archived: bool = False,
+    ) -> dict[str, float]:
         """Seed scoring through the memory graph's one lexical index.
 
         The store owns the index (:meth:`MemoryLayerStore.search`), including
@@ -509,6 +527,7 @@ class RecallEngine:
             query,
             top_k=self._seed_limit,
             min_score=self._seed_min_score,
+            include_archived=include_archived,
         )
         pool_ids = {entry.id for entry in pool}
         return {
@@ -685,10 +704,11 @@ class RecallEngine:
     def forget(
         self, *, now: float | None = None, threshold: float | None = None
     ) -> dict[str, Any]:
-        """Run the store's long-term decay sweep (archival, never deletion).
+        """Run the store's long-term decay sweep (scores only, no auto-fade).
 
         Thin delegate to :meth:`MemoryLayerStore.apply_decay` so recall callers
-        do not need a second forgetting implementation.
+        do not need a second forgetting implementation; fading stays a model
+        action through ``memory_fade``.
         """
         if threshold is None:
             return self._store.apply_decay(now=now)

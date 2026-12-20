@@ -42,7 +42,6 @@ class HelloPlugin(EncrePlugin):
         source=PluginSource.PROJECT,
         tier="user",
         dependencies=[],
-        min_ea_version="0.5.1",
         engines={"encre": ">=0.5"},
         activation="deferred",
         activation_events=[],
@@ -75,7 +74,6 @@ Common `PluginManifest` fields (**bold** = required — a JSON declaration missi
 | **`source`** | Origin enum `bundled` / `mandatory` / `installed` / `project` / `user` (required; fixed to `project` for JSON declarations) |
 | **`tier`** | `user` (third-party) / `system-default` / `mandatory` (required) |
 | **`dependencies`** | Names of other plugins this one depends on (required, may be empty) |
-| **`min_ea_version`** | Compatibility floor (required; engine-gate fallback when `engines` is unset) |
 | **`engines`** | Engine constraints, e.g. `{"encre": ">=0.5"}` (required) |
 | **`activation`** | `deferred` (on demand) / `core` (tools injected every turn) / `manual` (explicit enable) (required) |
 | **`activation_events`** | Lazy-activation event list (required, may be empty) |

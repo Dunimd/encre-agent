@@ -38,7 +38,7 @@ text = "Apache-2.0"
 irc = "ea_connector_irc.plugin:create_plugin"
 
 [tool.ea]
-icon = "message"
+icon = "terminal"
 engines = { encre = ">=0.5" }
 tier = "system-default"
 

@@ -38,7 +38,7 @@ from encre.crypto import decrypt, encrypt
 from encre.protocol.handlers.base import HandlerBase
 from encre.protocol.handlers.connection import ConnectionState
 from encre.server.protocol import _CLIENT_MESSAGE_PARSERS, ClientPing, parse_client_message
-from encre.server.session_manager import EMBER_SESSION_ID
+from encre.server.session_manager import FIRMIANA_SESSION_ID
 
 
 class _FakeWs:
@@ -122,20 +122,20 @@ def test_writer_failure_closes_connection_and_cancels_run():
     asyncio.run(scenario())
 
 
-def test_ember_run_frames_are_suppressed_but_proactive_messages_pass():
-    """Ember is direct-send: model output/state never returns to the client."""
+def test_firmiana_run_frames_are_suppressed_but_proactive_messages_pass():
+    """Firmiana is direct-send: model output/state never returns to the client."""
 
     async def scenario() -> None:
         ws = _FakeWs()
         stub = _StubHandler(ws)
         stub.state.writer_task = asyncio.create_task(stub._writer_loop(stub.state))
 
-        await stub._send(ws, "text_delta", session_id=EMBER_SESSION_ID, text="hidden answer")
-        await stub._send(ws, "finish", session_id=EMBER_SESSION_ID, reason="stop")
+        await stub._send(ws, "text_delta", session_id=FIRMIANA_SESSION_ID, text="hidden answer")
+        await stub._send(ws, "finish", session_id=FIRMIANA_SESSION_ID, reason="stop")
         await stub._send(
             ws,
-            "ember_message",
-            session_id=EMBER_SESSION_ID,
+            "firmiana_message",
+            session_id=FIRMIANA_SESSION_ID,
             text="visible proactive note",
             kind="system",
         )
@@ -146,7 +146,7 @@ def test_ember_run_frames_are_suppressed_but_proactive_messages_pass():
             await asyncio.sleep(0.01)
 
         decoded = [json.loads(decrypt(frame)) for frame in ws.frames]
-        assert [item["type"] for item in decoded] == ["ember_message", "text_delta"]
+        assert [item["type"] for item in decoded] == ["firmiana_message", "text_delta"]
         assert decoded[0]["text"] == "visible proactive note"
         assert decoded[1]["session_id"] == "ordinary"
 

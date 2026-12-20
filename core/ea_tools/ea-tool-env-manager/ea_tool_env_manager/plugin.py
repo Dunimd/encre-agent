@@ -76,7 +76,18 @@ class _EnvManagerPlugin(EncrePlugin):
         provides_tools=['env_manager'],
         provides_skills=["tool-env_manager"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # The tool exists to inspect and mutate the whole process environment
+        # and to dump/load it to a file, so it declares the full variable set.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "environment": ["*"],
+            "file_read": ["**"],
+            "file_write": ["**"],
+        },
     )
 
     def get_tools(self) -> list:

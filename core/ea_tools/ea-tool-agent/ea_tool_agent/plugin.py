@@ -83,7 +83,7 @@ class _AgentPlugin(EncrePlugin):
         provides_tools=['agent'],
         provides_skills=["tool-agent"],
         activation_events=[],
-        permissions=[],
+        permissions=["tools:register"],
     )
 
     def get_tools(self) -> list:

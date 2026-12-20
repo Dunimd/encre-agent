@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # You may not use this file except in compliance with the License.
@@ -130,6 +131,16 @@ def load_manifest(path: Path) -> PluginManifest | None:
     # code is required to provide an MCP server or a sub-agent.
     provides_mcp = [dict(e) for e in (contributes.get("mcp_servers") or []) if isinstance(e, dict)]
     provides_agent = [dict(e) for e in (contributes.get("agents") or []) if isinstance(e, dict)]
+    # ``contributes.rules`` entries are either ``{name, path}`` (markdown file
+    # relative to the package) or ``{name, content}`` inline rule documents.
+    # Every rule is owned by the plugin that declares it; the legacy global /
+    # project rule scanning is gone.
+    provides_rules = [
+        r.get("name", Path(str(r.get("path", ""))).stem)
+        if isinstance(r, dict)
+        else Path(str(r)).stem
+        for r in contributes.get("rules", []) or []
+    ]
 
     # Declarative hook registrations: ``contributes.hooks`` entries are
     # ``{"event": ..., "handler": "module:func", "priority"?: ..., "timeout"?: ...}``.
@@ -175,7 +186,6 @@ def load_manifest(path: Path) -> PluginManifest | None:
         source=PluginSource.PROJECT,
         tier=str(raw.get("tier", "user")),
         dependencies=list(raw.get("dependencies", [])),
-        min_ea_version=str(raw.get("min_ea_version", "") or raw.get("engines", {}).get("encre", "0.1.0")),
         tags=list(raw.get("tags", [])),
         provides_tools=provides_tools,
         provides_skills=provides_skills,
@@ -188,6 +198,7 @@ def load_manifest(path: Path) -> PluginManifest | None:
         tools_meta=tools_meta,
         provides_mcp=provides_mcp,
         provides_agent=provides_agent,
+        provides_rules=provides_rules,
         provides_hooks=provides_hooks,
         transport=transport,
         allow_local=bool(raw.get("allow_local", False)),
@@ -200,11 +211,117 @@ def load_manifest(path: Path) -> PluginManifest | None:
     return manifest
 
 
+def _resolve_package_file(pkg_dir: str, rel: str) -> Path | None:
+    """Resolve *rel* inside *pkg_dir*, rejecting paths that escape the package."""
+    root_s = str(pkg_dir or "").strip()
+    rel_s = str(rel or "").strip()
+    if not root_s or not rel_s:
+        return None
+    root = Path(root_s).resolve()
+    candidate = (root / rel_s).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError:
+        return None
+    return candidate if candidate.is_file() else None
+
+
+def load_manifest_skills(manifest: PluginManifest) -> list[Any]:
+    """Load skills declared in ``contributes.skills`` of *manifest*.
+
+    Each entry is ``{name?, path}`` (path relative to the plugin package) or
+    a bare relative path string.  Files are parsed with the canonical skill
+    parser so frontmatter fields (description, hidden, aliases, resources,
+    …) behave exactly like every other skill.  Ownership stays with the
+    plugin: only activated plugins' skills enter the registry.
+    """
+    from encre.skills.registry import load_skill_definition
+    from encre.skills.types import SkillSource
+
+    skills: list[Any] = []
+    for entry in manifest.contributes.get("skills", []) or []:
+        try:
+            if isinstance(entry, dict):
+                name = str(entry.get("name", "") or "")
+                rel = str(entry.get("path", "") or "")
+            else:
+                name, rel = "", str(entry or "")
+            skill_path = _resolve_package_file(manifest.pkg_dir, rel)
+            if skill_path is None:
+                continue
+            skill = load_skill_definition(
+                str(skill_path),
+                source=SkillSource.MANAGED,
+                fallback_name=name or skill_path.parent.name,
+            )
+            if skill is not None:
+                skills.append(skill)
+        except Exception as e:
+            logger.warning("Plugin '%s' skill load failed: %s", manifest.name, e)
+    return skills
+
+
+def load_manifest_rules(manifest: PluginManifest) -> list[dict[str, Any]]:
+    """Load rules declared in ``contributes.rules`` of *manifest*.
+
+    Entries are ``{name?, path}`` (markdown file relative to the package) or
+    ``{name, content}`` inline rule documents.  Returns JSON-friendly dicts
+    carrying ``name``, ``title``, ``description``, ``content``, ``path``,
+    ``plugin``, ``modified`` and ``size`` — the same shape the desktop rules
+    list renders.
+    """
+    rules: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in manifest.contributes.get("rules", []) or []:
+        try:
+            if isinstance(entry, str):
+                entry = {"path": entry}
+            if not isinstance(entry, dict):
+                continue
+            name = str(entry.get("name", "") or "").strip()
+            rel = str(entry.get("path", "") or "").strip()
+            content = str(entry.get("content", "") or "")
+            file_path = ""
+            modified = 0.0
+            if rel:
+                resolved = _resolve_package_file(manifest.pkg_dir, rel)
+                if resolved is None:
+                    continue
+                file_path = str(resolved)
+                if not content:
+                    content = resolved.read_text(encoding="utf-8-sig", errors="ignore")
+                if not name:
+                    name = resolved.stem
+                try:
+                    modified = resolved.stat().st_mtime
+                except OSError:
+                    modified = 0.0
+            if not name or not content.strip() or name in seen:
+                continue
+            seen.add(name)
+            rules.append(
+                {
+                    "name": name,
+                    "title": str(entry.get("title") or name),
+                    "description": str(entry.get("description") or ""),
+                    "content": content,
+                    "path": file_path or f"plugin://{manifest.name}/rules/{name}.md",
+                    "plugin": manifest.name,
+                    "modified": modified,
+                    "size": len(content.encode("utf-8")),
+                }
+            )
+        except Exception as e:
+            logger.warning("Plugin '%s' rule load failed: %s", manifest.name, e)
+    return rules
+
+
 class DeclarativePlugin(EncrePlugin):
     """A plugin defined purely by ``encre-plugin.json`` (no Python code).
 
     Static contributions are served straight from the manifest:
     - ``contributes.skills``: list of ``{name, path}`` relative SKILL.md paths
+    - ``contributes.rules``: list of ``{name, path}`` or ``{name, content}`` rules
     - ``contributes.commands``: list of slash-command definitions
     - ``contributes.templates``: list of template definitions
 
@@ -223,50 +340,7 @@ class DeclarativePlugin(EncrePlugin):
 
     def get_skills(self) -> list[Any]:
         """Load skill files declared in ``contributes.skills``."""
-        from encre.skills.types import BundledSkillDefinition
-
-        skills: list[Any] = []
-        for entry in self.manifest.contributes.get("skills", []):
-            try:
-                if isinstance(entry, dict):
-                    name = entry.get("name", "")
-                    rel = entry.get("path", "")
-                else:
-                    name, rel = "", str(entry)
-                skill_path = self._dir / rel
-                if not rel or not skill_path.is_file():
-                    skill_path = self._dir / "SKILL.md"
-                if skill_path.is_file():
-                    text = skill_path.read_text(encoding="utf-8-sig")
-                    # Derive a short description from the first non-empty
-                    # line, stripping a leading markdown heading marker.
-                    description = ""
-                    for line in text.splitlines():
-                        stripped = line.strip().lstrip("#").strip()
-                        if stripped:
-                            description = stripped
-                            break
-
-                    async def _render_prompt(
-                        _args: Any = None,
-                        _ctx: Any = None,
-                        _body: str = text,
-                    ) -> str:
-                        return _body
-
-                    skills.append(
-                        BundledSkillDefinition(
-                            name=name or skill_path.parent.name,
-                            description=description or name or skill_path.parent.name,
-                            get_prompt_for_command=_render_prompt,
-                            body=text,
-                            source=f"plugin:{self.manifest.name}",
-                            file_path=str(skill_path),
-                        )
-                    )
-            except Exception as e:
-                logger.warning("Plugin '%s' skill load failed: %s", self.manifest.name, e)
-        return skills
+        return load_manifest_skills(self.manifest)
 
     def get_commands(self) -> list[dict[str, Any]]:
         """Return slash-command definitions from ``contributes.commands``."""

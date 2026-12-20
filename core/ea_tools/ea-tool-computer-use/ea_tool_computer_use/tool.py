@@ -908,6 +908,29 @@ async def computer_execute(**params: Any) -> str:
     if not action:
         return json.dumps({"error": "action is required", "code": "INVALID_ARGS"})
 
+    # App-wide device permission gate: display for screenshots, input for
+    # pointer/keyboard/clipboard/window mutations, system for read-only
+    # observation.  Mirrors the safety engine's hard-floor check for direct
+    # callers outside the executor.
+    try:
+        from encre.pluginapi.device import COMPUTER_ACTION_CATEGORIES, is_device_permission_allowed
+
+        category = COMPUTER_ACTION_CATEGORIES.get(action)
+        if category and not is_device_permission_allowed(category):
+            return json.dumps(
+                {
+                    "error": (
+                        f"Device permission '{category}' is disabled in "
+                        "Settings > Device Permissions."
+                    ),
+                    "code": "POLICY_DENIED",
+                    "category": category,
+                },
+                ensure_ascii=False,
+            )
+    except Exception:
+        logger.debug("[computer] device permission check skipped", exc_info=True)
+
     if action == "engine":
         return json.dumps(describe_binary(), ensure_ascii=False)
 

@@ -88,7 +88,15 @@ class _DockerPlugin(EncrePlugin):
         provides_tools=['docker'],
         provides_skills=["tool-docker"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            # ``tool.py`` spawns the ``docker`` CLI for every action.
+            "process_spawn": ["docker"],
+        },
     )
 
     def get_tools(self) -> list:

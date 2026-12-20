@@ -53,7 +53,7 @@ import { lookupShortcut, augmentTitle, formatShortcut } from "./ui/shortcut-disp
 import { scopeAllows } from "./ui/keybind-scope.js";
 import { dispatchBrowserShortcut } from "./features/browser.js";
 import { showRenameDialogForSession } from "./session/session.js";
-import { isEmberSession } from "./chat/ember_profile.js";
+import { isFirmianaSession } from "./chat/firmiana_profile.js";
 import type { PanelId } from "./settings/settings.js";
 import type { TabDef } from "./session/session_inner.js";
 
@@ -83,8 +83,8 @@ export function initKeybindActionsImpl(this: any): void {
   // ── Session Management ───────────────────────────────────────────
   a["new_session"] = () => {
     this.automationPanel.hide();
-    if (isEmberSession(getState().sessionId)) {
-      this.closeEmberOverlay();
+    if (isFirmianaSession(getState().sessionId)) {
+      this.closeFirmianaOverlay();
       return;
     }
     this.exitTempChat();
@@ -144,7 +144,7 @@ export function initKeybindActionsImpl(this: any): void {
     const sessions = getState().sessionsList;
     const s = sessions?.find(x => x.session_id === sid);
     const name = s?.name || s?.preview || sid.slice(0, 8);
-    const ok = await Dialog.confirm(t("session.confirmDeleteTitle"), t("session.confirmDelete", { name }), { scope: "app" });
+    const ok = await Dialog.confirm(t("session.confirmDeleteTitle"), t("session.confirmDelete", { name }), { scope: "session" });
     if (ok) {
       send({ type: "delete_session", session_id: sid });
       resetChat();
@@ -230,7 +230,7 @@ export function initKeybindActionsImpl(this: any): void {
   a["settings_editor"] = () => openSetting("assist");
   a["settings_review"] = () => openSetting("assist");
   a["settings_browser"] = () => openSetting("assist");
-  a["settings_ember"] = () => openSetting("ember");
+  a["settings_firmiana"] = () => openSetting("firmiana");
   a["settings_usage"] = () => openSetting("usage");
   a["settings_about"] = () => openSetting("about");
   a["settings_gateway"] = () => openSetting("gateway");
@@ -529,11 +529,11 @@ export function bindKeyboardShortcutsImpl(this: any): void {
       const wasSettingsOpen = document.getElementById("app")?.classList.contains("settings-mode") ?? false;
       const wasSearchOpen = !document.getElementById("search-overlay")?.classList.contains("hidden");
 
-      // Ember: Escape dismisses it back to the ordinary conversation view
-      // (checked before settings/search so an open Ember conversation never
+      // Firmiana: Escape dismisses it back to the ordinary conversation view
+      // (checked before settings/search so an open Firmiana conversation never
       // swallows the settings/search dismissal roles below).
-      if (isEmberSession(getState().sessionId)) {
-        this.closeEmberOverlay();
+      if (isFirmianaSession(getState().sessionId)) {
+        this.closeFirmianaOverlay();
         return;
       }
 

@@ -1,7 +1,7 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+# Copyright 漏 2025-2026 Wenze Wei. All Rights Reserved.
 #
 # This file is part of Encre Agent.
 # The Encre Agent project belongs to the Dunimd Team.
@@ -26,19 +26,19 @@ from __future__ import annotations
 """Channel package: the interface between a client surface and the agent runtime.
 
 A *channel* is a transport surface that bridges one client endpoint -- a
-terminal, a WebSocket peer, an HTTP client -- to the shared agent runtime.
+WebSocket peer, an HTTP client -- to the shared agent runtime.
 Each channel owns the framing in one direction (bytes on the wire) and
 hands decoded requests to the router, which hands response events back for
 the channel to serialise.
 
 This package is deliberately small. It holds only the channel *interface*,
-the in-process terminal implementation, and a re-export of the router. The
-two production transports live in :mod:`encre.transport`: the unified
-encrypted WebSocket carries the protocol to the Electron renderer and to
-headless drivers, and
-:class:`encre.transport.http.channel.HTTPChannel` serves the HTTP/OpenAI
-surface. They are not re-exported here so that importing ``encre.channels``
-never pulls the websocket stack for a consumer that only needs the ABC.
+its abstract base class, and a re-export of the router. The production
+transports live in :mod:`encre.transport`: the unified encrypted
+WebSocket carries the protocol to the Electron renderer and headless
+drivers, and :class:`encre.transport.http.channel.HTTPChannel` serves the
+HTTP/OpenAI surface. They are not re-exported here so that importing
+``encre.channels`` never pulls a transport stack for a consumer that only
+needs the ABC.
 
 Router placement: :class:`encre.protocol.session_router.EventRouter` is the
 one component that maps an inbound message to an agent session and back. It
@@ -57,17 +57,17 @@ Public API:
     :class:`Channel` -- abstract channel interface.
     :class:`EventRouter` -- multi-session router re-exported from
         :mod:`encre.protocol.session_router`.
-    :class:`TerminalChannel` -- interactive stdin/stdout REPL, retained for
-        headless server deployments and CI smoke tests (desktop-only builds
-        disable it via ``ENCRE_DESKTOP_ONLY``).
 """
 
 from encre.channels.base import Channel
-from encre.channels.terminal import TerminalChannel
 from encre.protocol.session_router import EventRouter
 
 __all__ = [
     "Channel",
     "EventRouter",
-    "TerminalChannel",
 ]
+
+
+
+
+

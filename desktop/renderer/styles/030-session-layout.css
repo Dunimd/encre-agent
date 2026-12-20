@@ -273,6 +273,7 @@
    inline-start keeps the button visually attached to the strip. */
 .tab-bar > .tab-add-btn {
   margin-inline-start: -16px;
+  margin-inline-end: 6px;
 }
 
 /* Session inner sidebar tab bar - independent */
@@ -342,7 +343,7 @@
   width: max-content;
   min-width: 140px;
   max-width: var(--dd-max-w, calc(100vw - 24px));
-  max-height: var(--dd-max-h, 320px);
+  max-height: var(--dd-max-h, var(--dd-cap-h));
   overflow-y: auto;
   background: var(--glass-tint);
   border: 1px solid var(--border-control);
@@ -480,7 +481,9 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   cursor: pointer;
-  transition: var(--transition-control);
+  transition: var(--transition-control),
+              padding var(--motion-collapse),
+              gap var(--motion-collapse);
   overflow: hidden;
   font: inherit;
   color: inherit;
@@ -494,15 +497,21 @@
   height: 22px;
   flex-shrink: 0;
   color: var(--text-secondary);
+  transition: width var(--motion-collapse),
+              height var(--motion-collapse),
+              color var(--transition-base);
 }
 .si-grid-label {
   font-size: 11px;
   font-weight: 500;
   color: var(--text-primary);
   max-width: 100%;
+  max-height: 16px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: opacity var(--motion-collapse),
+              max-height var(--motion-collapse);
 }
 /* Pagination dots · pinned to the very bottom of the sidebar, one per
    page; click to jump, wheel flips pages only while hovering this strip. */
@@ -530,6 +539,22 @@
 .si-grid-dot.active {
   background: var(--accent);
   transform: scale(var(--control-hover-scale-lg));
+}
+/* Narrow sidebar · icon-only tiles: drop the labels and centre a smaller
+   icon in the tile without changing the saved 3·3 layout. */
+@container (max-width: 300px) {
+  .si-grid-wrap .si-grid--free .si-grid-tile {
+    padding: 0;
+    gap: 0;
+  }
+  .si-grid-wrap .si-grid-icon {
+    width: 16px;
+    height: 16px;
+  }
+  .si-grid-wrap .si-grid-label {
+    opacity: 0;
+    max-height: 0;
+  }
 }
 
 /* Home-board tile editor card (Settings · Assist Panels · tile manager):
@@ -645,9 +670,6 @@
 .assist-tile:active {
   cursor: grabbing;
 }
-.assist-tile--dragging {
-  opacity: 0.4;
-}
 .assist-tile--active {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -657,11 +679,11 @@
 .assist-tile--hidden {
   opacity: 0.45;
 }
-.assist-drop-hover {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+.assist-board .ea-drop-target {
+  background-color: color-mix(in srgb, var(--accent) 10%, var(--bg-primary)) !important;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border)) !important;
   border-radius: var(--radius-md);
-  background: var(--bg-hover);
+  box-shadow: none !important;
 }
 .assist-tile-hint {
   text-align: center;
@@ -691,9 +713,10 @@
 .assist-page-dot:hover {
   background: var(--text-muted);
 }
-.assist-page-dot--hover {
+.assist-page-dot.ea-drop-target {
+  background: var(--accent) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent) !important;
   transform: scale(var(--control-hover-scale-xl));
-  background: var(--accent);
 }
 .assist-page-dot--on {
   background: var(--accent);
@@ -710,10 +733,11 @@
   color: var(--text-secondary);
 }
 .assist-page-dot--new:hover,
-.assist-page-dot--new.assist-page-dot--hover {
+.assist-page-dot--new.ea-drop-target {
   border-color: var(--accent);
   color: var(--accent);
-  background: transparent;
+  background: transparent !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent) !important;
 }
 .assist-page-dot--new .lucide {
   width: 11px;

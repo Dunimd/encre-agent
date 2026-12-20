@@ -236,15 +236,15 @@
           </div>
         </div>
 
-        <!-- Ember overlay entry: opens the Ember overlay view in the main
+        <!-- Firmiana overlay entry: opens the Firmiana overlay view in the main
              content area (same overlay pattern as Automation / plugin
              market — single WS, shared chat instance). Shown only when the
-             General setting "ember_sidebar_launcher" is ON; sits directly
+             General setting "firmiana_sidebar_launcher" is ON; sits directly
              above the ESD quick launcher. -->
-        <div class="sidebar-section hidden" id="sidebar-ember-section">
+        <div class="sidebar-section hidden" id="sidebar-firmiana-section">
           <div class="sidebar-section-header">
-            <button type="button" class="sidebar-entry" id="btn-sidebar-ember" data-i18n-title="sidebar.emberLauncher" title="Ember">
-              <span class="sidebar-section-title" data-i18n="sidebar.emberLauncher">Ember</span>
+            <button type="button" class="sidebar-entry" id="btn-sidebar-firmiana" data-i18n-title="sidebar.firmianaLauncher" title="Firmiana">
+              <span class="sidebar-section-title" data-i18n="sidebar.firmianaLauncher">Firmiana</span>
               <i data-lucide="chevron-right" class="lucide"></i>
             </button>
           </div>
@@ -290,6 +290,11 @@
           </button>
         </div>
 <div class="sidebar-settings-items">
+          <!-- Account -->
+          <button class="settings-nav-item" data-panel="account">
+            <i data-lucide="user-round" class="lucide"></i>
+            <span data-i18n="sidebar.account">Account</span>
+          </button>
           <!-- Basics -->
           <button class="settings-nav-item active" data-panel="general">
             <i data-lucide="settings" class="lucide"></i>
@@ -335,9 +340,9 @@
             <i data-lucide="file-text" class="lucide"></i>
             <span data-i18n="sidebar.library">Library</span>
           </button>
-          <button class="settings-nav-item" data-panel="ember">
-            <span class="ember-dots" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><circle cx="7.9" cy="12" r="2.7"/><circle cx="16.1" cy="12" r="2.7"/></svg></span>
-            <span data-i18n="sidebar.ember">Ember</span>
+          <button class="settings-nav-item" data-panel="firmiana">
+            <svg class="lucide" viewBox="4.4 6.4 23.2 19.2" fill="none" aria-hidden="true"><circle cx="11" cy="16" r="3.4" fill="currentColor"/><circle cx="21" cy="16" r="3.4" fill="currentColor"/></svg>
+            <span data-i18n="sidebar.firmiana">Firmiana</span>
           </button>
           <button class="settings-nav-item" data-panel="workspace">
             <i data-lucide="monitor" class="lucide"></i>
@@ -449,10 +454,11 @@
           <!-- Settings view (visible only in settings mode) -->
           <div id="settings-view" class="hidden">
             <div id="settings-content-wrap">
+              <div class="settings-panel" id="panel-account"></div>
               <div class="settings-panel active" id="panel-general"></div>
               <div class="settings-panel" id="panel-personalization"></div>
               <div class="settings-panel" id="panel-flow"></div>
-              <div class="settings-panel" id="panel-ember"></div>
+              <div class="settings-panel" id="panel-firmiana"></div>
               <div class="settings-panel" id="panel-shortcuts"></div>
               <div class="settings-panel" id="panel-storage"></div>
               <div class="settings-panel" id="panel-usage"></div>
@@ -502,6 +508,10 @@
                       </button>
                       <div id="mention-dropdown" class="mention-dropdown hidden">
                         <div class="mention-page" data-page="main">
+                          <!-- Only .mention-list scrolls; the page itself is a
+                               fixed-height shell so sub-page headers (the back
+                               button) never scroll with the rows. -->
+                          <div class="mention-list">
                           <!-- Mode commands (Plan / Spec, and any server-side
                                kind:"mode" commands) rendered by app.ts -->
                           <div id="mention-modes"></div>
@@ -555,6 +565,7 @@
                             <span data-i18n="slashCommands.title">Slash Commands</span>
                             <i data-lucide="chevron-right" class="lucide" style="margin-left:auto;"></i>
                           </button>
+                          </div>
                         </div>
                         <div class="mention-page hidden" data-page="slash">
                           <!-- rendered dynamically by app.ts -->
@@ -578,7 +589,6 @@
                   <div class="settings-dropdown-wrap" id="input-model-selector-wrap">
                     <button id="input-model-selector" class="input-selector">
                       <span class="input-selector-label"></span>
-                      <i data-lucide="chevron-down" class="lucide input-selector-chevron"></i>
                     </button>
                     <div id="input-model-dropdown" class="mention-dropdown hidden"></div>
                   </div>
@@ -667,42 +677,13 @@
                 </div>
                 <div class="automation-panel active" data-automation-panel="history">
                   <div class="history-filters" id="history-filters">
-                    <div class="history-filter-dropdown settings-dropdown-wrap" id="history-filter-status-wrap">
-                      <button class="history-filter-btn" id="history-filter-status-trigger" type="button">
-                        <span id="history-filter-status-label" data-i18n="automation.filterAll">全部</span>
-                        <i data-lucide="chevron-down" class="lucide settings-dropdown-chevron"></i>
-                      </button>
-                      <div class="settings-dropdown" id="history-filter-status-dropdown"></div>
-                    </div>
-                    <div class="history-filter-dropdown settings-dropdown-wrap" id="history-filter-task-wrap">
-                      <button class="history-filter-btn" id="history-filter-task-trigger" type="button">
-                        <span id="history-filter-task-label" data-i18n="automation.filterAllTasks">全部任务</span>
-                        <i data-lucide="chevron-down" class="lucide settings-dropdown-chevron"></i>
-                      </button>
-                      <div class="settings-dropdown" id="history-filter-task-dropdown"></div>
-                    </div>
-                    <div class="history-date-range">
-                      <div class="history-date-field" id="history-date-from-wrap">
-                        <button type="button" class="history-date-btn" id="history-date-from-btn">
-                          <span id="history-date-from-text">开始日期</span>
-                          <svg class="lucide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-                        </button>
-                        <div class="settings-dropdown history-calendar-dropdown" id="history-date-from-dd"></div>
-                        <input type="hidden" id="history-date-from" value="" />
-                      </div>
-                      <span class="history-date-sep">—</span>
-                      <div class="history-date-field" id="history-date-to-wrap">
-                        <button type="button" class="history-date-btn" id="history-date-to-btn">
-                          <span id="history-date-to-text">结束日期</span>
-                          <svg class="lucide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-                        </button>
-                        <div class="settings-dropdown history-calendar-dropdown" id="history-date-to-dd"></div>
-                        <input type="hidden" id="history-date-to" value="" />
-                      </div>
-                      <button type="button" class="history-date-clear" id="history-date-clear" title="清空时间">
-                        <i data-lucide="x" class="lucide"></i>
-                      </button>
-                    </div>
+                    <!-- Filled by `automation.ts`: the two status/task
+                         dropdowns through the shared dropdown renderer and the
+                         date range through `ui/date_range.ts`, so both wear the
+                         same control chrome as every other dropdown. -->
+                    <span class="history-filter-slot" id="history-filter-status-slot"></span>
+                    <span class="history-filter-slot" id="history-filter-task-slot"></span>
+                    <span class="history-filter-slot" id="history-date-range-slot"></span>
                   </div>
                   <div class="history-timeline" id="history-timeline"></div>
                 </div>

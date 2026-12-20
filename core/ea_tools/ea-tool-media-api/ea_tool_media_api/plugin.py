@@ -84,7 +84,7 @@ class _MediaApiPlugin(EncrePlugin):
         provides_tools=['create_embeddings', 'create_moderation', 'transcribe_audio', 'translate_audio'],
         provides_skills=["tool-create_embeddings", "tool-create_moderation", "tool-transcribe_audio", "tool-translate_audio"],
         activation_events=[],
-        permissions=[],
+        permissions=["tools:register"],
     )
 
     def get_tools(self) -> list:

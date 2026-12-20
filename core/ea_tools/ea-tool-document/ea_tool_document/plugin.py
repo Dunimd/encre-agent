@@ -94,7 +94,16 @@ class _DocumentPlugin(EncrePlugin):
             danger_levels={"document": "high"},
         provides_skills=["tool-document"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # Documents are loaded from and saved back to the caller's path.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "file_read": ["**"],
+            "file_write": ["**"],
+        },
     )
 
     def get_tools(self) -> list:

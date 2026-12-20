@@ -44,9 +44,11 @@ import { MediaViewer } from "../chat/media-viewer.js";
 import { t } from "../features/i18n.js";
 import { TransitionHelper } from "./transition-helper.js";
 import { removeAnimated } from "./animate.js";
+import { captureReflow, playReflow } from "./drag.js";
 import type { NotificationItem } from "../core/types.js";
-import { relativeTime } from "../core/format.js";
-import { emptyState, lucideIcon } from "./primitives.js";
+import { formatTimestamp, relativeTime } from "../core/format.js";
+import { emptyState, loadingCenter, lucideIcon } from "./primitives.js";
+import { isDataLoading } from "../core/data-load.js";
 
 /** Returns the lucide icon name for a notification type. */
 function typeIcon(type: string): string {
@@ -188,6 +190,25 @@ export class Notifications {
     document.body.appendChild(this.toastContainer);
   }
 
+  /**
+   * Dismiss one toast through the shared exit keyframe, then FLIP-settle the
+   * remaining stack so the column never snaps after the removed card leaves.
+   */
+  private dismissToast(toast: HTMLElement): void {
+    if (!toast.isConnected || toast.classList.contains("removing")) return;
+    const siblings = this.toastContainer
+      ? Array.from(
+          this.toastContainer.querySelectorAll<HTMLElement>(".notification-toast")
+        ).filter((el) => el !== toast && !el.classList.contains("removing"))
+      : [];
+    const oldRects = captureReflow(siblings);
+    removeAnimated(
+      toast,
+      () => playReflow(oldRects),
+      "removing"
+    );
+  }
+
   /** Renders and shows a transient toast for a single notification. */
   showToast(item: NotificationItem): void {
     this.ensureToastContainer();
@@ -212,6 +233,15 @@ export class Notifications {
       </div>
     `;
 
+    let dismissTimer: ReturnType<typeof setTimeout> | null = null;
+    const dismissToast = (): void => {
+      if (dismissTimer) {
+        clearTimeout(dismissTimer);
+        dismissTimer = null;
+      }
+      this.dismissToast(toast);
+    };
+
     const copyBtn = toast.querySelector(".notification-toast-copy");
     copyBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -223,7 +253,7 @@ export class Notifications {
       e.stopPropagation();
       markOneNotificationRead(item.id);
       dismissNotification(item.id);
-      removeAnimated(toast, undefined, "removing");
+      dismissToast();
     });
 
     toast.addEventListener("click", () => {
@@ -231,22 +261,21 @@ export class Notifications {
     });
 
     this.toastContainer!.appendChild(toast);
-    requestAnimationFrame(() => toast.classList.add("visible"));
 
-    const toasts = this.toastContainer!.querySelectorAll(".notification-toast");
+    const toasts = this.toastContainer!.querySelectorAll<HTMLElement>(
+      ".notification-toast:not(.removing)"
+    );
     if (toasts.length > 3) {
-      const oldest = toasts[0] as HTMLElement;
-      removeAnimated(oldest, undefined, "removing");
+      this.dismissToast(toasts[0]);
     }
 
     // Every toast owns its own dismissal timer, so each toast expires
     // independently of the others (a shared timer would dismiss only the
     // newest toast and leave the rest on screen).
-    let dismissTimer: ReturnType<typeof setTimeout> | null = null;
     const scheduleDismiss = (): void => {
       if (dismissTimer) clearTimeout(dismissTimer);
       dismissTimer = setTimeout(() => {
-        removeAnimated(toast, undefined, "removing");
+        dismissToast();
       }, 5000);
     };
     scheduleDismiss();
@@ -300,9 +329,11 @@ export class Notifications {
     const unread = all.filter((n) => !n.read);
     const read = all.filter((n) => n.read);
 
-    const empty = all.length === 0
-      ? emptyState("bell", t("notifications.empty"))
-      : "";
+    const empty = isDataLoading("notifications", all.length > 0)
+      ? loadingCenter()
+      : all.length === 0
+        ? emptyState("bell", t("notifications.empty"))
+        : "";
 
     const inMenu = this.host.closest(".encre-menu-dropdown") !== null;
     const header = `<div class="notification-panel-header">
@@ -411,7 +442,7 @@ export class Notifications {
       return;
     }
 
-    const absTime = new Date(n.timestamp).toLocaleString();
+    const absTime = formatTimestamp(n.timestamp) || new Date(n.timestamp).toLocaleString();
 
     this.host.innerHTML = `
       <div class="notification-detail">
@@ -439,7 +470,7 @@ export class Notifications {
       const mediaEl = this.host.querySelector<HTMLElement>("#notif-detail-media");
       if (mediaEl) {
         this._destroyMediaViewer();
-        this._mediaViewer = new MediaViewer(mediaEl, { ...n.media, toolbar: false });
+        this._mediaViewer = new MediaViewer(mediaEl, { ...n.media, toolbar: false, persistent: true });
       }
     }
 

@@ -55,11 +55,13 @@ const repoRoot = path.resolve(desktop, "..");
 // The goal/spec glyphs are defined in THREE places that must stay in sync:
 // the renderer's builtin table, the Python builtin table shipped to the
 // renderer, and normalizeServerCommand (which preserves the server-provided
-// icon instead of substituting its own).  A build with any of those out of
-// sync fails loudly instead of shipping a regression.
+// icon instead of substituting its own).  The glyph geometry for both names
+// is drawn in-house in renderer/src/ui/primitives.ts (`CUSTOM_ICON_SVGS`).
+// A build with any of those out of sync fails loudly instead of shipping a
+// regression.
 // ---------------------------------------------------------------------------
 function assertModeIconContract() {
-  const expected = { goal: "goal", spec: "clipboard-list" };
+  const expected = { goal: "mode-goal", spec: "mode-plan" };
   const tsPath = path.join(desktop, "renderer", "src", "ui", "slash-commands.ts");
   const pyPath = path.join(repoRoot, "harness", "encre", "slash_commands.py");
   const cssEntry = path.join(desktop, "renderer", "styles.css");
@@ -99,6 +101,17 @@ function assertModeIconContract() {
     if (!pyBlock || pyBlock[1] !== icon) {
       throw new Error(
         `[icon-contract] backend builtin "${id}" icon must be "${icon}", got "${pyBlock ? pyBlock[1] : "<missing>"}"`,
+      );
+    }
+  }
+  const primitives = fs.readFileSync(
+    path.join(desktop, "renderer", "src", "ui", "primitives.ts"),
+    "utf8",
+  );
+  for (const icon of Object.values(expected)) {
+    if (!primitives.includes(`"${icon}":`)) {
+      throw new Error(
+        `[icon-contract] renderer ui/primitives.ts is missing the in-house glyph "${icon}" (CUSTOM_ICON_SVGS)`,
       );
     }
   }

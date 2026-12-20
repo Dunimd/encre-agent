@@ -45,6 +45,7 @@ from encre.capabilities.process.sandbox import (
     remap_path,
     remap_tool_path,
     spawn_confined,
+    spawn_confined_shell,
     spawn_plain,
 )
 from encre.capabilities.process.shell_manager import BackgroundShellManager
@@ -90,4 +91,5 @@ __all__ = [
     "run_oneshot",
     "spawn_plain",
     "spawn_confined",
+    "spawn_confined_shell",
 ]

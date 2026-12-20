@@ -44,18 +44,25 @@ import { Dialog } from "../ui/dialog.js";
  *  `permissionModeGroup`, so any value maps to a renderable group. */
 export type PermissionModeId = "default" | "auto" | "bypass" | "custom";
 
+/** Danger-emphasis tokens shared by every permission-mode picker surface.
+ *  "warning" resolves through the theme-aware `--warning` colour, so the
+ *  yellow full-access glyph adapts automatically between light and dark. */
+export type PermissionModeTone = "default" | "warning";
+
 export interface PermissionModeDef {
   id: PermissionModeId;
   labelKey: string;
   /** Lucide icon name — every mode-listing surface renders these. */
   icon: string;
+  /** Semantic glyph tone; "bypass" carries the yellow warning emphasis. */
+  tone: PermissionModeTone;
 }
 
 export const PERMISSION_MODES: readonly PermissionModeDef[] = [
-  { id: "default", labelKey: "permissions.modes.manual", icon: "user-check" },
-  { id: "auto", labelKey: "permissions.modes.auto", icon: "shield-check" },
-  { id: "bypass", labelKey: "permissions.modes.full", icon: "shield-off" },
-  { id: "custom", labelKey: "permissions.modes.custom", icon: "sliders-horizontal" },
+  { id: "default", labelKey: "permissions.modes.manual", icon: "user-check", tone: "default" },
+  { id: "auto", labelKey: "permissions.modes.auto", icon: "shield-check", tone: "default" },
+  { id: "bypass", labelKey: "permissions.modes.full", icon: "shield-off", tone: "warning" },
+  { id: "custom", labelKey: "permissions.modes.custom", icon: "sliders-horizontal", tone: "default" },
 ];
 
 /** Collapse any stored mode value (including legacy values) onto one of the
@@ -75,6 +82,13 @@ export function permissionModeLabel(m: string): string {
 export function permissionModeIcon(m: string): string {
   const found = PERMISSION_MODES.find((x) => x.id === permissionModeGroup(m));
   return found ? found.icon : "user-check";
+}
+
+/** Semantic icon tone of a mode group, consumed by the shared mode-icon
+ *  renderer so every surface gives "full access" the same warning yellow. */
+export function permissionModeTone(m: string): PermissionModeTone {
+  const found = PERMISSION_MODES.find((x) => x.id === permissionModeGroup(m));
+  return found ? found.tone : "default";
 }
 
 /** True for modes whose switch must pass the danger gate. */
@@ -103,13 +117,14 @@ function bypassConfirmInfo(mode: PermissionModeId): PermissionSwitchConfirm {
 /** Front-end confirmer built on the shared Dialog system. Any DOM surface
  *  can pass this as the gate's confirmer; non-DOM surfaces inject their own. */
 export async function dialogPermissionConfirm(info: PermissionSwitchConfirm): Promise<boolean> {
-  return Dialog.confirm(info.title, info.body, { primary: info.primary, scope: "app" });
+  return Dialog.confirm(info.title, info.body, { primary: info.primary });
 }
 
 /**
  * The guarded switch path. Returns the mode to apply, or `null` when the
  * switch is REJECTED (the user dismissed the danger warning for "bypass").
- * Safe modes pass straight through without any prompt.
+ * Safe modes pass straight through without any prompt, and re-picking the
+ * mode the session is ALREADY in never re-prompts (even for "bypass").
  *
  * Every mode-selection UI must apply its change only when this resolves with
  * a mode — never write the mode on rejection.
@@ -117,8 +132,10 @@ export async function dialogPermissionConfirm(info: PermissionSwitchConfirm): Pr
 export async function guardPermissionMode(
   next: string,
   confirm: (info: PermissionSwitchConfirm) => Promise<boolean>,
+  current = "",
 ): Promise<PermissionModeId | null> {
   const mode = permissionModeGroup(next);
+  if (current && permissionModeGroup(current) === mode) return mode;
   if (!isDangerousMode(mode)) return mode;
   return (await confirm(bypassConfirmInfo(mode))) ? mode : null;
 }

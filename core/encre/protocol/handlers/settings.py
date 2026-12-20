@@ -30,9 +30,9 @@ families composed into :class:`encre.transport.ws.EncreWSHandler` (mapped into
 ``_DISPATCH`` under ``ClientConfigure``, ``ClientGetConfig``,
 ``ClientListModels``, ``ClientFetchModels``, ``ClientValidateModel``,
 ``ClientUpdateProviders``, ``ClientSetActiveModel``, ``ClientDeleteModel``,
-``ClientUpdateMCP``, ``ClientUpdateAgent``, ``ClientAgentList`` /
+``ClientUpdateAgent``, ``ClientAgentList`` /
 ``ClientAgentCreate`` / ``ClientAgentDelete`` / ``ClientAgentUpdate`` /
-``ClientAgentSetActive``, ``ClientUpdateSubAgents``, ``ClientExportData``,
+``ClientAgentSetActive``, ``ClientExportData``,
 ``ClientImportData``, ``ClientGetUsageStats``, ``ClientPing`` and
 ``ClientWechatScan``).
 
@@ -47,8 +47,9 @@ Two config stores are involved and this module keeps them in step:
   being edited.
 
 The runtime overlay store (:mod:`encre.config_store`, persisting to
-``<data_dir>/config/ui.json``) is reached through ``_persist_config`` and
-``_persist_mcp_json``, which are provided by the composed host class.
+``<data_dir>/config/ui.json``) is reached through ``_persist_config``, which is
+provided by the composed host class.  MCP servers and sub-agents are never
+mutated here: they are plugins owned by the plugin handlers.
 
 Public API highlights:
   - :meth:`SettingsHandlers._h_configure` -- generic patch entry point.
@@ -70,7 +71,7 @@ import traceback
 from typing import Any
 
 from encre import AgentConfig, ModelConfig
-from encre import ProviderConfig, SubAgentConfig
+from encre import ProviderConfig
 from encre import config_store, load_config
 from encre.keybinds import save_keybinds
 from encre.model_selection import model_identity, resolve_model_index
@@ -89,6 +90,7 @@ from encre.server.protocol import (
     ClientExportData,
     ClientFetchModels,
     ClientGetConfig,
+    ClientGetGatewayStatus,
     ClientGetSessionFilesDir,
     ClientGetUsageStats,
     ClientImportData,
@@ -101,9 +103,7 @@ from encre.server.protocol import (
     ClientSaveWorkspaceHook,
     ClientSetActiveModel,
     ClientUpdateAgent,
-    ClientUpdateMCP,
     ClientUpdateProviders,
-    ClientUpdateSubAgents,
     ClientUpdateWorkspaceHooks,
     ClientValidateModel,
     ClientWechatScan,
@@ -124,7 +124,7 @@ class SettingsHandlers:
     Composed into :class:`encre.transport.ws.EncreWSHandler`; every method
     assumes the host provides ``_get_or_create_session``, ``_manager``,
     ``_default_config``, ``_adapter_manager``, ``_workspace_path``, ``_send``,
-    ``_persist_config``, ``_persist_mcp_json``, ``_build_config_data``,
+    ``_persist_config``, ``_build_config_data``,
     ``_build_skills_list``, ``_build_memory_list``, ``_build_global_rules_list``,
     ``_build_usage_stats``, ``_push_all_data`` and ``_poll_wechat_scan``.
 
@@ -231,6 +231,18 @@ class SettingsHandlers:
         # frontend rather than a whole config_data rebuild.
         before_snapshot = await asyncio.to_thread(self._build_config_data, session)
         _backend_keys = {"backend_type", "api_key", "base_url", "model"}
+        # A global language change also adopts that language's best-fit date
+        # format, clock format and timezone unless the caller sent explicit
+        # values for them in the same patch.
+        _language_value = msg.config.get("language")
+        if isinstance(_language_value, str) and _language_value.strip():
+            from encre.time_format import locale_time_defaults
+
+            _locale_defaults = locale_time_defaults(_language_value)
+            if _locale_defaults:
+                for _lk, _lv in _locale_defaults.items():
+                    if _lk not in msg.config or msg.config.get(_lk) in (None, ""):
+                        msg.config[_lk] = _lv
         # Proxy keys join the rebuild trigger set: LLM clients cache their
         # httpx transport when the backend is constructed, so switching the
         # proxy has to rebuild the backend for the fresh tunnel to apply.
@@ -252,7 +264,7 @@ class SettingsHandlers:
         # a restart.
         _plugin_patch: dict[str, Any] = {}
         _applied_panel_values: dict[str, Any] = {}
-        _string_list_keys = {"device_context_providers", "model_pool_cycle_order"}
+        _string_list_keys = {"model_pool_cycle_order"}
         for key, value in msg.config.items():
             # Null means "do not change" for every field.  An empty string is
             # a real value for text/path/proxy fields: it clears the previous
@@ -275,6 +287,10 @@ class SettingsHandlers:
                         value = int(value)
                     elif isinstance(old_val, float) and not isinstance(value, (int, float)):
                         value = float(value)
+                    elif isinstance(old_val, dict) and key == "device_permissions":
+                        from encre.device.permissions import normalize_device_permissions
+
+                        value = normalize_device_permissions(value)
                     elif key in _string_list_keys and not isinstance(value, list):
                         if isinstance(value, str) and value.strip():
                             decoded = json.loads(value)
@@ -341,10 +357,11 @@ class SettingsHandlers:
                         if getattr(other_cfg, key, None) != _previous_global_language:
                             continue
                     setattr(other_cfg, key, value)
-                if {"language", "language_preference"} & _applied_panel_values.keys():
+                _cache_keys = {"language", "language_preference", "device_context_enabled", "device_permissions"}
+                if _cache_keys & _applied_panel_values.keys():
                     other_loop = getattr(getattr(other, "agent", None), "loop", None)
                     if other_loop is not None:
-                        other_loop._sys_prompt_cache = None
+                        other_loop.clear_prompt_cache()
         # The requesting session may have a workspace language override too:
         # restore it after applying a global language patch to the live object.
         _request_workspace = str(getattr(session.agent.config, "workspace", "") or "").strip()
@@ -352,12 +369,12 @@ class SettingsHandlers:
         if "language" in _request_ws_overrides:
             session.agent.config.language = _request_ws_overrides["language"]
         # Force clear the requesting session's system-prompt cache whenever
-        # language or language_preference changes. The cache is keyed on the
-        # old language, so leaving it would reuse the previous instructions.
-        if {"language", "language_preference"} & _applied_panel_values.keys():
-            if hasattr(session, "agent") and hasattr(session.agent, "loop"):
-                session.agent.loop._sys_prompt_cache = None
-                logger.info("[configure] cleared _sys_prompt_cache due to language change")
+        # language or device permissions change: both feed the cached system
+        # prompt (instructions and the Device Context block).
+        _cache_keys = {"language", "language_preference", "device_context_enabled", "device_permissions"}
+        if _cache_keys & _applied_panel_values.keys() and hasattr(session, "agent") and hasattr(session.agent, "loop"):
+            session.agent.loop.clear_prompt_cache()
+            logger.info("[configure] cleared system prompt cache due to language/device permission change")
         if self._adapter_manager:
             adapter_keys = {k: v for k, v in msg.config.items() if k.startswith("adapter_")}
             if adapter_keys:
@@ -566,6 +583,23 @@ class SettingsHandlers:
                 self._wechat_poll_tasks[platform] = _t
         except Exception as e:
             await self._send(ws, "wechat_scan_result", qrcode_url="", success=False, message=str(e))
+
+    async def _h_get_gateway_status(self, ws: Any, _msg: ClientGetGatewayStatus) -> None:
+        """Reply with the current connector/gateway status snapshot.
+
+        The connector panel requests this whenever it opens so it reflects
+        plugins registered or hot-reloaded after the socket connected, instead
+        of waiting for the next broadcast or a reconnect.
+
+        Args:
+            ws: The requesting WebSocket.
+            _msg: The :class:`ClientGetGatewayStatus` request (unused).
+        """
+        if self._adapter_manager is not None:
+            status = self._adapter_manager.get_status()
+        else:
+            status = {"running": False, "adapters": [], "adapter_count": 0}
+        await self._send(ws, "gateway_status", status=status)
 
     async def _h_get_config(self, ws: Any, msg: ClientGetConfig) -> None:
         """Return the current configuration data and available skills.
@@ -1265,101 +1299,6 @@ class SettingsHandlers:
                     context_window=context_window,
                 )
 
-    async def _h_update_mcp(self, ws: Any, msg: ClientUpdateMCP) -> None:
-        """Replace the MCP server list, persist it, and reconnect.
-
-        Accepts two input shapes so the settings panel and external clients can
-        both round-trip easily: the standard ``mcpServers`` map
-        (``{name: {config}, ...}``) and a flat list of entry dicts. In the map
-        form each entry is given a default transport of ``stdio`` unless one is
-        specified, and ``transport`` is normalised onto ``type``.
-
-        Both the JSON sidecar and the main config are written before the
-        reconnect, so a crash between the two leaves the JSON authoritative.
-        Failures are reported as ``error`` frames without disconnecting.
-
-        Args:
-            ws: The requesting WebSocket.
-            msg: The :class:`ClientUpdateMCP` request carrying the full server
-                list (empty list to remove all servers).
-        """
-        info = self._get_or_create_session()
-        self._manager.touch(info.session_id)
-        try:
-            # Accept both the flat list form and the standard mcpServers map
-            # form ({name: {config}, ...}).
-            raw = msg.mcp_servers
-            if isinstance(raw, dict):
-                # Map form: promote each config under its key as "name".
-                servers = []
-                for name, cfg in raw.items():
-                    entry: dict[str, Any] = {"name": name, **cfg}
-                    # Normalise the transport field name to "type".
-                    if "type" not in entry and "transport" in entry:
-                        entry["type"] = entry.pop("transport")
-                    if "type" not in entry:
-                        entry["type"] = "stdio"
-                    servers.append(entry)
-            elif isinstance(raw, list):
-                servers = list(raw)
-            else:
-                servers = []
-
-            logger.info("[update_mcp] updating %d servers", len(servers))
-            # Unified plugin pipeline: each server becomes an ``mcp-<name>``
-            # declarative plugin package under the user plugin root. The package
-            # manifest declares ``contributes.mcp_servers`` so the plugin loader
-            # injects the entry into ``config.mcp_servers`` on every startup --
-            # the folder/config store is no longer the install target; the
-            # plugin root is.
-            from encre import shared_plugin_registry_raw
-            from encre import install_package, mcp_spec, plugins_root, uninstall_package
-
-            registry = shared_plugin_registry_raw()
-            plugins_root = plugins_root()
-            wanted: dict[str, Any] = {}
-            for srv in servers:
-                name = str(srv.get("name", "")).strip()
-                if not name:
-                    continue
-                spec = mcp_spec(name, srv, source="user")
-                wanted[spec.plugin_name] = spec
-
-            # Reconcile removals: plugin packages whose server disappeared.
-            if plugins_root.is_dir():
-                for entry in list(plugins_root.iterdir()):
-                    if not (entry.is_dir() and entry.name.startswith("mcp-")):
-                        continue
-                    if entry.name in wanted:
-                        continue
-                    uninstall_package(registry, entry.name)
-                    logger.info("[update_mcp] removed stale MCP plugin %s", entry.name)
-
-            # (Re)write one declarative package for each server.
-            for plugin_name, spec in wanted.items():
-                result = install_package(registry, spec)
-                if not result.ok:
-                    logger.warning(
-                        "[update_mcp] install of %s failed: %s", plugin_name, result.reason)
-
-            # Persist: the plugin loader re-injects servers on every
-            # startup, so the persisted config list remains empty -- the plugin
-            # root is the single source of truth. The JSON sidecar keeps a
-            # read-only mirror for external tools (Claude Code compatibility).
-            info.agent.config.mcp_servers = []
-            self._persist_mcp_json(info, servers)
-            self._persist_config(info)
-            # Runtime: live list so reconnect adopts the new set up now.
-            info.agent.config.mcp_servers = servers
-            await info.agent.reconnect_mcp()
-            await self.broadcast_plugin_changed(registry.snapshot_states())
-            await self.broadcast_plugin_ui_sync()
-            await self._send(ws, "mcp_updated", mcp_servers=servers)
-            logger.info("[update_mcp] done")
-        except Exception as exc:
-            logger.error("[update_mcp] failed: %s\n%s", exc, traceback.format_exc())
-            await self._send(ws, "error", message=f"MCP update failed: {exc}", code="handler_error")
-
     async def _h_list_mode_hooks(self, ws: Any, msg: ClientListModeHooks) -> None:
         """List every hook the settings page manages.
 
@@ -1777,7 +1716,7 @@ class SettingsHandlers:
                 info.agent.config.max_turns = max_turns
                 if not self._workspace_path:
                     self._default_config.max_turns = max_turns
-        info.agent.loop._sys_prompt_cache = None
+        info.agent.loop.clear_prompt_cache()
         self._persist_config(info)
         # A workspace-bound session inherits these fields from the project
         # own ``.encre/config.json`` (see ``_apply_workspace_config``), which
@@ -2017,80 +1956,6 @@ class SettingsHandlers:
             self._persist_config(info)
         agents = [a.to_dict() for a in info.agent.config.agents]
         await self._send(ws, "agents_updated", agents=agents, active_index=info.agent.config.active_agent_index)
-
-    async def _h_update_sub_agents(self, ws: Any, msg: ClientUpdateSubAgents) -> None:
-        """Replace the sub-agent list, persist, and send the visible set.
-
-        The whole list is written in one pass (no merge), so the request is
-        authoritative. Profiles marked ``hidden`` are persisted but filtered
-        out of the response, since they exist for internal routing and should
-        not appear in the picker.
-
-        Args:
-            ws: The requesting WebSocket.
-            msg: The :class:`ClientUpdateSubAgents` request carrying the full
-                replacement list (an empty list removes all).
-        """
-        info = self._get_or_create_session()
-        self._manager.touch(info.session_id)
-        try:
-            logger.info("[update_sub_agents] updating, count=%d", len(msg.sub_agents))
-            sub_agents = [SubAgentConfig.from_dict(s) if isinstance(s, dict) else s for s in msg.sub_agents]
-            # Unified plugin pipeline: each sub-agent becomes an
-            # ``agent-<name>`` declarative plugin package under the user plugin
-            # root. The manifest declares ``contributes.agents`` so the plugin
-            # loader injects the definition into ``config.sub_agents`` on every
-            # startup -- alongside the main agent, never altering its identity.
-            # The persisted ``sub_agents`` list stays empty; the plugin root is
-            # the sole source of truth.
-            from encre import shared_plugin_registry_raw
-            from encre import agent_spec, install_package, plugins_root, uninstall_package
-
-            registry = shared_plugin_registry_raw()
-            plugins_root = plugins_root()
-            wanted: dict[str, Any] = {}
-            for sa in sub_agents:
-                data = sa.to_dict() if isinstance(sa, SubAgentConfig) else dict(sa)
-                name = str(data.get("name", "")).strip()
-                if not name:
-                    continue
-                spec = agent_spec(data, source="user")
-                wanted[spec.plugin_name] = spec
-
-            # Reconcile removals: plugin packages whose agent disappeared.
-            if plugins_root.is_dir():
-                for entry in list(plugins_root.iterdir()):
-                    if not (entry.is_dir() and entry.name.startswith("agent-")):
-                        continue
-                    if entry.name in wanted:
-                        continue
-                    uninstall_package(registry, entry.name)
-                    logger.info("[update_sub_agents] removed stale agent plugin %s", entry.name)
-
-            # (Re)write one declarative package for each sub-agent.
-            for plugin_name, spec in wanted.items():
-                result = install_package(registry, spec)
-                if not result.ok:
-                    logger.warning(
-                        "[update_sub_agents] install of %s failed: %s",
-                        plugin_name, result.reason)
-
-            # Persist empty; the plugin loader re-injects them on startup.
-            info.agent.config.sub_agents = []
-            self._persist_config(info)
-            # Runtime: live list so the picker reflects the change right away;
-            # reload_plugins() then re-injects the plugin packages with name
-            # reconciliation so nothing gets duplicated.
-            info.agent.config.sub_agents = sub_agents
-            info.agent.reload_plugins()
-            await self.broadcast_plugin_changed(registry.snapshot_states())
-            await self.broadcast_plugin_ui_sync()
-            sub_agents_dict = [s.to_dict() if isinstance(s, SubAgentConfig) else s for s in sub_agents if not getattr(s, "hidden", False)]
-            await self._send(ws, "sub_agents_updated", sub_agents=sub_agents_dict)
-            logger.info("[update_sub_agents] done")
-        except Exception as exc:
-            logger.error("[update_sub_agents] failed: %s\n%s", exc, traceback.format_exc())
-            await self._send(ws, "error", message=f"Sub agents update failed: {exc}", code="handler_error")
 
     async def _h_get_usage_stats(self, ws: Any, msg: ClientGetUsageStats) -> None:
         """Return aggregated usage statistics across all sessions."""

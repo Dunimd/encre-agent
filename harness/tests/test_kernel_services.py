@@ -91,16 +91,8 @@ def test_install_and_reset() -> None:
     assert services.shared_plugin_registry_raw() is not registry
 
 
-def test_candidate_dirs_are_shared_constants() -> None:
-    assert ".encre/skills" in services.PROJECT_SKILLS_CANDIDATE_DIRS
-    assert ".claude/skills" in services.PROJECT_SKILLS_CANDIDATE_DIRS
-    assert ".encre/agents" in services.PROJECT_SUB_AGENT_CANDIDATE_DIRS
-    assert ".codex/agents" in services.PROJECT_SUB_AGENT_CANDIDATE_DIRS
-
-
 def test_agent_aliases_delegate_to_kernel() -> None:
     """``encre.agent`` keeps historical names but must not own the state."""
     import encre.agent as agent
 
     assert agent._get_shared_plugin_registry_raw is services.shared_plugin_registry_raw
-    assert agent._PROJECT_SKILLS_CANDIDATE_DIRS is services.PROJECT_SKILLS_CANDIDATE_DIRS

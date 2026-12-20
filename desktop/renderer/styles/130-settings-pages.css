@@ -78,7 +78,7 @@
   background: var(--bg-secondary);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-lg);
-  padding: 4px 0;
+  padding: 0;
   overflow: hidden;
 }
 
@@ -86,15 +86,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
+  padding: 12px 18px;
   font-size: 13px;
   line-height: 1.4;
-  border-bottom: 1px solid var(--border);
   gap: 12px;
-}
-
-.about-info-row:last-child {
-  border-bottom: none;
 }
 
 .about-info-row:hover {
@@ -152,7 +147,7 @@
   background: var(--bg-secondary);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-lg);
-  padding: 6px 0;
+  padding: 0;
   overflow: hidden;
 }
 
@@ -162,20 +157,15 @@
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--text-muted);
-  padding: 10px 16px 6px;
-}
-
-.about-links-divider {
-  height: 1px;
-  background: var(--border);
-  margin: 6px 0;
+  padding: 10px 18px 6px;
 }
 
 .about-link-row {
   display: flex;
   align-items: center;
   width: 100%;
-  padding: 11px 16px;
+  box-sizing: border-box;
+  padding: 11px 18px;
   background: transparent;
   border: none;
   color: var(--text-primary);
@@ -409,23 +399,26 @@
   color: var(--text-primary);
 }
 
-/* ── Scrollbar: proximity-revealed bars ────────────────────────────
-   Scrollbars are invisible by default.  ONE global pointer listener
-   (ui/scrollbar-reveal.ts) marks the scroll container under the cursor
-   with [data-scroll-reveal] when the pointer approaches the scrollbar's
-   own edge (right = vertical bar, bottom = horizontal bar) · only then
-   do the bars paint.  The 4px strip is the element's own scrollbar box,
-   so revealing never shifts layout, and because the mechanism is
-   attribute-driven it automatically covers every scroller in the app,
-   including dynamically created ones and markdown renderers. */
+/* ── Scrollbar: zero-width native track + floating overlay thumb ────
+   Native scrollbars are removed from layout entirely (`width/height: 0`),
+   so they never squeeze controls, switches or list columns and never
+   reserve a gutter — no `scrollbar-gutter` anywhere either.  ONE global
+   pointer listener (ui/scrollbar-reveal.ts) tracks the scroll container
+   under the cursor and paints a fixed-position thumb appended to <body>
+   when the pointer approaches the right (vertical) or bottom (horizontal)
+   edge.  The thumb floats ABOVE that container's content, is opacity 0 /
+   pointer-events none while hidden, and is draggable + wheel-scrollable
+   while revealed.  Dynamically created scrollers are covered automatically. */
 ::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 0;
+  height: 0;
   background: transparent;
 }
 
 ::-webkit-scrollbar-button {
   display: none;
+  width: 0;
+  height: 0;
 }
 
 ::-webkit-scrollbar-corner {
@@ -438,20 +431,54 @@
 
 ::-webkit-scrollbar-thumb {
   background: transparent;
-  border-radius: var(--radius-md);
 }
 
-[data-scroll-reveal]::-webkit-scrollbar-thumb {
-  background: var(--border);
-}
-
-[data-scroll-reveal]::-webkit-scrollbar-thumb:hover {
+.encre-overlay-scrollbar-thumb {
+  position: fixed;
+  left: 0;
+  top: 0;
+  /* Above dialogs (--z-dialog) but below the shared drag ghost/marker. */
+  z-index: 100001;
+  border-radius: 999px;
   background: var(--text-muted);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease, background-color 140ms ease;
+  will-change: transform, width, height, opacity;
 }
 
-/* #chat-container never paints a native bar: the right-edge turn indicator
+.encre-overlay-scrollbar-thumb.visible {
+  opacity: 0.7;
+  pointer-events: auto;
+}
+
+.encre-overlay-scrollbar-thumb.visible:hover,
+.encre-overlay-scrollbar-thumb.dragging {
+  opacity: 1;
+}
+
+/* Wider invisible hit area so the 4px floating thumb stays easy to grab
+   without widening the painted bar that sits over content. */
+.encre-overlay-scrollbar-thumb::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.encre-overlay-scrollbar-thumb--v::before {
+  left: -5px;
+  right: -5px;
+}
+
+.encre-overlay-scrollbar-thumb--h::before {
+  top: -5px;
+  bottom: -5px;
+}
+
+/* #chat-container never shows a bar: the right-edge turn indicator
    (ChatScrollIndicator / #chat-scroll-indicator) already shows the scroll
    position and is draggable, so a second bar next to it is pure noise.
+   `scrollbar-width: none` also opts it out of the overlay-thumb listener.
    Scrollability itself is untouched. */
 #chat-container {
   scrollbar-width: none;
@@ -484,4 +511,3 @@
     font-size: 20px;
   }
 }
-

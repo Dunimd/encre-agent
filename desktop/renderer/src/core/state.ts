@@ -44,6 +44,7 @@ import {
   swapSession as swapSurfaceSession,
 } from "./scope.js";
 import { parseJson, parseJsonArray, tryParseJson } from "./json.js";
+import { markDataArrived } from "./data-load.js";
 
 type Key = keyof AppState;
 type Listener = (changed: ReadonlySet<Key>) => void;
@@ -229,6 +230,17 @@ function emit(...changedKeys: Key[]): void {
     for (const k of changedKeys) _pendingChanged.add(k);
   }
   if (!_emitPending) _scheduleFlush();
+}
+
+/**
+ * Wakes every subscriber without mutating state.
+ *
+ * Data-arrival events whose empty snapshot is deduplicated by a setter (the
+ * session list keeps a signature and skips identical empty lists) still need
+ * the UI to re-render so loading states can turn into real empty states.
+ */
+export function notifyStateRefresh(): void {
+  emit();
 }
 
 function update(partial: Partial<AppState>): void {
@@ -1072,15 +1084,15 @@ export function loadSessionMessages(
   snapshot.retryNotice = null;
   if (totalInput > 0 || totalOutput > 0) {
     snapshot.tokenUsage = { input_tokens: totalInput, output_tokens: totalOutput, total_tokens: totalInput + totalOutput };
-    state.contextTokens = totalInput + totalOutput;
+    if (!state.contextUsageBreakdown) state.contextTokens = totalInput + totalOutput;
   } else if (hadTokenUsage) {
     // preserve existing token usage if messages don't carry per-message data
-    state.contextTokens = hadTokenUsage.total_tokens;
+    if (!state.contextUsageBreakdown) state.contextTokens = hadTokenUsage.total_tokens;
   } else if (messages.length > 0) {
     // fallback: estimate token count from content length
-    const estimated = Math.round(messages.reduce((sum, m) => sum + m.content.length, 0) / 4);
+    const estimated = Math.round(messages.reduce((sum, m) => sum + (m.content?.length || 0), 0) / 4);
     snapshot.tokenUsage = { input_tokens: estimated, output_tokens: 0, total_tokens: estimated };
-    state.contextTokens = estimated;
+    if (!state.contextUsageBreakdown) state.contextTokens = estimated;
   } else {
     snapshot.tokenUsage = null;
   }
@@ -1456,15 +1468,15 @@ export function appendTextDelta(text: string, sessionId = state.sessionId): void
 }
 
 /**
- * Commits one complete Ember answer block.
+ * Commits one complete Firmiana answer block.
  *
- * Ember never streams: a block is written once, when it is finished.  The user
+ * Firmiana never streams: a block is written once, when it is finished.  The user
  * may already have sent the next message (it queues behind this reply), so the
  * block must keep landing in the running reply's bubble instead of opening a
  * new one below the queued message.  When the turn has no bubble yet, one is
  * created just above the queued bubble to preserve chronological order.
  */
-export function appendEmberTextBlock(text: string, sessionId = state.sessionId): void {
+export function appendFirmianaTextBlock(text: string, sessionId = state.sessionId): void {
   if (!text) return;
   if (sessionId && state.sessionId && sessionId !== state.sessionId) return;
   finishThinking();
@@ -1497,9 +1509,9 @@ export function appendEmberTextBlock(text: string, sessionId = state.sessionId):
 /**
  * Starts a queued turn in place.
  *
- * Ember paints a prompt's bubble the moment it is sent, so a queued prompt
+ * Firmiana paints a prompt's bubble the moment it is sent, so a queued prompt
  * already has its bubble in the transcript: this adopts that bubble and starts
- * the reply directly under it.  Anything else (every non-Ember session, or a
+ * the reply directly under it.  Anything else (every non-Firmiana session, or a
  * prompt sent while the renderer was not showing it) falls back to the plain
  * "add user bubble, then reply" pair.
  */
@@ -1646,7 +1658,6 @@ export function setSessionState(state_val: string, sessionId = state.sessionId):
   snapshot.running = state_val === "running" || state_val === "awaiting_approval" || state_val === "permission";
   snapshot.sessionState = state_val as SessionState;
   syncSessionState(sessionId);
-  emit();
   const sid = sessionId;
   if (sid) {
     state.sessionsList = state.sessionsList.map(e =>
@@ -1660,6 +1671,7 @@ export function setSessionState(state_val: string, sessionId = state.sessionId):
     );
     publishTraySessions();
   }
+  emit();
 }
 
 /** Sets the currently active (expanded) tool-call id for the detail panel. */
@@ -2334,6 +2346,7 @@ export async function initNotificationPersistence(onLoaded?: () => void): Promis
   } catch {
     // Corrupted file or first run — start fresh
   } finally {
+    if (markDataArrived("notifications")) emit();
     _persistReady = true;
     if (_persistDirty && _notificationsFilePath) debouncePersist();
   }
@@ -2517,7 +2530,7 @@ export function setSessionsList(sessions: import("./types.js").SessionEntryData[
     // normal/workspace sidebar lists.
     if (isExternalChannelSession(session.session_id)) return false;
     // Machine-initiated (autonomy) self-run sessions never belong to the
-    // conversation surface: their only entry point is the evolution graph.
+    // conversation surface: their only entry point is the work log.
     const meta = (session.metadata as Record<string, unknown> | undefined) || {};
     if (meta.origin === "autonomy" || String(meta.origin_run || "").length > 0) return false;
     if (String(session.session_id || "").startsWith("autonomy-")) return false;
@@ -2832,6 +2845,16 @@ export function updateContextUsage(
   // Ignore events from non-active sessions so background sessions cannot
   // overwrite the canvas panel currently shown in the sidebar.
   if (sessionId !== state.sessionId) return;
+  // A zero-total frame with no breakdown is not a reset signal: a transient
+  // frame during run start/stop must never blank a known-good composition
+  // for the same session (only an explicit breakdown — including null —
+  // clears or replaces it).
+  const incomingTotal = Number(tokens);
+  if (!(Number.isFinite(incomingTotal) && incomingTotal > 0)
+      && (breakdown === undefined || breakdown === null)
+      && (state.contextUsageBreakdown?.total_tokens ?? 0) > 0) {
+    return;
+  }
   state.contextTokens = tokens;
   state.contextWindow = window;
   // `breakdown` arrives on some events only (mid-turn and post-rollback
@@ -2898,14 +2921,9 @@ export function pushEvolutionEvent(evt: import("./types.js").EvolutionEventRecor
   update({ evolutionEvents: next });
 }
 
-/** Sets the global rules list. */
+/** Sets the plugin-contributed rules list. */
 export function setGlobalRulesList(rules: import("./types.js").GlobalRuleEntry[]): void {
   update({ globalRules: rules });
-}
-
-/** Sets the project rules list. */
-export function setProjectRulesList(rules: import("./types.js").ProjectRuleEntry[]): void {
-  update({ projectRules: rules });
 }
 
 /** Merges a ``mode_hooks_list`` frame into the mode-scoped hook store. */
@@ -2925,11 +2943,6 @@ export function setModeHooksWorkspaces(
   workspaces: import("./types.js").ModeHookWorkspace[] | undefined,
 ): void {
   update({ modeHooksWorkspaces: Array.isArray(workspaces) ? workspaces : [] });
-}
-
-/** Sets the global rule currently being viewed. */
-export function setViewingGlobalRule(data: { name: string; content: string; error?: string } | null): void {
-  update({ viewingGlobalRule: data });
 }
 
 /** Sets the user/profile data. */

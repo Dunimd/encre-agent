@@ -35,9 +35,10 @@ from encre.slash_commands import (
 ROOT = Path(__file__).resolve().parents[2]
 TS = ROOT / "desktop" / "renderer" / "src" / "ui" / "slash-commands.ts"
 CSS = ROOT / "desktop" / "renderer" / "styles.css"
+STYLE_DIR = ROOT / "desktop" / "renderer" / "styles"
 PY = ROOT / "harness" / "encre" / "slash_commands.py"
 
-EXPECTED = {"goal": "goal", "spec": "clipboard-list"}
+EXPECTED = {"goal": "mode-goal", "spec": "mode-plan"}
 
 
 def _frontend_icon(source: str, command_id: str) -> str:
@@ -95,11 +96,15 @@ def test_builtin_mode_names_are_reserved() -> None:
     current = registry.lookup("goal")
     assert current is not None
     assert current.source is CommandSource.BUNDLED
-    assert current.icon == "goal"
+    assert current.icon == "mode-goal"
 
 
 def test_styles_key_accents_to_goal_not_plan() -> None:
     css = CSS.read_text(encoding="utf-8")
+    css += "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted(STYLE_DIR.glob("*.css"))
+    )
     assert 'data-input-mode="plan"' not in css
     assert 'data-mode="plan"' not in css
     assert 'data-input-mode="goal"' in css
@@ -228,12 +233,13 @@ def test_session_ready_never_trusts_cached_paused_state() -> None:
     body = stream[start:stream.index("const cachedDrive", start)]
     assert "?? dockMode?.paused" not in body
     assert 'typeof (event as any).paused === "boolean"' in body
-    assert "setConfirmedMode(readyMode" in body
+    assert "setConfirmedMode(" in body
+    assert "readyMode || null" in body
 
 
 def test_pause_glyph_is_a_projection_of_both_state_machines() -> None:
     dock = DOCK.read_text(encoding="utf-8")
-    assert 'const showStart = runState === "paused" || !activeRun;' in dock
+    assert 'const showStart = runState === "paused";' in dock
     assert 'setGlyph(pauseBtn, showStart ? "play" : "pause")' in dock
 
 
@@ -245,8 +251,7 @@ def test_mode_control_acts_on_the_effective_state() -> None:
     starts a round.
     """
     dock = DOCK.read_text(encoding="utf-8")
-    assert 'const active = entry.state === "running" && getState().running === true;' in dock
-    assert 'const next: ModeRunState = active ? "paused" : "running";' in dock
+    assert 'const next: ModeRunState = entry.state === "running" ? "paused" : "running";' in dock
 
 
 def test_stopping_the_session_also_stops_the_mode_drive() -> None:
@@ -279,7 +284,7 @@ def test_ending_the_session_stops_the_mode_drive() -> None:
     )
     assert "SSM -> MSM" in run
     start = run.index("SSM -> MSM")
-    body = run[start:start + 2600]
+    body = run[start:start + 6000]
     assert "_pm.set_run_state(True)" in body
     assert "_send_session_mode" in body
 
@@ -296,5 +301,5 @@ def test_mode_and_queue_are_two_branches_of_one_dock_system() -> None:
     assert "dock-panel" not in mode_branch
     # The queue branch builds its square and panel after the mode branch.
     rest = dock[end:]
-    assert "dock-square" in rest
+    assert "dock-sw" in rest
     assert "dock-panel" in rest

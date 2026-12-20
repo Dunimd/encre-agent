@@ -54,10 +54,29 @@ logger = get_logger("encre.tracing")
 # Lazy OTel imports -- the module works without opentelemetry installed
 # ---------------------------------------------------------------------------
 
-from opentelemetry import trace as otel_trace  # noqa: E402
-from opentelemetry.trace import SpanKind, set_span_in_context  # noqa: E402
+try:
+    from opentelemetry import trace as otel_trace  # noqa: E402
+    from opentelemetry.trace import SpanKind, set_span_in_context  # noqa: E402
 
-_OTEL_AVAILABLE = True
+    _OTEL_AVAILABLE = True
+except ImportError:  # pragma: no cover - exercised by the no-extra smoke test
+    # ``opentelemetry-*`` ships in the optional ``tracing`` extra.  The core
+    # install must stay importable, so a missing extra degrades every span to
+    # a no-op instead of raising at import time.
+    otel_trace = None  # type: ignore[assignment]
+
+    class SpanKind:  # type: ignore[no-redef]
+        """Minimal stand-in for ``opentelemetry.trace.SpanKind``."""
+
+        INTERNAL = "INTERNAL"
+        CLIENT = "CLIENT"
+
+    def set_span_in_context(span: Any) -> Any:  # type: ignore[misc]
+        """Stand-in for ``opentelemetry.trace.set_span_in_context``."""
+        return span
+
+    _OTEL_AVAILABLE = False
+    logger.info("[tracing] opentelemetry-api not installed; traces are no-ops")
 
 
 # ---------------------------------------------------------------------------

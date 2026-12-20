@@ -21,12 +21,24 @@
  */
 
 /**
- * Office document viewer with a Microsoft Office 365-style chrome.
+ * Office document viewer with a Fluent 2 / Office 2026-style chrome.
  *
  * Hosts one of three app views (Word / Excel / PowerPoint) picked by file
- * extension, each inside a shared chrome: an app-colored top bar (file name
- * plus per-app toolbar), an optional find bar, the content area and a status
- * bar carrying zoom controls and document stats.
+ * extension, each inside one shared chrome built from the same three bands
+ * the real apps use:
+ *
+ *   - title bar  — app tile, file name, read-only badge, and the two file
+ *                  actions (show in folder, edit in the real Office app);
+ *   - ribbon     — a tab strip (Home / View / File) whose pages hold
+ *                  icon-over-label command groups, so every command that
+ *                  exists is visible instead of hidden in a glyph toolbar;
+ *   - status bar — document stats on the left, zoom slider + percentage on
+ *                  the right.
+ *
+ * The chrome is neutral (surface colours + one hairline); the per-app brand
+ * colour only tints the tile, the active ribbon tab and the one primary
+ * button, which is how Office 2026 reads. A solid brand-coloured bar across
+ * the top is what this replaced.
  *
  *   - Word  (.doc/.docx): mammoth HTML, outline navigation, find, zoom,
  *     word/paragraph stats.
@@ -41,29 +53,63 @@
 import { lucideIcon } from "../ui/primitives.js";
 import { safeCreateIcons } from "../core/ui_boundary.js";
 import { t } from "../features/i18n.js";
+import { getFileIcon } from "../features/files.js";
 import { smoothScrollBehavior } from "../core/motion.js";
+import { sendDocumentEdit } from "../core/ws.js";
+import { showToast } from "../core/state.js";
+import type { DocumentEditResult } from "../core/types.js";
+
+/**
+ * The slice of the preload bridge this viewer needs. Declared locally rather
+ * than importing the global typing, so the viewer keeps working where the
+ * bridge is absent (both file actions then stay disabled instead of throwing).
+ */
+interface OfficeShellBridge {
+  revealPath?: (path: string) => Promise<unknown>;
+  openPath?: (path: string) => Promise<unknown>;
+}
+
+function shellBridge(): OfficeShellBridge | null {
+  return (window as unknown as { electronAPI?: OfficeShellBridge }).electronAPI ?? null;
+}
 
 export interface OfficeViewerOptions {
   /** Lowercased extension: doc/docx/xls/xlsx/ppt/pptx. */
   ext: string;
   buffer: ArrayBuffer;
   fileName: string;
+  /** Re-read the file bytes from disk and re-mount the viewer, returning the
+   *  fresh handle.  Provided by `session_inner.ts` (which owns the container
+   *  and the cleanup handle); used to reflect plugin edits immediately. */
+  reload?: () => Promise<void>;
+  /** Absolute path on disk. The caller knows it; without it the viewer cannot
+   *  offer "show in folder" / "edit in the real app", so those two commands
+   *  stay disabled rather than lying about what they can do. */
+  filePath?: string;
+  /** Re-read the file from disk and re-mount the viewer in place.  Called
+   *  after a plugin edit succeeds.  Provided by `session_inner.ts`; without it
+   *  the editing ribbon is hidden (there is nothing to reload into). */
+  onReload?: () => void;
 }
+
+/** The three bundled Office plugin tools that own document edits. */
+type OfficeEditTool = "document" | "spreadsheet" | "presentation";
 
 export interface OfficeViewerHandle {
   root: HTMLElement;
   destroy: () => void;
+  /** Re-read the file from disk and re-mount the viewer in place. */
+  reload: () => Promise<void>;
 }
 
 interface AppMeta {
-  icon: string;
   label: string;
 }
 
 const APPS: Record<"word" | "excel" | "ppt", AppMeta> = {
-  word: { icon: "file-text", label: "Word" },
-  excel: { icon: "table-2", label: "Excel" },
-  ppt: { icon: "presentation", label: "PowerPoint" },
+  word: { label: "Word" },
+  excel: { label: "Excel" },
+  ppt: { label: "PowerPoint" },
 };
 
 function appForExt(ext: string): "word" | "excel" | "ppt" {
@@ -102,6 +148,52 @@ function toolBtn(icon: string, title: string): HTMLButtonElement {
   b.title = title;
   b.setAttribute("aria-label", title);
   b.innerHTML = lucideIcon(icon);
+  return b;
+}
+
+/**
+ * Ribbon command: icon over label, the shape every Office ribbon uses. The
+ * label is the command's name, so the ribbon is readable without hovering —
+ * the old glyph-only toolbar was not.
+ */
+function ribbonBtn(icon: string, label: string, hint?: string): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "si-office-rbtn";
+  b.title = hint ?? label;
+  b.setAttribute("aria-label", label);
+  const ic = document.createElement("span");
+  ic.className = "si-office-rbtn-ic";
+  ic.innerHTML = lucideIcon(icon);
+  const lb = document.createElement("span");
+  lb.className = "si-office-rbtn-lb";
+  lb.textContent = label;
+  b.appendChild(ic);
+  b.appendChild(lb);
+  return b;
+}
+
+/** One labelled ribbon group (commands + the small caption underneath). */
+function ribbonGroup(label: string): { el: HTMLElement; row: HTMLElement } {
+  const el = document.createElement("div");
+  el.className = "si-office-rgroup";
+  const row = document.createElement("div");
+  row.className = "si-office-rgroup-row";
+  const cap = document.createElement("span");
+  cap.className = "si-office-rgroup-label";
+  cap.textContent = label;
+  el.appendChild(row);
+  el.appendChild(cap);
+  return { el, row };
+}
+
+/** Ribbon tab in the tab strip. */
+function ribbonTab(label: string): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "si-office-rtab";
+  b.textContent = label;
+  b.setAttribute("aria-label", label);
   return b;
 }
 
@@ -178,7 +270,11 @@ function buildFindBar(
   return ctrl;
 }
 
-/** Shared status bar: stats slot on the left, zoom group on the right. */
+/**
+ * Status bar: document stats on the left, zoom slider + percentage on the
+ * right (the same place Word puts them). The slider drives the exact zoom
+ * level; the buttons step it.
+ */
 interface ZoomBarController {
   el: HTMLElement;
   setLabel: (pct: number) => void;
@@ -188,6 +284,7 @@ interface ZoomBarController {
 function buildZoomBar(
   onDelta: (dir: number) => void,
   onFit: () => void,
+  onSet: (pct: number) => void,
 ): { el: HTMLElement; setLabel: (pct: number) => void; setStats: (text: string) => void } {
   const el = document.createElement("div");
   el.className = "si-office-statusbar";
@@ -198,20 +295,31 @@ function buildZoomBar(
   const grp = document.createElement("div");
   grp.className = "si-office-zoomgrp";
   const out = toolBtn("zoom-out", t("sessionInner.office.zoomOut"));
+  const slider = document.createElement("input");
+  slider.type = "range";
+  slider.className = "si-office-zoomslider";
+  slider.min = String(ZOOM_MIN);
+  slider.max = String(ZOOM_MAX);
+  slider.step = "5";
+  slider.value = "100";
+  slider.setAttribute("aria-label", t("sessionInner.office.zoom"));
+  slider.title = t("sessionInner.office.zoom");
+  const zoomIn = toolBtn("zoom-in", t("sessionInner.office.zoomIn"));
   const label = document.createElement("button");
   label.type = "button";
   label.className = "si-office-zoomlabel";
   label.textContent = "100%";
   label.title = t("sessionInner.office.fitWidth");
-  const zoomIn = toolBtn("zoom-in", t("sessionInner.office.zoomIn"));
   const fit = toolBtn("move-horizontal", t("sessionInner.office.fitWidth"));
   out.addEventListener("click", () => onDelta(-1));
   zoomIn.addEventListener("click", () => onDelta(1));
+  slider.addEventListener("input", () => onSet(Number(slider.value)));
   label.addEventListener("click", onFit);
   fit.addEventListener("click", onFit);
   grp.appendChild(out);
-  grp.appendChild(label);
+  grp.appendChild(slider);
   grp.appendChild(zoomIn);
+  grp.appendChild(label);
   grp.appendChild(fit);
 
   el.appendChild(stats);
@@ -220,7 +328,9 @@ function buildZoomBar(
   return {
     el,
     setLabel: (pct) => {
-      label.textContent = `${Math.round(pct)}%`;
+      const shown = Math.round(pct);
+      label.textContent = `${shown}%`;
+      if (slider.value !== String(shown)) slider.value = String(shown);
     },
     setStats: (text) => {
       stats.textContent = text;
@@ -291,7 +401,14 @@ interface OfficeChrome {
   zoom: { el: HTMLElement; setLabel: (pct: number) => void; setStats: (text: string) => void };
   zoomDeltaBind: (fn: (dir: number) => void) => void;
   zoomFitBind: (fn: () => void) => void;
-  extraBtn: (icon: string, title: string, onClick: () => void) => HTMLButtonElement;
+  zoomSetBind: (fn: (pct: number) => void) => void;
+  extraBtn: (icon: string, title: string, onClick: () => void, hint?: string) => HTMLButtonElement;
+  /** Run one Office plugin tool (`document` / `spreadsheet` / `presentation`)
+   *  against `opts.filePath`; resolves with the tool's own result string.
+   *  Wired by `mountOfficeViewer`; the renderers only call it. */
+  runEdit?: (tool: OfficeEditTool, action: string, params: Record<string, unknown>, prompt: string) => Promise<{ ok: boolean; result: string }>;
+  /** Prefill state for the current sheet (Excel): header row for "append rows". */
+  sheetHeader?: () => string[];
   onDestroy: Array<() => void>;
 }
 
@@ -318,6 +435,31 @@ async function renderWord(content: HTMLElement, buffer: ArrayBuffer, chrome: Off
   };
   chrome.zoomDeltaBind((dir) => applyZoom(zoomPct + dir * 10));
   chrome.zoomFitBind(() => applyZoom(fitPctFor(page, zoomPct / 100)));
+  chrome.zoomSetBind((pct) => applyZoom(pct));
+
+  /* Editing commands: thin clients of the `document` plugin tool
+     (ea-tool-document). "Append text" and "append table" are its add_text /
+     add_table actions -- the same call the agent makes -- so a ribbon click
+     writes the file exactly like an agent turn would. */
+  if (chrome.runEdit) {
+    chrome.extraBtn("file-plus", t("sessionInner.office.editText"), () => {
+      const text = window.prompt(t("sessionInner.office.editTextPrompt"), "");
+      if (!text) return;
+      void chrome.runEdit?.("document", "add_text", { text }, t("sessionInner.office.editText"));
+    }, t("sessionInner.office.editTextHint"));
+    chrome.extraBtn("table", t("sessionInner.office.editTable"), () => {
+      const raw = window.prompt(t("sessionInner.office.editTablePrompt"), "");
+      if (!raw) return;
+      const rows = raw
+        .split(/\n+/)
+        .map((line) => line.split(/\t|\s*,\s*|\s*\|\s*/).map((c) => c.trim()).filter(Boolean))
+        .filter((r) => r.length > 0);
+      if (!rows.length) return;
+      const width = Math.max(...rows.map((r) => r.length));
+      const data = rows.map((r) => [...r, ...Array(Math.max(0, width - r.length)).fill("")]);
+      void chrome.runEdit?.("document", "add_table", { data }, t("sessionInner.office.editTable"));
+    }, t("sessionInner.office.editTableHint"));
+  }
 
   /* Outline side rail from headings. */
   const headings = Array.from(page.querySelectorAll("h1, h2, h3")) as HTMLElement[];
@@ -465,6 +607,41 @@ async function renderExcel(content: HTMLElement, buffer: ArrayBuffer, fileName: 
     const table = page.querySelector("table");
     if (table) applyZoom(fitPctFor(table as HTMLElement, zoomPct / 100));
   });
+  chrome.zoomSetBind((pct) => applyZoom(pct));
+
+  /* Write the whole active sheet via the `spreadsheet` plugin tool
+     (ea-tool-spreadsheet, `action=write`).  The prompt is pre-filled with the
+     current sheet as JSON rows (`[["Region","Revenue"],["East",1284000]]`) so
+     the user edits in place; the tool then rewrites the .xlsx from that data
+     via openpyxl.  CSV files go through the same tool's text `write`. */
+  if (chrome.runEdit) {
+    chrome.extraBtn("table", t("sessionInner.office.editSheet"), () => {
+      const sheet = wb.Sheets[active];
+      const rows = sheet
+        ? (XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true }) as unknown[][])
+        : [];
+      const initial = JSON.stringify(rows);
+      const raw = window.prompt(t("sessionInner.office.editSheetPrompt"), initial);
+      if (!raw) return;
+      if (fileName.toLowerCase().endsWith(".csv")) {
+        void chrome.runEdit?.("spreadsheet", "write", { sheet_name: active, data: raw }, t("sessionInner.office.editSheet"));
+        return;
+      }
+      let data: unknown;
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        // Tab/comma-separated lines are accepted and coerced to rows.
+        data = raw
+          .split(/\n+/)
+          .map((line) => line.split(/\t|,/).map((c) => c.trim()).filter((c) => c !== ""))
+          .filter((r) => r.length > 0)
+          .map((r) => r.map((c) => (c !== "" && !Number.isNaN(Number(c)) ? Number(c) : c)));
+      }
+      if (!Array.isArray(data) || data.length === 0) return;
+      void chrome.runEdit?.("spreadsheet", "write", { sheet_name: active, data: JSON.stringify(data) }, t("sessionInner.office.editSheet"));
+    }, t("sessionInner.office.editSheetHint"));
+  }
 
   /* CSV export of the active sheet (BOM keeps Excel UTF-8 happy). */
   chrome.extraBtn("download", t("sessionInner.office.exportCsv"), () => {
@@ -613,6 +790,12 @@ async function renderPPT(content: HTMLElement, buffer: ArrayBuffer, chrome: Offi
     zoomFactor = 1;
     fitStage();
   });
+  /* The status-bar slider speaks percentages; this app stores a factor. */
+  chrome.zoomSetBind((pct) => {
+    fitMode = false;
+    zoomFactor = Math.min(3, Math.max(0.5, pct / 100));
+    fitStage();
+  });
 
   /* Grid overview overlay: every slide in a wrap grid, click to jump. */
   const grid = document.createElement("div");
@@ -630,6 +813,27 @@ async function renderPPT(content: HTMLElement, buffer: ArrayBuffer, chrome: Offi
   });
   const closeGrid = () => grid.classList.add("hidden");
   chrome.extraBtn("layout-grid", t("sessionInner.office.grid"), () => grid.classList.toggle("hidden"));
+
+  /* Append one slide via the `presentation` plugin tool
+     (ea-tool-presentation, `action=add_slide`): first line of the content is
+     the title, the remaining lines become bullets. */
+  if (chrome.runEdit) {
+    chrome.extraBtn(
+      "plus",
+      t("sessionInner.office.addSlide"),
+      () => {
+        const raw = window.prompt(t("sessionInner.office.addSlidePrompt"), "");
+        if (!raw) return;
+        void chrome.runEdit?.(
+          "presentation",
+          "add_slide",
+          { content: raw, slide_type: "content" },
+          t("sessionInner.office.addSlide"),
+        );
+      },
+      t("sessionInner.office.addSlideHint"),
+    );
+  }
   chrome.root.appendChild(grid);
 
   /* Present mode: single slide over everything, optional fullscreen. */
@@ -789,8 +993,8 @@ async function renderPPT(content: HTMLElement, buffer: ArrayBuffer, chrome: Offi
 }
 
 /**
- * Mounts an Office 365-style viewer into `host`. The caller has already
- * fetched the file bytes; all parse/render work happens here.
+ * Mounts the Office-style viewer into `host`. The caller has already fetched
+ * the file bytes; all parse/render work happens here.
  */
 export async function mountOfficeViewer(host: HTMLElement, opts: OfficeViewerOptions): Promise<OfficeViewerHandle> {
   const app = appForExt(opts.ext);
@@ -800,21 +1004,149 @@ export async function mountOfficeViewer(host: HTMLElement, opts: OfficeViewerOpt
   root.className = "si-office-app";
   root.dataset.app = app;
 
-  /* Top bar: app glyph + file name + app toolbar. */
-  const topbar = document.createElement("div");
-  topbar.className = "si-office-topbar";
-  const appIcon = document.createElement("span");
+  const onDestroy: Array<() => void> = [];
+  let findImpl: FindImpl | null = null;
+  let zoomDeltaImpl: ((dir: number) => void) | null = null;
+  let zoomFitImpl: (() => void) | null = null;
+  let zoomSetImpl: ((pct: number) => void) | null = null;
+  let pptNavImpl: ((dir: number) => void) | null = null;
+
+  /* ── Title bar ────────────────────────────────────────────────────────
+     Neutral surface, like every Office 2026 title bar: the app tile, the file
+     name, a read-only badge (this viewer renders, it does not save), and the
+     two file-level actions on the right. The glyph is the file's own icon from
+     the shared icon table, so the document looks identical here, in the tab
+     strip and in the file tree. */
+  const titlebar = document.createElement("header");
+  titlebar.className = "si-office-titlebar";
+  const appIcon = document.createElement("img");
   appIcon.className = "si-office-appicon";
-  appIcon.innerHTML = lucideIcon(meta.icon);
+  appIcon.src = getFileIcon(opts.fileName);
+  appIcon.alt = "";
+  appIcon.title = meta.label;
   const title = document.createElement("span");
   title.className = "si-office-title";
   title.textContent = opts.fileName;
   title.title = opts.fileName;
-  const toolbar = document.createElement("div");
-  toolbar.className = "si-office-toolbar";
-  topbar.appendChild(appIcon);
-  topbar.appendChild(title);
-  topbar.appendChild(toolbar);
+  const badge = document.createElement("span");
+  badge.className = "si-office-badge";
+  badge.textContent = t("sessionInner.office.readOnly");
+  titlebar.appendChild(appIcon);
+  titlebar.appendChild(title);
+  titlebar.appendChild(badge);
+
+  const canTouchDisk = !!opts.filePath;
+  const revealBtn = toolBtn("folder-open", t("sessionInner.office.reveal"));
+  revealBtn.disabled = !canTouchDisk;
+  revealBtn.addEventListener("click", () => {
+    if (opts.filePath) void shellBridge()?.revealPath?.(opts.filePath);
+  });
+  const openBtn = document.createElement("button");
+  openBtn.type = "button";
+  openBtn.className = "si-office-openbtn";
+  openBtn.title = t("sessionInner.office.openExternal");
+  openBtn.disabled = !canTouchDisk;
+  openBtn.innerHTML = `${lucideIcon("external-link")}<span>${t("sessionInner.office.openExternal")}</span>`;
+  openBtn.addEventListener("click", () => {
+    if (opts.filePath) void shellBridge()?.openPath?.(opts.filePath);
+  });
+  titlebar.appendChild(revealBtn);
+  titlebar.appendChild(openBtn);
+
+  /* ── Ribbon ───────────────────────────────────────────────────────────
+     A tab strip plus one page of labelled command groups, which is what makes
+     an Office window readable: the commands are named, not guessed from a
+     glyph. Only commands that exist here appear — this viewer never pretends
+     to be an editor. */
+  const ribbon = document.createElement("div");
+  ribbon.className = "si-office-ribbon";
+  const tabs = document.createElement("div");
+  tabs.className = "si-office-rtabs";
+  const pages = document.createElement("div");
+  pages.className = "si-office-rpages";
+
+  const tabHome = ribbonTab(t("sessionInner.office.home"));
+  const tabView = ribbonTab(t("sessionInner.office.view"));
+  const tabFile = ribbonTab(t("sessionInner.office.file"));
+  tabs.appendChild(tabHome);
+  tabs.appendChild(tabView);
+  tabs.appendChild(tabFile);
+
+  const pageHome = document.createElement("div");
+  pageHome.className = "si-office-rpage";
+  const pageView = document.createElement("div");
+  pageView.className = "si-office-rpage";
+  const pageFile = document.createElement("div");
+  pageFile.className = "si-office-rpage";
+  pages.appendChild(pageHome);
+  pages.appendChild(pageView);
+  pages.appendChild(pageFile);
+
+  /* Home — find, and whatever this app can actually do with the document. */
+  const gFind = ribbonGroup(t("sessionInner.office.find"));
+  const findBtn = ribbonBtn("search", t("sessionInner.office.find"), t("sessionInner.office.find"));
+  const findPrevBtn = ribbonBtn("chevron-up", t("sessionInner.office.findPrev"));
+  const findNextBtn = ribbonBtn("chevron-down", t("sessionInner.office.findNext"));
+  gFind.row.appendChild(findBtn);
+  gFind.row.appendChild(findPrevBtn);
+  gFind.row.appendChild(findNextBtn);
+  pageHome.appendChild(gFind.el);
+
+  const gApp = ribbonGroup(t("sessionInner.office.tools"));
+  const outlineBtn = ribbonBtn("list-tree", t("sessionInner.office.outline"));
+  outlineBtn.disabled = true;
+  const presentBtn = ribbonBtn("play", t("sessionInner.office.present"));
+  if (app === "word") gApp.row.appendChild(outlineBtn);
+  if (app === "ppt") gApp.row.appendChild(presentBtn);
+  /* Excel has no command of its own until renderExcel registers the CSV
+     export, so its group stays out of the ribbon until then. */
+  gApp.el.hidden = app === "excel";
+  pageHome.appendChild(gApp.el);
+
+  /* View — zoom, in the ribbon as well as in the status bar (both read the
+     same handlers, so they can never disagree). */
+  const gZoom = ribbonGroup(t("sessionInner.office.zoom"));
+  const rZoomOut = ribbonBtn("zoom-out", t("sessionInner.office.zoomOut"));
+  const rZoomIn = ribbonBtn("zoom-in", t("sessionInner.office.zoomIn"));
+  const rFit = ribbonBtn("move-horizontal", t("sessionInner.office.fitWidth"));
+  rZoomOut.addEventListener("click", () => zoomDeltaImpl?.(-1));
+  rZoomIn.addEventListener("click", () => zoomDeltaImpl?.(1));
+  rFit.addEventListener("click", () => zoomFitImpl?.());
+  gZoom.row.appendChild(rZoomOut);
+  gZoom.row.appendChild(rZoomIn);
+  gZoom.row.appendChild(rFit);
+  pageView.appendChild(gZoom.el);
+
+  /* File — the two actions that leave the viewer. */
+  const gFile = ribbonGroup(t("sessionInner.office.file"));
+  const rReveal = ribbonBtn("folder-open", t("sessionInner.office.reveal"));
+  rReveal.disabled = !canTouchDisk;
+  rReveal.addEventListener("click", () => {
+    if (opts.filePath) void shellBridge()?.revealPath?.(opts.filePath);
+  });
+  const rOpen = ribbonBtn("external-link", t("sessionInner.office.openExternal"));
+  rOpen.disabled = !canTouchDisk;
+  rOpen.addEventListener("click", () => {
+    if (opts.filePath) void shellBridge()?.openPath?.(opts.filePath);
+  });
+  gFile.row.appendChild(rReveal);
+  gFile.row.appendChild(rOpen);
+  pageFile.appendChild(gFile.el);
+
+  const ribbonPages = [pageHome, pageView, pageFile];
+  const ribbonTabs = [tabHome, tabView, tabFile];
+  const selectTab = (idx: number) => {
+    ribbonTabs.forEach((tb, i) => {
+      tb.classList.toggle("active", i === idx);
+      tb.setAttribute("aria-selected", i === idx ? "true" : "false");
+    });
+    ribbonPages.forEach((pg, i) => pg.classList.toggle("active", i === idx));
+  };
+  ribbonTabs.forEach((tb, i) => tb.addEventListener("click", () => selectTab(i)));
+  selectTab(0);
+
+  ribbon.appendChild(tabs);
+  ribbon.appendChild(pages);
 
   /* Body: optional outline rail + scrollable content. */
   const body = document.createElement("div");
@@ -826,21 +1158,10 @@ export async function mountOfficeViewer(host: HTMLElement, opts: OfficeViewerOpt
   body.appendChild(side);
   body.appendChild(content);
 
-  root.appendChild(topbar);
+  root.appendChild(titlebar);
+  root.appendChild(ribbon);
   root.appendChild(body);
 
-  const outlineBtn = toolBtn("list-tree", t("sessionInner.office.outline"));
-  outlineBtn.disabled = true;
-  if (app !== "word") outlineBtn.hidden = true;
-  const presentBtn = toolBtn("play", t("sessionInner.office.present"));
-  if (app !== "ppt") presentBtn.hidden = true;
-  const findBtn = toolBtn("search", t("sessionInner.office.find"));
-  toolbar.appendChild(outlineBtn);
-  toolbar.appendChild(presentBtn);
-  toolbar.appendChild(findBtn);
-
-  const onDestroy: Array<() => void> = [];
-  let findImpl: FindImpl | null = null;
   const findbar = buildFindBar(
     (q) => findImpl?.search(q),
     (dir) => findImpl?.step(dir),
@@ -848,12 +1169,13 @@ export async function mountOfficeViewer(host: HTMLElement, opts: OfficeViewerOpt
   );
   root.appendChild(findbar.bar);
   findBtn.addEventListener("click", () => (findbar.isOpen() ? findbar.close() : findbar.open()));
+  findPrevBtn.addEventListener("click", () => findImpl?.step(-1));
+  findNextBtn.addEventListener("click", () => findImpl?.step(1));
 
-  let zoomDeltaImpl: ((dir: number) => void) | null = null;
-  let zoomFitImpl: (() => void) | null = null;
   const zoom = buildZoomBar(
     (dir) => zoomDeltaImpl?.(dir),
     () => zoomFitImpl?.(),
+    (pct) => zoomSetImpl?.(pct),
   );
   root.appendChild(zoom.el);
 
@@ -871,7 +1193,6 @@ export async function mountOfficeViewer(host: HTMLElement, opts: OfficeViewerOpt
   pptNav.appendChild(pptCounter);
   pptNav.appendChild(pagerNext);
   root.appendChild(pptNav);
-  let pptNavImpl: ((dir: number) => void) | null = null;
 
   const chrome: OfficeChrome = {
     root,
@@ -894,16 +1215,230 @@ export async function mountOfficeViewer(host: HTMLElement, opts: OfficeViewerOpt
     zoomFitBind: (fn) => {
       zoomFitImpl = fn;
     },
-    extraBtn: (icon, btnTitle, onClick) => {
-      const b = toolBtn(icon, btnTitle);
+    zoomSetBind: (fn) => {
+      zoomSetImpl = fn;
+    },
+    extraBtn: (icon, btnTitle, onClick, hint) => {
+      const b = ribbonBtn(icon, btnTitle, hint);
       b.addEventListener("click", onClick);
-      toolbar.insertBefore(b, findBtn);
+      gApp.row.appendChild(b);
+      gApp.el.hidden = false;
       return b;
     },
     onDestroy,
   };
 
+  /* ── Editing: ribbon buttons are thin clients of the three plugin tools ──
+     Word -> `document` (ea-tool-document), Excel -> `spreadsheet`
+     (ea-tool-spreadsheet), PowerPoint -> `presentation` (ea-tool-presentation).
+     A click sends one `document_edit` frame; the server runs the real plugin
+     tool on the file on disk and answers `document_edit_result`; on success we
+     reload the bytes and re-mount.  No second editor implementation. */
+  let editSeq = 0;
+
+  /** Live tool feed shown in `.si-office-side`: every edit the viewer sends
+   *  plus every agent tool call on the three Office tools, mirrored by
+   *  `stream.ts` as `office-tool-event` (phase start / delta / end / progress /
+   *  result).  Entries are grouped by tool-call id. */
+  interface FeedEntry {
+    phase: "pending" | "running" | "done" | "error";
+    tool: string;
+    action: string;
+    detail: string;
+    result: string;
+    error: string;
+    startedAt: number;
+  }
+  const feed = new Map<string, FeedEntry>();
+  let feedOpen = false;
+
+  const ensureFeedRail = (): HTMLElement => {
+    let rail = side.querySelector(".si-office-feed-rail") as HTMLElement | null;
+    if (rail) return rail;
+    rail = document.createElement("div");
+    rail.className = "si-office-feed-rail";
+    const head = document.createElement("div");
+    head.className = "si-office-feed-head";
+    head.innerHTML = `${lucideIcon("activity")}<span>${t("sessionInner.office.activity")}</span>`;
+    rail.appendChild(head);
+    side.appendChild(rail);
+    side.classList.add("has-feed");
+    return rail;
+  };
+
+  const renderFeed = () => {
+    const rail = ensureFeedRail();
+    let list = rail.querySelector(".si-office-feed-list") as HTMLElement | null;
+    if (!list) {
+      list = document.createElement("div");
+      list.className = "si-office-feed-list";
+      rail.appendChild(list);
+    }
+    if (feed.size === 0) {
+      list.innerHTML = `<span class="si-office-feed-empty">${t("sessionInner.office.activityEmpty")}</span>`;
+      return;
+    }
+    const entries = [...feed.values()].sort((a, b) => a.startedAt - b.startedAt);
+    list.innerHTML = "";
+    for (const e of entries) {
+      const row = document.createElement("div");
+      row.className = `si-office-feed-item si-office-feed-${e.phase}`;
+      const dot = document.createElement("span");
+      dot.className = "si-office-feed-dot";
+      const body = document.createElement("div");
+      body.className = "si-office-feed-body";
+      const tl = document.createElement("div");
+      tl.className = "si-office-feed-tool";
+      tl.textContent = `${e.tool}${e.action ? " · " + e.action : ""}`;
+      const sub = document.createElement("div");
+      sub.className = "si-office-feed-status";
+      const time = new Date(e.startedAt).toTimeString().slice(0, 8);
+      sub.textContent = `${time} · ${t("sessionInner.office.feed" + (e.phase === "pending" ? "Queued" : e.phase === "running" ? "Running" : e.phase === "done" ? "Done" : "Failed"))}`;
+      body.appendChild(tl);
+      body.appendChild(sub);
+      if (e.detail || e.result || e.error) {
+        const msg = document.createElement("div");
+        msg.className = "si-office-feed-msg";
+        msg.textContent = (e.error || e.result || e.detail).split(/\r?\n/)[0].slice(0, 160);
+        body.appendChild(msg);
+      }
+      row.appendChild(dot);
+      row.appendChild(body);
+      list.appendChild(row);
+    }
+    if (feedOpen) rail.scrollTop = rail.scrollHeight;
+  };
+
+  const showFeedRail = () => {
+    if (feedOpen) return;
+    feedOpen = true;
+    root.classList.add("feed-open", "outline-open");
+    side.classList.add("has-feed");
+    renderFeed();
+    safeCreateIcons(side);
+  };
+
+  const editPending = new Map<string, { resolve: (r: { ok: boolean; result: string }) => void; timer: number }>();
+
+  const onEditResult = (ev: Event) => {
+    const detail = (ev as CustomEvent).detail as DocumentEditResult | undefined;
+    if (!detail || detail.type !== "document_edit_result") return;
+    const pending = editPending.get(detail.request_id);
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    editPending.delete(detail.request_id);
+    pending.resolve({ ok: detail.ok, result: detail.ok ? detail.result : detail.error || detail.result });
+  };
+  window.addEventListener("document-edit-result", onEditResult);
+  onDestroy.push(() => window.removeEventListener("document-edit-result", onEditResult));
+
+  chrome.runEdit = (tool, action, params, prompt) => {
+    if (!opts.filePath) {
+      return Promise.resolve({ ok: false, result: "Missing file path" });
+    }
+    const requestId = `edit-${Date.now()}-${++editSeq}`;
+    const entry: FeedEntry = {
+      phase: "pending",
+      tool,
+      action,
+      detail: "",
+      result: "",
+      error: "",
+      startedAt: Date.now(),
+    };
+    feed.set(requestId, entry);
+    showFeedRail();
+    renderFeed();
+
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        editPending.delete(requestId);
+        entry.phase = "error";
+        entry.error = "timeout";
+        renderFeed();
+        resolve({ ok: false, result: "timeout" });
+      }, 30000);
+      editPending.set(requestId, {
+        resolve: (r) => {
+          entry.phase = r.ok ? "done" : "error";
+          entry.result = r.result;
+          if (!r.ok) entry.error = r.result;
+          renderFeed();
+          // Surface the plugin tool's own result/error briefly: the ribbon
+          // button is not inside the chat transcript.
+          const firstLine = (r.result || "").split(/\r?\n/)[0].slice(0, 160);
+          showToast(`${prompt}${firstLine ? " · " + firstLine : ""}`, "", r.ok ? "success" : "error", tool);
+          if (r.ok) {
+            // The plugin tool wrote the file; ask the host (or our own
+            // reload()) to re-read and re-mount so the view shows the new
+            // content and can be edited again.
+            if (opts.reload) void opts.reload();
+            else void reload();
+          }
+          resolve(r);
+        },
+        timer,
+      });
+      sendDocumentEdit(requestId, tool, action, opts.filePath as string, params, prompt);
+    });
+  };
+
+  /* Live feed from agent turns: `stream.ts` mirrors tool_call_start/delta/
+     end/progress/result for the three Office tools as `office-tool-event`. */
+  const onOfficeTool = (ev: Event) => {
+    const d = (ev as CustomEvent).detail as {
+      phase: string;
+      id: string;
+      tool: string;
+      key?: string;
+      value?: string;
+      status?: string;
+      content?: string;
+      is_error?: boolean;
+      params?: Record<string, unknown>;
+    };
+    if (!d || !d.id) return;
+    const existing = feed.get(d.id);
+    if (!existing) {
+      feed.set(d.id, {
+        phase: "running",
+        tool: d.tool,
+        action: "",
+        detail: "",
+        result: "",
+        error: "",
+        startedAt: Date.now(),
+      });
+    }
+    const entry = feed.get(d.id) as FeedEntry;
+    if (d.phase === "delta") {
+      if (d.key === "action" && typeof d.value === "string") entry.action += d.value;
+      else if (d.key === "file_path" && typeof d.value === "string") {
+        // Only surface calls that touch the file this viewer has open.
+        const base = (p: string) => p.split(/[\\/]/).pop() || p;
+        if (base(d.value) !== opts.fileName && opts.filePath && !opts.filePath.endsWith(base(d.value))) {
+          feed.delete(d.id);
+          return;
+        }
+        entry.detail = base(d.value);
+      }
+    } else if (d.phase === "progress") {
+      entry.phase = d.status === "done" ? "done" : "running";
+      if (d.content) entry.detail = d.content.split(/\r?\n/)[0].slice(0, 120);
+    } else if (d.phase === "result") {
+      entry.phase = d.is_error ? "error" : "done";
+      entry.result = d.content || "";
+      if (d.is_error) entry.error = entry.result;
+    }
+    showFeedRail();
+    renderFeed();
+  };
+  window.addEventListener("office-tool-event", onOfficeTool);
+  onDestroy.push(() => window.removeEventListener("office-tool-event", onOfficeTool));
+
   const destroy = () => {
+    for (const [, p] of editPending) window.clearTimeout(p.timer);
+    editPending.clear();
     onDestroy.forEach((fn) => fn());
     root.remove();
   };
@@ -924,5 +1459,28 @@ export async function mountOfficeViewer(host: HTMLElement, opts: OfficeViewerOpt
 
   safeCreateIcons(root);
 
-  return { root, destroy };
+  /* Re-read the file from disk and re-mount in place.  Used after a plugin
+     edit so the rendered view reflects the file that was just written.  The
+     host (`session_inner.ts`) passes `opts.reload` (it owns the container and
+     its cleanup handle); a standalone mount re-reads through the bridge. */
+  const reload = async (): Promise<void> => {
+    if (opts.reload) {
+      await opts.reload();
+      return;
+    }
+    const api = shellBridge() as unknown as {
+      readFileBase64?: (p: string) => Promise<{ data?: string }>;
+    };
+    if (!opts.filePath || !api?.readFileBase64) return;
+    const res = await api.readFileBase64(opts.filePath);
+    if (!res?.data) return;
+    const bytes = Uint8Array.from(atob(res.data), (c) => c.charCodeAt(0));
+    const next = await mountOfficeViewer(host, { ...opts, buffer: bytes.buffer as ArrayBuffer });
+    root.replaceWith(next.root);
+    // Keep the surviving handle addressable from the host's cleanup slot.
+    (host as any).__officeCleanup = next.destroy;
+    destroy();
+  };
+
+  return { root, destroy, reload };
 }

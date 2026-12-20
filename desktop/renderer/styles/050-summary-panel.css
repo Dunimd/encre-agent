@@ -176,11 +176,6 @@ html[dir="rtl"] .summary-panel {
   color: var(--text-muted);
 }
 
-.sp-todo-active .sp-todo-icon {
-  color: var(--text-primary);
-  animation: spin var(--loop-spin) linear infinite;
-}
-
 .sp-todo-pending .sp-todo-icon {
   color: var(--text-muted);
   opacity: 0.5;
@@ -316,7 +311,7 @@ html[dir="rtl"] .summary-panel {
 }
 
 /* Interactive reference rows: web URLs open externally, memory rows jump
-   to the Ember settings panel. Accent color + underline signal clickability. */
+   to the Firmiana settings panel. Accent color + underline signal clickability. */
 .sp-ref-item-action {
   cursor: pointer;
   border-radius: var(--radius-xs);

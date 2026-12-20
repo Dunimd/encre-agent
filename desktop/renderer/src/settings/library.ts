@@ -36,10 +36,12 @@ import { send } from "../core/ws.js";
 import { isDemoMode, demoItemName } from "../features/demo_mode.js";
 import { t } from "../features/i18n.js";
 import { Dialog } from "../ui/dialog.js";
+import { beginHtml5DragVisual, finishDragVisual } from "../ui/drag.js";
 import { renderMarkdown } from "../chat/chat.js";
 import { handleMarkdownContentClick } from "../chat/chat_markdown.js";
 import { iconButton } from "../ui/icon-button.js";
-import { modelEmpty, lucideIcon, settingsCard } from "../ui/primitives.js";
+import { modelEmpty, lucideIcon, settingsCard, spinnerHtml } from "../ui/primitives.js";
+import { isDataLoading } from "../core/data-load.js";
 import { crumbsHtml, bindCrumbs, renderCrumbs, type CrumbLevel } from "../ui/crumbs.js";
 
 /** Lucide icon per library node type. */
@@ -169,6 +171,7 @@ export function _libNewItemsImpl(this: any, tFn: any): Array<{ action: string; i
 export function _renderLibTreeHtmlImpl(this: any, children: Map<string, import("../core/types.js").LibraryNode[]>, parentId: string, depth: number): string {
     const kids = children.get(parentId) || [];
     if (kids.length === 0 && depth === 0) {
+      if (isDataLoading("library")) return modelEmpty(spinnerHtml());
       return modelEmpty(lucideIcon("book-marked") + `<span>${t("settings.noDocuments")}</span>`);
     }
     let html = "";
@@ -181,7 +184,7 @@ export function _renderLibTreeHtmlImpl(this: any, children: Map<string, import("
           <span class="lib-twist" data-action="lib-toggle">${isBranch ? `<i data-lucide="${expanded ? "chevron-down" : "chevron-right"}" class="lucide"></i>` : ""}</span>
           <i data-lucide="${this._libIcon(n.type)}" class="lucide lib-type-icon"></i>
           <span class="lib-tree-name">${this._escapeHtml(this._libDisplayName(n))}</span>
-          ${loading ? `<span class="doc-loading-spinner"></span>` : ""}
+          ${loading ? spinnerHtml() : ""}
         </div>`;
       if (isBranch && expanded) {
         html += this._renderLibTreeHtml(children, n.id, depth + 1);
@@ -237,6 +240,7 @@ export function _renderLibCrumbActionsImpl(this: any, sel: import("../core/types
 /** Right pane body for the selected node (or the empty state). */
 export function _renderLibContentImpl(this: any, sel: import("../core/types.js").LibraryNode | null, children: Map<string, import("../core/types.js").LibraryNode[]>): string {
     if (!sel) {
+      if (isDataLoading("library")) return modelEmpty(spinnerHtml());
       return modelEmpty(lucideIcon("book-marked") + `<span>${t("settings.libEmpty")}</span>`);
     }
     if (sel.type === "space" || sel.type === "folder") {
@@ -248,7 +252,7 @@ export function _renderLibContentImpl(this: any, sel: import("../core/types.js")
         <div class="lib-pane-item" data-node-id="${n.id}">
           <i data-lucide="${this._libIcon(n.type)}" class="lucide lib-type-icon"></i>
           <span class="lib-tree-name">${this._escapeHtml(this._libDisplayName(n))}</span>
-          ${n.status === "loading" ? `<span class="doc-loading-spinner"></span>` : `<span class="skill-desc-text">${this._libFormatSize(n.size)}</span>`}
+          ${n.status === "loading" ? spinnerHtml() : `<span class="skill-desc-text">${this._libFormatSize(n.size)}</span>`}
         </div>`).join("");
       return `<div class="lib-pane-list">${rows}</div>`;
     }
@@ -257,7 +261,7 @@ export function _renderLibContentImpl(this: any, sel: import("../core/types.js")
     const st = getState();
     const loaded = st.libraryContent && st.libraryContent.id === sel.id ? st.libraryContent.content : null;
     if (sel.status === "loading" || loaded === null) {
-      return modelEmpty(`<span class="doc-loading-spinner"></span><span>${t("common.loading")}</span>`);
+      return modelEmpty(spinnerHtml());
     }
     const content = loaded;
 
@@ -448,35 +452,75 @@ export function _bindLibraryInteractionsImpl(this: any): void {
       }
       this._libSelect(id);
     });
+    let libDropTarget: HTMLElement | null = null;
+    const clearLibDropTarget = () => {
+      libDropTarget?.classList.remove("ea-drop-target");
+      libDropTarget = null;
+    };
+    const markLibDropTarget = (el: HTMLElement) => {
+      if (libDropTarget === el) return;
+      clearLibDropTarget();
+      el.classList.add("ea-drop-target");
+      libDropTarget = el;
+    };
     tree.addEventListener("dragstart", (e) => {
       const item = (e.target as HTMLElement).closest(".lib-tree-item") as HTMLElement | null;
       if (!item) return;
-      (e as DragEvent).dataTransfer?.setData("text/plain", `lib-node:${item.getAttribute("data-node-id") || ""}`);
+      clearLibDropTarget();
+      const dt = (e as DragEvent).dataTransfer;
+      if (dt) {
+        dt.setData("text/plain", `lib-node:${item.getAttribute("data-node-id") || ""}`);
+        dt.effectAllowed = "move";
+      }
+      beginHtml5DragVisual(e as DragEvent, item, {
+        kind: "row",
+        radius: "var(--radius-sm)",
+      });
     });
     tree.addEventListener("dragover", (e) => {
       const item = (e.target as HTMLElement).closest(".lib-tree-item") as HTMLElement | null;
-      if (!item) return;
+      if (!item) {
+        clearLibDropTarget();
+        return;
+      }
       const st = getState();
       const node = st.libraryTree.find((n) => n.id === item.getAttribute("data-node-id"));
-      if (!node || (node.type !== "space" && node.type !== "folder")) return;
+      if (!node || (node.type !== "space" && node.type !== "folder")) {
+        clearLibDropTarget();
+        return;
+      }
       e.preventDefault();
-      item.classList.add("lib-drop-hover");
+      const dt = (e as DragEvent).dataTransfer;
+      if (dt) dt.dropEffect = "move";
+      markLibDropTarget(item);
     });
     tree.addEventListener("dragleave", (e) => {
       const item = (e.target as HTMLElement).closest(".lib-tree-item");
-      item?.classList.remove("lib-drop-hover");
+      if (!item) return;
+      const related = (e as DragEvent).relatedTarget as Node | null;
+      if (!related || !item.contains(related)) {
+        if (libDropTarget === item) clearLibDropTarget();
+        else item.classList.remove("ea-drop-target");
+      }
     });
     tree.addEventListener("drop", (e) => {
       const item = (e.target as HTMLElement).closest(".lib-tree-item") as HTMLElement | null;
       if (!item) return;
-      item.classList.remove("lib-drop-hover");
+      e.preventDefault();
+      clearLibDropTarget();
       const raw = (e as DragEvent).dataTransfer?.getData("text/plain") || "";
-      if (!raw.startsWith("lib-node:")) return;
+      if (!raw.startsWith("lib-node:")) {
+        finishDragVisual(null);
+        return;
+      }
       const draggedId = raw.slice("lib-node:".length);
       const targetId = item.getAttribute("data-node-id") || "";
+      const settleRect = item.getBoundingClientRect();
+      finishDragVisual(settleRect);
       if (draggedId === targetId) return;
       send({ type: "library_move_node", id: draggedId, parent_id: targetId, index: 9999 } as any);
     });
+    tree.addEventListener("dragend", clearLibDropTarget);
 
     // Rename / delete for the current selection.
     document.getElementById("library-crumb-actions")?.addEventListener("click", (e) => {
@@ -658,10 +702,21 @@ export function refreshLibraryTreeImpl(this: any): void {
         (window as any).lucide.createIcons({ root: actions });
       }
     }
+    // With no selection the right pane mirrors the empty/loading tree state;
+    // repaint it when the tree snapshot lands so the spinner never lingers.
+    if (!sel) {
+      const view = document.getElementById("library-view");
+      if (view) {
+        view.innerHTML = this._renderLibContent(sel, children);
+        if (typeof (window as any).lucide !== "undefined") {
+          (window as any).lucide.createIcons({ root: view });
+        }
+      }
+    }
     // A pending leaf that just turned ready may need its pane spinner cleared.
     if (sel && sel.type !== "space" && sel.type !== "folder") {
       const view = document.getElementById("library-view");
-      if (view && view.querySelector(".doc-loading-spinner") && sel.status === "ready") {
+      if (view && view.querySelector(".ea-spinner") && sel.status === "ready") {
         send({ type: "library_get_content", id: sel.id } as any);
       }
     }

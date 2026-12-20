@@ -76,7 +76,16 @@ class _DeployPlugin(EncrePlugin):
         provides_tools=['deploy'],
         provides_skills=["tool-deploy"],
         activation_events=[],
-        permissions=[],
+        # Surface token: this package contributes tools through ``get_tools()``,
+        # which the host gates on ``tools:register``.
+        # ``_build_command`` maps target/action onto a fixed CLI table; the
+        # caller never supplies a program name.
+        permissions=["tools:register"],
+        # Resource grants enforced by the engine (``context.resources``);
+        # anything not listed here is denied for this plugin.
+        resources={
+            "process_spawn": ["docker", "kubectl", "gcloud", "vercel", "netlify", "echo"],
+        },
     )
 
     def get_tools(self) -> list:

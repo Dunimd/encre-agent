@@ -97,7 +97,9 @@ class TestLoadCatalogLadder:
         assert json.loads(cache.read_text(encoding="utf-8"))["plugins"][0]["name"] == "demo"
 
     def test_verify_falls_back_to_cache(self, data_dir):
-        (data_dir / "cache" / "market_catalog.json").write_text(
+        cache_dir = data_dir / "cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        (cache_dir / "market_catalog.json").write_text(
             json.dumps({"index_version": "0.0.9", "generated_at": "g", "plugins": [{"name": "cached"}]}),
             encoding="utf-8")
         payload = market_catalog.load_catalog()
@@ -109,7 +111,9 @@ class TestLoadCatalogLadder:
         assert payload == {"source": "none", "index_version": "", "generated_at": "", "plugins": []}
 
     def test_verify_corrupt_cache_is_ignored(self, data_dir):
-        (data_dir / "cache" / "market_catalog.json").write_text("{not json", encoding="utf-8")
+        cache_dir = data_dir / "cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        (cache_dir / "market_catalog.json").write_text("{not json", encoding="utf-8")
         assert market_catalog.load_catalog()["source"] == "none"
 
 
@@ -262,6 +266,7 @@ class TestFrozenInstall:
         assert py["project"]["name"] == "demo"
         assert py["project"]["entry-points"]["ea.plugins"]["demo"] == "ea_plugin_demo.plugin:create_plugin"
         assert py["tool"]["ea"]["tier"] == "user"
+        assert py["tool"]["ea"]["engines"] == {"encre": "0.5.0"}
         assert py["tool"]["ea"]["provides_tools"] == ["demo_tool"]
         # staging dir cleaned up
         assert not any(Path(str(data_dir / "plugins")).glob(".*staging*"))
@@ -326,6 +331,7 @@ class TestFrozenRefresh:
 
     def test_verify_current_version_skips_download(self, monkeypatch, data_dir):
         monkeypatch.setattr(sys, "frozen", True, raising=False)
+        (data_dir / "cache").mkdir(parents=True, exist_ok=True)
         (data_dir / "cache" / "market_catalog.json").write_text(
             json.dumps({"index_version": "9.9.9", "generated_at": "g", "plugins": []}),
             encoding="utf-8")

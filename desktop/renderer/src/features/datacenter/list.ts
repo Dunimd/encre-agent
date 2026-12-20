@@ -54,7 +54,7 @@ export interface ListInput {
 }
 
 /** Columns whose value is a Unix timestamp, keyed by column id. */
-const EPOCH_SECONDS = new Set(["expires"]);
+const EPOCH_SECONDS = new Set(["expires", "time", "updated"]);
 const EPOCH_MILLISECONDS = new Set(["visitTime", "dateAdded"]);
 
 // One shared implementation (core/text.ts); the attribute form is identical

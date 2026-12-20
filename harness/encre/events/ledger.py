@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
+# You may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -204,6 +205,13 @@ def _serialise(value: Any) -> Any:
     return value
 
 
+#: Fields a :class:`LedgerEvent` carries that
+#: :class:`encre.contracts.events.EventEnvelope` does not.  The envelope parks
+#: unknown keys under ``payload["_extra"]``, so a roundtrip through the wire
+#: contract must re-promote them instead of losing them.
+_LEDGER_ONLY_FIELDS: tuple[str, ...] = ("domain",)
+
+
 @dataclass
 class LedgerEvent:
     """A single append-only event in the ledger.
@@ -288,8 +296,25 @@ class LedgerEvent:
 
         The conversion lives here, not in ``contracts``, so the wire contract
         stays free of runtime imports.
+
+        The envelope has no ``domain`` field, so it parks it under
+        ``payload["_extra"]`` (its forward-compatibility channel).  Without
+        re-promoting it, a ledger -> envelope -> ledger roundtrip silently
+        rewrote every evolution-domain event as ``kernel`` and left ``_extra``
+        garbage in the payload.  Genuinely unknown keys stay in ``_extra``.
         """
-        return cls.from_dict(envelope.to_dict())
+        data = dict(envelope.to_dict())
+        payload = dict(data.get("payload") or {})
+        extra = payload.pop("_extra", None)
+        if isinstance(extra, dict):
+            extra = dict(extra)
+            for field_name in _LEDGER_ONLY_FIELDS:
+                if field_name in extra and field_name not in data:
+                    data[field_name] = extra.pop(field_name)
+            if extra:
+                payload["_extra"] = extra
+        data["payload"] = payload
+        return cls.from_dict(data)
 
 
 PhaseHandler = Callable[..., Awaitable[Any]]

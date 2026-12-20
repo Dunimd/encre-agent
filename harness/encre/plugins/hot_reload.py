@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
-# This file is part of Encre.
-# The Encre project belongs to the Dunimd Team.
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
+# You may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -22,9 +23,9 @@
 
 """Hot-reload for plugin directories.
 
-Watches ``ea_tools/``, ``./.encre/plugins/``, and the user plugin directory
-under the data root for filesystem changes.  When a plugin's
-files are created/modified/deleted, the affected plugin is deactivated,
+Watches the runtime plugin install directory under the data root and
+``./.encre/plugins/`` for filesystem changes.  When a plugin's files are
+created, modified, deleted, or re-signed, the affected plugin is deactivated,
 re-discovered, and re-activated — without restarting the agent.
 
 Uses :mod:`watchfiles` (already a harness dependency) for efficient
@@ -103,8 +104,8 @@ class PluginHotReloader:
         from encre.plugins.ea_scan import ea_tools_root
 
         # ``ea_tools_root()`` is already ``<data_root>/plugins`` -- the single
-        # install directory.  Watching it a second time by hand-resolving the
-        # data path only produced a duplicate watcher entry.
+        # runtime install directory.  Watching it a second time by
+        # hand-resolving the data path only produced a duplicate watcher entry.
         return [
             ea_tools_root(),
             Path(".encre/plugins"),
@@ -178,15 +179,16 @@ class PluginHotReloader:
     def _find_package_dir(path: Path) -> Path | None:
         """Walk up from *path* to the containing plugin package directory.
 
-        Recognised package roots: an ``ea-tool-*``/``ea-skill-*`` directory,
-        or the direct child of a plugins root (``plugins`` / ``ea_tools``)
-        — e.g. ``./.encre/plugins/myplugin/plugin.py`` maps to the
-        ``myplugin`` directory.  Files sitting directly at a plugins root
-        (no package) yield ``None``.
+        Recognised package roots: an ``ea-tool-*``/``ea-skill-*``/
+        ``ea-connector-*``/``ea-plugin-*`` directory, or the direct child of
+        a plugins root (``plugins`` / ``ea_tools``) — e.g.
+        ``./.encre/plugins/myplugin/plugin.py`` maps to the ``myplugin``
+        directory.  Files sitting directly at a plugins root (no package)
+        yield ``None``.
         """
         prev: Path | None = None
         for parent in [path, *path.parents]:
-            if parent.name.startswith(("ea-tool-", "ea-skill-", "ea-connector-")):
+            if parent.name.startswith(("ea-tool-", "ea-skill-", "ea-connector-", "ea-plugin-")):
                 return parent
             if parent.name in ("plugins", "ea_tools"):
                 # The changed file lives inside (or directly at) a plugins
@@ -218,15 +220,15 @@ class PluginHotReloader:
         the gate fails the reload is skipped and retried on the next
         filesystem event, after the editor has finished writing.
         """
-        import os as _os
-        import py_compile
-
         for py in sorted(pkg_dir.rglob("*.py")):
             if any(part in _IGNORE_DIR_PARTS for part in py.parts):
                 continue
             try:
-                py_compile.compile(str(py), doraise=True, cfile=_os.devnull)
-            except Exception:
+                # Compile in memory: ``py_compile.compile(cfile=os.devnull)``
+                # raises FileExistsError on Windows for the "nul" device, which
+                # silently disabled hot reload for every plugin there.
+                compile(py.read_bytes(), str(py), "exec")
+            except (SyntaxError, ValueError, OSError):
                 return False
         return True
 
@@ -304,6 +306,11 @@ class PluginHotReloader:
                 return None
         pyproject = pkg_dir / "pyproject.toml"
         if not pyproject.exists():
+            # A deleted package has no pyproject left; the directory name is
+            # still the plugin name for bundled EA packages, which lets the
+            # reload path unregister it instead of silently skipping.
+            if pkg_dir.name.startswith(("ea-tool-", "ea-skill-", "ea-connector-", "ea-plugin-")):
+                return pkg_dir.name
             return None
         try:
             with open(pyproject, "rb") as f:

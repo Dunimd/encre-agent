@@ -78,10 +78,14 @@ def _gauge(name: str, value: float, attrs: dict[str, str], ts_ns: int) -> dict[s
     }
 
 
-def _otlp_payload(summary: dict[str, Any], session_id: str) -> dict[str, Any]:
+def _otlp_payload(
+    summary: dict[str, Any],
+    session_id: str,
+    service_name: str = "encre",
+) -> dict[str, Any]:
     """Build an OTLP/HTTP JSON metrics payload from a session summary."""
     ts_ns = time.time_ns()
-    attrs = {"session.id": session_id, "service.name": "encre"}
+    attrs = {"session.id": session_id, "service.name": service_name or "encre"}
     gauges = [
         _gauge("encre.session.duration_s", summary.get("session_duration_s", 0), attrs, ts_ns),
         _gauge("encre.session.turns", summary.get("total_turns", 0), attrs, ts_ns),
@@ -109,7 +113,23 @@ def _otlp_payload(summary: dict[str, Any], session_id: str) -> dict[str, Any]:
     }
 
 
-def export_session_summary(summary: dict[str, Any], session_id: str) -> bool:
+def _metrics_endpoint(endpoint: str) -> str:
+    """Derive the OTLP metrics URL from a logs/summary endpoint."""
+    endpoint = (endpoint or "").strip()
+    if not endpoint:
+        return ""
+    if endpoint.endswith("/v1/logs"):
+        return endpoint[: -len("/v1/logs")] + "/v1/metrics"
+    return endpoint
+
+
+def export_session_summary(
+    summary: dict[str, Any],
+    session_id: str,
+    *,
+    endpoint: str = "",
+    service_name: str = "",
+) -> bool:
     """Fire-and-forget export of a session summary to the OTLP endpoint.
 
     Runs in a daemon thread; never raises.  Returns ``True`` when an export
@@ -118,18 +138,23 @@ def export_session_summary(summary: dict[str, Any], session_id: str) -> bool:
     Args:
         summary: The session summary produced by ``EncreTelemetry.flush``.
         session_id: The session identifier attached as a resource attribute.
+        endpoint: Explicit metrics endpoint; falls back to
+            ``ENCRE_OTEL_ENDPOINT`` when empty.
+        service_name: OTLP ``service.name``; defaults to ``encre``.
 
     Returns:
         True when the export thread was started, False when disabled or the
         summary is empty.
     """
-    endpoint = _endpoint()
+    endpoint = _metrics_endpoint(endpoint) or _endpoint()
     if not endpoint or not summary:
         return False
 
     def _post() -> None:
         try:
-            payload = json.dumps(_otlp_payload(summary, session_id)).encode("utf-8")
+            payload = json.dumps(
+                _otlp_payload(summary, session_id, service_name or "encre")
+            ).encode("utf-8")
             req = urllib.request.Request(
                 endpoint,
                 data=payload,
@@ -304,6 +329,24 @@ class OTLPExporter:
             self.flush()
         except Exception:
             logger.debug("[otlp] final flush failed", exc_info=True)
+
+    def export_summary(self, summary: dict[str, Any], session_id: str = "") -> bool:
+        """Export a session-summary metrics payload through this exporter.
+
+        Uses the configured endpoint and service name so the config-driven
+        path (``telemetry_otlp_*``) exports both logs and session metrics,
+        not only logs.  Fire-and-forget; never raises.
+        """
+        try:
+            return export_session_summary(
+                summary,
+                session_id or self._session_id,
+                endpoint=self._endpoint,
+                service_name=self._service_name,
+            )
+        except Exception:
+            logger.debug("[otlp] summary export failed", exc_info=True)
+            return False
 
 
 def build_otlp_exporter(config: Any, session_id: str = "") -> OTLPExporter | None:

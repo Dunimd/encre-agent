@@ -936,21 +936,25 @@ impl PySandboxSession {
     /// Spawn *argv* under the platform sandbox.
     ///
     /// Returns ``(session, isolation_level)`` where the level is one of
-    /// ``"appcontainer"``, ``"restricted_token"``, ``"landlock"``,
+    /// ``"appcontainer"``, ``"landlock"``,
     /// ``"sandbox_init"``, ``"job_object"`` or ``"none"`` (reported honestly:
     /// spawn never claims isolation it did not get).
     #[staticmethod]
     fn spawn(
+        py: Python<'_>,
         argv: Vec<String>,
         cwd: Option<String>,
         workspace: Option<String>,
     ) -> PyResult<(PySandboxSession, String)> {
-        let (session, level) = sandbox::SandboxSession::spawn(
-            &argv,
-            cwd.as_deref(),
-            workspace.as_deref(),
-        )
-        .map_err(|e| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(e))?;
+        let (session, level) = py
+            .allow_threads(|| {
+                sandbox::SandboxSession::spawn(
+                    &argv,
+                    cwd.as_deref(),
+                    workspace.as_deref(),
+                )
+            })
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(e))?;
         Ok((
             PySandboxSession {
                 stdout_buf: session.stdout_buffer(),

@@ -149,10 +149,6 @@ pub struct PrivilegePolicy {
     pub no_new_privs: bool,
     /// Drop all capabilities.
     pub drop_capabilities: bool,
-    /// Use a restricted token (Windows).
-    pub restricted_token: bool,
-    /// Force low integrity level (Windows).
-    pub low_integrity: bool,
 }
 
 impl Default for PrivilegePolicy {
@@ -160,8 +156,6 @@ impl Default for PrivilegePolicy {
         Self {
             no_new_privs: true,
             drop_capabilities: true,
-            restricted_token: true,
-            low_integrity: true,
         }
     }
 }
@@ -355,8 +349,6 @@ impl SandboxPolicy {
             privileges: PrivilegePolicy {
                 no_new_privs: false,
                 drop_capabilities: false,
-                restricted_token: false,
-                low_integrity: false,
             },
             ipc: IpcPolicy {
                 shm: true,
@@ -401,13 +393,20 @@ impl SandboxPolicy {
             || !(self.net.outbound && self.net.inbound && self.net.dns && self.net.unix_socket)
             || !(self.ipc.shm && self.ipc.semaphores && self.ipc.message_queues)
     }
+
+    /// Whether the policy asks for any Windows confinement at all (a
+    /// workspace or plugin root).  `SandboxPolicy::none()` — no root —
+    /// asks for none and keeps the plain spawn.
+    #[cfg(target_os = "windows")]
+    fn has_confinement(&self) -> bool {
+        !self.fs.read_paths.is_empty() || !self.fs.write_paths.is_empty()
+    }
 }
 
 /// Honest report of which controls actually took effect.
 #[derive(Debug, Clone, Default)]
 pub struct SandboxCapabilities {
-    /// `"appcontainer" | "restricted_token" | "landlock" | "sandbox_init" |
-    /// "job_object" | "none"`.
+    /// `"appcontainer" | "landlock" | "sandbox_init" | "job_object" | "none"`.
     pub isolation: String,
     pub fs: bool,
     pub net_outbound_block: bool,
@@ -430,7 +429,6 @@ impl SandboxCapabilities {
     fn level(&self) -> &'static str {
         match self.isolation.as_str() {
             "appcontainer" => "appcontainer",
-            "restricted_token" => "restricted_token",
             "landlock" => "landlock",
             "sandbox_init" => "sandbox_init",
             "job_object" => "job_object",
@@ -1625,9 +1623,8 @@ mod win {
         CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
     };
     use windows_sys::Win32::Security::{
-        ACL, GetLengthSid, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES,
-        SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT, TOKEN_ASSIGN_PRIMARY,
-        TOKEN_DUPLICATE, TOKEN_QUERY,
+        ACL, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES,
+        SUB_CONTAINERS_AND_OBJECTS_INHERIT,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_TRAVERSE,
@@ -1646,8 +1643,8 @@ mod win {
     };
     use windows_sys::Win32::System::Pipes::CreatePipe;
     use windows_sys::Win32::System::Threading::{
-        CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetExitCodeProcess,
-        InitializeProcThreadAttributeList, OpenProcessToken, ResumeThread, TerminateProcess,
+        CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
+        InitializeProcThreadAttributeList, ResumeThread, TerminateProcess,
         UpdateProcThreadAttribute, CREATE_NO_WINDOW, CREATE_SUSPENDED,
         CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, PROCESS_INFORMATION,
         PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
@@ -1658,19 +1655,23 @@ mod win {
     const STILL_ACTIVE: u32 = 259;
     const ALREADY_EXISTS: i32 = 0x8007_00B7u32 as i32;
 
-    // winnt.h mitigation policy flags.  Only the safe subset is enabled:
-    // dynamic-code prohibition and non-Microsoft DLL blocking are omitted so
-    // Python extensions and Node native modules keep working.
-    const MITIGATION_DEP: u64 = 0x0000_0001;
-    const MITIGATION_FORCE_RELOCATE: u64 = 0x0000_0100;
-    const MITIGATION_HEAP_TERMINATE: u64 = 0x0000_1000;
-    const MITIGATION_BOTTOM_UP_ASLR: u64 = 0x0001_0000;
-    const MITIGATION_HIGH_ENTROPY_ASLR: u64 = 0x0010_0000;
-    const MITIGATION_STRICT_HANDLES: u64 = 0x0100_0000;
-    const MITIGATION_WIN32K_DISABLE: u64 = 0x1000_0000;
-    const MITIGATION_EXTENSION_POINT_DISABLE: u64 = 0x2000_0000;
-    const MITIGATION_CFG: u64 = 0x0000_0002_0000_0000;
-    const MITIGATION_NO_REMOTE_IMAGE: u64 = 0x0000_0010_0000_0000;
+    // WinBase.h PROCESS_CREATION_MITIGATION_POLICY_* bit values (each policy
+    // owns a 4-bit slot at its bit offset, ALWAYS_ON = 0x1 in the slot).
+    // Only the safe subset is enabled:
+    // - PROHIBIT_DYNAMIC_CODE and BLOCK_NON_MICROSOFT_BINARIES are omitted so
+    //   Python extensions and Node native modules keep working;
+    // - WIN32K_SYSTEM_CALL_DISABLE is omitted because it makes every Win32k
+    //   syscall fail: user32.dll then cannot initialise inside the container
+    //   and PowerShell, whoami, where and every other user32-importing tool
+    //   dies at startup with STATUS_DLL_INIT_FAILED (0xC0000142).
+    const MITIGATION_DEP: u64 = 0x0000_0001;                    // 1 << 0
+    const MITIGATION_FORCE_RELOCATE: u64 = 0x0000_0100;         // 1 << 8
+    const MITIGATION_HEAP_TERMINATE: u64 = 0x0000_1000;         // 1 << 12
+    const MITIGATION_BOTTOM_UP_ASLR: u64 = 0x0001_0000;         // 1 << 16
+    const MITIGATION_HIGH_ENTROPY_ASLR: u64 = 0x0010_0000;      // 1 << 20
+    const MITIGATION_STRICT_HANDLES: u64 = 0x0100_0000;         // 1 << 24
+    const MITIGATION_EXTENSION_POINT_DISABLE: u64 = 0x0000_0001_0000_0000; // 1 << 32
+    const MITIGATION_CFG: u64 = 0x0000_0100_0000_0000;          // 1 << 40
 
     pub struct WinChild {
         pub process_handle: isize,
@@ -1839,9 +1840,149 @@ mod win {
         appcontainer_sid("Encre.Sandbox.Probe").is_some()
     }
 
+    /// Let an AppContainer child attach to the interactive window station and
+    /// desktop.
+    ///
+    /// Without this, user32.dll fails to initialise inside the container and
+    /// every user32-importing tool (PowerShell, whoami, where, ...) dies at
+    /// startup with STATUS_DLL_INIT_FAILED (0xC0000142): user32 needs a
+    /// desktop heap allocation, and the kernel refuses it while the
+    /// container SID has no READ access to WinSta0\\Default.  Only the
+    /// minimal read bits on the window station and desktop are granted --
+    /// no clipboard, no global atoms, no window-station mutation.
+    /// Best effort: a headless host without an interactive WinSta0 simply
+    /// skips the grant and the child keeps its pure-container UI isolation.
+    fn grant_desktop_access(sid: PSID) {
+        static DONE: OnceLock<Mutex<std::collections::HashSet<isize>>> = OnceLock::new();
+        let done = DONE.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
+        if let Ok(guard) = done.lock() {
+            if guard.contains(&(sid as isize)) {
+                return;
+            }
+        }
+        if let Ok(mut guard) = done.lock() {
+            guard.insert(sid as isize);
+        }
+        use windows_sys::Win32::Security::Authorization::{
+            GetSecurityInfo, SetSecurityInfo, SE_WINDOW_OBJECT,
+        };
+        use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+        use windows_sys::Win32::System::StationsAndDesktops::{
+            CloseDesktop, CloseWindowStation, OpenDesktopW, OpenWindowStationW, HDESK, HWINSTA,
+        };
+        const READ_CONTROL: u32 = 0x0002_0000;
+        const WRITE_DAC: u32 = 0x0004_0000;
+        const WINSTA_ENUMDESKTOPS: u32 = 0x0001;
+        const WINSTA_READATTRIBUTES: u32 = 0x0002;
+        const WINSTA_ENUMERATE: u32 = 0x0100;
+        const DESKTOP_READOBJECTS: u32 = 0x0001;
+        const DESKTOP_CREATEWINDOW: u32 = 0x0002;
+        const DESKTOP_ENUMERATE: u32 = 0x0040;
+        const DESKTOP_WRITEOBJECTS: u32 = 0x0080;
+
+        unsafe fn add_allow(handle: HANDLE, sid: PSID, access: u32) {
+            let mut old_dacl: *mut ACL = std::ptr::null_mut();
+            let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            let rc = GetSecurityInfo(
+                handle,
+                SE_WINDOW_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut old_dacl,
+                std::ptr::null_mut(),
+                &mut sd,
+            );
+            if rc != 0 || sd.is_null() {
+                return;
+            }
+            let mut entry: EXPLICIT_ACCESS_W = std::mem::zeroed();
+            entry.grfAccessPermissions = access;
+            entry.grfAccessMode = GRANT_ACCESS;
+            entry.grfInheritance = 0;
+            entry.Trustee.pMultipleTrustee = std::ptr::null_mut();
+            entry.Trustee.MultipleTrusteeOperation = NO_MULTIPLE_TRUSTEE;
+            entry.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+            entry.Trustee.TrusteeType = TRUSTEE_IS_UNKNOWN;
+            entry.Trustee.ptstrName = sid as *mut u16;
+            let mut new_dacl: *mut ACL = std::ptr::null_mut();
+            if SetEntriesInAclW(1, &entry, old_dacl, &mut new_dacl) == 0 {
+                SetSecurityInfo(
+                    handle,
+                    SE_WINDOW_OBJECT,
+                    DACL_SECURITY_INFORMATION,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    new_dacl,
+                    std::ptr::null(),
+                );
+                LocalFree(new_dacl as *mut c_void);
+            }
+            LocalFree(sd as *mut c_void);
+        }
+
+        let winsta_name = wide("WinSta0");
+        let desktop_name = wide("Default");
+        unsafe {
+            let winsta: HWINSTA = OpenWindowStationW(
+                winsta_name.as_ptr(),
+                0,
+                READ_CONTROL | WRITE_DAC,
+            );
+            if !winsta.is_null() {
+                add_allow(winsta, sid, WINSTA_READATTRIBUTES | WINSTA_ENUMDESKTOPS | WINSTA_ENUMERATE);
+                let desktop: HDESK = OpenDesktopW(
+                    desktop_name.as_ptr(),
+                    0,
+                    0,
+                    READ_CONTROL | WRITE_DAC,
+                );
+                if !desktop.is_null() {
+                    add_allow(
+                        desktop,
+                        sid,
+                        DESKTOP_READOBJECTS | DESKTOP_ENUMERATE | DESKTOP_CREATEWINDOW | DESKTOP_WRITEOBJECTS,
+                    );
+                    CloseDesktop(desktop);
+                }
+                CloseWindowStation(winsta);
+            }
+        }
+    }
+
     fn grant_path(path: &str, sid: PSID, access: u32, inherit: bool) -> bool {
+        // Memo of already-granted (sid, path, access, inherit) tuples.  Without
+        // it every spawn re-set the DACL and Windows re-propagated the
+        // inheritable ACE over the entire workspace tree.
+        static GRANTED: OnceLock<Mutex<std::collections::HashSet<(isize, String, u32, bool)>>> =
+            OnceLock::new();
+        let memo = GRANTED.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
+        let key = (sid as isize, path.to_string(), access, inherit);
+        if let Ok(guard) = memo.lock() {
+            if guard.contains(&key) {
+                return true;
+            }
+        }
+        let ok = grant_path_uncached(path, sid, access, inherit);
+        if ok {
+            if let Ok(mut guard) = memo.lock() {
+                guard.insert(key);
+            }
+        }
+        ok
+    }
+
+    fn grant_path_uncached(path: &str, sid: PSID, access: u32, inherit: bool) -> bool {
         if path.is_empty() || !std::path::Path::new(path).exists() {
             return false;
+        }
+        if !inherit {
+            // "This folder only": write the single ACE through a handle.
+            // SetNamedSecurityInfoW re-propagates every inheritable ACE in
+            // the DACL across the whole subtree, so granting a traverse-only
+            // ACE on `D:\` or any large ancestor directory takes minutes;
+            // handle-based SetSecurityInfo touches only this object.
+            return grant_this_folder(path, sid, access);
         }
         let path_w = wide(path);
         let mut old_dacl: *mut ACL = std::ptr::null_mut();
@@ -1905,86 +2046,203 @@ mod win {
         rc == 0
     }
 
-    fn grant_acl(policy: &SandboxPolicy, sid: PSID) {
+    /// Append one non-inheriting ACE for *sid* to the directory *path*.
+    ///
+    /// Uses ``NtSetSecurityObject`` on a ``WRITE_DAC`` handle.  Every Win32
+    /// wrapper (``SetNamedSecurityInfoW`` and even handle-based
+    /// ``SetSecurityInfo``) re-propagates the directory's inheritable ACEs
+    /// over its whole subtree -- tens of seconds on a large ancestor such as
+    /// a repo root or a projects folder.  The NT call writes exactly one ACE
+    /// and returns in microseconds.
+    fn grant_this_folder(path: &str, sid: PSID, access: u32) -> bool {
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
+        };
+        use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+        use windows_sys::Win32::Storage::FileSystem::{
+            CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ,
+            FILE_SHARE_WRITE, OPEN_EXISTING,
+        };
+        extern "system" {
+            fn NtSetSecurityObject(handle: HANDLE, info: u32, sd: *const c_void) -> i32;
+        }
+        const READ_CONTROL: u32 = 0x0002_0000;
+        const WRITE_DAC: u32 = 0x0004_0000;
+
+        let path_w = wide(path);
+        unsafe {
+            let handle = CreateFileW(
+                path_w.as_ptr(),
+                READ_CONTROL | WRITE_DAC,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS,
+                std::ptr::null_mut(),
+            );
+            if handle.is_null() || handle == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+                return false;
+            }
+            let mut old_dacl: *mut ACL = std::ptr::null_mut();
+            let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            let rc = GetSecurityInfo(
+                handle,
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut old_dacl,
+                std::ptr::null_mut(),
+                &mut sd,
+            );
+            if rc != 0 || sd.is_null() {
+                CloseHandle(handle);
+                return false;
+            }
+            let mut sddl_ptr: *mut u16 = std::ptr::null_mut();
+            let ok_sddl = ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                sd,
+                1,
+                DACL_SECURITY_INFORMATION,
+                &mut sddl_ptr,
+                std::ptr::null_mut(),
+            );
+            LocalFree(sd as *mut c_void);
+            if ok_sddl == 0 || sddl_ptr.is_null() {
+                CloseHandle(handle);
+                return false;
+            }
+            let mut len = 0usize;
+            while *sddl_ptr.add(len) != 0 {
+                len += 1;
+            }
+            let mut sddl = String::from_utf16_lossy(std::slice::from_raw_parts(sddl_ptr, len));
+            LocalFree(sddl_ptr as *mut c_void);
+
+            let mut sid_ptr: *mut u16 = std::ptr::null_mut();
+            if ConvertSidToStringSidW(sid, &mut sid_ptr) == 0 || sid_ptr.is_null() {
+                CloseHandle(handle);
+                return false;
+            }
+            let mut n = 0usize;
+            while *sid_ptr.add(n) != 0 {
+                n += 1;
+            }
+            let sid_text = String::from_utf16_lossy(std::slice::from_raw_parts(sid_ptr, n));
+            LocalFree(sid_ptr as *mut c_void);
+
+            sddl.push_str(&format!("(A;;0x{access:08x};;;{sid_text})"));
+            let sddl_w: Vec<u16> = sddl.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut new_sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl_w.as_ptr(),
+                1,
+                &mut new_sd,
+                std::ptr::null_mut(),
+            ) == 0
+            {
+                CloseHandle(handle);
+                return false;
+            }
+            let status = NtSetSecurityObject(handle, DACL_SECURITY_INFORMATION, new_sd as *const c_void);
+            LocalFree(new_sd as *mut c_void);
+            CloseHandle(handle);
+            status == 0
+        }
+    }
+
+    fn grant_acl(policy: &SandboxPolicy, sid: PSID) -> Result<(), String> {
         let read_access = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE | FILE_TRAVERSE;
         let write_access = FILE_GENERIC_READ
             | FILE_GENERIC_WRITE
             | FILE_GENERIC_EXECUTE
             | FILE_TRAVERSE;
 
+        // Extra read roots are best-effort: a policy carries interpreter
+        // prefixes and plugin grants the user cannot re-DACL, and losing one
+        // of them only hides that path from the child.
         for path in &policy.fs.read_paths {
-            let _ = grant_path(path, sid, read_access, true);
+            let _ = grant_ancestors(path, sid);
+            grant_path(path, sid, read_access, true);
         }
-        for path in policy.fs.write_paths.iter().chain(policy.fs.temp_paths.iter()) {
-            let _ = grant_path(path, sid, write_access, true);
-            grant_ancestors(path, sid);
+
+        // The kernel already hands every AppContainer child a private scratch
+        // directory as TEMP/TMP (``%LOCALAPPDATA%\\Packages\\<profile>\\AC\\Temp``),
+        // so the shared user temp tree is never granted: an inheritable ACE
+        // over it would propagate across hundreds of thousands of files.
+        let user_temp = std::env::temp_dir();
+
+        // The confinement root (first write path) is mandatory.  Without the
+        // traverse ACE on every ancestor, CreateProcessW would still start
+        // the child -- but with its working directory silently reset to
+        // ``C:\\`` and every relative path refused.  Report that as a
+        // confinement failure so the caller degrades honestly instead of
+        // launching a shell that cannot reach its own workspace.
+        for (index, path) in policy
+            .fs
+            .write_paths
+            .iter()
+            .chain(policy.fs.temp_paths.iter())
+            .enumerate()
+        {
+            let is_root = index == 0;
+            if std::path::Path::new(path).as_os_str() == user_temp.as_os_str() {
+                if is_root {
+                    return Err(format!(
+                        "workspace {path} is the shared user temp directory and cannot be confined"
+                    ));
+                }
+                continue;
+            }
+            match grant_ancestors(path, sid) {
+                Ok(()) => {}
+                Err(reason) if is_root => return Err(reason),
+                Err(_) => continue,
+            }
+            if !grant_path(path, sid, write_access, true) && is_root {
+                return Err(format!(
+                    "cannot grant workspace access to {path} for the AppContainer"
+                ));
+            }
         }
+        Ok(())
     }
 
-    /// Grant traverse-only access on every ancestor so AppContainer children
-    /// can walk to the granted subtree.
-    fn grant_ancestors(path: &str, sid: PSID) {
-        let mut current = std::path::Path::new(path).parent();
-        while let Some(dir) = current {
-            if let Some(dir) = dir.to_str() {
-                let _ = grant_path(dir, sid, FILE_TRAVERSE, false);
+    /// Grant list/traverse on every strict ancestor directory of *path*,
+    /// stopping below the volume root.
+    ///
+    /// Shells resolve a path by probing each prefix directory (PowerShell's
+    /// ``NativeFileExists`` runs ``FindFirstFileW`` on every ancestor, cmd's
+    /// ``cd`` and ``dir`` do the same), so a workspace nested below one or
+    /// more directories breaks ``Set-Location`` / ``Get-ChildItem`` / ``cd``
+    /// inside the container when the ancestors carry no ACE for the container
+    /// SID.  The ACE is non-inheriting "this folder only" RX: the child may
+    /// list the ancestor directory entry itself; nothing inside it becomes
+    /// readable or writable.  The volume root is skipped because a
+    /// non-elevated owner cannot rewrite its DACL (and PowerShell works
+    /// without it).
+    ///
+    /// Fails with the first ancestor that could not be granted.  An
+    /// unelevated user cannot re-DACL ``C:\\Users``, so a workspace inside
+    /// the user profile always reports here and degrades instead of
+    /// pretending to be confined.
+    fn grant_ancestors(path: &str, sid: PSID) -> Result<(), String> {
+        let ancestors: Vec<String> = std::path::Path::new(path)
+            .ancestors()
+            .skip(1)
+            .filter(|p| p.parent().is_some())
+            .filter_map(|p| p.to_str().map(|s| s.to_string()))
+            .collect();
+        for ancestor in ancestors {
+            if !grant_path(&ancestor, sid, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, false) {
+                return Err(format!(
+                    "cannot grant traverse on ancestor {ancestor} for AppContainer root {path} \
+                     (the current user cannot change that directory's DACL)"
+                ));
             }
-            current = dir.parent();
         }
-    }
-
-    fn create_restricted_token() -> Option<isize> {
-        use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
-        use windows_sys::Win32::Security::{
-            CreateRestrictedToken, SetTokenInformation, TokenIntegrityLevel, TOKEN_MANDATORY_LABEL,
-            DISABLE_MAX_PRIVILEGE,
-        };
-        use windows_sys::Win32::System::SystemServices::SE_GROUP_INTEGRITY;
-
-        unsafe {
-            let mut token: HANDLE = std::ptr::null_mut();
-            let access = TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY;
-            if OpenProcessToken(GetCurrentProcess(), access, &mut token) == 0 {
-                return None;
-            }
-            let mut restricted: HANDLE = std::ptr::null_mut();
-            let ok = CreateRestrictedToken(
-                token,
-                DISABLE_MAX_PRIVILEGE,
-                0,
-                std::ptr::null(),
-                0,
-                std::ptr::null(),
-                0,
-                std::ptr::null(),
-                &mut restricted,
-            );
-            CloseHandle(token);
-            if ok == 0 {
-                return None;
-            }
-
-            let low_w = wide("S-1-16-4096");
-            let mut low_sid: PSID = std::ptr::null_mut();
-            if ConvertStringSidToSidW(low_w.as_ptr(), &mut low_sid) != 0 {
-                let label = TOKEN_MANDATORY_LABEL {
-                    Label: SID_AND_ATTRIBUTES {
-                        Sid: low_sid,
-                        Attributes: SE_GROUP_INTEGRITY as u32,
-                    },
-                };
-                let size = std::mem::size_of::<TOKEN_MANDATORY_LABEL>() as u32
-                    + GetLengthSid(low_sid);
-                SetTokenInformation(
-                    restricted,
-                    TokenIntegrityLevel,
-                    &label as *const _ as *const c_void,
-                    size,
-                );
-                LocalFree(low_sid as *mut c_void);
-            }
-            Some(restricted as isize)
-        }
+        Ok(())
     }
 
     fn create_job(policy: &SandboxPolicy, process: HANDLE) -> isize {
@@ -2131,7 +2389,6 @@ mod win {
         policy: &SandboxPolicy,
     ) -> Result<Spawned, String> {
         let environment = resolved_env(policy, env);
-        let env_block = build_environment(&environment);
         let command_line = build_command_line(argv);
         let cwd_w = cwd.map(wide);
 
@@ -2149,11 +2406,18 @@ mod win {
 
         let mut app_sid: PSID = std::ptr::null_mut();
         if !workspace_key.is_empty() {
-            if let Some(sid) = appcontainer_sid(&workspace_key) {
-                app_sid = sid as PSID;
-                grant_acl(policy, app_sid);
+            let Some(sid) = appcontainer_sid(&workspace_key) else {
+                return Err(format!(
+                    "AppContainer profile unavailable for confinement root {workspace_key}"
+                ));
+            };
+            app_sid = sid as PSID;
+            if let Err(reason) = grant_acl(policy, app_sid) {
+                return Err(reason);
             }
+            grant_desktop_access(app_sid);
         }
+        let env_block = build_environment(&environment);
 
         let pipes = create_pipes().ok_or_else(|| "CreatePipe failed".to_string())?;
 
@@ -2164,25 +2428,21 @@ mod win {
         startup.StartupInfo.hStdOutput = pipes.stdout_write;
         startup.StartupInfo.hStdError = pipes.stderr_write;
 
-        // winnt.h mitigation policy flags.  WIN32K_DISABLE and
-        // EXTENSION_POINT_DISABLE are valid only for AppContainer children:
-        // passing them for a plain or restricted-token child makes
+        // EXTENSION_POINT_DISABLE is valid only for AppContainer children:
+        // passing it for a plain or restricted-token child makes
         // CreateProcessW reject the whole attribute list with
-        // ERROR_INVALID_PARAMETER (87).  That is exactly how a terminal spawn
-        // fails on hosts where the AppContainer profile cannot be created, so
-        // the mask is trimmed for the non-AppContainer paths below.
+        // ERROR_INVALID_PARAMETER (87), so the mask is trimmed for the
+        // non-AppContainer paths below.
         let mut mitigation: u64 = MITIGATION_DEP
             | MITIGATION_FORCE_RELOCATE
             | MITIGATION_HEAP_TERMINATE
             | MITIGATION_BOTTOM_UP_ASLR
             | MITIGATION_HIGH_ENTROPY_ASLR
             | MITIGATION_STRICT_HANDLES
-            | MITIGATION_WIN32K_DISABLE
-            | MITIGATION_EXTENSION_POINT_DISABLE
             | MITIGATION_CFG
-            | MITIGATION_NO_REMOTE_IMAGE;
+            | MITIGATION_EXTENSION_POINT_DISABLE;
         if app_sid.is_null() {
-            mitigation &= !(MITIGATION_WIN32K_DISABLE | MITIGATION_EXTENSION_POINT_DISABLE);
+            mitigation &= !MITIGATION_EXTENSION_POINT_DISABLE;
         }
 
         let capabilities = SECURITY_CAPABILITIES {
@@ -2296,81 +2556,37 @@ mod win {
         startup.lpAttributeList = attribute_list;
 
         let mut process_info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-        let mut token: HANDLE = std::ptr::null_mut();
-        let mut token_owned = false;
 
-        let created = if !app_sid.is_null() {
-            unsafe {
-                CreateProcessW(
-                    std::ptr::null(),
-                    command_line.as_ptr() as *mut u16,
-                    std::ptr::null(),
-                    std::ptr::null(),
-                    1,
-                    CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW
-                        | EXTENDED_STARTUPINFO_PRESENT,
-                    env_block.as_ptr() as *const c_void,
-                    cwd_w.as_ref().map_or(std::ptr::null(), |value| value.as_ptr()),
-                    &startup.StartupInfo as *const STARTUPINFOW,
-                    &mut process_info,
-                )
-            }
-        } else if policy.privileges.restricted_token {
-            let restricted = create_restricted_token();
-            match restricted {
-                Some(handle) => {
-                    token = handle as HANDLE;
-                    token_owned = true;
-                    unsafe {
-                        windows_sys::Win32::System::Threading::CreateProcessAsUserW(
-                            token,
-                            std::ptr::null(),
-                            command_line.as_ptr() as *mut u16,
-                            std::ptr::null(),
-                            std::ptr::null(),
-                            1,
-                            CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW
-                                | EXTENDED_STARTUPINFO_PRESENT,
-                            env_block.as_ptr() as *const c_void,
-                            cwd_w.as_ref().map_or(std::ptr::null(), |value| value.as_ptr()),
-                            &startup.StartupInfo as *const STARTUPINFOW,
-                            &mut process_info,
-                        )
-                    }
-                }
-                None => 0,
-            }
-        } else {
-            0
-        };
-
-        let created = if created == 0 {
-            unsafe {
-                CreateProcessW(
-                    std::ptr::null(),
-                    command_line.as_ptr() as *mut u16,
-                    std::ptr::null(),
-                    std::ptr::null(),
-                    1,
-                    CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW
-                        | EXTENDED_STARTUPINFO_PRESENT,
-                    env_block.as_ptr() as *const c_void,
-                    cwd_w.as_ref().map_or(std::ptr::null(), |value| value.as_ptr()),
-                    &startup.StartupInfo as *const STARTUPINFOW,
-                    &mut process_info,
-                )
-            }
-        } else {
-            created
+        // The AppContainer branch is the only confined Windows path.  A
+        // policy that asked for a confinement root but could not obtain an
+        // AppContainer SID fails closed: running it under a plain
+        // CreateProcessW would report a confinement that does not exist.
+        // A policy with no root at all (SandboxPolicy::none -- no workspace
+        // bound) keeps the plain spawn.
+        if app_sid.is_null() && policy.has_confinement() {
+            unsafe { DeleteProcThreadAttributeList(attribute_list) };
+            return Err(format!(
+                "AppContainer profile unavailable for confinement root {workspace_key}"
+            ));
+        }
+        let created = unsafe {
+            CreateProcessW(
+                std::ptr::null(),
+                command_line.as_ptr() as *mut u16,
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+                CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW
+                    | EXTENDED_STARTUPINFO_PRESENT,
+                env_block.as_ptr() as *const c_void,
+                cwd_w.as_ref().map_or(std::ptr::null(), |value| value.as_ptr()),
+                &startup.StartupInfo as *const STARTUPINFOW,
+                &mut process_info,
+            )
         };
 
         unsafe {
             DeleteProcThreadAttributeList(attribute_list);
-        }
-        if token_owned {
-            unsafe {
-                CloseHandle(token);
-            }
         }
         if created == 0 {
             return Err(format!(
@@ -2415,10 +2631,6 @@ mod win {
             caps.device_isolation = true;
             caps.persistence_blocked = true;
             caps.mechanisms.push("appcontainer".to_string());
-        } else if token_owned {
-            caps.isolation = "restricted_token".to_string();
-            caps.privilege_restriction = true;
-            caps.mechanisms.push("restricted_token".to_string());
         } else if job_handle != 0 {
             caps.isolation = "job_object".to_string();
         }
@@ -2444,6 +2656,9 @@ mod win {
             capabilities: caps,
         })
     }
+
+    #[cfg(test)]
+    mod tests;
 }
 
 // ── Output decoding ──────────────────────────────────────────────
@@ -2557,3 +2772,6 @@ pub fn sandbox_write_file(path: &str, content: &str) -> Result<bool, String> {
 
     Ok(true)
 }
+
+#[cfg(test)]
+mod tests;

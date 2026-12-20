@@ -56,7 +56,9 @@ from pathlib import Path
 from typing import Any
 
 from encre import get_data_dir
-from encre.server.session_manager import EMBER_SESSION_ID
+from encre.secure_io import read_json
+from encre.server.session_manager import FIRMIANA_SESSION_ID
+from encre.session_inventory import is_autonomy_session_meta, iter_session_records
 
 logger = logging.getLogger("encre.server.datacenter")
 
@@ -283,8 +285,13 @@ def _survey_uncached() -> dict[str, Any]:
             "sessions": [(root / "sessions", "dirs")],
             "workspaces": [(root / "workspaces", "dirs")],
             "subagents": [(root / "sub_agents", "dirs")],
-            "autohistory": [(root / "runtime" / "automation_history.json", "file")],
-            "jobs": [(root / "runtime" / "jobs.json", "file")],
+            # Automation history is the scheduler's durable run ledger: one
+            # ``scheduler_run`` record per firing.  The legacy
+            # ``runtime/automation_history.json`` document is migrated into it
+            # and deleted, so counting the old file would report a permanent
+            # zero.  The ledger also carries other execution kinds, so this is
+            # an upper bound on the module's row count, never a fabricated one.
+            "autohistory": [root_tree("execution")],
         },
         "system": {
             "keyfile": [(root / "keys" / "keyfile", "file")],
@@ -620,32 +627,12 @@ _BROWSER_ROW_READERS = {
 
 # Desktop sessions are spread over several stores that all follow the same
 # layout (``index.json`` summary table + one directory per session carrying
-# an encrypted ``meta.json``): the global tree, the gateway's adapter tree,
-# and one tree per registered Workspace workspace.  The sessions module page spans
-# Workspace workspace.  The sessions module page spans all of them so the
-# operator sees every conversation the app holds, archived sessions included.
-_EXCLUDED_SESSION_CHANNELS = frozenset({"automation", "sub_agent", "ember"})
-
-
-def _is_autonomy_session_meta(meta_metadata: Any) -> bool:
-    """Mirror of ``SessionManager._is_autonomy_session_meta``.
-
-    Self-produced sessions (the diurnal-autonomy IDLE self-runs) are stamped
-    ``origin=autonomy`` plus ``origin_run``.  They never enter the user-facing
-    conversation surface, so they must not appear in the data center's session
-    table either -- the evolution graph is their only entry point.
-
-    Args:
-        meta_metadata: The ``metadata`` bag decoded from ``meta.json``.
-
-    Returns:
-        ``True`` when the bag marks a machine-initiated session.
-    """
-    if not isinstance(meta_metadata, dict):
-        return False
-    if str(meta_metadata.get("origin") or "") == "autonomy":
-        return True
-    return bool(str(meta_metadata.get("origin_run") or "").strip())
+# an encrypted ``meta.json``): the global tree and one tree per registered
+# workspace.  The sessions module page spans all of them so the operator sees
+# every conversation the app holds, archived sessions included.
+# Which of those directories is a real conversation -- and therefore which of
+# them every count in the app includes -- is decided in one place:
+# :mod:`encre.session_inventory`.
 
 
 def _iter_sessions_stores(root: Path) -> Any:
@@ -700,22 +687,21 @@ def _session_source_fields(source: Any) -> tuple[str, str]:
 def _rows_for_sessions(root: Path) -> list[dict[str, Any]]:
     """Project every session store into presentation rows.
 
-    One row per session directory with a readable ``meta.json``, drawn from
-    every store :func:`_iter_sessions_stores` yields, **archived sessions
-    included** -- the data center is the inspection surface where a hidden
-    session must still be visible.  Four machine-initiated or hollow kinds
-    are excluded to match the authoritative listing semantics in
-    ``protocol/handlers/sessions.py``: routing channels (``automation``,
-    ``sub_agent``), autonomy self-runs, ephemeral temp chats, and sessions
-    with no recorded message at all (an opened-and-never-used shell is not
-    a conversation).
+    One row per conversation in every store :func:`_iter_sessions_stores`
+    yields, **archived sessions included** -- the data center is the
+    inspection surface where a hidden session must still be visible.  Which
+    directories count as conversations (no empty shells, no temp chats, no
+    machine-initiated runs) is decided by
+    :func:`encre.session_inventory.iter_session_records` -- the same authority
+    behind every other session figure in the app, so the data center can never
+    disagree with Settings or the sidebar.
 
     Fields come primarily from ``meta.json`` (the per-session truth that is
     rewritten on every save); the store's encrypted ``index.json`` is the
-    fallback for rows whose meta lacks a field.  A directory without a
-    readable ``meta.json`` is skipped rather than given a synthetic row:
-    fabricating one would put a phantom conversation in a table whose whole
-    contract is "directly observable on disk".
+    fallback for fields the meta bag lacks.  A directory without a readable
+    ``meta.json`` is skipped rather than given a synthetic row: fabricating
+    one would put a phantom conversation in a table whose whole contract is
+    "directly observable on disk".
 
     Args:
         root: The data root.
@@ -725,67 +711,53 @@ def _rows_for_sessions(root: Path) -> list[dict[str, Any]]:
         value (``normal`` / ``workspace`` / platform name) so the
         filter dropdown shows exactly what the store holds.
     """
-    from encre.secure_io import read_json
-
     rows: list[dict[str, Any]] = []
     for store in _iter_sessions_stores(root):
-        if not store.is_dir():
-            continue
-        # The encrypted summary table: fallback field source and the only
-        # source of the cached preview.  An absent or undecodable file becomes
-        # an empty map.
-        index: dict[str, Any] = {}
-        raw_index = read_json(store / "index.json")
-        if isinstance(raw_index, dict):
-            index = raw_index
-        try:
-            with os.scandir(store) as it:
-                children = [e for e in it if e.is_dir(follow_symlinks=False)]
-        except OSError:
-            continue
-        for entry in children:
-            sid = entry.name
-            if sid.startswith(".") or sid == EMBER_SESSION_ID:
-                continue
-            meta = read_json(Path(entry.path) / "meta.json")
-            if not isinstance(meta, dict):
-                continue
-            md = meta.get("metadata") if isinstance(meta.get("metadata"), dict) else {}
-            if md.get("temp_chat"):
-                continue
-            idx = index.get(sid) if isinstance(index.get(sid), dict) else {}
-            channel = str(md.get("channel") or idx.get("channel") or "normal")
-            if channel in _EXCLUDED_SESSION_CHANNELS:
-                continue
-            if _is_autonomy_session_meta(md):
-                continue
-            created = meta.get("created_at") or idx.get("created_at") or 0
-            updated = meta.get("updated_at") or idx.get("last_active") or created
-            msg_count = meta.get("message_count")
-            if msg_count is None:
-                msg_count = idx.get("message_count") or 0
-            # A session with no recorded message is an empty shell (opened
-            # and never used), not a real conversation: it joins no listing,
-            # no filter option, and no count.
-            if int(msg_count) <= 0:                continue
+        for rec in iter_session_records(store, skip_ids=(FIRMIANA_SESSION_ID,)):
+            md = rec["meta"]
+            idx = rec["index"]
             platform, source_text = _session_source_fields(md.get("source"))
             ws_path = str(md.get("workspace") or idx.get("workspace") or "")
+            ws_norm = ws_path.replace("\\", "/").rstrip("/")
             rows.append(
                 {
-                    "id": sid,
-                    "name": str(md.get("name") or idx.get("name") or sid[:12]),
-                    "channel": channel,
+                    "id": rec["id"],
+                    "name": rec["name"],
+                    "channel": rec["channel"],
                     "source": source_text,
                     "platform": platform,
-                    "workspace": ws_path.replace("\\", "/").rstrip("/").rpartition("/")[2],
-                    "ws_path": ws_path.replace("\\", "/"),
-                    "archived": bool(md.get("archived") or idx.get("archived")),
-                    "messages": int(msg_count),
-                    "created": created,
-                    "updated": updated,
+                    "workspace": ws_norm.rpartition("/")[2],
+                    "ws_path": ws_norm,
+                    "archived": rec["archived"],
+                    "messages": rec["messages"],
+                    "created": rec["created"],
+                    "updated": rec["updated"],
                 }
             )
     rows.sort(key=lambda r: r["updated"], reverse=True)
+    return rows
+
+
+def _sessions_cached(root: Path) -> list[dict[str, Any]]:
+    """Every session row, replayed from the TTL cache while it is warm.
+
+    The sessions table and the workspace list read the same projection, so one
+    scan of every store's ``meta.json`` serves both pages: opening the
+    workspaces module right after the sessions module costs nothing, and the
+    two lists can never disagree about what a session holds.
+
+    Args:
+        root: The data root.
+
+    Returns:
+        The rows :func:`_rows_for_sessions` produced, newest-activity first.
+    """
+    global _session_rows_cache
+    now = time.monotonic()
+    if _session_rows_cache is not None and now - _session_rows_cache[0] < _CACHE_TTL:
+        return _session_rows_cache[1]
+    rows = _rows_for_sessions(root)
+    _session_rows_cache = (now, rows)
     return rows
 
 
@@ -794,44 +766,43 @@ def _rows_for_workspaces(root: Path) -> list[dict[str, Any]]:
 
     The display name comes from the encrypted workspace registry (the same
     source the sidebar uses), never from the ``workspaces/<id>`` directory name,
-    which is a storage key, not a name.  One row per registry entry; the
-    conversation count is the number of session dirs with a readable
-    ``meta.json`` under that workspace's ``workspaces/<id>/sessions``, and
-    ``updated`` is the newest such meta mtime -- a workspace's activity equals
-    its conversations' activity.  ``created`` is the registry's own
-    ``created_at`` (the record's own timestamp, not a stat guess).
+    which is a storage key, not a name.  One row per registry entry.
+
+    ``messages`` is how many messages that workspace really holds: the sum over
+    the sessions :func:`_rows_for_sessions` accepted, grouped by the workspace
+    path it recorded.  That reader drops empty shells, temp chats and
+    machine-initiated runs, so a workspace whose ``sessions`` tree only holds
+    never-used directories reports ``0`` -- the figure is messages, never a
+    folder count.  ``updated`` is the newest activity among those conversations,
+    so a workspace with no conversation sorts last.  ``created`` is the
+    registry's own ``created_at`` (the record's own timestamp, not a stat guess).
 
     Args:
-        root: The data root (unused; the registry resolves its own paths).
+        root: The data root.
 
     Returns:
-        Rows sorted newest-activity first; a workspace with no conversations
-        sorts last with an em-dash timestamp.
+        Rows sorted newest-activity first.
     """
-    del root  # the workspace registry resolves its own paths
-    from encre.protocol.handlers.workspace_store import _get_workspace_dir, _load_workspaces
+    from encre.protocol.handlers.workspace_store import _load_workspaces
+
+    held: dict[str, tuple[int, int]] = {}
+    for row in _sessions_cached(root):
+        key = str(row.get("ws_path") or "")
+        if not key:
+            continue
+        messages, updated = held.get(key, (0, 0))
+        held[key] = (
+            messages + int(row.get("messages") or 0),
+            max(updated, int(row.get("updated") or 0)),
+        )
 
     rows: list[dict[str, Any]] = []
     for ws in _load_workspaces():
         ws_id = str(ws.get("id") or "")
         if not ws_id:
             continue
-        ws_dir = Path(_get_workspace_dir(ws_id))
-        count = 0
-        updated = 0.0
-        try:
-            with os.scandir(ws_dir / "sessions") as it:
-                for entry in it:
-                    if entry.name.startswith(".") or not entry.is_dir(follow_symlinks=False):
-                        continue
-                    try:
-                        st = (Path(entry.path) / "meta.json").stat()
-                    except OSError:
-                        continue
-                    count += 1
-                    updated = max(updated, st.st_mtime)
-        except OSError:
-            pass
+        path = str(ws.get("path") or "").replace("\\", "/").rstrip("/")
+        messages, updated = held.get(path, (0, 0))
         rows.append(
             {
                 "id": ws_id,
@@ -840,31 +811,242 @@ def _rows_for_workspaces(root: Path) -> list[dict[str, Any]]:
                 "source": "",
                 "platform": "",
                 "workspace": str(ws.get("name") or ws_id),
-                "path": str(ws.get("path") or "").replace("\\", "/"),
+                "path": path,
                 "archived": False,
-                "messages": count,
+                "messages": messages,
                 "created": int(float(ws.get("created_at") or 0)),
-                "updated": int(updated),
+                "updated": updated,
             }
         )
     rows.sort(key=lambda r: r["updated"], reverse=True)
     return rows
 
 
+# --- sub-agent records ------------------------------------------------------
+#
+# Sub-agent runs live in their own tree, ``<data>/sub_agents/<sid>/``, holding
+# one ``turn_NNNN.json`` per turn and no ``meta.json`` (see
+# ``encre.loop.sub_agent``).  So a row's identity is the directory name and its
+# task is the first user message of turn 0 -- both read from disk, neither
+# synthesised.  Turns are decrypted through the same reader the session trace
+# uses (:func:`_read_turn_messages`), so a run the trace can open is a run this
+# table counts.
+
+#: A sub-agent directory holds nothing but turn files.
+_SUBAGENT_TURN_RE = re.compile(r"^turn_\d{4}\.json$")
+
+#: One-line task text (the leading cell of the table, not a transcript).
+_TASK_CLIP = 160
+
+#: Settled result text on an automation row.
+_RESULT_CLIP = 240
+
+
+def _session_names(root: Path) -> dict[str, str]:
+    """Map every known session id to its display name.
+
+    The sub-agent and automation records are grouped by the agent or task that
+    produced them, and the grouping label is that owner's own name. Reading it
+    from the cached session rows costs nothing extra: the sessions module has
+    already scanned them, so both surfaces speak one vocabulary.
+
+    Args:
+        root: The data root.
+
+    Returns:
+        Session id to display name. Missing names are absent, never invented.
+    """
+    return {
+        str(row.get("id") or ""): str(row.get("name") or "")
+        for row in _sessions_cached(root)
+        if row.get("id")
+    }
+
+
+def _first_user_text(messages: list[dict[str, Any]]) -> str:
+    """Return the first user message's text, flattened and clipped.
+
+    Args:
+        messages: Decoded messages of one turn file.
+
+    Returns:
+        The task line for a table cell, or ``""`` when the turn holds no
+        user message (a run that never got past the system prompt).
+    """
+    for msg in messages:
+        if str(msg.get("role") or "") != "user":
+            continue
+        text = " ".join(_message_text(msg.get("content")).split())
+        if text:
+            return text[:_TASK_CLIP]
+    return ""
+
+
+def _rows_for_subagents(root: Path) -> list[dict[str, Any]]:
+    """Project every persisted sub-agent run into one table row.
+
+    Args:
+        root: The data root.
+
+    Returns:
+        Rows newest-activity first.  ``messages`` is the real message count
+        across the run's turns (``0`` when no turn decodes), ``turns`` the
+        number of turn files, ``updated`` the newest turn's mtime.  ``name``
+        falls back to the directory name -- the run's own id -- rather than an
+        invented label.
+    """
+    rows: list[dict[str, Any]] = []
+    dirs: list[Path] = []
+    try:
+        with os.scandir(root / "sub_agents") as it:
+            for entry in it:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        dirs.append(Path(entry.path))
+                except OSError:
+                    continue
+    except OSError:
+        return rows
+
+    names = _session_names(root)
+    for directory in dirs:
+        try:
+            turns = sorted(
+                p
+                for p in directory.iterdir()
+                if p.is_file() and _SUBAGENT_TURN_RE.match(p.name)
+            )
+        except OSError:
+            continue
+        meta = read_json(directory / "meta.json") or {}
+        md = meta.get("metadata") if isinstance(meta, dict) else None
+        md = md if isinstance(md, dict) else {}
+        # Machine-initiated runs (the diurnal-autonomy heartbeat, Firmiana's
+        # own maintenance) are not delegations from a conversation: they belong
+        # to the evolution graph, not to the sub-agent records -- the very rule
+        # `encre.session_inventory` applies to the sessions list, reused here so
+        # both surfaces exclude the same runs.
+        if is_autonomy_session_meta(md):
+            continue
+        messages = 0
+        task = ""
+        stamps: list[float] = []
+        for index, turn in enumerate(turns):
+            decoded = _read_turn_messages(turn)
+            messages += len(decoded)
+            if index == 0:
+                task = _first_user_text(decoded)
+            try:
+                stamps.append(turn.stat().st_mtime)
+            except OSError:
+                continue
+        # The delegating agent, when the run was saved after the link started
+        # being stamped into the session metadata. Runs written before that
+        # keep ``owner`` empty -- the page groups them under "unknown", never
+        # under a guessed parent.
+        owner = str(md.get("parent_session_id") or "")
+        rows.append(
+            {
+                "id": directory.name,
+                "name": task or directory.name,
+                "messages": messages,
+                "turns": len(turns),
+                "created": int(min(stamps)) if stamps else 0,
+                "updated": int(max(stamps)) if stamps else 0,
+                "owner": owner,
+                "owner_name": names.get(owner, "") if owner else "",
+            }
+        )
+    rows.sort(key=lambda r: r["updated"], reverse=True)
+    return rows
+
+
+def _rows_for_autohistory(root: Path) -> list[dict[str, Any]]:
+    """Project every settled scheduler firing into one automation-history row.
+
+    Automation history is no longer a JSON document: the scheduler settles each
+    firing as a ``scheduler_run`` record in the durable execution ledger
+    (``<data>/execution/<sha256(execution_id)>.json``) and the automation panel
+    projects those records back into rows.  This reader uses that very
+    projection (:meth:`encre.scheduler_models.JobExecution.from_record`), so
+    the data center cannot disagree with the panel about a run's task name,
+    state or result.
+
+    Other execution kinds share the same ledger (DAG runs, task executions), so
+    only ``scheduler_run`` records are listed here -- the ledger's file count is
+    an upper bound, never this module's row count.
+
+    Args:
+        root: The data root.
+
+    Returns:
+        Rows newest-firing first.  ``time`` is the firing's start time in epoch
+        seconds, ``result`` the settled text clipped for a table cell, and
+        ``state`` the record's own label (``COMPLETED`` / ``FAILED`` / ...) --
+        the wire value the panel localises, never a translated guess.
+    """
+    try:
+        from encre.execution.kernel import ExecutionKernel
+        from encre.scheduler_models import JobExecution
+    except Exception:
+        logger.warning("datacenter: automation history reader unavailable", exc_info=True)
+        return []
+
+    try:
+        records = ExecutionKernel(root=str(root / "execution")).list_records()
+    except Exception:
+        logger.warning("datacenter: failed to read the execution ledger", exc_info=True)
+        return []
+
+    rows: list[dict[str, Any]] = []
+    for record in records:
+        if record.kind != "scheduler_run":
+            continue
+        entry = JobExecution.from_record(record)
+        result = " ".join(str(entry.result or "").split())
+        if len(result) > _RESULT_CLIP:
+            result = result[:_RESULT_CLIP] + "…"
+        rows.append(
+            {
+                "id": entry.execution_id,
+                "name": entry.name or entry.job_id or entry.execution_id,
+                "state": entry.state,
+                "result": result,
+                "time": int(entry.time or 0),
+                "job_id": entry.job_id,
+                "session_id": entry.session_id or "",
+                "fail_count": entry.fail_count,
+                # The task a firing belongs to: the job id when the record
+                # still names one (it survives the job's deletion), otherwise
+                # the stored name, otherwise the record's own id -- so a
+                # deleted task still groups its own history together.
+                "owner": entry.job_id or entry.name or entry.execution_id,
+                "owner_name": entry.name or entry.job_id,
+            }
+        )
+    rows.sort(key=lambda r: r["time"], reverse=True)
+    return rows
+
+
 _ROW_READERS = {
     **_BROWSER_ROW_READERS,
-    "sessions": _rows_for_sessions,
+    # The cached reader: the workspaces list projects the very same rows, so
+    # one scan serves both pages.
+    "sessions": _sessions_cached,
     "workspaces": _rows_for_workspaces,
+    "subagents": _rows_for_subagents,
+    "autohistory": _rows_for_autohistory,
 }
 
 
 def module_rows(module_id: str) -> dict[str, Any]:
     """Serve one module's records for the data-center module page.
 
-    The browser stores and the sessions module have readers; every other
-    module returns ``unsupported: true`` and the page keeps its open-folder
-    action until its reader lands.  A missing store yields an empty row set
-    -- it is a truthful zero, never fabricated data.
+    The browser stores, the sessions list and the two runtime record stores
+    (sub-agent runs, automation history) have readers; every other module
+    returns ``unsupported: true`` and the page keeps its open-folder action
+    until its reader lands.  A missing store yields an empty row set -- it is a
+    truthful zero, never fabricated data.
 
     Args:
         module_id: Registry id from the ``datacenter_module`` frame, already
@@ -882,18 +1064,7 @@ def module_rows(module_id: str) -> dict[str, Any]:
     reader = _ROW_READERS.get(module_id)
     if reader is None:
         return {"id": module_id, "unsupported": True, "rows": [], "total": 0}
-    global _session_rows_cache
-    if reader is _rows_for_sessions:
-        # The session table reads every store's meta.json; repeated opens of
-        # the page replay the cached projection for the TTL window.
-        now = time.monotonic()
-        if _session_rows_cache is not None and now - _session_rows_cache[0] < _CACHE_TTL:
-            rows = _session_rows_cache[1]
-        else:
-            rows = reader(root)
-            _session_rows_cache = (now, rows)
-    else:
-        rows = reader(root)
+    rows = reader(root)
     total = len(rows)
     truncated = total > _MAX_ROWS
     return {
@@ -957,11 +1128,21 @@ def _find_session_dir(root: Path, sid: str) -> Path | None:
         The first existing directory named *sid* under any store
         :func:`_iter_sessions_stores` yields, otherwise ``None``.
     """
+    candidates: list[Path] = []
     for store in _iter_sessions_stores(root):
         cand = store / sid
         if cand.is_dir() and not cand.is_symlink():
+            candidates.append(cand)
+    # Firmiana's autonomous runs may also live under
+    # ``<data>/sub_agents/<autonomy-...>``; prefer whichever directory actually
+    # holds persisted turn files instead of stopping at an empty placeholder.
+    sub = root / "sub_agents" / sid
+    if sub.is_dir() and not sub.is_symlink():
+        candidates.append(sub)
+    for cand in candidates:
+        if (cand / "meta.json").is_file() or any(cand.glob("turn_*.json")):
             return cand
-    return None
+    return candidates[0] if candidates else None
 
 
 def _read_turn_messages(fpath: Path) -> list[dict[str, Any]]:
