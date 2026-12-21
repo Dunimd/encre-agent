@@ -89,6 +89,7 @@ import dataclasses
 import faulthandler
 import html as _html
 import inspect
+import io
 import json
 import logging
 import os
@@ -372,6 +373,7 @@ async def _shutdown_abandoned_app(app) -> None:
 import os
 
 from encre.pluginapi import Platform, PlatformConfig
+from encre.pluginapi.fs import read_bytes, read_text, write_text
 from encre.pluginapi.gateway import (
     _TEXT_INJECT_EXTENSIONS,
     SUPPORTED_DOCUMENT_TYPES,
@@ -422,7 +424,7 @@ def atomic_replace(path, data, *args, **kwargs):
     from pathlib import Path
 
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_text(path, json.dumps(data, ensure_ascii=False, indent=2))
 
 
 env_float = lambda n, d: float(os.environ.get(n, d))
@@ -3714,8 +3716,7 @@ class TelegramAdapter(BasePlatformAdapter):
 
             import yaml as _yaml
 
-            with open(config_path, "r", encoding="utf-8") as f:
-                config = _yaml.safe_load(f) or {}
+            config = _yaml.safe_load(read_text(config_path)) or {}
 
             # Navigate to platforms.telegram.extra.dm_topics, creating the path
             # when a named delivery target asks us to create a topic that was
@@ -6810,9 +6811,7 @@ class TelegramAdapter(BasePlatformAdapter):
 
             home = get_data_dir()
             response_path = home / ".update_response"
-            tmp = response_path.with_suffix(".tmp")
-            tmp.write_text(answer)
-            tmp.replace(response_path)
+            write_text(response_path, answer)
             logger.info("Telegram update prompt answered '%s' by user %s", answer, getattr(query.from_user, "id", "unknown"))
         except Exception as exc:
             logger.error("Failed to write update response from callback: %s", exc)
@@ -7013,7 +7012,9 @@ class TelegramAdapter(BasePlatformAdapter):
             # (~5 min+), which then show 0:00 in the player.
             _duration_secs = await asyncio.to_thread(_probe_voice_duration_seconds, audio_path)
 
-            with open(audio_path, "rb") as audio_file:
+            audio_file = io.BytesIO(read_bytes(audio_path))
+            audio_file.name = os.path.basename(audio_path)
+            with audio_file:
                 ext = os.path.splitext(audio_path)[1].lower()
                 # .ogg / .opus files -> send as voice (round playable bubble)
                 if ext in {".ogg", ".opus"}:
@@ -7162,7 +7163,8 @@ class TelegramAdapter(BasePlatformAdapter):
                                 local_path,
                             )
                             continue
-                        fh = open(local_path, "rb")
+                        fh = io.BytesIO(read_bytes(local_path))
+                        fh.name = os.path.basename(local_path)
                         opened_files.append(fh)
                         media.append(InputMediaPhoto(media=fh, caption=caption))
                     else:
@@ -7250,7 +7252,9 @@ class TelegramAdapter(BasePlatformAdapter):
             thread_kwargs = self._thread_kwargs_for_send(
                 chat_id, _thread, metadata, reply_to_message_id=reply_to_id, reply_to_mode=self._reply_to_mode
             )
-            with open(image_path, "rb") as image_file:
+            image_file = io.BytesIO(read_bytes(image_path))
+            image_file.name = os.path.basename(image_path)
+            with image_file:
                 msg = await self._send_with_dm_topic_reply_anchor_retry(
                     self._bot.send_photo,
                     {
@@ -7336,7 +7340,9 @@ class TelegramAdapter(BasePlatformAdapter):
                 chat_id, _thread, metadata, reply_to_message_id=reply_to_id, reply_to_mode=self._reply_to_mode
             )
 
-            with open(file_path, "rb") as f:
+            f = io.BytesIO(read_bytes(file_path))
+            f.name = os.path.basename(file_path)
+            with f:
                 msg = await self._send_with_dm_topic_reply_anchor_retry(
                     self._bot.send_document,
                     {
@@ -7384,7 +7390,9 @@ class TelegramAdapter(BasePlatformAdapter):
             thread_kwargs = self._thread_kwargs_for_send(
                 chat_id, _thread, metadata, reply_to_message_id=reply_to_id, reply_to_mode=self._reply_to_mode
             )
-            with open(video_path, "rb") as f:
+            f = io.BytesIO(read_bytes(video_path))
+            f.name = os.path.basename(video_path)
+            with f:
                 msg = await self._send_with_dm_topic_reply_anchor_retry(
                     self._bot.send_video,
                     {
@@ -9479,8 +9487,7 @@ class TelegramAdapter(BasePlatformAdapter):
 
             import yaml as _yaml
 
-            with open(config_path, "r", encoding="utf-8") as f:
-                config = _yaml.safe_load(f) or {}
+            config = _yaml.safe_load(read_text(config_path)) or {}
 
             dm_topics = config.get("platforms", {}).get("telegram", {}).get("extra", {}).get("dm_topics", [])
             if not dm_topics:

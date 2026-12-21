@@ -43,8 +43,10 @@ _SOURCES: tuple[str, ...] = (
     "encre.memdir.layers",
     "encre.memdir.recall",
     "encre.memdir.judgment",
+    "encre.memdir.system",
     "encre.memdir.age",
     "encre.memdir._memdir_models",
+    "encre.improve.evolution.engine",
     "encre.config",
     "encre.paths",
 )

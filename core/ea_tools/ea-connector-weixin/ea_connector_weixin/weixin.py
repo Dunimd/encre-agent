@@ -108,6 +108,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 CRYPTO_AVAILABLE = True
 
 from encre.pluginapi import Platform, PlatformConfig
+from encre.pluginapi.fs import read_bytes
 from encre.pluginapi.gateway import MessageDeduplicator
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
@@ -3741,7 +3742,7 @@ class WeixinAdapter(BasePlatformAdapter):
             The client id of the media message.
         """
         assert self._send_session is not None and self._token is not None
-        plaintext = Path(path).read_bytes()
+        plaintext = read_bytes(path)
         media_type, item_builder = self._outbound_media_builder(path, force_file_attachment=force_file_attachment)
         filekey = secrets.token_hex(16)
         aes_key = secrets.token_bytes(16)

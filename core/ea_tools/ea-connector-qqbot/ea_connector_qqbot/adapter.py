@@ -71,6 +71,7 @@ import pilk
 import qrcode
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from encre.pluginapi import Platform, PlatformConfig
+from encre.pluginapi.fs import read_bytes, write_text
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageEvent,
@@ -1520,9 +1521,7 @@ class QQAdapter(BasePlatformAdapter):
         try:
             home = get_data_dir()
             response_path = home / ".update_response"
-            tmp = response_path.with_suffix(".tmp")
-            tmp.write_text(answer)
-            tmp.replace(response_path)
+            write_text(response_path, answer)
             logger.info(
                 "QQ update prompt answered %r by %s",
                 answer,
@@ -2486,14 +2485,13 @@ class QQAdapter(BasePlatformAdapter):
         model = stt_cfg["model"]
 
         try:
-            with open(wav_path, "rb") as f:
-                resp = await self._http_client.post(
-                    f"{base_url}/audio/transcriptions",
-                    headers={"Authorization": f"Bearer {api_key}"},
-                    files={"file": (Path(wav_path).name, f, "audio/wav")},
-                    data={"model": model},
-                    timeout=30.0,
-                )
+            resp = await self._http_client.post(
+                f"{base_url}/audio/transcriptions",
+                headers={"Authorization": f"Bearer {api_key}"},
+                files={"file": (Path(wav_path).name, read_bytes(wav_path), "audio/wav")},
+                data={"model": model},
+                timeout=30.0,
+            )
             resp.raise_for_status()
             result = resp.json()
             # Zhipu/GLM format: {"choices": [{"message": {"content": "transcript text"}}]}
@@ -2565,7 +2563,7 @@ class QQAdapter(BasePlatformAdapter):
 
         # Verify output and cache
         try:
-            wav_data = Path(wav_path).read_bytes()
+            wav_data = read_bytes(wav_path)
             os.unlink(wav_path)
             return _cache_document_from_bytes(wav_data, "qq_voice.wav")
         except Exception as exc:
@@ -3403,7 +3401,7 @@ class QQAdapter(BasePlatformAdapter):
                 raise ValueError(f"Invalid media source (looks like a placeholder): {source!r}")
             raise FileNotFoundError(f"Media file not found: {local_path}")
 
-        raw = local_path.read_bytes()
+        raw = read_bytes(local_path)
         resolved_name = file_name or local_path.name
         content_type = mimetypes.guess_type(str(local_path))[0] or "application/octet-stream"
         b64 = base64.b64encode(raw).decode("ascii")

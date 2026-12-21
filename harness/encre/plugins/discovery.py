@@ -999,6 +999,7 @@ class PluginDiscovery:
     def _load_plugin_package(self, package_path: str, source: PluginSource) -> None:
         """Import a plugin package via its ``__init__.py`` and extract the plugin."""
         try:
+            self._enforce_sdk(package_path, source, Path(package_path).stem)
             spec = importlib.util.spec_from_file_location(
                 f"encre_plugin_{Path(package_path).stem}",
                 os.path.join(package_path, "__init__.py"),
@@ -1013,9 +1014,31 @@ class PluginDiscovery:
             logger.warning(f"Failed to load plugin package '{package_path}': {e}")
             self._failed[Path(package_path).stem] = str(e)
 
+    def _enforce_sdk(self, path: str, source: PluginSource, plugin: str) -> None:
+        """Refuse a plugin that bypasses the plugin SDK.
+
+        Third-party code (installed, project, user) is scanned before it is
+        executed and rejected on any violation -- a plugin may import
+        ``encre.pluginapi`` and the standard library, nothing else.  Bundled
+        and mandatory plugins are first-party: scanning every file on every
+        start would cost more than it protects, and the offline arch gate
+        holds them to the same rule.
+
+        Raises:
+            PluginRejected: A third-party plugin imports internals or a
+                raw-capability module.
+        """
+        strict = source not in (PluginSource.BUNDLED, PluginSource.MANDATORY)
+        if not strict:
+            return
+        from encre.plugins.sdk_guard import enforce
+
+        enforce(path, strict=True, plugin=plugin)
+
     def _load_module_from_file(self, filepath: str, name: str, source: PluginSource) -> None:
         """Load an arbitrary module file and extract any plugin it defines."""
         try:
+            self._enforce_sdk(filepath, source, name)
             spec = importlib.util.spec_from_file_location(f"encre_plugin_{name}", filepath)
             if spec is None or spec.loader is None:
                 return

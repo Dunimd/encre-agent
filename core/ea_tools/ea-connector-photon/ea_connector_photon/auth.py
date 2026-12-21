@@ -79,6 +79,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 
+from encre.pluginapi.fs import write_text
 from encre.pluginapi.system import save_env_value
 from encre.pluginapi.system import read_json
 
@@ -203,18 +204,7 @@ def _save_auth(data: Dict[str, Any]) -> None:
 
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    tmp = path.with_suffix(".json.tmp")
-
-    with tmp.open("w", encoding="utf-8") as fh:
-        fh.write(encrypt(json.dumps(data, indent=2, sort_keys=True)))
-
-    try:
-        os.chmod(tmp, 0o600)
-
-    except OSError:
-        pass
-
-    tmp.replace(path)
+    write_text(path, encrypt(json.dumps(data, indent=2, sort_keys=True)))
 
 
 def load_photon_token() -> Optional[str]:

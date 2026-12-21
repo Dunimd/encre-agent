@@ -49,6 +49,7 @@ import time
 from pathlib import Path
 
 from ea_tool_computer_use._binary import manifest
+from encre.pluginapi.fs import read_bytes, read_text, write_text
 
 logger = logging.getLogger("ea_tool_computer_use.binary")
 
@@ -67,16 +68,8 @@ class BinaryUnavailableError(RuntimeError):
 
 
 def _sha256(path: Path) -> str:
-    """Return the hexadecimal SHA-256 digest of ``path``.
-
-    The file is read in 1 MiB chunks so arbitrarily large artifacts do not
-    have to be held in memory.
-    """
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    """Return the hexadecimal SHA-256 digest of ``path``."""
+    return hashlib.sha256(read_bytes(path)).hexdigest()
 
 
 def _expected_hashes(key: str) -> dict[str, str]:
@@ -117,7 +110,7 @@ def _is_installed(key: str, expected: dict[str, str]) -> bool:
     if not stamp.is_file():
         return False
     try:
-        recorded = json.loads(stamp.read_text(encoding="utf-8"))
+        recorded = json.loads(read_text(stamp))
     except (OSError, ValueError):
         return False
     if recorded.get("version") != manifest.UPSTREAM_VERSION:
@@ -213,7 +206,8 @@ def _install(key: str, expected: dict[str, str]) -> Path:
         shutil.rmtree(staging, ignore_errors=True)
         raise
 
-    (staging / _STAMP).write_text(
+    write_text(
+        staging / _STAMP,
         json.dumps(
             {
                 "version": manifest.UPSTREAM_VERSION,
@@ -222,7 +216,6 @@ def _install(key: str, expected: dict[str, str]) -> Path:
             },
             indent=2,
         ),
-        encoding="utf-8",
     )
 
     target = _target_dir(key)

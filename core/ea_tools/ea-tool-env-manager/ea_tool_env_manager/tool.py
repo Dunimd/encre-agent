@@ -36,6 +36,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from encre.pluginapi.fs import read_text, write_text
 from encre.pluginapi.tools import build_tool
 
 
@@ -97,7 +98,7 @@ async def _env_execute(**kwargs: Any) -> str:
         def _load() -> str:
             """Load."""
             try:
-                content = Path(file_path).read_text(encoding="utf-8")
+                content = read_text(file_path)
                 ext = os.path.splitext(file_path)[1].lower()
                 loaded = 0
 
@@ -158,20 +159,20 @@ async def _env_execute(**kwargs: Any) -> str:
 
                 format_lower = format_type.lower()
                 if format_lower == "json":
-                    p.write_text(json.dumps(dict(os.environ), ensure_ascii=False, indent=2), encoding="utf-8")
+                    write_text(p, json.dumps(dict(os.environ), ensure_ascii=False, indent=2))
                 elif format_lower == "env":
                     lines = []
                     for k, v in sorted(os.environ.items()):
                         lines.append(f"{k}={v}")
-                    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                    write_text(p, "\n".join(lines) + "\n")
                 elif format_lower in ("yaml", "yml"):
                     try:
                         import yaml
-                        with open(str(p), "w", encoding="utf-8") as f:
-                            if hasattr(yaml, "dump"):
-                                yaml.dump(dict(os.environ), f, default_flow_style=False)
-                            else:
-                                yaml.dump(dict(os.environ), f)
+                        if hasattr(yaml, "dump"):
+                            dumped = yaml.dump(dict(os.environ), default_flow_style=False)
+                        else:
+                            dumped = yaml.dump(dict(os.environ))
+                        write_text(p, dumped)
                     except ImportError:
                         return "PyYAML not installed. Install with: pip install pyyaml"
                 else:
@@ -196,7 +197,7 @@ async def _modify_env_file(file_path: str, pairs: list[tuple[str, str | None]], 
     def _modify() -> str:
         """Modify."""
         p = Path(file_path)
-        lines = [] if not p.exists() else p.read_text(encoding="utf-8").splitlines(keepends=True)
+        lines = [] if not p.exists() else read_text(p).splitlines(keepends=True)
 
         updated = 0
         added = 0
@@ -220,7 +221,7 @@ async def _modify_env_file(file_path: str, pairs: list[tuple[str, str | None]], 
                 lines.append(f"{key}={val}\n")
                 added += 1
 
-        p.write_text("".join(lines), encoding="utf-8")
+        write_text(p, "".join(lines))
         parts = []
         if added:
             parts.append(f"added {added}")

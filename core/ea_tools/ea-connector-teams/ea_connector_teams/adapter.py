@@ -109,6 +109,7 @@ from microsoft_teams.cards import AdaptiveCard, ExecuteAction, TextBlock
 TEAMS_SDK_AVAILABLE = True
 
 from encre.pluginapi import Platform, PlatformConfig
+from encre.pluginapi.fs import read_bytes
 from encre.pluginapi.gateway import MessageDeduplicator
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
@@ -1708,8 +1709,7 @@ class TeamsAdapter(BasePlatformAdapter):
                 # attachment carries no external URL.
                 path = source.removeprefix("file://")
                 mime_type = mimetypes.guess_type(path)[0] or default_mime
-                with open(path, "rb") as f:
-                    content_url = f"data:{mime_type};base64,{base64.b64encode(f.read()).decode()}"
+                content_url = f"data:{mime_type};base64,{base64.b64encode(read_bytes(path)).decode()}"
 
             attachment = Attachment(content_type=mime_type, content_url=content_url)
             activity = MessageActivityInput().add_attachments(attachment)

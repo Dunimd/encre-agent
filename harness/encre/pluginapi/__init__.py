@@ -152,6 +152,7 @@ _SUBFACADES: tuple[str, ...] = (
     "tools",
     "ui",
     "process",
+    "fs",
     "system",
     "device",
     "web",

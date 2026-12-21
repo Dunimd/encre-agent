@@ -69,12 +69,17 @@ import contextlib
 import os
 import shutil
 import signal
-import subprocess
 import sys
 import time
 from typing import Any
 
-from encre.capabilities.process import create_subprocess_exec, create_subprocess_run
+from encre.capabilities.process import (
+    CREATE_NEW_PROCESS_GROUP,
+    DEVNULL,
+    PIPE,
+    create_subprocess_exec,
+    create_subprocess_run,
+)
 from encre.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -341,16 +346,16 @@ class SubAgentBundle:
         env = self._build_env()
         cwd = self._resolve_cwd()
         popen_kwargs: dict[str, Any] = {
-            "stdout": asyncio.subprocess.PIPE,
-            "stderr": asyncio.subprocess.PIPE,
-            "stdin": asyncio.subprocess.DEVNULL,
+            "stdout": PIPE,
+            "stderr": PIPE,
+            "stdin": DEVNULL,
             "cwd": cwd,
             "env": env,
         }
         if _IS_WINDOWS:
             # Group semantics only (not window suppression): keeps the child
             # addressable as a process group for signal delivery.
-            popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            popen_kwargs["creationflags"] = CREATE_NEW_PROCESS_GROUP
 
         started_at = time.monotonic()
         try:

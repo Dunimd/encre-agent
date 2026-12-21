@@ -94,6 +94,8 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+# Local tooling scratch (venv, caches) used by dev scripts — never source.
+/.tooling/
 
 # =============================================================================
 # Node.js / TypeScript (desktop/)

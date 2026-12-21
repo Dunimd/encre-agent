@@ -91,6 +91,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, ClassVar
 
+from encre.capabilities.fs import atomic_write
 from encre.kernel.services import get_store
 from encre.logging_config import get_logger
 from encre.memdir._memdir_models import (  # noqa: F401
@@ -790,22 +791,18 @@ class MemoryLayerStore:
                 path.name,
             )
             return False
-        temp = path.with_name(path.name + ".compacting")
         try:
-            get_store().delete(str(temp))
-            for entry in entries:
-                append_jsonl(temp, entry.to_dict())
-            os.replace(temp, path)
+            payload = "".join(
+                json.dumps(entry.to_dict(), ensure_ascii=False) + "\n"
+                for entry in entries
+            )
+            atomic_write(path, payload.encode("utf-8"))
         except OSError:
             logger.warning(
                 "[memdir.layers] layer compaction failed for %s",
                 path.name,
                 exc_info=True,
             )
-            try:
-                get_store().delete(str(temp))
-            except Exception:
-                logger.debug("[memdir.layers] compaction temp cleanup failed", exc_info=True)
             return False
         self._layer_revisions[memory_type.value] = len(entries)
         logger.info(

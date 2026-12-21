@@ -38,6 +38,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from encre.pluginapi.fs import atomic_write, read_bytes
 from encre.pluginapi.tools import build_tool
 
 
@@ -68,12 +69,7 @@ async def _hash_crypto_execute(**kwargs: Any) -> str:
                 if file_path:
                     if not os.path.exists(file_path):
                         return f"File not found: {file_path}"
-                    with open(file_path, "rb") as f:
-                        while True:
-                            chunk = f.read(65536)
-                            if not chunk:
-                                break
-                            h.update(chunk)
+                    h.update(read_bytes(file_path))
                     result = h.hexdigest() if encoding == "hex" else base64.b64encode(h.digest()).decode()
                     return json.dumps({
                         "algorithm": algorithm,
@@ -133,12 +129,7 @@ async def _hash_crypto_execute(**kwargs: Any) -> str:
                 for alg in algs:
                     alg = alg.strip()
                     h = hashlib.new(alg)
-                    with open(file_path, "rb") as f:
-                        while True:
-                            chunk = f.read(65536)
-                            if not chunk:
-                                break
-                            h.update(chunk)
+                    h.update(read_bytes(file_path))
                     results[alg] = h.hexdigest()
                 return json.dumps({
                     "file": file_path,
@@ -267,7 +258,7 @@ async def _hash_crypto_execute(**kwargs: Any) -> str:
             return "Missing required field: data"
         if file_path:
             try:
-                raw = Path(file_path).read_bytes()
+                raw = read_bytes(file_path)
                 return base64.b64encode(raw).decode()
             except OSError as e:
                 return f"File error: {e}"
@@ -279,7 +270,7 @@ async def _hash_crypto_execute(**kwargs: Any) -> str:
         if file_path:
             try:
                 decoded = base64.b64decode(data)
-                Path(file_path).write_bytes(decoded)
+                atomic_write(file_path, decoded)
                 return f"Decoded to {file_path} ({len(decoded)} bytes)"
             except OSError as e:
                 return f"File error: {e}"

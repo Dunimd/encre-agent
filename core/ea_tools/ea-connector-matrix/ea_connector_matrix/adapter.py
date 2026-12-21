@@ -128,6 +128,7 @@ from mautrix.types import (
 )
 
 from encre.pluginapi import Platform, PlatformConfig
+from encre.pluginapi.fs import read_bytes
 
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
@@ -3702,7 +3703,7 @@ class MatrixAdapter(BasePlatformAdapter):
 
         ct = mimetypes.guess_type(fname)[0] or "application/octet-stream"
 
-        data = p.read_bytes()
+        data = read_bytes(p)
 
         return await self._upload_and_send(room_id, data, fname, ct, msgtype, caption, reply_to, metadata, is_voice)
 

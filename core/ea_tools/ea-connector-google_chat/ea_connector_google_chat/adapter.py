@@ -289,6 +289,7 @@ def _load_google_modules() -> bool:
 
 
 from encre.pluginapi import Platform, PlatformConfig
+from encre.pluginapi.fs import read_text
 
 # Register the dynamic ``google_chat`` enum member at module import time.
 # ``_missing_()`` caches the pseudo-member in *both* ``_value2member_map_``
@@ -1088,8 +1089,7 @@ class GoogleChatAdapter(BasePlatformAdapter):
             # Parse the file here so a JSON problem reports a clearer error
             # than the one google-auth would raise.
             try:
-                with open(sa_path, "r", encoding="utf-8") as fh:
-                    info = json.load(fh)
+                info = json.loads(read_text(sa_path))
             except json.JSONDecodeError as exc:
                 raise ValueError(f"Service Account JSON file is not valid JSON: {exc}") from exc
             return service_account.Credentials.from_service_account_info(info, scopes=_CHAT_SCOPES)
@@ -4377,8 +4377,7 @@ async def _standalone_send(
                 if not os.path.exists(sa_value):
                     return {"error": f"Google Chat standalone send: SA JSON file not found at {sa_value}"}
                 try:
-                    with open(sa_value, "r", encoding="utf-8") as fh:
-                        info = json.load(fh)
+                    info = json.loads(read_text(sa_value))
                 except json.JSONDecodeError as exc:
                     return {"error": f"Google Chat standalone send: SA JSON file is invalid: {exc}"}
                 creds = service_account.Credentials.from_service_account_info(info, scopes=_CHAT_SCOPES)

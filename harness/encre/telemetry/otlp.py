@@ -40,7 +40,6 @@ import logging
 import os
 import threading
 import time
-import urllib.request
 from typing import Any
 
 from encre.contracts.version import HARNESS_VERSION
@@ -152,17 +151,17 @@ def export_session_summary(
 
     def _post() -> None:
         try:
+            from encre.capabilities.net import post_bytes_sync
+
             payload = json.dumps(
                 _otlp_payload(summary, session_id, service_name or "encre")
             ).encode("utf-8")
-            req = urllib.request.Request(
+            post_bytes_sync(
                 endpoint,
-                data=payload,
+                payload,
                 headers={"Content-Type": "application/json"},
-                method="POST",
+                timeout=_OTLP_TIMEOUT_S,
             )
-            with urllib.request.urlopen(req, timeout=_OTLP_TIMEOUT_S):
-                pass
             logger.debug("[otlp] session summary exported to %s", endpoint)
         except Exception as exc:
             logger.warning("[otlp] export failed: %s", exc)
@@ -304,15 +303,15 @@ class OTLPExporter:
         if not records:
             return False
         try:
+            from encre.capabilities.net import post_bytes_sync
+
             payload = json.dumps(self._payload(records)).encode("utf-8")
-            req = urllib.request.Request(
+            post_bytes_sync(
                 self._endpoint,
-                data=payload,
+                payload,
                 headers={"Content-Type": "application/json"},
-                method="POST",
+                timeout=_OTLP_TIMEOUT_S,
             )
-            with urllib.request.urlopen(req, timeout=_OTLP_TIMEOUT_S):
-                pass
             return True
         except Exception as exc:
             logger.warning("[otlp] log export failed: %s", exc)

@@ -39,8 +39,9 @@ import base64
 import contextlib
 import hashlib
 import json
-import os
 from pathlib import Path
+
+from encre.capabilities.fs import atomic_write
 
 #: Sidecar filename holding the signature payload (next to the package root).
 SIGNATURE_FILENAME = "encre-plugin.sig"
@@ -122,7 +123,7 @@ def sign_package(pkg_dir: Path, private_key_pem: bytes, key_id: str) -> dict:
         "signature": base64.b64encode(signature).decode("ascii"),
     }
     sidecar = Path(pkg_dir) / SIGNATURE_FILENAME
-    sidecar.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    atomic_write(sidecar, (json.dumps(payload, indent=2) + "\n").encode("utf-8"))
     return payload
 
 

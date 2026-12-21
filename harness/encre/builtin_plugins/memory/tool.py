@@ -105,7 +105,7 @@ def _layer_store(mem_dir: str):
     store = _LAYER_STORES.get(mem_dir)
     if store is None:
         try:
-            from encre.improve.evolution.engine import get_shared_evolution_engine
+            from encre.pluginapi.memory import get_shared_evolution_engine
 
             store = get_shared_evolution_engine().memory_layers
             if mem_dir:
@@ -198,7 +198,7 @@ def _apply_entry_update(
         if content is not None:
             if not path:
                 return None
-            from encre.memdir.system import EncreMemorySystem
+            from encre.pluginapi.memory import EncreMemorySystem
 
             memory_dir = str(Path(path).parent)
             system = EncreMemorySystem(memory_dir)
@@ -956,11 +956,8 @@ async def _memory_merge_execute(**kwargs: Any) -> str:
             return text
 
         merged_text = content or _full_text(target)
-        try:
-            from encre.memdir.judgment import _lexicon_tokenize
-        except Exception:
-            def _lexicon_tokenize(text: str) -> list[str]:
-                return str(text).split()
+        from encre.pluginapi.memory import _lexicon_tokenize
+
         target_tokens = set(_lexicon_tokenize(merged_text))
         for ref in source_refs:
             source = _resolve_entry(store, ref)

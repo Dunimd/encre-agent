@@ -117,6 +117,8 @@ import sys
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
+from encre.pluginapi.fs import read_text, write_text
+
 import googleapiclient  # noqa: F401
 import google_auth_oauthlib  # noqa: F401
 from google.auth.transport.requests import Request
@@ -489,30 +491,13 @@ def _write_private_json(path: Path, data: Any) -> None:
     except OSError:
         pass
 
-    tmp_path = path.with_suffix(f".tmp.{os.getpid()}.{secrets.token_hex(4)}")
-    try:
-        fd = os.open(
-            str(tmp_path),
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-            stat.S_IRUSR | stat.S_IWUSR,
-        )
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            from encre.pluginapi.system import encrypt
+    from encre.pluginapi.system import encrypt
 
-            fh.write(encrypt(json.dumps(data, indent=2, ensure_ascii=False)))
-            fh.flush()
-            os.fsync(fh.fileno())
-        atomic_replace(tmp_path, path)
-        try:
-            os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
-        except OSError:
-            pass
-    finally:
-        try:
-            if tmp_path.exists():
-                tmp_path.unlink()
-        except OSError:
-            pass
+    write_text(path, encrypt(json.dumps(data, indent=2, ensure_ascii=False)))
+    try:
+        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    except OSError:
+        pass
 
 
 def _ensure_deps() -> None:
@@ -579,7 +564,7 @@ def store_client_secret(path: str) -> None:
         sys.exit(1)
 
     try:
-        data = json.loads(src.read_text())
+        data = json.loads(read_text(src))
     except json.JSONDecodeError:
         print("ERROR: File is not valid JSON.")
         sys.exit(1)

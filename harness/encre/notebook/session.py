@@ -35,14 +35,13 @@ import asyncio
 import json
 import logging
 import os
-import subprocess
 import sys
 import time
 import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from encre.capabilities.process import create_popen
+from encre.capabilities.process import PIPE, create_popen
 from encre.tools._encoding import decode_bytes
 
 logger = logging.getLogger("encre.notebook")
@@ -82,7 +81,7 @@ class EncreNotebookSession:
         self.session_id: str = str(uuid.uuid4())
         self._cells: dict[str, _CellData] = {}
         self._cell_order: list[str] = []
-        self._process: subprocess.Popen[bytes] | None = None
+        self._process: Any = None
         self._started: bool = False
         self._kernel_script: str = (
             # Inline Python REPL: reads JSON {"code": ...} lines and writes
@@ -140,9 +139,9 @@ class EncreNotebookSession:
         python_exe = name if name and os.path.isfile(name) else sys.executable
         self._process = create_popen(
             [python_exe, "-u", "-c", self._kernel_script],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stdin=PIPE,
+            stdout=PIPE,
+            stderr=PIPE,
             text=False,
         )
         ready_line = decode_bytes(self._process.stdout.readline()).strip() if self._process.stdout else ""

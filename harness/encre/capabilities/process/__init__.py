@@ -50,7 +50,12 @@ from encre.capabilities.process.sandbox import (
 )
 from encre.capabilities.process.shell_manager import BackgroundShellManager
 from encre.capabilities.process.spawn import (
+    CREATE_NEW_PROCESS_GROUP,
+    DEVNULL,
+    PIPE,
+    STDOUT,
     OneshotResult,
+    TimeoutExpired,
     create_popen,
     create_subprocess_exec,
     create_subprocess_run,
@@ -58,7 +63,9 @@ from encre.capabilities.process.spawn import (
     hidden_subprocess_kwargs,
     kill_process_tree,
     kill_tree,
+    pid_exists,
     run_oneshot,
+    run_oneshot_text,
 )
 from encre.capabilities.process.terminal_manager import (
     SHELL_LAUNCH,
@@ -69,7 +76,12 @@ from encre.capabilities.process.terminal_manager import (
 )
 
 __all__ = [
+    "CREATE_NEW_PROCESS_GROUP",
+    "DEVNULL",
+    "PIPE",
     "SHELL_LAUNCH",
+    "STDOUT",
+    "TimeoutExpired",
     "BackgroundShellManager",
     "ConfinedProcess",
     "OneshotResult",
@@ -86,9 +98,11 @@ __all__ = [
     "kill_process_tree",
     "kill_tree",
     "marker_cmd",
+    "pid_exists",
     "remap_path",
     "remap_tool_path",
     "run_oneshot",
+    "run_oneshot_text",
     "spawn_plain",
     "spawn_confined",
     "spawn_confined_shell",

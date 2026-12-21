@@ -77,6 +77,7 @@ from encre.pluginapi.gateway import (
 )
 from encre.pluginapi import Platform, PlatformConfig
 from encre.pluginapi.gateway import env_int, env_bool
+from encre.pluginapi.fs import read_bytes
 
 logger = logging.getLogger(__name__)
 # These patterns identify automated mailing systems (newsletters, notifications,
@@ -1386,12 +1387,11 @@ class EmailAdapter(BasePlatformAdapter):
         for file_path in file_paths:
             p = Path(file_path)
             try:
-                with open(p, "rb") as f:
-                    part = MIMEBase("application", "octet-stream")
-                    part.set_payload(f.read())
-                    encoders.encode_base64(part)
-                    part.add_header("Content-Disposition", f"attachment; filename={p.name}")
-                    msg.attach(part)
+                part = MIMEBase("application", "octet-stream")
+                part.set_payload(read_bytes(p))
+                encoders.encode_base64(part)
+                part.add_header("Content-Disposition", f"attachment; filename={p.name}")
+                msg.attach(part)
             except Exception as e:
                 logger.warning("[Email] Failed to attach %s: %s", file_path, e)
 
@@ -1488,12 +1488,11 @@ class EmailAdapter(BasePlatformAdapter):
         # Attach file
         p = Path(file_path)
         fname = file_name or p.name
-        with open(p, "rb") as f:
-            part = MIMEBase("application", "octet-stream")
-            part.set_payload(f.read())
-            encoders.encode_base64(part)
-            part.add_header("Content-Disposition", f"attachment; filename={fname}")
-            msg.attach(part)
+        part = MIMEBase("application", "octet-stream")
+        part.set_payload(read_bytes(p))
+        encoders.encode_base64(part)
+        part.add_header("Content-Disposition", f"attachment; filename={fname}")
+        msg.attach(part)
 
         smtp = self._connect_smtp()
         try:

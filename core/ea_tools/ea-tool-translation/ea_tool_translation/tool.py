@@ -59,6 +59,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from encre.pluginapi.fs import read_text, write_text
 from encre.pluginapi.tools import build_tool
 
 # Endpoint constants. Kept at module scope so they can be monkeypatched
@@ -400,7 +401,7 @@ async def _translation_execute(**kwargs: Any) -> str:
         if file_path:
             if not os.path.exists(file_path):
                 return f"File not found: {file_path}"
-            text = Path(file_path).read_text(encoding="utf-8")
+            text = read_text(file_path)
 
         def _translate() -> str:
             """Run the synchronous translation pipeline for one request.
@@ -486,7 +487,7 @@ async def _translation_execute(**kwargs: Any) -> str:
                 translated = json.loads(result).get("translated_text", "")
                 if translated:
                     out_path = str(Path(file_path).with_stem(Path(file_path).stem + f"_{target_lang}"))
-                    Path(out_path).write_text(translated, encoding="utf-8")
+                    write_text(out_path, translated)
                     return f"Translation saved to {out_path}\n\n{result}"
             except (json.JSONDecodeError, OSError):
                 pass

@@ -92,6 +92,7 @@ import httpx
 
 from encre.pluginapi import Platform, PlatformConfig
 from encre.pluginapi.encoding import decode_bytes
+from encre.pluginapi.fs import read_bytes
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageEvent,
@@ -365,8 +366,7 @@ def _remux_aac_to_m4a(aac_data: bytes) -> Optional[Tuple[bytes, str]]:
                     decode_bytes(proc.stderr)[:300],
                 )
                 return None
-            with open(dst_path, "rb") as f:
-                return f.read(), ".m4a"
+            return read_bytes(dst_path), ".m4a"
         finally:
             # unlink is best-effort and guarded: failing to remove a temp file
             # here must not mask the remux result or the error already being

@@ -88,6 +88,80 @@ BASELINES: dict[str, int] = {
 FEATURE_ROOTS = frozenset({"improve", "memdir", "device", "agent"})
 SURFACE_MODULES = ("encre.sdk", "encre.agent", "encre.lifecycle", "encre.contract")
 
+#: Modules that talk to the operating system, the network or the hardware
+#: themselves.  Access is centralized so the sandbox has exactly one choke
+#: point per capability: harness/product code calls the ``encre.capabilities``
+#: seam directly, plugins call ``encre.pluginapi``.  A new direct import
+#: outside the seam is a bypass and fails the gate.
+RAW_CAPABILITY_MODULES: frozenset[str] = frozenset({
+    "socket",
+    "socketserver",
+    "ssl",
+    "subprocess",
+    "multiprocessing",
+    "pty",
+    "fcntl",
+    "termios",
+    "resource",
+    "ctypes",
+    "mmap",
+    "http.client",
+    "urllib.request",
+    "urllib3",
+    "httpcore",
+    "aiohttp",
+    "httpx",
+    "requests",
+    "smtplib",
+    "ftplib",
+    "telnetlib",
+    "paramiko",
+    "winreg",
+    "_winreg",
+    "_winapi",
+    "win32com",
+    "win32com.client",
+    "psutil",
+})
+
+#: Files that own a seam and therefore may import raw capabilities.
+SEAM_OWNER_PREFIX = "encre/capabilities/"
+#: Single owners of one wire protocol / device class (mirrors the entries in
+#: ``encre.sandbox.guard.CAPABILITY_GRANTS``): they are the one implementation
+#: of that capability, not a bypass of it.
+SEAM_OWNER_EXTRA = frozenset({
+    "encre/sandbox/",
+    "encre/plugins/_worker.py",
+    "encre/backends/",
+    "encre/computer/cdp.py",
+    "encre/network_policy_proxy.py",
+    "encre/plugins/transport.py",
+    "encre/tools/_mcp_transport.py",
+    "encre/device/context/providers/",
+    "encre/memdir/observe.py",
+    "encre/improve/evolution/tool_host.py",
+})
+
+#: Existing raw-capability importers, shrink-only.  Every entry is a file that
+#: has not been migrated to ``encre.capabilities`` yet; removing an entry is
+#: progress, adding one is a regression the gate rejects.
+SEAM_ALLOWED: frozenset[str] = frozenset({
+    # Bootstrap: the Windows hidden-window Popen patch must run before any
+    # seam can be imported.
+    "encre/__init__.py",
+    "encre/builtin_plugins/terminal/tool.py",
+})
+
+#: Plugin trees: code here is a plugin and may only import the plugin SDK.
+PLUGIN_ROOTS: tuple[tuple[Path, str], ...] = (
+    (REPO_ROOT / "core" / "ea_tools", "ea_tools"),
+    (PACKAGE_ROOT / "builtin_plugins", "builtin_plugins"),
+)
+SDK_PACKAGE = "encre.pluginapi"
+#: Skill payloads shipped inside plugin packages are standalone scripts, not
+#: imported plugin modules.
+PLUGIN_PATH_SKIP = ("/skills/",)
+
 
 def python_files(root: Path) -> list[Path]:
     return sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts)
@@ -181,6 +255,87 @@ def product_kernel_imports() -> list[str]:
     return violations
 
 
+def raw_capability_imports(path: Path) -> set[str]:
+    """Return raw-OS/network/hardware modules *path* imports directly."""
+    tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if _is_raw_capability(alias.name):
+                    found.add(alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if _is_raw_capability(node.module):
+                found.add(node.module)
+            elif node.module == "asyncio" and any(a.name == "subprocess" for a in node.names):
+                found.add("asyncio.subprocess")
+    return found
+
+
+def _is_raw_capability(module: str) -> bool:
+    if module == "asyncio.subprocess" or module.startswith("asyncio.subprocess."):
+        return True
+    return module in RAW_CAPABILITY_MODULES or module.split(".")[0] in RAW_CAPABILITY_MODULES
+
+
+def seam_bypasses() -> list[str]:
+    """Harness files importing raw capabilities outside the seam."""
+    violations: list[str] = []
+    for path in python_files(PACKAGE_ROOT):
+        relative = "encre/" + path.relative_to(PACKAGE_ROOT).as_posix()
+        if relative.startswith(SEAM_OWNER_PREFIX):
+            continue
+        if any(relative.startswith(prefix) for prefix in SEAM_OWNER_EXTRA):
+            continue
+        if relative in SEAM_ALLOWED:
+            continue
+        modules = raw_capability_imports(path)
+        if modules:
+            violations.append(f"{relative} -> {', '.join(sorted(modules))}")
+    return violations
+
+
+def plugin_sdk_bypasses() -> list[str]:
+    """Plugin modules importing internals instead of ``encre.pluginapi``."""
+    violations: list[str] = []
+    for root, own_package in PLUGIN_ROOTS:
+        if not root.is_dir():
+            continue
+        for path in python_files(root):
+            if any(skip in path.as_posix() for skip in PLUGIN_PATH_SKIP):
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module == "encre":
+                    bypassed = [
+                        alias.name for alias in node.names if alias.name != "pluginapi"
+                    ]
+                    if bypassed:
+                        relative = path.relative_to(root.parent).as_posix()
+                        violations.append(
+                            f"{relative}:{node.lineno} -> from encre import "
+                            + ", ".join(sorted(bypassed))
+                        )
+                    continue
+                modules: set[str] = set()
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    modules.add(node.module)
+                elif isinstance(node, ast.Import):
+                    modules.update(alias.name for alias in node.names)
+                for module in modules:
+                    if module == SDK_PACKAGE or module.startswith(SDK_PACKAGE + "."):
+                        continue
+                    if not module.startswith("encre."):
+                        continue
+                    if own_package == "builtin_plugins" and module.startswith(
+                        "encre.builtin_plugins."
+                    ):
+                        continue
+                    relative = path.relative_to(root.parent).as_posix()
+                    violations.append(f"{relative}:{node.lineno} -> {module}")
+    return violations
+
+
 def audit() -> dict[str, object]:
     ratchet = load_ratchet()
 
@@ -244,6 +399,8 @@ def audit() -> dict[str, object]:
     duplicates = {name: files for name, files in class_locations.items() if len(files) > 1}
     oversized.sort(reverse=True)
     product_kernel = product_kernel_imports()
+    seam = seam_bypasses()
+    plugin_sdk = plugin_sdk_bypasses()
 
     return {
         "matrix": {k: dict(v) for k, v in sorted(matrix.items())},
@@ -252,6 +409,8 @@ def audit() -> dict[str, object]:
         "contract_violations": contract_violations,
         "surface_violations": surface_violations,
         "product_kernel": product_kernel,
+        "seam_bypasses": seam,
+        "plugin_sdk_bypasses": plugin_sdk,
         "silent_excepts": silent,
         "oversized": oversized,
         "duplicates": duplicates,
@@ -261,6 +420,8 @@ def audit() -> dict[str, object]:
             "duplicate_class_names": len(duplicates),
             "loop_to_agent_imports": len(loop_to_agent),
             "product_kernel_imports": len(product_kernel),
+            "seam_bypasses": len(seam),
+            "plugin_sdk_bypasses": len(plugin_sdk),
         },
     }
 
@@ -288,6 +449,8 @@ def _print_report(report: dict[str, object]) -> None:
         ("contracts -> outside contracts", "contract_violations"),
         ("kernel -> surface", "surface_violations"),
         ("product -> raw kernel", "product_kernel"),
+        ("raw capability outside seam", "seam_bypasses"),
+        ("plugin -> internal (SDK only)", "plugin_sdk_bypasses"),
     ):
         violations = report[key]
         assert isinstance(violations, list | dict)
@@ -358,6 +521,8 @@ def main(argv: list[str] | None = None) -> int:
         "contract_violations",
         "surface_violations",
         "product_kernel",
+        "seam_bypasses",
+        "plugin_sdk_bypasses",
     ):
         if report[key]:
             failures.append(f"{key}: {report[key]}")

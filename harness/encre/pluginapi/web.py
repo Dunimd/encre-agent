@@ -33,6 +33,7 @@ from encre.pluginapi._resolver import delegate_dir, resolve_from_sources
 
 _SOURCES: tuple[str, ...] = (
     "encre.search.manager",
+    "encre.capabilities.net",
     "encre.ssrf",
 )
 

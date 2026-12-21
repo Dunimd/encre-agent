@@ -27,6 +27,7 @@ import base64
 import os
 from typing import Any
 
+from encre.pluginapi.fs import read_bytes
 from encre.pluginapi.media import image_mime_for_path
 from encre.pluginapi.native_glob import read_file as _native_read
 from encre.pluginapi.tools import build_tool, guard_tool_path
@@ -37,8 +38,7 @@ def _is_pdf(path: str) -> bool:
     if os.path.splitext(path)[1].lower() == ".pdf":
         return True
     try:
-        with open(path, "rb") as fh:
-            return fh.read(5) == b"%PDF-"
+        return read_bytes(path)[:5] == b"%PDF-"
     except OSError:
         return False
 
@@ -82,8 +82,7 @@ async def _file_read_execute(**kwargs: Any) -> str:
     mime = image_mime_for_path(file_path)
     if mime is not None:
         try:
-            with open(file_path, "rb") as fh:
-                data = fh.read()
+            data = read_bytes(file_path)
         except PermissionError:
             return f"Error: Permission denied: {file_path}"
         except Exception as e:

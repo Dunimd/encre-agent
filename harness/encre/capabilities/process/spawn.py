@@ -68,6 +68,19 @@ from encre.logging_config import get_logger
 
 logger = get_logger(__name__)
 
+#: Subprocess stream constants re-exported by the seam so callers building a
+#: command do not import ``subprocess`` for ``PIPE``/``DEVNULL`` alone.
+PIPE = subprocess.PIPE
+DEVNULL = subprocess.DEVNULL
+STDOUT = subprocess.STDOUT
+
+#: Raised by the blocking helpers when the child outlives *timeout*; callers
+#: that manage their own ``Popen`` objects need the class to catch it.
+TimeoutExpired = subprocess.TimeoutExpired
+
+#: Windows: put the child in its own process group so a tree kill is possible.
+CREATE_NEW_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+
 
 @dataclass
 class OneshotResult:
@@ -341,3 +354,80 @@ def kill_process_tree(pid: int, force: bool = False) -> None:
         os.killpg(pgid, sig)
     except ProcessLookupError:
         logger.debug("exception suppressed", exc_info=True)
+
+
+def run_oneshot_text(
+    cmd_parts: list[str],
+    *,
+    timeout: float | None = None,
+    cwd: str | None = None,
+    env: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Run a command vector to completion and return plain data.
+
+    The plugin SDK and other synchronous callers need "run this argv and
+    tell me what happened" without importing ``subprocess`` just to catch
+    its timeout type, so the translation to
+    ``{"code", "stdout", "stderr", "timed_out"}`` lives here, next to the
+    spawn implementation.
+
+    Args:
+        cmd_parts: Command vector (no shell interpolation).
+        timeout: Optional timeout in seconds; expiry reports
+            ``timed_out=True`` instead of raising.
+        cwd: Working directory.
+        env: Full environment (callers must pass a filtered copy).
+
+    Returns:
+        ``{"code", "stdout", "stderr", "timed_out"}``.
+    """
+    kwargs: dict[str, Any] = {
+        "capture_output": True,
+        "text": True,
+        "shell": False,
+        "check": False,
+    }
+    if cwd:
+        kwargs["cwd"] = cwd
+    if env is not None:
+        kwargs["env"] = env
+    try:
+        proc = create_subprocess_run(list(cmd_parts), timeout=timeout, **kwargs)
+    except subprocess.TimeoutExpired as exc:
+        return {
+            "code": -1,
+            "stdout": _decode_output(exc.stdout),
+            "stderr": _decode_output(exc.stderr),
+            "timed_out": True,
+        }
+    return {
+        "code": proc.returncode,
+        "stdout": proc.stdout or "",
+        "stderr": proc.stderr or "",
+        "timed_out": False,
+    }
+
+
+def pid_exists(pid: int) -> bool:
+    """Return whether a live process with *pid* exists on this host."""
+    if pid <= 0:
+        return False
+    try:
+        import psutil
+
+        return bool(psutil.pid_exists(pid))
+    except Exception:
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+
+
+def _decode_output(value: Any) -> str:
+    """Normalise captured output that may be ``bytes`` or ``None``."""
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return str(value)

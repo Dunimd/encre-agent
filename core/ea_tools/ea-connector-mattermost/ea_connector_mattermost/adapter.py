@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from encre.pluginapi import Platform, PlatformConfig
+from encre.pluginapi.fs import read_bytes
 from encre.pluginapi.gateway import MessageDeduplicator
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
@@ -761,7 +762,7 @@ class MattermostAdapter(BasePlatformAdapter):
 
         ct = mimetypes.guess_type(fname)[0] or "application/octet-stream"
 
-        file_data = p.read_bytes()
+        file_data = read_bytes(p)
 
         file_id = await self._upload_file(chat_id, file_data, fname, ct)
 
@@ -847,7 +848,7 @@ class MattermostAdapter(BasePlatformAdapter):
 
                         ct = mimetypes.guess_type(fname)[0] or "image/png"
 
-                        file_data = p.read_bytes()
+                        file_data = read_bytes(p)
 
                     else:
                         from tools.url_safety import is_safe_url
@@ -1378,12 +1379,11 @@ async def _standalone_send(
 
                 form.add_field("channel_id", chat_id)
 
-                with open(file_path, "rb") as fh:
-                    form.add_field(
-                        "files",
-                        fh.read(),
-                        filename=os.path.basename(file_path),
-                    )
+                form.add_field(
+                    "files",
+                    read_bytes(file_path),
+                    filename=os.path.basename(file_path),
+                )
 
                 async with session.post(
                     f"{base_url}/api/v4/files",

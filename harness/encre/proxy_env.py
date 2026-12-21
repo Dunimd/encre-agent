@@ -61,7 +61,6 @@ from __future__ import annotations
 
 import logging
 import os
-import urllib.request
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote, urlunsplit
@@ -226,7 +225,9 @@ def apply_network_proxy(settings: Mapping[str, Any] | None) -> None:
         for var, val in _LAUNCH_ENV.items():
             os.environ[var] = val
         try:
-            proxies: dict[str, str] = urllib.request.getproxies() or {}
+            from encre.capabilities.net import system_proxies
+
+            proxies: dict[str, str] = system_proxies()
         except Exception as exc:  # pragma: no cover - platform quirk
             logger.warning("[proxy] OS proxy probe failed: %s", exc)
             proxies = {}

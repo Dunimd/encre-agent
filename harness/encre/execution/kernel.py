@@ -38,7 +38,6 @@ owns this execution?*
 import hashlib
 import json
 import os
-import socket
 import threading
 import time
 import uuid
@@ -204,7 +203,9 @@ class ExecutionRecord:
 def make_owner_id() -> str:
     """Return a stable-for-process owner identity with crash-detection data."""
 
-    return f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:12]}"
+    from encre.capabilities.host import hostname
+
+    return f"{hostname()}:{os.getpid()}:{uuid.uuid4().hex[:12]}"
 
 
 def session_execution_id(session_id: str) -> str:
@@ -543,7 +544,9 @@ class ExecutionKernel:
         if len(parts) != 3:
             return True
         host, pid_text, _nonce = parts
-        if host != socket.gethostname():
+        from encre.capabilities.host import hostname
+
+        if host != hostname():
             return True
         try:
             pid = int(pid_text)
@@ -551,16 +554,9 @@ class ExecutionKernel:
             return True
         if pid == os.getpid():
             return True
-        try:
-            import psutil
+        from encre.capabilities.process import pid_exists
 
-            return bool(psutil.pid_exists(pid))
-        except Exception:
-            try:
-                os.kill(pid, 0)
-                return True
-            except OSError:
-                return False
+        return pid_exists(pid)
 
 
 _KERNEL: ExecutionKernel | None = None

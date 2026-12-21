@@ -35,6 +35,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from encre.pluginapi.fs import read_text, write_text
 from encre.pluginapi.tools import build_tool
 
 
@@ -56,7 +57,7 @@ async def _json_execute(**kwargs: Any) -> str:
             if not os.path.exists(file_path):
                 return f"File not found: {file_path}"
             try:
-                content = Path(file_path).read_text(encoding="utf-8")
+                content = read_text(file_path)
                 json.loads(content)
                 return "Valid JSON"
             except json.JSONDecodeError as e:
@@ -74,10 +75,10 @@ async def _json_execute(**kwargs: Any) -> str:
             if not os.path.exists(file_path):
                 return f"File not found: {file_path}"
             try:
-                content = Path(file_path).read_text(encoding="utf-8")
+                content = read_text(file_path)
                 parsed = json.loads(content)
                 formatted = json.dumps(parsed, ensure_ascii=False, indent=indent, sort_keys=sort_keys)
-                Path(file_path).write_text(formatted + "\n", encoding="utf-8")
+                write_text(file_path, formatted + "\n")
                 return f"Formatted {file_path} ({indent=}, {sort_keys=})"
             except (json.JSONDecodeError, OSError) as e:
                 return f"Failed to format: {e}"
@@ -94,10 +95,10 @@ async def _json_execute(**kwargs: Any) -> str:
             if not os.path.exists(file_path):
                 return f"File not found: {file_path}"
             try:
-                content = Path(file_path).read_text(encoding="utf-8")
+                content = read_text(file_path)
                 parsed = json.loads(content)
                 minified = json.dumps(parsed, ensure_ascii=False, separators=(",", ":"))
-                Path(file_path).write_text(minified + "\n", encoding="utf-8")
+                write_text(file_path, minified + "\n")
                 original_size = len(content)
                 new_size = len(minified)
                 return f"Minified {file_path} ({original_size} -> {new_size} bytes, saved {original_size - new_size} bytes)"
@@ -115,7 +116,7 @@ async def _json_execute(**kwargs: Any) -> str:
         if not data and not file_path:
             return "Missing required field: data or file_path"
         try:
-            raw = Path(file_path).read_text(encoding="utf-8") if file_path else data
+            raw = read_text(file_path) if file_path else data
             parsed = json.loads(raw)
             if isinstance(parsed, dict):
                 lines = []
@@ -132,7 +133,7 @@ async def _json_execute(**kwargs: Any) -> str:
         if not data and not file_path:
             return "Missing required field: data or file_path"
         try:
-            raw = Path(file_path).read_text(encoding="utf-8") if file_path else data
+            raw = read_text(file_path) if file_path else data
             parsed = json.loads(raw)
             schema = _infer_schema(parsed)
             return json.dumps(schema, ensure_ascii=False, indent=2)
@@ -145,7 +146,7 @@ async def _json_execute(**kwargs: Any) -> str:
         if not query:
             return "Missing required field: query"
         try:
-            raw = Path(file_path).read_text(encoding="utf-8") if file_path else data
+            raw = read_text(file_path) if file_path else data
             parsed = json.loads(raw)
             result = _json_query(parsed, query)
             return json.dumps(result, ensure_ascii=False, indent=2)

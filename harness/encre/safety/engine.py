@@ -328,7 +328,7 @@ def analyze_bash_command(command: str) -> BashAnalysis:
         )
 
     # ── Blacklist verdicts (single source of truth: the permission engine) ──
-    for severity, category, pattern in v["danger_hits"]:
+    for pattern, severity, category in v["danger_hits"]:
         analysis.danger_hits.append({
             "severity": severity,
             "category": category,
@@ -358,6 +358,53 @@ def analyze_bash_command(command: str) -> BashAnalysis:
         )
 
     return analysis
+
+
+def _activate_runtime_guard(workspace: str, config: SandboxConfig) -> Any:
+    """Turn the sandbox config into the process-wide runtime guard.
+
+    The container sandbox isolates the *commands* it runs; everything the
+    agent does in-process (tool bodies, plugins, libraries) would otherwise
+    keep the host's full reach.  :mod:`encre.sandbox.guard` closes that gap:
+    an audit hook that denies disk/network/process/device use unless the call
+    stack contains a capability seam frame or a module declared in its grant
+    table.  Proxying that denial through the same config the container gets
+    keeps one policy for both layers.
+    """
+    from encre.sandbox import guard
+
+    from encre.paths import data_root
+
+    roots = [workspace, str(data_root())]
+    import tempfile
+
+    scratch = tempfile.gettempdir()
+    if scratch:
+        roots.append(scratch)
+
+    policy = config.network.policy
+    if policy == NetworkPolicy.HOST:
+        patterns: dict[str, str] = {}
+        default = "allow"
+    elif policy == NetworkPolicy.LIMITED:
+        patterns = {domain: "allow" for domain in config.network.allowed_domains}
+        default = "deny"
+    else:
+        patterns = {}
+        default = "deny"
+
+    installed = guard.activate(
+        writable_roots=roots,
+        network_patterns=patterns,
+        network_default=default,
+    )
+    logger.info(
+        "[safety] runtime guard active: roots={} network={} domains={}",
+        len(roots),
+        default,
+        len(patterns),
+    )
+    return installed
 
 
 class EncreSafetyEngine:
@@ -470,8 +517,10 @@ class EncreSafetyEngine:
                 sc.disable_interactive = True
 
             self.sandbox = EncreContainerSandbox(workspace, sc)
+            self._runtime_guard_policy = _activate_runtime_guard(workspace, sc)
         else:
             self.sandbox = None
+            self._runtime_guard_policy = None
         self._ssrf_guard = EncreSSRFGuard()
         self._auto_classifier = auto_classifier
         # A classifier injected by the caller is authoritative and never

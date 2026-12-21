@@ -55,6 +55,7 @@ from typing import Dict, Optional, Any
 import os
 
 windows_detach_popen_kwargs = {}
+from encre.pluginapi.fs import read_bytes, read_text, write_text
 from encre.pluginapi.system import get_data_dir
 
 find_node_executable = lambda: None
@@ -231,7 +232,7 @@ def _kill_stale_bridge_by_pidfile(session_path: Path) -> None:
     try:
         # Format: line 1 = pid, optional line 2 = kernel start time. Files
         # without a recorded start time carry only the pid.
-        lines = pid_file.read_text().split("\n")
+        lines = read_text(pid_file).split("\n")
         pid = int(lines[0].strip())
         if len(lines) > 1 and lines[1].strip():
             recorded_start = int(lines[1].strip())
@@ -279,7 +280,7 @@ def _write_bridge_pidfile(session_path: Path, pid: int) -> None:
 
         start = get_process_start_time(pid)
         text = str(pid) if start is None else "{}\n{}".format(pid, start)
-        (session_path / "bridge.pid").write_text(text)
+        write_text(session_path / "bridge.pid", text)
     except OSError:
         pass
 
@@ -425,7 +426,7 @@ def _file_content_hash(path: Path) -> str:
     import hashlib
 
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+        return hashlib.sha256(read_bytes(path)).hexdigest()[:16]
     except OSError:
         return ""
 
@@ -640,7 +641,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
             _deps_fresh = False
             if (bridge_dir / "node_modules").exists():
                 try:
-                    _deps_fresh = (_dep_stamp.read_text().strip() == _pkg_hash) and bool(_pkg_hash)
+                    _deps_fresh = (read_text(_dep_stamp).strip() == _pkg_hash) and bool(_pkg_hash)
                 except OSError:
                     _deps_fresh = False
             if not _deps_fresh:
@@ -666,7 +667,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
                     print(f"[{self.name}] Dependencies installed")
                     if _pkg_hash:
                         try:
-                            _dep_stamp.write_text(_pkg_hash)
+                            write_text(_dep_stamp, _pkg_hash)
                         except OSError:
                             pass  # Stamp is an optimization; install still succeeded
                 except Exception as e:
@@ -1750,7 +1751,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
                                     flush=True,
                                 )
                                 continue
-                            content = Path(doc_path).read_text(encoding="utf-8", errors="replace")
+                            content = read_bytes(doc_path).decode("utf-8", errors="replace")
                             fname = Path(doc_path).name
                             # Remove the doc_<hex>_ prefix for display
                             display_name = fname

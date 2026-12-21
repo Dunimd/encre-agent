@@ -61,9 +61,9 @@ def get_windows_acp() -> str | None:
     if sys.platform != "win32":
         return None
     try:
-        import ctypes
-        cp = ctypes.windll.kernel32.GetACP()
-        return f"cp{cp}"
+        from encre.capabilities.host import system_ansi_codepage
+
+        return system_ansi_codepage()
     except Exception:
         return None
 

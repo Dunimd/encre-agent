@@ -45,6 +45,7 @@ import shutil
 from typing import Any
 
 from encre.pluginapi.encoding import decode_bytes
+from encre.pluginapi.fs import atomic_write
 from encre.pluginapi.tools import build_tool
 
 
@@ -87,18 +88,17 @@ def _fetch_static_ffbin(name: str) -> str:
         url = f"https://github.com/zackees/ffmpeg_bins/raw/main/v8.0/{key}.zip"
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         zip_path = os.path.join(cache, key + ".zip")
-        part_path = zip_path + ".part"
-        with urllib.request.urlopen(req, timeout=180) as resp, open(part_path, "wb") as fh:
-            shutil.copyfileobj(resp, fh)
-        os.replace(part_path, zip_path)
+        with urllib.request.urlopen(req, timeout=180) as resp:
+            zip_bytes = resp.read()
+        atomic_write(zip_path, zip_bytes)
         try:
             with zipfile.ZipFile(zip_path) as zf:
                 members = {os.path.basename(m): m for m in zf.namelist() if not m.endswith("/")}
                 for want in ("ffmpeg" + suffix, "ffprobe" + suffix):
                     if want not in members:
                         raise RuntimeError(f"ffmpeg bundle missing {want}")
-                    with zf.open(members[want]) as src, open(os.path.join(cache, want), "wb") as dst:
-                        shutil.copyfileobj(src, dst)
+                    with zf.open(members[want]) as src:
+                        atomic_write(os.path.join(cache, want), src.read())
         finally:
             with contextlib.suppress(OSError):
                 os.remove(zip_path)

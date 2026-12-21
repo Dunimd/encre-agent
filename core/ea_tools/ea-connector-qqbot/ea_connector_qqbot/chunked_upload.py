@@ -71,6 +71,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from .constants import FILE_UPLOAD_TIMEOUT
+from encre.pluginapi.fs import read_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -843,15 +844,13 @@ def _read_file_chunk(file_path: str, offset: int, length: int) -> bytes:
     Raises:
         IOError: Fewer than *length* bytes were read (truncated file).
     """
-    with open(file_path, "rb") as fh:
-        fh.seek(offset)
-        data = fh.read(length)
-        if len(data) != length:
-            raise IOError(
-                f"Short read from {file_path}: expected {length} bytes at "
-                f"offset {offset}, got {len(data)} (file may be truncated)"
-            )
-        return data
+    data = read_bytes(file_path)[offset : offset + length]
+    if len(data) != length:
+        raise IOError(
+            f"Short read from {file_path}: expected {length} bytes at "
+            f"offset {offset}, got {len(data)} (file may be truncated)"
+        )
+    return data
 
 
 def _compute_file_hashes(file_path: str, file_size: int) -> Dict[str, str]:
@@ -881,18 +880,16 @@ def _compute_file_hashes(file_path: str, file_size: int) -> Dict[str, str]:
     need_10m = file_size > _MD5_10M_SIZE
     bytes_read = 0
 
-    with open(file_path, "rb") as fh:
-        while True:
-            chunk = fh.read(65536)
-            if not chunk:
-                break
-            md5.update(chunk)
-            sha1.update(chunk)
-            if need_10m:
-                remaining = _MD5_10M_SIZE - bytes_read
-                if remaining > 0:
-                    md5_10m.update(chunk[:remaining])
-            bytes_read += len(chunk)
+    raw = read_bytes(file_path)
+    for idx in range(0, len(raw), 65536):
+        chunk = raw[idx : idx + 65536]
+        md5.update(chunk)
+        sha1.update(chunk)
+        if need_10m:
+            remaining = _MD5_10M_SIZE - bytes_read
+            if remaining > 0:
+                md5_10m.update(chunk[:remaining])
+        bytes_read += len(chunk)
 
     full_md5 = md5.hexdigest()
     return {

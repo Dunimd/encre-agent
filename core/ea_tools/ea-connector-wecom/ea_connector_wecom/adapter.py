@@ -108,6 +108,7 @@ AIOHTTP_AVAILABLE = True
 HTTPX_AVAILABLE = True
 
 from encre.pluginapi import Platform, PlatformConfig
+from encre.pluginapi.fs import read_bytes, write_text
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageDeduplicator,
@@ -135,7 +136,7 @@ def _atomic_write(p, d):
         None
     """
     Path(p).parent.mkdir(parents=True, exist_ok=True)
-    Path(p).write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_text(p, json.dumps(d, ensure_ascii=False, indent=2))
 
 
 def env_float(n, d):
@@ -1976,7 +1977,7 @@ class WeComAdapter(BasePlatformAdapter):
         if not local_path.exists() or not local_path.is_file():
             raise FileNotFoundError(f"Media file not found: {local_path}")
 
-        data = local_path.read_bytes()
+        data = read_bytes(local_path)
         resolved_name = file_name or local_path.name
         content_type = self._normalize_content_type("", resolved_name)
         return data, content_type, resolved_name

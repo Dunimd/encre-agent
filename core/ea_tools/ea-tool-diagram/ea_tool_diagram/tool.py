@@ -55,6 +55,7 @@ from pathlib import Path
 from typing import Any
 
 from encre.pluginapi.encoding import decode_bytes
+from encre.pluginapi.fs import atomic_write, write_text
 from encre.pluginapi.tools import build_tool
 
 
@@ -114,9 +115,7 @@ async def _diagram_execute(**kwargs: Any) -> str:
         if not source or not output_path:
             return "Missing required fields: source, output_path"
         try:
-            p = Path(output_path)
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(source, encoding="utf-8")
+            write_text(Path(output_path), source)
             return f"Diagram source saved to {output_path}"
         except Exception as e:
             return f"Failed to save diagram source: {e}"
@@ -166,7 +165,7 @@ def _mermaid_ink_render(source: str, theme: str, output_path: str) -> None:
         data = resp.read()
     if not data:
         raise RuntimeError("mermaid.ink returned an empty response")
-    Path(output_path).write_bytes(data)
+    atomic_write(output_path, data)
 
 
 async def _handle_mermaid(source: str, output_path: str, theme: str, width: int) -> str:
@@ -199,7 +198,7 @@ async def _handle_mermaid(source: str, output_path: str, theme: str, width: int)
         # we never leave partial files in the user's workspace.
         tmp_dir_obj = tempfile.TemporaryDirectory(prefix="encre_mermaid_")
         mmd_path = os.path.join(tmp_dir_obj.name, "diagram.mmd")
-        Path(mmd_path).write_text(source, encoding="utf-8")
+        write_text(mmd_path, source)
 
         # Ensure the output directory exists before writing the image.
         Path(diagram_path).parent.mkdir(parents=True, exist_ok=True)
@@ -249,8 +248,7 @@ async def _handle_mermaid(source: str, output_path: str, theme: str, width: int)
     # otherwise derive the .mmd path from the image path.
     src_path = output_path if output_path.lower().endswith(".mmd") else os.path.splitext(diagram_path)[0] + ".mmd"
     try:
-        Path(src_path).parent.mkdir(parents=True, exist_ok=True)
-        Path(src_path).write_text(source, encoding="utf-8")
+        write_text(src_path, source)
     except OSError:
         pass
     return (
@@ -330,7 +328,7 @@ async def _handle_plantuml(source: str, output_path: str) -> str:
 
         # Write the source to a temporary file; the plantuml CLI
         # expects a file argument rather than stdin.
-        Path(tmp_file).write_text(source, encoding="utf-8")
+        write_text(tmp_file, source)
 
         proc = await asyncio.create_subprocess_exec(
             "plantuml",

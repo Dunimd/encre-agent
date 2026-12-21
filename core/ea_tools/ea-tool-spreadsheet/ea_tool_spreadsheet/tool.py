@@ -69,10 +69,12 @@ parameter is advisory.
 """
 
 import csv
+import io
 import json
 import os
 from typing import Any
 
+from encre.pluginapi.fs import read_bytes, write_text
 from encre.pluginapi.tools import build_tool
 
 
@@ -131,9 +133,8 @@ async def _handle_csv(action: str, file_path: str, data: str) -> str:
         string on failure.
     """
     if action == "read":
-        with open(file_path, newline="", encoding="utf-8") as f:
-            reader = csv.reader(f)
-            rows = list(reader)
+        reader = csv.reader(io.StringIO(read_bytes(file_path).decode("utf-8"), newline=""))
+        rows = list(reader)
         header = rows[0] if rows else []
         data_rows = rows[1:] if len(rows) > 1 else []
         return f"Header: {header}\nRows: {len(data_rows)}\n\n" + "\n".join(
@@ -143,8 +144,7 @@ async def _handle_csv(action: str, file_path: str, data: str) -> str:
     elif action == "write":
         if not data:
             return "Error: No data provided for write"
-        with open(file_path, "w", newline="", encoding="utf-8") as f:
-            f.write(data)
+        write_text(file_path, data)
         return f"Written CSV to {file_path}"
 
     elif action == "list_sheets":

@@ -42,6 +42,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from encre.capabilities.fs import atomic_write
 from encre.capability_gateway import CapabilityDescriptor, CapabilityGateway
 from encre.contracts.decisions import PolicyDecision
 from encre.contracts.evolution import EvolutionSignal, EvolutionSignalKind
@@ -177,12 +178,11 @@ class UndoStack:
     def _persist_rewrite(self) -> None:
         """Rewrite ``stack.jsonl`` from memory after a pop (best effort)."""
         try:
-            self._dir.mkdir(parents=True, exist_ok=True)
-            tmp = self._stack_path.with_name(self._stack_path.name + ".tmp")
-            with tmp.open("w", encoding="utf-8") as f:
-                for rec in self._records:
-                    f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
-            os.replace(tmp, self._stack_path)
+            payload = "".join(
+                json.dumps(rec, ensure_ascii=False, default=str) + "\n"
+                for rec in self._records
+            )
+            atomic_write(self._stack_path, payload.encode("utf-8"))
         except OSError:
             logger.debug("[undo] failed to rewrite stack file", exc_info=True)
 

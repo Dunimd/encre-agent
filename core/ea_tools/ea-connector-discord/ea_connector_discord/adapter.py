@@ -83,6 +83,7 @@ import aiohttp
 import datetime as dt
 import hashlib
 import inspect
+import io
 import json
 import logging
 import math
@@ -194,6 +195,7 @@ import sys
 from pathlib import Path as _Path
 
 from encre.pluginapi import Platform, PlatformConfig
+from encre.pluginapi.fs import read_bytes, write_text
 
 from encre.pluginapi.gateway import MessageDeduplicator, ThreadParticipationTracker, convert_table_to_bullets
 import os as _os
@@ -4698,15 +4700,14 @@ class DiscordAdapter(BasePlatformAdapter):
             return SendResult(success=False, error=f"Channel {chat_id} not found")
 
         filename = file_name or os.path.basename(file_path)
-        with open(file_path, "rb") as fh:
-            file = discord.File(fh, filename=filename)
-            if self._is_forum_parent(channel):
-                return await self._forum_post_file(
-                    channel,
-                    content=(caption or "").strip(),
-                    file=file,
-                )
-            msg = await channel.send(content=caption if caption else None, file=file)
+        file = discord.File(io.BytesIO(read_bytes(file_path)), filename=filename)
+        if self._is_forum_parent(channel):
+            return await self._forum_post_file(
+                channel,
+                content=(caption or "").strip(),
+                file=file,
+            )
+        msg = await channel.send(content=caption if caption else None, file=file)
         return SendResult(success=True, message_id=str(msg.id))
 
     async def send_multiple_images(
@@ -4890,8 +4891,7 @@ class DiscordAdapter(BasePlatformAdapter):
 
             filename = os.path.basename(audio_path)
 
-            with open(audio_path, "rb") as f:
-                file_data = f.read()
+            file_data = read_bytes(audio_path)
 
             # Forum channels (type 15) reject direct POST /messages — the
             # native voice flag path also targets /messages so it would fail
@@ -9778,9 +9778,7 @@ def _define_discord_view_classes() -> None:
 
                 home = get_data_dir()
                 response_path = home / ".update_response"
-                tmp = response_path.with_suffix(".tmp")
-                tmp.write_text(answer)
-                tmp.replace(response_path)
+                write_text(response_path, answer)
                 logger.info(
                     "Discord update prompt answered '%s' by %s",
                     answer,
@@ -10898,12 +10896,11 @@ async def _standalone_send(
 
                         try:
                             for idx, media_path in enumerate(valid_media):
-                                with open(media_path, "rb") as fh:
-                                    form.add_field(
-                                        f"files[{idx}]",
-                                        fh.read(),
-                                        filename=os.path.basename(media_path),
-                                    )
+                                form.add_field(
+                                    f"files[{idx}]",
+                                    read_bytes(media_path),
+                                    filename=os.path.basename(media_path),
+                                )
                             async with session.post(thread_url, headers=auth_headers, data=form, **_req_kw) as resp:
                                 if resp.status not in {200, 201}:
                                     body = await _standalone_read_text_limited(
@@ -11009,24 +11006,23 @@ async def _standalone_send(
                             content_type="application/json",
                         )
                         caption_pending = False
-                    with open(media_path, "rb") as f:
-                        form.add_field("files[0]", f, filename=filename)
-                        async with session.post(url, headers=auth_headers, data=form, **_req_kw) as resp:
-                            if resp.status not in {200, 201}:
-                                body = await _standalone_read_text_limited(
-                                    resp,
-                                    _DISCORD_STANDALONE_ERROR_BODY_LIMIT_BYTES,
-                                )
-                                warning = _standalone_sanitize_error(
-                                    f"Failed to send media {media_path}: Discord API error ({resp.status}): {body}"
-                                )
-                                logger.error(warning)
-                                warnings.append(warning)
-                                continue
-                            last_data = await _standalone_read_json_limited(
+                    form.add_field("files[0]", read_bytes(media_path), filename=filename)
+                    async with session.post(url, headers=auth_headers, data=form, **_req_kw) as resp:
+                        if resp.status not in {200, 201}:
+                            body = await _standalone_read_text_limited(
                                 resp,
-                                _DISCORD_STANDALONE_JSON_BODY_LIMIT_BYTES,
+                                _DISCORD_STANDALONE_ERROR_BODY_LIMIT_BYTES,
                             )
+                            warning = _standalone_sanitize_error(
+                                f"Failed to send media {media_path}: Discord API error ({resp.status}): {body}"
+                            )
+                            logger.error(warning)
+                            warnings.append(warning)
+                            continue
+                        last_data = await _standalone_read_json_limited(
+                            resp,
+                            _DISCORD_STANDALONE_JSON_BODY_LIMIT_BYTES,
+                        )
                 except Exception as e:
                     warning = _standalone_sanitize_error(f"Failed to send media {media_path}: {e}")
                     logger.error(warning)

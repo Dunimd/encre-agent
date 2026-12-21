@@ -52,6 +52,7 @@ import json
 import os
 from typing import Any
 
+from encre.pluginapi.fs import write_text
 from encre.pluginapi.tools import build_tool
 
 
@@ -454,21 +455,21 @@ def _doc_convert(source: str, target: str) -> str:
         d = docx.Document(source)
         text = "\n".join(p.text for p in d.paragraphs if p.text.strip())
         if ext == ".txt":
-            with open(target, "w", encoding="utf-8") as f:
-                f.write(text)
+            write_text(target, text)
         elif ext == ".md":
-            with open(target, "w", encoding="utf-8") as f:
-                for p in d.paragraphs:
-                    t = p.text.strip()
-                    if not t:
-                        continue
-                    if "Heading" in (p.style.name or ""):
-                        # Convert Word heading style to markdown #
-                        # prefixes, preserving the heading level.
-                        level = p.style.name.replace("Heading ", "")
-                        f.write("#" * int(level) + " " + t + "\n\n")
-                    else:
-                        f.write(t + "\n\n")
+            parts = []
+            for p in d.paragraphs:
+                t = p.text.strip()
+                if not t:
+                    continue
+                if "Heading" in (p.style.name or ""):
+                    # Convert Word heading style to markdown #
+                    # prefixes, preserving the heading level.
+                    level = p.style.name.replace("Heading ", "")
+                    parts.append("#" * int(level) + " " + t + "\n\n")
+                else:
+                    parts.append(t + "\n\n")
+            write_text(target, "".join(parts))
         else:
             return f"Error: Unsupported target format '{ext}'. Supported: .txt, .md"
         return f"Converted: {source} -> {target}"

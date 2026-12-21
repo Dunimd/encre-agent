@@ -32,13 +32,12 @@ The store is deliberately tiny and strict:
 from __future__ import annotations
 
 import json
-import os
 import re
-import tempfile
 import threading
 from pathlib import Path
 from typing import Any
 
+from encre.capabilities.fs import atomic_write
 from encre.paths import get_data_dir
 
 _MAX_BYTES = 1024 * 1024
@@ -75,19 +74,7 @@ class PluginStateStore:
         payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         if len(payload.encode("utf-8")) > _MAX_BYTES:
             raise ValueError(f"plugin state exceeds {_MAX_BYTES} bytes")
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=f".{self.path.stem}.", dir=str(self.path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(payload)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp, self.path)
-        finally:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
+        atomic_write(self.path, payload.encode("utf-8"))
         self._data = data
 
     @staticmethod

@@ -845,16 +845,18 @@ class _ResourceApi:
         a new host and must pass the grant check on its own.
         """
         self._check("network", str(url))
-        from encre.ssrf import EncreSSRFGuard
+        from encre.capabilities import net as _net
 
-        if not EncreSSRFGuard().validate_url(str(url)):
-            raise PermissionError(f"plugin fetch blocked by SSRF policy: {url}")
-        import httpx
-
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
-            resp = await client.request(method.upper(), str(url), headers=headers, json=json)
+        resp = await _net.request(
+            method.upper(),
+            str(url),
+            headers=headers,
+            json_body=json,
+            timeout=timeout,
+            follow_redirects=False,
+        )
         return {
-            "status": resp.status_code,
+            "status": resp.status,
             "headers": dict(resp.headers),
             "text": resp.text,
         }
@@ -862,18 +864,16 @@ class _ResourceApi:
     def read_text(self, path: str, *, encoding: str = "utf-8") -> str:
         """Engine-gated file read; the path must match a ``file_read`` glob."""
         self._check("file_read", str(path))
-        from pathlib import Path
+        from encre.capabilities import fs as _fs
 
-        return Path(path).read_text(encoding=encoding)
+        return _fs.read_text(path, encoding=encoding)
 
     def write_text(self, path: str, text: str, *, encoding: str = "utf-8") -> None:
         """Engine-gated file write; the path must match a ``file_write`` glob."""
         self._check("file_write", str(path))
-        from pathlib import Path
+        from encre.capabilities import fs as _fs
 
-        target = Path(path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding=encoding)
+        _fs.write_text(path, text, encoding=encoding)
 
     def info(self, key: str) -> str:
         """Engine-gated basic system info for a whitelisted *key*."""
@@ -882,8 +882,9 @@ class _ResourceApi:
         self._device_allowed("system")
         self._check("system_info", str(key))
         import platform
-        import socket
         import sys
+
+        from encre.capabilities import host as _host
 
         key = str(key)
         if key == "platform":
@@ -895,7 +896,7 @@ class _ResourceApi:
         if key == "os":
             return sys.platform
         if key == "hostname":
-            return socket.gethostname()
+            return _host.hostname()
         return ""
 
     def check(self, kind: str, target: str) -> bool:
@@ -931,30 +932,12 @@ class _ResourceApi:
         are passed through exec-style (no shell interpolation).
         """
         self._check("process_spawn", str(program))
-        import subprocess
+        from encre.capabilities.process import run_oneshot_text
 
-        try:
-            proc = create_subprocess_run(
-                [str(program), *[str(a) for a in args]],
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                shell=False,
-                check=False,
-            )
-        except subprocess.TimeoutExpired as exc:
-            return {
-                "code": -1,
-                "stdout": exc.stdout or "",
-                "stderr": exc.stderr or "",
-                "timed_out": True,
-            }
-        return {
-            "code": proc.returncode,
-            "stdout": proc.stdout,
-            "stderr": proc.stderr,
-            "timed_out": False,
-        }
+        return run_oneshot_text(
+            [str(program), *[str(a) for a in args]],
+            timeout=timeout,
+        )
 
     async def listen(self, host: str, port: int, handler: Any) -> Any:
         """Engine-gated TCP listener against the ``network_listen`` grants.
@@ -964,9 +947,9 @@ class _ResourceApi:
         """
         target = f"{host}:{int(port)}"
         self._check("network_listen", target)
-        import asyncio
+        from encre.capabilities import net as _net
 
-        return await asyncio.start_server(handler, host or None, int(port))
+        return await _net.listen(handler, host or "127.0.0.1", int(port))
 
     def clipboard_read(self) -> str:
         """Engine-gated clipboard read (requires ``clipboard: read|both``)."""
