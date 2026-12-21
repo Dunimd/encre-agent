@@ -64,6 +64,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from encre.pluginapi.fs import makedirs
 from encre.pluginapi.tools import build_tool
 
 
@@ -108,10 +109,10 @@ async def _qr_execute(**kwargs: Any) -> str:
         def _generate() -> str:
             """Blocking PNG/JPG/BMP generator.
 
-            The parent directory is created with
-            ``Path.mkdir(parents=True, exist_ok=True)`` so callers
-            can point at a nested output path without setting it up
-            first. Error-correction level is resolved from the
+            The parent directory is created with the plugin SDK
+            ``makedirs`` helper so callers can point at a nested
+            output path without setting it up first. Error-correction
+            level is resolved from the
             caller's letter (``L/M/Q/H``) with a safe fallback to
             ``M`` (15% correction) so a typo in the parameter does
             not crash the call.
@@ -135,7 +136,7 @@ async def _qr_execute(**kwargs: Any) -> str:
                 qr.make(fit=True)
 
                 p = Path(file_path)
-                p.parent.mkdir(parents=True, exist_ok=True)
+                makedirs(p.parent)
                 img = qr.make_image(fill_color=fill_color, back_color=back_color)
                 img.save(str(p))
 
@@ -231,7 +232,7 @@ async def _qr_execute(**kwargs: Any) -> str:
                 img = qr.make_image(image_factory=factory, fill_color=fill_color, back_color=back_color)
 
                 p = Path(file_path)
-                p.parent.mkdir(parents=True, exist_ok=True)
+                makedirs(p.parent)
                 img.save(str(p))
 
                 return json.dumps({

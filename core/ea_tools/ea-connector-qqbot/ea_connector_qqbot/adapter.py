@@ -71,7 +71,7 @@ import pilk
 import qrcode
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from encre.pluginapi import Platform, PlatformConfig
-from encre.pluginapi.fs import read_bytes, write_text
+from encre.pluginapi.fs import copy_file, read_bytes, remove, temp_file, write_text
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageEvent,
@@ -188,13 +188,10 @@ def _coerce_list(value: Any) -> List[str]:
 def _cache_image_from_bytes(data: bytes, ext: str) -> str:
     """Write image bytes to a temp file and return its path.
 
-    The temp file is created with ``delete=False`` so it survives the call and
-    can be read later by the send/upload path; the caller is responsible for
-    cleaning it up.
+    The temp file survives the call so it can be read later by the
+    send/upload path; the caller is responsible for cleaning it up.
     """
-    import tempfile
-
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=ext)
+    tmp = temp_file(suffix=ext)
     tmp.write(data)
     tmp.close()
     return tmp.name
@@ -206,9 +203,7 @@ def _cache_document_from_bytes(data: bytes, filename: str) -> str:
     ``filename`` is appended to the temp suffix so the stored name hints at the
     original document name. The caller owns cleanup of the returned path.
     """
-    import tempfile
-
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=f"_{filename}")
+    tmp = temp_file(suffix=f"_{filename}")
     tmp.write(data)
     tmp.close()
     return tmp.name
@@ -2184,9 +2179,7 @@ class QQAdapter(BasePlatformAdapter):
 
             # 3. Convert to wav (skip if we already have a pre-converted WAV)
             if is_pre_wav:
-                import tempfile
-
-                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+                with temp_file(suffix=".wav") as tmp:
                     tmp.write(audio_data)
                     wav_path = tmp.name
                 logger.debug(
@@ -2207,7 +2200,7 @@ class QQAdapter(BasePlatformAdapter):
 
             # 5. Cleanup temp file
             try:
-                os.unlink(wav_path)
+                remove(wav_path)
             except OSError:
                 pass
 
@@ -2233,8 +2226,6 @@ class QQAdapter(BasePlatformAdapter):
 
         Returns the wav file path, or None on failure.
         """
-        import tempfile
-
         ext = Path(filename).suffix.lower() if Path(filename).suffix else self._guess_ext_from_data(audio_data)
         logger.info(
             "[%s] STT: audio_data size=%d, ext=%r, first_20_bytes=%r",
@@ -2244,7 +2235,7 @@ class QQAdapter(BasePlatformAdapter):
             audio_data[:20],
         )
 
-        with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp_src:
+        with temp_file(suffix=ext) as tmp_src:
             tmp_src.write(audio_data)
             src_path = tmp_src.name
 
@@ -2263,7 +2254,7 @@ class QQAdapter(BasePlatformAdapter):
 
         # Cleanup source file
         try:
-            os.unlink(src_path)
+            remove(src_path)
         except OSError:
             pass
 
@@ -2317,9 +2308,7 @@ class QQAdapter(BasePlatformAdapter):
         # Try renaming to .silk and converting (pilk checks the extension)
         silk_path = src_path.rsplit(".", 1)[0] + ".silk"
         try:
-            import shutil
-
-            shutil.copy2(src_path, silk_path)
+            copy_file(src_path, silk_path)
             pilk.silk_to_wav(silk_path, wav_path, rate=16000)
             if Path(wav_path).exists() and Path(wav_path).stat().st_size > 44:
                 logger.debug(
@@ -2333,7 +2322,7 @@ class QQAdapter(BasePlatformAdapter):
             logger.debug("[%s] pilk .silk conversion failed: %s", self._log_tag, exc)
         finally:
             try:
-                os.unlink(silk_path)
+                remove(silk_path)
             except OSError:
                 pass
 
@@ -2517,8 +2506,6 @@ class QQAdapter(BasePlatformAdapter):
 
     async def _convert_audio_to_wav(self, audio_data: bytes, source_url: str) -> Optional[str]:
         """Convert audio bytes to .wav using pilk (SILK) or ffmpeg, caching the result."""
-        import tempfile
-
         # Determine source format from magic bytes or URL
         ext = Path(urlparse(source_url).path).suffix.lower() if urlparse(source_url).path else ""
         if not ext or ext not in {
@@ -2533,7 +2520,7 @@ class QQAdapter(BasePlatformAdapter):
         }:
             ext = self._guess_ext_from_data(audio_data)
 
-        with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp_src:
+        with temp_file(suffix=ext) as tmp_src:
             tmp_src.write(audio_data)
             src_path = tmp_src.name
 
@@ -2557,14 +2544,14 @@ class QQAdapter(BasePlatformAdapter):
             return _cache_document_from_bytes(audio_data, f"qq_voice{ext}")
         finally:
             try:
-                os.unlink(src_path)
+                remove(src_path)
             except OSError:
                 pass
 
         # Verify output and cache
         try:
             wav_data = read_bytes(wav_path)
-            os.unlink(wav_path)
+            remove(wav_path)
             return _cache_document_from_bytes(wav_data, "qq_voice.wav")
         except Exception as exc:
             logger.debug("[%s] Failed to read converted wav: %s", self._log_tag, exc)

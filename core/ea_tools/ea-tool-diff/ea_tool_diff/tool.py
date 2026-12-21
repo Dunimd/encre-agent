@@ -62,7 +62,7 @@ from pathlib import Path
 from typing import Any
 
 from encre.pluginapi import native_glob as _native
-from encre.pluginapi.fs import read_bytes, read_text
+from encre.pluginapi.fs import iter_bytes, read_text
 from encre.pluginapi.tools import build_tool
 
 
@@ -439,12 +439,16 @@ def _binary_diff(file1: str, file2: str) -> str:
     """
     try:
         import hashlib
-        data1 = read_bytes(file1)
-        data2 = read_bytes(file2)
-        h1 = hashlib.sha256(data1)
-        h2 = hashlib.sha256(data2)
-        size1 = len(data1)
-        size2 = len(data2)
+        h1 = hashlib.sha256()
+        size1 = 0
+        for chunk in iter_bytes(file1, chunk_size=65536):
+            h1.update(chunk)
+            size1 += len(chunk)
+        h2 = hashlib.sha256()
+        size2 = 0
+        for chunk in iter_bytes(file2, chunk_size=65536):
+            h2.update(chunk)
+            size2 += len(chunk)
 
         return json.dumps({
             "file1": os.path.basename(file1),

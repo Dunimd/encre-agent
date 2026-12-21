@@ -34,6 +34,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi.fs import read_text
 
 _PKG_DIR = Path(__file__).resolve().parent
 _SKILL_PATH = _PKG_DIR / "skills" / "tool-grep.md"
@@ -45,7 +46,7 @@ def _load_skill_md(path: Path) -> dict:
     Frontmatter is a light ``key: value`` block delimited by ``---`` fences;
     everything after the closing fence is the prompt body.
     """
-    text = path.read_text(encoding="utf-8-sig")
+    text = read_text(path, encoding="utf-8-sig")
     meta: dict = {"name": path.parent.name, "description": "", "hidden": False, "context": "inline"}
     body = text
     if text.lstrip().startswith("---"):

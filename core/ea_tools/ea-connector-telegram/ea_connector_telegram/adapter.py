@@ -373,7 +373,7 @@ async def _shutdown_abandoned_app(app) -> None:
 import os
 
 from encre.pluginapi import Platform, PlatformConfig
-from encre.pluginapi.fs import read_bytes, read_text, write_text
+from encre.pluginapi.fs import makedirs, read_bytes, read_text, write_text
 from encre.pluginapi.gateway import (
     _TEXT_INJECT_EXTENSIONS,
     SUPPORTED_DOCUMENT_TYPES,
@@ -423,7 +423,7 @@ def atomic_replace(path, data, *args, **kwargs):
     import json
     from pathlib import Path
 
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    makedirs(Path(path).parent)
     write_text(path, json.dumps(data, ensure_ascii=False, indent=2))
 
 

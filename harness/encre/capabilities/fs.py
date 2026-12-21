@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shutil
 import tempfile
 import threading
 from collections.abc import Iterable, Iterator
@@ -69,17 +70,26 @@ __all__ = [
     "FsDenied",
     "atomic_write",
     "confine",
+    "copy_file",
+    "copy_tree",
     "ensure_private_dir",
     "exists",
     "file_lock",
     "is_writable",
+    "iter_bytes",
     "list_dir",
     "makedirs",
+    "open_append",
     "read_bytes",
     "read_text",
     "remove",
+    "remove_tree",
+    "rename",
     "set_roots",
+    "temp_dir",
+    "temp_file",
     "writable_roots",
+    "write_exclusive",
     "write_text",
 ]
 
@@ -368,3 +378,159 @@ def exists(path: str | os.PathLike[str]) -> bool:
 def default_workspace() -> Path:
     """The workspace mount as a :class:`Path`, for callers that need one."""
     return Path(writable_roots()[0])
+
+
+def iter_bytes(
+    path: str | os.PathLike[str], *, chunk_size: int = 65536
+) -> Iterator[bytes]:
+    """Stream *path* in bounded chunks (constant memory for large files)."""
+    real = _normalise(path)
+    _check_device(real)
+    size = max(1, int(chunk_size))
+    with open(real, "rb") as handle:
+        while True:
+            chunk = handle.read(size)
+            if not chunk:
+                break
+            yield chunk
+
+
+def open_append(path: str | os.PathLike[str], *, encoding: str = "utf-8"):
+    """Open *path* for text append inside the mounts and return the handle.
+
+    Callers that need a long-lived append stream (subprocess logs) own the
+    handle and close it when the stream ends.
+    """
+    real = confine(path)
+    parent = os.path.dirname(real)
+    if parent and not os.path.isdir(parent):
+        os.makedirs(parent, exist_ok=True)
+    return open(real, "a", encoding=encoding)
+
+
+def write_exclusive(
+    path: str | os.PathLike[str],
+    text: str,
+    *,
+    encoding: str = "utf-8",
+    mode: int = 0o600,
+) -> str:
+    """Create *path* exclusively (``O_EXCL``) and write *text*.
+
+    Raises:
+        FileExistsError: The target already exists, so existing secret
+            material is never overwritten.
+    """
+    real = confine(path)
+    parent = os.path.dirname(real)
+    if parent and not os.path.isdir(parent):
+        os.makedirs(parent, exist_ok=True)
+    fd = os.open(real, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        with os.fdopen(fd, "w", encoding=encoding) as handle:
+            handle.write(text)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(real)
+        raise
+    return real
+
+
+def rename(
+    src: str | os.PathLike[str],
+    dst: str | os.PathLike[str],
+    *,
+    root: str | os.PathLike[str] | None = None,
+) -> str:
+    """Move *src* onto *dst* (atomic replace) inside the mounts."""
+    src_real = confine(src, root=root)
+    dst_real = confine(dst, root=root)
+    if not os.path.exists(src_real):
+        raise FileNotFoundError(src_real)
+    parent = os.path.dirname(dst_real)
+    if parent and not os.path.isdir(parent):
+        os.makedirs(parent, exist_ok=True)
+    os.replace(src_real, dst_real)
+    return dst_real
+
+
+def temp_file(
+    suffix: str = "",
+    prefix: str = "tmp",
+    *,
+    mode: str = "wb",
+    encoding: str | None = None,
+    directory: str | os.PathLike[str] | None = None,
+):
+    """Create a confined temporary file and return the open handle.
+
+    Same contract as ``tempfile.NamedTemporaryFile(delete=False)``: the
+    caller owns the handle, ``handle.name`` is the real path, and the file
+    stays on disk after close so it can be handed to external tools.
+    """
+    base = confine(directory) if directory is not None else tempfile.gettempdir()
+    return tempfile.NamedTemporaryFile(
+        mode=mode,
+        delete=False,
+        suffix=suffix,
+        prefix=prefix,
+        dir=base,
+        encoding=encoding,
+    )
+
+
+def temp_dir(
+    prefix: str = "tmp",
+    *,
+    directory: str | os.PathLike[str] | None = None,
+) -> str:
+    """Create a confined temporary directory and return its real path."""
+    base = confine(directory) if directory is not None else tempfile.gettempdir()
+    return tempfile.mkdtemp(prefix=prefix, dir=base)
+
+
+def copy_file(
+    src: str | os.PathLike[str],
+    dst: str | os.PathLike[str],
+    *,
+    root: str | os.PathLike[str] | None = None,
+) -> str:
+    """Copy one file inside the mounts (metadata preserved)."""
+    src_real = _normalise(src)
+    _check_device(src_real)
+    dst_real = confine(dst, root=root)
+    parent = os.path.dirname(dst_real)
+    if parent and not os.path.isdir(parent):
+        os.makedirs(parent, exist_ok=True)
+    shutil.copy2(src_real, dst_real)
+    return dst_real
+
+
+def copy_tree(
+    src: str | os.PathLike[str],
+    dst: str | os.PathLike[str],
+    *,
+    dirs_exist_ok: bool = False,
+    root: str | os.PathLike[str] | None = None,
+) -> str:
+    """Copy a directory tree into a destination inside the mounts."""
+    src_real = _normalise(src)
+    _check_device(src_real)
+    dst_real = confine(dst, root=root)
+    parent = os.path.dirname(dst_real)
+    if parent and not os.path.isdir(parent):
+        os.makedirs(parent, exist_ok=True)
+    shutil.copytree(src_real, dst_real, dirs_exist_ok=dirs_exist_ok)
+    return dst_real
+
+
+def remove_tree(
+    path: str | os.PathLike[str],
+    *,
+    ignore_errors: bool = False,
+    root: str | os.PathLike[str] | None = None,
+) -> str:
+    """Delete a directory tree inside the mounts."""
+    real = confine(path, root=root)
+    shutil.rmtree(real, ignore_errors=ignore_errors)
+    return real

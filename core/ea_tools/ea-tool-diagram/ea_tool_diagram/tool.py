@@ -50,12 +50,11 @@ import asyncio
 import contextlib
 import os
 import subprocess
-import tempfile
 from pathlib import Path
 from typing import Any
 
 from encre.pluginapi.encoding import decode_bytes
-from encre.pluginapi.fs import atomic_write, write_text
+from encre.pluginapi.fs import atomic_write, makedirs, remove_tree, temp_dir, write_text
 from encre.pluginapi.tools import build_tool
 
 
@@ -196,12 +195,12 @@ async def _handle_mermaid(source: str, output_path: str, theme: str, width: int)
     try:
         # Use a temporary directory for the intermediate .mmd file so
         # we never leave partial files in the user's workspace.
-        tmp_dir_obj = tempfile.TemporaryDirectory(prefix="encre_mermaid_")
-        mmd_path = os.path.join(tmp_dir_obj.name, "diagram.mmd")
+        tmp_dir_obj = temp_dir(prefix="encre_mermaid_")
+        mmd_path = os.path.join(tmp_dir_obj, "diagram.mmd")
         write_text(mmd_path, source)
 
         # Ensure the output directory exists before writing the image.
-        Path(diagram_path).parent.mkdir(parents=True, exist_ok=True)
+        makedirs(Path(diagram_path).parent)
 
         # Build the mmdc command line, appending optional flags.
         cmd = ["mmdc", "-i", mmd_path, "-o", diagram_path]
@@ -231,7 +230,7 @@ async def _handle_mermaid(source: str, output_path: str, theme: str, width: int)
         # whether the rendering succeeded or failed.
         if tmp_dir_obj is not None:
             with contextlib.suppress(Exception):
-                tmp_dir_obj.cleanup()
+                remove_tree(tmp_dir_obj, ignore_errors=True)
 
     # Fallback 1: public mermaid.ink renderer (no local CLI required).
     # Runs in a thread executor to avoid blocking the event loop during
@@ -277,7 +276,7 @@ async def _handle_graphviz(source: str, output_path: str, output_format: str) ->
         if not output_path:
             output_path = os.path.join(os.getcwd(), "diagram.png")
 
-        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        makedirs(Path(output_path).parent)
 
         # The dot CLI reads the graph definition from stdin and writes
         # the rendered output to the file specified by -o.
@@ -320,11 +319,12 @@ async def _handle_plantuml(source: str, output_path: str) -> str:
     Returns:
         A human-readable status message indicating success or failure.
     """
-    tmp_file = os.path.join(tempfile.gettempdir(), "encre_plantuml.puml")
+    tmp_dir_path = temp_dir(prefix="encre_plantuml_")
+    tmp_file = os.path.join(tmp_dir_path, "encre_plantuml.puml")
     try:
         if not output_path:
             output_path = os.path.join(os.getcwd(), "diagram.png")
-        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        makedirs(Path(output_path).parent)
 
         # Write the source to a temporary file; the plantuml CLI
         # expects a file argument rather than stdin.
@@ -353,7 +353,7 @@ async def _handle_plantuml(source: str, output_path: str) -> str:
     finally:
         # Always clean up the temporary .puml file, even on failure.
         with contextlib.suppress(Exception):
-            Path(tmp_file).unlink(missing_ok=True)
+            remove_tree(tmp_dir_path, ignore_errors=True)
 
 
 diagram_tool = build_tool(

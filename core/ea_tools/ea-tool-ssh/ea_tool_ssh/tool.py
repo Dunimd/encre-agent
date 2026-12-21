@@ -61,10 +61,10 @@ import asyncio
 import contextlib
 import json
 import os
-import tempfile
 from typing import Any
 
 from encre.pluginapi.encoding import decode_bytes
+from encre.pluginapi.fs import remove, temp_file
 from encre.pluginapi.tools import build_tool
 
 
@@ -398,7 +398,7 @@ async def _ssh_execute(**kwargs: Any) -> str:
             return "Error: 'content' is required for script action."
         timeout = kwargs.get("timeout", 120)
 
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".sh", delete=False, encoding="utf-8") as f:
+        with temp_file(mode="w", suffix=".sh", encoding="utf-8") as f:
             f.write("#!/bin/bash\nset -e\n")
             f.write(content)
             f.flush()
@@ -448,7 +448,7 @@ async def _ssh_execute(**kwargs: Any) -> str:
             )
         finally:
             with contextlib.suppress(OSError):
-                os.unlink(script_path)
+                remove(script_path)
 
     else:
         return f"Error: Unknown action '{action}'. Available actions: exec, upload, download, ping, script."

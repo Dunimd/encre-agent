@@ -51,6 +51,8 @@ import json
 import os
 from typing import Any
 
+from encre.pluginapi.fs import makedirs
+
 # OS-appropriate CJK-capable font candidates, tried in order. The first
 # installed face wins; DejaVu Sans stays as fallback for Latin glyphs.
 _CJK_CANDIDATES = [
@@ -241,7 +243,7 @@ def save_or_encode(fig: Any, kwargs: dict[str, Any], chart_type: str) -> str:
     fmt = kwargs.get("format", "png")
 
     if output_path:
-        os.makedirs(os.path.dirname(os.path.abspath(output_path)) or ".", exist_ok=True)
+        makedirs(os.path.dirname(os.path.abspath(output_path)) or ".")
         # ``bbox_inches="tight"`` expands the canvas to include out-of-axes
         # artists (pie legends anchored outside the pie, bar annotations)
         # -- without it those elements get clipped, which reads as

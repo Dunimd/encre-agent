@@ -53,6 +53,8 @@ import sys
 from pathlib import Path
 from typing import Final
 
+from encre.pluginapi.fs import read_text
+
 #: Upstream project and the exact release the packaged binaries are built from.
 #: Bumping these is a deliberate act: change the tag, then let CI rebuild and
 #: re-generate ``_vendor/artifacts.json`` (it records the commit and hashes).
@@ -149,7 +151,7 @@ def load_index() -> dict:
     """
     path = vendor_root() / INDEX_NAME
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(read_text(path))
     except (OSError, ValueError):
         return {}
 

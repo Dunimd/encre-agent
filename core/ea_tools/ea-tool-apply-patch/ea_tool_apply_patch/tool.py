@@ -57,6 +57,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from encre.pluginapi.fs import atomic_write as _sdk_atomic_write
+from encre.pluginapi.fs import makedirs, remove, rename
 from encre.pluginapi.fs import read_bytes as _sdk_read_bytes
 from encre.pluginapi.tools import build_tool
 
@@ -691,17 +692,19 @@ async def _apply_patch_execute(**kwargs: Any) -> str:
             try:
                 action = pe["action"]
                 if action == "delete":
-                    os.remove(pe["abs_path"])
+                    if not remove(pe["abs_path"]):
+                        raise FileNotFoundError(pe["abs_path"])
                 elif action == "rename":
-                    os.makedirs(os.path.dirname(pe["dst_path"]) or ".", exist_ok=True)
-                    os.replace(pe["src_path"], pe["dst_path"])
+                    makedirs(os.path.dirname(pe["dst_path"]) or ".")
+                    rename(pe["src_path"], pe["dst_path"])
                 elif action == "write":
                     _atomic_write(pe["dst_path"], pe["new_text"])
                 elif action == "rename+write":
-                    os.makedirs(os.path.dirname(pe["dst_path"]) or ".", exist_ok=True)
+                    makedirs(os.path.dirname(pe["dst_path"]) or ".")
                     _atomic_write(pe["dst_path"], pe["new_text"])
                     if os.path.abspath(pe["src_path"]) != os.path.abspath(pe["dst_path"]):
-                        os.remove(pe["src_path"])
+                        if not remove(pe["src_path"]):
+                            raise FileNotFoundError(pe["src_path"])
             except Exception as exc:
                 any_failure = True
                 rep["status"] = "error"

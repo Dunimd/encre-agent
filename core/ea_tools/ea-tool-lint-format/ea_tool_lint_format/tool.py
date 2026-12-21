@@ -87,6 +87,7 @@ from pathlib import Path
 from typing import Any
 
 from encre.pluginapi.encoding import decode_bytes
+from encre.pluginapi.fs import read_text
 from encre.pluginapi.tools import build_tool
 
 # ---------------------------------------------------------------------------
@@ -161,7 +162,7 @@ def _detect_toolchain(workspace: str, hint: str | None) -> str:
     pkg = ws / "package.json"
     if pkg.exists():
         try:
-            data = json.loads(pkg.read_text(encoding="utf-8"))
+            data = json.loads(read_text(pkg))
         except Exception:
             data = {}
         deps = {

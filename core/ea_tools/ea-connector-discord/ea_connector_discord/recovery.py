@@ -69,6 +69,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any, Callable
 
+from encre.pluginapi.fs import makedirs
 from encre.pluginapi.system import get_data_dir
 
 logger = logging.getLogger(__name__)
@@ -148,7 +149,7 @@ class DiscordRecoveryStore:
                 profile's ``gateway/connectors/discord`` directory.
         """
         directory = self._encre_home / "gateway" / "connectors" / "discord"
-        directory.mkdir(parents=True, exist_ok=True)
+        makedirs(directory)
         return directory / _DB_FILENAME
 
     def call(self, fn: Callable[[sqlite3.Connection], Any], default: Any = None) -> Any:

@@ -70,6 +70,8 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
+from encre.pluginapi.fs import read_text
+
 logger = logging.getLogger(__name__)
 
 #: Default wall-clock budget for one route script, in seconds. Scripts are
@@ -213,7 +215,7 @@ def _load_filter_file_values(path_value: Any) -> list[Any]:
     if path is None:
         return []
     try:
-        raw = path.read_text(encoding="utf-8")
+        raw = read_text(path)
     except OSError as exc:
         logger.warning("[webhook] filter in_file read failed for %s: %s", path, exc)
         return []

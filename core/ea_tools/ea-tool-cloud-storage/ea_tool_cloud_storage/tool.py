@@ -54,7 +54,7 @@ import json
 import os
 from typing import Any
 
-from encre.pluginapi.fs import atomic_write, read_bytes
+from encre.pluginapi.fs import atomic_write, makedirs, read_bytes
 from encre.pluginapi.tools import build_tool
 
 
@@ -182,7 +182,7 @@ async def _s3_action(action: str, bucket: str, key: str, local_path: str, prefix
             if not key:
                 return "Error: 'key' is required for download."
             dest = local_path or os.path.basename(key)
-            os.makedirs(os.path.dirname(os.path.abspath(dest)) or ".", exist_ok=True)
+            makedirs(os.path.dirname(os.path.abspath(dest)) or ".")
             s3.download_file(bucket, key, dest)
             return f"File downloaded: s3://{bucket}/{key} -> {os.path.abspath(dest)}"
 
@@ -296,7 +296,7 @@ async def _gcs_action(action: str, bucket: str, key: str, local_path: str, prefi
             if not key:
                 return "Error: 'key' is required for download."
             dest = local_path or os.path.basename(key)
-            os.makedirs(os.path.dirname(os.path.abspath(dest)) or ".", exist_ok=True)
+            makedirs(os.path.dirname(os.path.abspath(dest)) or ".")
             blob = client.bucket(bucket).blob(key)
             blob.download_to_filename(dest)
             return f"File downloaded: gs://{bucket}/{key} -> {os.path.abspath(dest)}"
@@ -408,7 +408,7 @@ async def _azure_action(action: str, container: str, blob_name: str, local_path:
             if not blob_name:
                 return "Error: 'key' is required for download."
             dest = local_path or os.path.basename(blob_name)
-            os.makedirs(os.path.dirname(os.path.abspath(dest)) or ".", exist_ok=True)
+            makedirs(os.path.dirname(os.path.abspath(dest)) or ".")
             blob_client = blob_service.get_blob_client(blob_name)
             # readall() loads the entire blob into memory; adequate
             # for typical tool payloads but callers dealing with very

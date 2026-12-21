@@ -71,7 +71,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from .constants import FILE_UPLOAD_TIMEOUT
-from encre.pluginapi.fs import read_bytes
+from encre.pluginapi.fs import iter_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -844,7 +844,21 @@ def _read_file_chunk(file_path: str, offset: int, length: int) -> bytes:
     Raises:
         IOError: Fewer than *length* bytes were read (truncated file).
     """
-    data = read_bytes(file_path)[offset : offset + length]
+    parts: List[bytes] = []
+    remaining = length
+    pos = 0
+    for chunk in iter_bytes(file_path, chunk_size=65536):
+        if remaining <= 0:
+            break
+        chunk_end = pos + len(chunk)
+        if chunk_end > offset:
+            start = max(offset - pos, 0)
+            take = chunk[start : start + remaining]
+            if take:
+                parts.append(take)
+                remaining -= len(take)
+        pos = chunk_end
+    data = b"".join(parts)
     if len(data) != length:
         raise IOError(
             f"Short read from {file_path}: expected {length} bytes at "
@@ -880,9 +894,7 @@ def _compute_file_hashes(file_path: str, file_size: int) -> Dict[str, str]:
     need_10m = file_size > _MD5_10M_SIZE
     bytes_read = 0
 
-    raw = read_bytes(file_path)
-    for idx in range(0, len(raw), 65536):
-        chunk = raw[idx : idx + 65536]
+    for chunk in iter_bytes(file_path, chunk_size=65536):
         md5.update(chunk)
         sha1.update(chunk)
         if need_10m:

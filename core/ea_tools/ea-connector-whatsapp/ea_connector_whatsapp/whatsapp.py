@@ -55,7 +55,7 @@ from typing import Dict, Optional, Any
 import os
 
 windows_detach_popen_kwargs = {}
-from encre.pluginapi.fs import read_bytes, read_text, write_text
+from encre.pluginapi.fs import makedirs, open_append, read_bytes, read_text, remove, write_text
 from encre.pluginapi.system import get_data_dir
 
 find_node_executable = lambda: None
@@ -238,7 +238,7 @@ def _kill_stale_bridge_by_pidfile(session_path: Path) -> None:
             recorded_start = int(lines[1].strip())
     except (ValueError, OSError, TypeError, IndexError):
         try:
-            pid_file.unlink()
+            remove(pid_file)
         except OSError:
             pass
         return
@@ -259,7 +259,7 @@ def _kill_stale_bridge_by_pidfile(session_path: Path) -> None:
                 pid,
             )
     try:
-        pid_file.unlink()
+        remove(pid_file)
     except OSError:
         pass
 
@@ -675,7 +675,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
                     return False
 
             # Ensure session directory exists
-            self._session_path.mkdir(parents=True, exist_ok=True)
+            makedirs(self._session_path)
 
             # Check whether a bridge is already running and connected
             import aiohttp
@@ -724,7 +724,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
             # messages are preserved for troubleshooting.
             whatsapp_mode = os.getenv("WHATSAPP_MODE", "self-chat")
             self._bridge_log = self._session_path.parent / "bridge.log"
-            bridge_log_fh = open(self._bridge_log, "a", encoding="utf-8")
+            bridge_log_fh = open_append(self._bridge_log, encoding="utf-8")
             self._bridge_log_fh = bridge_log_fh
 
             # Build bridge subprocess environment.
@@ -927,7 +927,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
 
         # Clean up PID file
         try:
-            (self._session_path / "bridge.pid").unlink(missing_ok=True)
+            remove(self._session_path / "bridge.pid")
         except OSError:
             pass
 

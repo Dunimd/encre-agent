@@ -53,12 +53,12 @@ import base64
 import json
 import logging
 import re
-import tempfile
 import threading
 from pathlib import Path
 from typing import Any
 
 from encre.pluginapi import runtime as _runtime
+from encre.pluginapi.fs import read_bytes, temp_dir
 from encre.pluginapi.tools import build_tool
 
 from ea_tool_computer_use import _human
@@ -368,7 +368,7 @@ def _build_argv(action: str, params: dict[str, Any]) -> tuple[list[str], str | N
         args += ["--timeout-ms", str(timeout_ms or default_deadline)]
 
     elif action == "screenshot":
-        path = Path(tempfile.mkdtemp(prefix="encre-shot-")) / "shot.png"
+        path = Path(temp_dir(prefix="encre-shot-")) / "shot.png"
         args += [str(path)]
         _opt(args, "--app", params.get("app"))
         _opt(args, "--window-id", params.get("window_id"))
@@ -989,7 +989,7 @@ async def computer_execute(**params: Any) -> str:
         attached = False
         png = b""
         try:
-            png = Path(path).read_bytes() if path else b""
+            png = read_bytes(path) if path else b""
         except OSError as exc:
             logger.warning("[computer] screenshot read failed: %s", exc)
         if png:

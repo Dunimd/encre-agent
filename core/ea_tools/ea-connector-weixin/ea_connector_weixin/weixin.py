@@ -74,7 +74,6 @@ import os
 import re
 import secrets
 import struct
-import tempfile
 import textwrap
 import time
 import uuid
@@ -108,7 +107,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 CRYPTO_AVAILABLE = True
 
 from encre.pluginapi import Platform, PlatformConfig
-from encre.pluginapi.fs import read_bytes
+from encre.pluginapi.fs import makedirs, read_bytes, remove, temp_file
 from encre.pluginapi.gateway import MessageDeduplicator
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
@@ -473,7 +472,7 @@ def _account_dir(encre_home: str) -> Path:
         The ``gateway/connectors/weixin/accounts`` directory path.
     """
     path = Path(encre_home) / "gateway" / "connectors" / "weixin" / "accounts"
-    path.mkdir(parents=True, exist_ok=True)
+    makedirs(path)
     return path
 
 
@@ -3532,7 +3531,7 @@ class WeixinAdapter(BasePlatformAdapter):
         finally:
             if cleanup and file_path and os.path.exists(file_path):
                 try:
-                    os.unlink(file_path)
+                    remove(file_path)
                 except OSError:
                     pass
 
@@ -3709,7 +3708,7 @@ class WeixinAdapter(BasePlatformAdapter):
         # The suffix is derived from the path component only, so a query string
         # cannot inject a misleading extension into the temp file.
         suffix = Path(url.split("?", 1)[0]).suffix or ".bin"
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as handle:
+        with temp_file(suffix=suffix) as handle:
             handle.write(data)
             return handle.name
 

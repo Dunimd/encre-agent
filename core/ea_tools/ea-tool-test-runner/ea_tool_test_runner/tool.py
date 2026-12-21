@@ -91,6 +91,7 @@ from pathlib import Path
 from typing import Any
 
 from encre.pluginapi.encoding import decode_bytes
+from encre.pluginapi.fs import makedirs, read_text
 from encre.pluginapi.tools import build_tool
 
 # ---------------------------------------------------------------------------
@@ -215,7 +216,7 @@ def _detect_framework(workspace: str, hint: str | None) -> str:
     pkg = ws / "package.json"
     if pkg.exists():
         try:
-            data = json.loads(pkg.read_text(encoding="utf-8"))
+            data = json.loads(read_text(pkg))
         except Exception:
             data = {}
         deps = {
@@ -361,7 +362,7 @@ async def _run_pytest(workspace: str, test_filter: str | None, timeout: float) -
     """
     report = TestReport(framework="pytest")
     junit_path = Path(workspace) / ".encre" / "pytest-junit.xml"
-    junit_path.parent.mkdir(parents=True, exist_ok=True)
+    makedirs(junit_path.parent)
     cmd = [
         sys.executable,
         "-m",

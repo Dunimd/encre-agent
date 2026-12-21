@@ -79,7 +79,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 
-from encre.pluginapi.fs import write_text
+from encre.pluginapi.fs import makedirs, write_text
 from encre.pluginapi.system import save_env_value
 from encre.pluginapi.system import read_json
 
@@ -202,7 +202,7 @@ def _save_auth(data: Dict[str, Any]) -> None:
 
     path = _auth_json_path()
 
-    path.parent.mkdir(parents=True, exist_ok=True)
+    makedirs(path.parent)
 
     write_text(path, encrypt(json.dumps(data, indent=2, sort_keys=True)))
 

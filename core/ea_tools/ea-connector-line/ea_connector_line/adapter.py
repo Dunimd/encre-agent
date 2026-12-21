@@ -100,6 +100,7 @@ from encre.pluginapi.gateway import (
     cache_image_from_bytes,
 )
 from encre.pluginapi import Platform
+from encre.pluginapi.fs import remove, temp_file
 from encre.pluginapi.gateway import acquire_scoped_lock
 from encre.pluginapi.system import get_env_value, save_env_value
 
@@ -1229,7 +1230,7 @@ class LineAdapter(BasePlatformAdapter):
         # Cleanup any tracked tempfiles.
         for path in list(self._media_temp_paths):
             try:
-                os.unlink(path)
+                remove(path)
             except OSError:
                 pass
         self._media_temp_paths.clear()
@@ -1829,7 +1830,7 @@ class LineAdapter(BasePlatformAdapter):
                 if path in self._media_temp_paths:
                     self._media_temp_paths.discard(path)
                     try:
-                        os.unlink(path)
+                        remove(path)
                     except OSError:
                         pass
 
@@ -2056,7 +2057,7 @@ class LineAdapter(BasePlatformAdapter):
             preview_token = self._register_media(str(Path(preview_path).resolve()))
             preview_filename = Path(preview_path).name
         else:
-            tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+            tmp = temp_file(suffix=".png")
             try:
                 tmp.write(_FALLBACK_PNG_PREVIEW)
                 tmp.flush()
@@ -2065,7 +2066,7 @@ class LineAdapter(BasePlatformAdapter):
                 preview_filename = "preview.png"
             except Exception:
                 try:
-                    os.unlink(tmp.name)
+                    remove(tmp.name)
                 except OSError:
                     pass
                 raise

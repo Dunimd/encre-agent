@@ -108,7 +108,7 @@ AIOHTTP_AVAILABLE = True
 HTTPX_AVAILABLE = True
 
 from encre.pluginapi import Platform, PlatformConfig
-from encre.pluginapi.fs import read_bytes, write_text
+from encre.pluginapi.fs import makedirs, read_bytes, write_text
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageDeduplicator,
@@ -135,7 +135,7 @@ def _atomic_write(p, d):
     Returns:
         None
     """
-    Path(p).parent.mkdir(parents=True, exist_ok=True)
+    makedirs(Path(p).parent)
     write_text(p, json.dumps(d, ensure_ascii=False, indent=2))
 
 

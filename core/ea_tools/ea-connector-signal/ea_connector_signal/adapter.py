@@ -79,7 +79,6 @@ import os
 import random
 import shutil
 import subprocess
-import tempfile
 import time
 import uuid
 from collections import OrderedDict
@@ -92,7 +91,7 @@ import httpx
 
 from encre.pluginapi import Platform, PlatformConfig
 from encre.pluginapi.encoding import decode_bytes
-from encre.pluginapi.fs import read_bytes
+from encre.pluginapi.fs import read_bytes, remove, temp_file
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageEvent,
@@ -312,9 +311,9 @@ def _remux_aac_to_m4a(aac_data: bytes) -> Optional[Tuple[bytes, str]]:
     `SignalAdapter._fetch_attachment` through ``asyncio.to_thread``, because
     it blocks on a subprocess plus two file writes.
 
-    Both temporary files are created with ``tempfile.NamedTemporaryFile`` and
-    removed in a ``finally`` block, so the on-disk artifacts disappear on
-    success, on remux failure, and on timeout alike.
+    The temporary file is created with the plugin SDK ``temp_file`` helper and
+    both on-disk artifacts are removed in a ``finally`` block, so they disappear
+    on success, on remux failure, and on timeout alike.
 
     Returns:
         A ``(m4a_bytes, ".m4a")`` pair on success, or ``None`` when ``ffmpeg``
@@ -341,10 +340,10 @@ def _remux_aac_to_m4a(aac_data: bytes) -> Optional[Tuple[bytes, str]]:
     if not ffmpeg:
         logger.debug("Signal: ffmpeg not found, skipping AAC→4A remux")
         return None
-    # delete=False keeps the source readable after the with-block closes,
-    # because ffmpeg reopens it by path in its own address space.
+    # The temp file stays on disk after the with-block closes, because ffmpeg
+    # reopens it by path in its own address space.
     try:
-        with tempfile.NamedTemporaryFile(suffix=".aac", delete=False) as src:
+        with temp_file(suffix=".aac") as src:
             src.write(aac_data)
             src_path = src.name
         # Output lands next to the input with only the suffix changed; both
@@ -373,7 +372,7 @@ def _remux_aac_to_m4a(aac_data: bytes) -> Optional[Tuple[bytes, str]]:
             # reported by the caller.
             for p in (src_path, dst_path):
                 try:
-                    os.unlink(p)
+                    remove(p)
                 except OSError:
                     pass
     except subprocess.TimeoutExpired:

@@ -91,7 +91,6 @@ import os
 import re
 import struct
 import subprocess
-import tempfile
 import threading
 import time
 from collections import defaultdict
@@ -195,7 +194,7 @@ import sys
 from pathlib import Path as _Path
 
 from encre.pluginapi import Platform, PlatformConfig
-from encre.pluginapi.fs import read_bytes, write_text
+from encre.pluginapi.fs import makedirs, read_bytes, remove, temp_dir, temp_file, write_text
 
 from encre.pluginapi.gateway import MessageDeduplicator, ThreadParticipationTracker, convert_table_to_bullets
 import os as _os
@@ -1141,7 +1140,7 @@ class VoiceReceiver:
             src_rate: Source sample rate in Hz.
             src_channels: Source channel count.
         """
-        with tempfile.NamedTemporaryFile(suffix=".pcm", delete=False) as f:
+        with temp_file(suffix=".pcm") as f:
             f.write(pcm_data)
             pcm_path = f.name
         try:
@@ -1176,7 +1175,7 @@ class VoiceReceiver:
             )
         finally:
             try:
-                os.unlink(pcm_path)
+                remove(pcm_path)
             except OSError:
                 pass
 
@@ -2279,7 +2278,7 @@ class DiscordAdapter(BasePlatformAdapter):
 
         directory = get_data_dir() / _DISCORD_COMMAND_SYNC_STATE_SUBDIR
         try:
-            directory.mkdir(parents=True, exist_ok=True)
+            makedirs(directory)
         except Exception:
             pass
         return directory / _DISCORD_COMMAND_SYNC_STATE_FILENAME
@@ -5084,12 +5083,12 @@ class DiscordAdapter(BasePlatformAdapter):
         # Synthesise the ack via the configured TTS provider, then layer it.
         import uuid as _uuid
 
+        audio_dir = temp_dir(prefix="encre_voice_")
         audio_path = os.path.join(
-            tempfile.gettempdir(),
-            "encre_voice",
+            audio_dir,
             f"ack_{_uuid.uuid4().hex[:12]}.mp3",
         )
-        os.makedirs(os.path.dirname(audio_path), exist_ok=True)
+        makedirs(audio_dir)
         try:
             text_to_speech_tool = None
             result_json = await asyncio.to_thread(text_to_speech_tool, text=phrase, output_path=audio_path)
@@ -5112,7 +5111,7 @@ class DiscordAdapter(BasePlatformAdapter):
             for p in {audio_path, locals().get("actual")}:
                 if p and os.path.isfile(p):
                     try:
-                        os.unlink(p)
+                        remove(p)
                     except OSError:
                         pass
 
@@ -5565,7 +5564,7 @@ class DiscordAdapter(BasePlatformAdapter):
         """
         is_whisper_hallucination = lambda x: False
 
-        tmp_f = tempfile.NamedTemporaryFile(suffix=".wav", prefix="vc_listen_", delete=False)
+        tmp_f = temp_file(suffix=".wav", prefix="vc_listen_")
         wav_path = tmp_f.name
         tmp_f.close()
         try:
@@ -5600,7 +5599,7 @@ class DiscordAdapter(BasePlatformAdapter):
             logger.warning("Voice input processing failed: %s", e, exc_info=True)
         finally:
             try:
-                os.unlink(wav_path)
+                remove(wav_path)
             except OSError:
                 pass
 

@@ -117,7 +117,7 @@ import sys
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
-from encre.pluginapi.fs import read_text, write_text
+from encre.pluginapi.fs import ensure_private_dir, read_text, remove, write_text
 
 import googleapiclient  # noqa: F401
 import google_auth_oauthlib  # noqa: F401
@@ -485,11 +485,7 @@ def _normalize_authorized_user_payload(payload: dict) -> dict:
 
 def _write_private_json(path: Path, data: Any) -> None:
     """Atomically write JSON with 0o600 permissions where supported."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(path.parent, 0o700)
-    except OSError:
-        pass
+    ensure_private_dir(path.parent)
 
     from encre.pluginapi.system import encrypt
 
@@ -740,7 +736,7 @@ def exchange_auth_code(code: str, email: Optional[str] = None) -> None:
 
     token_path = _token_path(email)
     _write_private_json(token_path, token_payload)
-    _pending_auth_path(email).unlink(missing_ok=True)
+    remove(_pending_auth_path(email))
 
     print(f"OK: Authenticated. Token saved to {token_path}")
     print(f"Profile path: {token_path}")
@@ -779,8 +775,8 @@ def revoke(email: Optional[str] = None) -> None:
     except Exception as exc:
         print(f"Remote revocation failed (token may already be invalid): {exc}")
 
-    token_path.unlink(missing_ok=True)
-    _pending_auth_path(email).unlink(missing_ok=True)
+    remove(token_path)
+    remove(_pending_auth_path(email))
     print(f"Deleted {token_path}")
 
 

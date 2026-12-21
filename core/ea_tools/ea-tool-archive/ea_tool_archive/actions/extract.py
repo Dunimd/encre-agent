@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Any
 
 from ea_tool_archive._shared import ProgressReporter, run_blocking
+from encre.pluginapi.fs import makedirs
 
 
 async def run(**kwargs: Any) -> str:
@@ -83,7 +84,7 @@ async def run(**kwargs: Any) -> str:
         """
         try:
             dest_path = Path(dest_dir)
-            dest_path.mkdir(parents=True, exist_ok=True)
+            makedirs(dest_path)
 
             if zipfile.is_zipfile(archive_path):
                 with zipfile.ZipFile(archive_path, "r") as zf:

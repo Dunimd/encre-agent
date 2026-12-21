@@ -70,7 +70,7 @@ sys.path.insert(0, str(_Path(__file__).resolve().parents[3]))
 UnscopedSecretError = Exception
 get_secret = lambda key, default=None: __import__("os").environ.get(key, default)
 from encre.pluginapi import Platform, PlatformConfig
-from encre.pluginapi.fs import write_text
+from encre.pluginapi.fs import makedirs, write_text
 from encre.pluginapi.gateway import MessageDeduplicator
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
@@ -5113,7 +5113,7 @@ def interactive_setup() -> None:
                 bot_description="Your Encre agent on Slack",
             )
             target = Path(get_data_dir("gateway", "connectors", "slack")) / "slack-manifest.json"
-            target.parent.mkdir(parents=True, exist_ok=True)
+            makedirs(target.parent)
             write_text(
                 target,
                 _json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",

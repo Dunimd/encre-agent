@@ -118,6 +118,7 @@ from aiohttp import web
 AIOHTTP_AVAILABLE = True
 
 from encre.pluginapi import Platform, PlatformConfig
+from encre.pluginapi.fs import read_text
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageEvent,
@@ -817,7 +818,7 @@ class WebhookAdapter(BasePlatformAdapter):
             mtime = subs_path.stat().st_mtime
             if mtime <= self._dynamic_routes_mtime:
                 return  # No change
-            data = json.loads(subs_path.read_text(encoding="utf-8"))
+            data = json.loads(read_text(subs_path))
             if not isinstance(data, dict):
                 return
             # Build the dynamic set first, then merge static on top so a

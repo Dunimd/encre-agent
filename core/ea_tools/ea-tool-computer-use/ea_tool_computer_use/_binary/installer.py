@@ -44,12 +44,11 @@ import hashlib
 import json
 import logging
 import os
-import shutil
 import time
 from pathlib import Path
 
 from ea_tool_computer_use._binary import manifest
-from encre.pluginapi.fs import read_bytes, read_text, write_text
+from encre.pluginapi.fs import copy_file, iter_bytes, makedirs, read_text, remove_tree, rename, write_text
 
 logger = logging.getLogger("ea_tool_computer_use.binary")
 
@@ -68,8 +67,15 @@ class BinaryUnavailableError(RuntimeError):
 
 
 def _sha256(path: Path) -> str:
-    """Return the hexadecimal SHA-256 digest of ``path``."""
-    return hashlib.sha256(read_bytes(path)).hexdigest()
+    """Return the hexadecimal SHA-256 digest of ``path``.
+
+    The file is streamed in bounded chunks so arbitrarily large artifacts do
+    not have to be held in memory.
+    """
+    digest = hashlib.sha256()
+    for chunk in iter_bytes(path, chunk_size=65536):
+        digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _expected_hashes(key: str) -> dict[str, str]:
@@ -136,7 +142,7 @@ class _DirLock:
 
     def __enter__(self) -> _DirLock:
         deadline = time.monotonic() + _LOCK_TIMEOUT
-        self._path.parent.mkdir(parents=True, exist_ok=True)
+        makedirs(self._path.parent)
         while True:
             try:
                 self._path.mkdir()
@@ -144,13 +150,13 @@ class _DirLock:
                 return self
             except FileExistsError:
                 if time.monotonic() > deadline or self._is_stale():
-                    shutil.rmtree(self._path, ignore_errors=True)
+                    remove_tree(self._path, ignore_errors=True)
                     continue
                 time.sleep(_LOCK_POLL)
 
     def __exit__(self, *_exc: object) -> None:
         if self._held:
-            shutil.rmtree(self._path, ignore_errors=True)
+            remove_tree(self._path, ignore_errors=True)
             self._held = False
 
     def _is_stale(self) -> bool:
@@ -181,15 +187,15 @@ def _install(key: str, expected: dict[str, str]) -> Path:
         )
 
     install_root = manifest.install_root()
-    install_root.mkdir(parents=True, exist_ok=True)
+    makedirs(install_root)
     staging = install_root / f".{key}.tmp-{os.getpid()}"
-    shutil.rmtree(staging, ignore_errors=True)
-    staging.mkdir(parents=True)
+    remove_tree(staging, ignore_errors=True)
+    makedirs(staging)
 
     verified: dict[str, str] = {}
     try:
         for name in names:
-            shutil.copy2(source / name, staging / name)
+            copy_file(source / name, staging / name)
             digest = _sha256(staging / name)
             if expected and name in expected and digest != expected[name]:
                 raise BinaryUnavailableError(
@@ -203,7 +209,7 @@ def _install(key: str, expected: dict[str, str]) -> Path:
                 mode = (staging / name).stat().st_mode
                 (staging / name).chmod(mode | 0o755)
     except Exception:
-        shutil.rmtree(staging, ignore_errors=True)
+        remove_tree(staging, ignore_errors=True)
         raise
 
     write_text(
@@ -220,16 +226,16 @@ def _install(key: str, expected: dict[str, str]) -> Path:
 
     target = _target_dir(key)
     retired = install_root / f".{key}.old-{os.getpid()}"
-    shutil.rmtree(retired, ignore_errors=True)
+    remove_tree(retired, ignore_errors=True)
     try:
         if target.exists():
-            target.rename(retired)
-        staging.rename(target)
+            rename(target, retired)
+        rename(staging, target)
     except OSError as exc:
-        shutil.rmtree(staging, ignore_errors=True)
+        remove_tree(staging, ignore_errors=True)
         raise BinaryUnavailableError(f"could not activate agent-desktop in {target}: {exc}") from exc
     finally:
-        shutil.rmtree(retired, ignore_errors=True)
+        remove_tree(retired, ignore_errors=True)
 
     logger.info(
         "installed agent-desktop %s for %s at %s",

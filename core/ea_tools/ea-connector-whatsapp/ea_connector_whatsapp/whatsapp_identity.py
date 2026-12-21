@@ -63,6 +63,8 @@ import os
 import re
 from typing import Any, Dict, Optional
 
+from encre.pluginapi.fs import copy_tree, makedirs, remove, write_text
+
 
 logger = logging.getLogger(__name__)
 
@@ -806,7 +808,6 @@ def resolve_whatsapp_bridge_dir() -> Path:
     Raises:
         Nothing; a failed mirror falls back to the in-tree path.
     """
-    import shutil
     from pathlib import Path as _Path
 
     from encre.pluginapi.system import get_data_dir
@@ -821,8 +822,8 @@ def resolve_whatsapp_bridge_dir() -> Path:
     # Check if install dir is writable
     try:
         test_file = install_bridge / ".write_test"
-        test_file.touch()
-        test_file.unlink()
+        write_text(test_file, "")
+        remove(test_file)
         install_writable = True
     except (OSError, PermissionError):
         install_writable = False
@@ -836,8 +837,8 @@ def resolve_whatsapp_bridge_dir() -> Path:
 
     # Mirror the bridge source to data dir
     try:
-        encre_home_bridge.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(
+        makedirs(encre_home_bridge.parent)
+        copy_tree(
             install_bridge,
             encre_home_bridge,
             dirs_exist_ok=False,

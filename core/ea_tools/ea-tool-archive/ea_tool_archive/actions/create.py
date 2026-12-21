@@ -41,6 +41,7 @@ from typing import Any
 import os
 
 from ea_tool_archive._shared import ProgressReporter, run_blocking, size_str
+from encre.pluginapi.fs import makedirs
 
 
 async def run(**kwargs: Any) -> str:
@@ -92,7 +93,7 @@ async def run(**kwargs: Any) -> str:
         """
         try:
             archive_path_p = Path(archive_path)
-            archive_path_p.parent.mkdir(parents=True, exist_ok=True)
+            makedirs(archive_path_p.parent)
 
             # First pass: collect the exact entry list so progress can be
             # reported against a known total byte count.

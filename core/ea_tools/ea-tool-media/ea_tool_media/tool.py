@@ -45,7 +45,7 @@ import shutil
 from typing import Any
 
 from encre.pluginapi.encoding import decode_bytes
-from encre.pluginapi.fs import atomic_write
+from encre.pluginapi.fs import atomic_write, list_dir, makedirs, remove
 from encre.pluginapi.tools import build_tool
 
 
@@ -84,7 +84,7 @@ def _fetch_static_ffbin(name: str) -> str:
     cache = os.path.join(os.path.expanduser("~"), ".cache", "encre", "ffmpeg_bins", key)
     target = os.path.join(cache, name + suffix)
     if not os.path.isfile(target):
-        os.makedirs(cache, exist_ok=True)
+        makedirs(cache)
         url = f"https://github.com/zackees/ffmpeg_bins/raw/main/v8.0/{key}.zip"
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         zip_path = os.path.join(cache, key + ".zip")
@@ -101,7 +101,7 @@ def _fetch_static_ffbin(name: str) -> str:
                         atomic_write(os.path.join(cache, want), src.read())
         finally:
             with contextlib.suppress(OSError):
-                os.remove(zip_path)
+                remove(zip_path)
     if os.name != "nt":
         os.chmod(target, 0o755)
     return target
@@ -469,7 +469,7 @@ async def _media_extract_frames(file_path: str, output_dir: str, fps: int) -> st
         output_dir = os.path.dirname(file_path) or "."
     if not os.path.isfile(file_path):
         return f"Error: File not found: {file_path}"
-    os.makedirs(output_dir, exist_ok=True)
+    makedirs(output_dir)
     base = os.path.splitext(os.path.basename(file_path))[0]
     pattern = os.path.join(output_dir, f"{base}_frame_%04d.png")
     args = ["ffmpeg", "-i", file_path, "-vf", f"fps={fps}", pattern, "-y"]
@@ -477,7 +477,7 @@ async def _media_extract_frames(file_path: str, output_dir: str, fps: int) -> st
     if "error" in result.lower():
         return result
 
-    frame_count = len([f for f in os.listdir(output_dir) if f.startswith(base + "_frame_")])
+    frame_count = len([f for f in list_dir(output_dir) if f.startswith(base + "_frame_")])
     return f"Extracted {frame_count} frames ({fps} fps) to {output_dir}/"
 
 

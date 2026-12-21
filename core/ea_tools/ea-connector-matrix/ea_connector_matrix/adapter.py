@@ -128,7 +128,7 @@ from mautrix.types import (
 )
 
 from encre.pluginapi import Platform, PlatformConfig
-from encre.pluginapi.fs import read_bytes
+from encre.pluginapi.fs import makedirs, read_bytes, remove, write_exclusive
 
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
@@ -1015,26 +1015,9 @@ def _write_matrix_recovery_key_output_file(recovery_key: str) -> Optional[Path]:
 
     path = Path(output_file).expanduser()
 
-    path.parent.mkdir(parents=True, exist_ok=True)
+    makedirs(path.parent)
 
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-
-    fd = os.open(path, flags, 0o600)
-
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(recovery_key)
-
-            fh.write("\n")
-
-    except Exception:
-        try:
-            os.close(fd)
-
-        except OSError:
-            pass
-
-        raise
+    write_exclusive(path, recovery_key + "\n", mode=0o600)
 
     return path
 
@@ -1061,7 +1044,7 @@ def _get_matrix_recovery_key_output_target() -> tuple[Optional[Path], str]:
         return None, "exists"
 
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        makedirs(path.parent)
 
     except Exception as exc:
         return None, f"unusable: {exc}"
@@ -1998,7 +1981,7 @@ class MatrixAdapter(BasePlatformAdapter):
 
         # Create the store directory so E2EE keys have somewhere to persist.
 
-        _STORE_DIR.mkdir(parents=True, exist_ok=True)
+        makedirs(_STORE_DIR)
 
         # Build the HTTP API layer on a session that carries the proxy for all requests.
 
@@ -2161,7 +2144,7 @@ class MatrixAdapter(BasePlatformAdapter):
 
                     from mautrix.util.async_db import Database
 
-                    _STORE_DIR.mkdir(parents=True, exist_ok=True)
+                    makedirs(_STORE_DIR)
 
                 except Exception as exc:
                     if self._e2ee_mode == "optional":
@@ -2194,7 +2177,7 @@ class MatrixAdapter(BasePlatformAdapter):
                     if legacy_pickle.exists():
                         logger.info("Matrix: removing legacy crypto_store.pickle (migrated to SQLite)")
 
-                        legacy_pickle.unlink()
+                        remove(legacy_pickle)
 
                     crypto_db = Database.create(
                         f"sqlite:///{_CRYPTO_DB_PATH}",

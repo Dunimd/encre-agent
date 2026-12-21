@@ -36,7 +36,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from encre.pluginapi.fs import read_text, write_text
+from encre.pluginapi.fs import makedirs, read_text, write_text
 from encre.pluginapi.tools import build_tool
 
 
@@ -155,7 +155,7 @@ async def _env_execute(**kwargs: Any) -> str:
             """Save."""
             try:
                 p = Path(file_path)
-                p.parent.mkdir(parents=True, exist_ok=True)
+                makedirs(p.parent)
 
                 format_lower = format_type.lower()
                 if format_lower == "json":
