@@ -31,7 +31,7 @@ from threading import Lock
 from typing import Any
 
 from encre.capabilities.process import create_popen
-from encre.native import build_content_length_header
+from encre.native_api import build_content_length_header
 
 """Low-level JSON-RPC 2.0 client for a single Language Server Protocol server.
 

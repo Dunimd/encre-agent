@@ -206,3 +206,21 @@ def disk_store(tmp_path: Path):
         yield tmp_path / "store"
     finally:
         set_store(previous)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_global_store():
+    """Isolate process-global ``kernel.services._STORE`` per harness test.
+
+    Every harness test starts with a fresh default store (``None`` -> fresh
+    ``MemoryStore`` on first ``get_store``) and the previous global is restored
+    afterwards, preventing cross-file ``install_storage``/``set_store`` leaks.
+    """
+    from encre.kernel import services as _svc
+
+    previous = _svc._STORE
+    _svc.set_store(None)
+    try:
+        yield
+    finally:
+        _svc.set_store(previous)

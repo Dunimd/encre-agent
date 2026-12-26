@@ -47,6 +47,11 @@ runtime is ``<data_dir>/encre.log`` (returned by :func:`get_log_file`), whereas
 ``<data_dir>/logs/encre.log`` unless an explicit path is given.
 """
 
+# Deferred annotations: methods inside _LoguruCompat annotate their return
+# as the enclosing class itself, which cannot be bound at def time without
+# this import on Python <= 3.13 (3.14's PEP 649 defers automatically).
+from __future__ import annotations
+
 import logging
 import sys
 from typing import Any
@@ -422,12 +427,24 @@ class _LoguruCompat:
     def _render(message: Any, args: tuple[Any, ...]) -> str:
         if not args:
             return message if isinstance(message, str) else str(message)
-        try:
-            return str(message) % args
-        except Exception:
-            # Malformed template/args mismatch: keep the payload visible
-            # instead of raising out of a log call.
-            return f"{message} | args={args!r}"
+        text = str(message)
+        # Support both stdlib %-style ("x=%s") and loguru brace-style ("x={}")
+        # templates -- never leave raw "{}" behind or spill args= into the text.
+        if "%" in text:
+            try:
+                rendered = text % args
+            except (TypeError, ValueError, KeyError):
+                rendered = None
+            if rendered is not None:
+                return rendered
+        if "{" in text:
+            try:
+                rendered = text.format(*args)
+            except (IndexError, KeyError, ValueError):
+                rendered = None
+            if rendered is not None:
+                return rendered
+        return f"{text} | args={args!r}"
 
     def _dispatch(self, method: str, message: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
         exc_info = kwargs.pop("exc_info", None)

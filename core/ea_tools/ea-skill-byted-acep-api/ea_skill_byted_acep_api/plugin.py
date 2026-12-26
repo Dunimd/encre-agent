@@ -23,10 +23,10 @@
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Build the byted-acep-api skill plugin for registration.
 
     The plugin loader invokes this factory at activation time to obtain the
@@ -41,30 +41,9 @@ def create_plugin() -> EncrePlugin:
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """Plugin implementation behind ``create_plugin`` for the byted-acep-api skill.
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-byted-acep-api."""
 
-    A class-level ``manifest`` declares the plugin identity, its bundled
-    system-default origin, and the ``provides_skills`` entry that publishes the
-    ``byted-acep-api`` skill to the skill loader. The skill needs no activation
-    hooks or extra permissions, so those manifest lists stay empty.
-    """
-
-    manifest = PluginManifest(
-        name="ea-skill-byted-acep-api",
-        display_name="Byted Acep API",
-        icon="assets/icon.svg",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: byted-acep-api.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "dev"],
-        provides_skills=["byted-acep-api"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-byted-acep-api'
+    display_name = 'Byted Acep API'
+    category = 'dev'

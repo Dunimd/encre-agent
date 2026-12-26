@@ -45,17 +45,32 @@ rejection verdicts on top instead of duplicating the resolution logic.
 """
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from encre import native
+from encre import native_api as native
 from encre.capabilities.process.sandbox import (
     _loop_is_general,
     get_session_files_dir,
     remap_path,
 )
+from encre.logging_config import get_logger
 from encre.tools.runtime import _resolve_loop
+
+logger = get_logger(__name__)
+
+_extra_roots_policy: Callable[[str], list[str]] | None = None
+
+
+def set_extra_path_roots_policy(policy: Callable[[str], list[str]] | None) -> None:
+    """Register (or clear) a session policy returning extra allowed root paths."""
+    global _extra_roots_policy
+    _extra_roots_policy = policy
+
+
+# Extra-root policies are injected by their owning layer (improve.autonomy.bus).
 
 
 @dataclass(frozen=True)
@@ -181,28 +196,18 @@ def guard_tool_path(path: str, *, tool: str, for_write: bool) -> PathGuardResult
     roots = [str(get_session_files_dir(sid))] if general else _iter_workspace_roots()
     extra = _extra_paths(loop)
 
-    # Firmiana is the user's personal agent: it can always reach every
-    # session's file tree, and once the user grants ``files`` it can also
-    # browse the user's home tree.  Without the grant nothing else changes.
-    try:
-        from pathlib import Path
-
-        from encre.config import get_data_dir
-        from encre.improve.autonomy.bus import (
-            FIRMIANA_SESSION_ID,
-            get_firmiana_authority,
-        )
-
-        if sid == FIRMIANA_SESSION_ID:
-            sessions_root = str(get_data_dir() / "sessions")
-            if sessions_root not in roots:
-                roots.append(sessions_root)
-            if get_firmiana_authority().is_granted("files"):
-                home = str(Path.home())
-                if home not in roots:
-                    roots.append(home)
-    except Exception:
-        pass
+    # Session-specific extra roots (for example Firmiana's personal session
+    # and granted home trees) come from the registered policy provider so this
+    # guard never imports upper-layer authority modules.  Without a provider
+    # nothing extra is granted (fail-closed default).
+    policy = _extra_roots_policy
+    if policy is not None:
+        try:
+            for root in policy(sid):
+                if root and root not in roots:
+                    roots.append(root)
+        except Exception as exc:
+            logger.debug("path_guard home enumeration skipped: %s", exc)
 
     # Workspace mode resolves relative / virtual paths against the
     # workspace root; general mode resolves them into the session files

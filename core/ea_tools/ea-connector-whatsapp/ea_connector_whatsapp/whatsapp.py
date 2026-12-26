@@ -50,9 +50,10 @@ import subprocess
 
 _IS_WINDOWS = platform.system() == "Windows"
 from pathlib import Path
-from typing import Dict, Optional, Any
+from typing import TYPE_CHECKING, Dict, Optional, Any
 
-import os
+if TYPE_CHECKING:
+    import aiohttp
 
 windows_detach_popen_kwargs = {}
 from encre.pluginapi.fs import makedirs, open_append, read_bytes, read_text, remove, write_text
@@ -190,9 +191,9 @@ def _bridge_pid_is_ours(pid: int, session_path: Path, expected_start) -> bool:
     Returns:
         ``True`` only when the live process provably is our bridge.
     """
-    from encre.pluginapi.gateway import _pid_exists
+    from encre.pluginapi.gateway import pid_exists
 
-    if not _pid_exists(pid):
+    if not pid_exists(pid):
         return False
     if expected_start is not None:
         from encre.pluginapi.gateway import get_process_start_time
@@ -202,9 +203,9 @@ def _bridge_pid_is_ours(pid: int, session_path: Path, expected_start) -> bool:
     # No recorded start time: fall back to a command-line signature so a
     # recycled PID is still never signalled. If we cannot read the cmdline we
     # refuse to kill rather than risk a stranger.
-    from encre.pluginapi.gateway import _read_process_cmdline
+    from encre.pluginapi.gateway import read_process_cmdline
 
-    cmdline = _read_process_cmdline(pid)
+    cmdline = read_process_cmdline(pid)
     if not cmdline:
         return False
     return ("node" in cmdline) and (str(session_path) in cmdline)
@@ -249,9 +250,9 @@ def _kill_stale_bridge_by_pidfile(session_path: Path) -> None:
         except (ProcessLookupError, PermissionError, OSError):
             pass
     else:
-        from encre.pluginapi.gateway import _pid_exists
+        from encre.pluginapi.gateway import pid_exists
 
-        if _pid_exists(pid):
+        if pid_exists(pid):
             logger.warning(
                 "[whatsapp] Not killing pidfile PID %d: it is no longer the "
                 "bridge (recycled onto an unrelated process); skipping to avoid "
@@ -348,6 +349,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from encre.pluginapi import Platform, PlatformConfig
 from .whatsapp_common import WhatsAppBehaviorMixin
 from encre.pluginapi.gateway import to_whatsapp_jid
+from encre_agent.gateway.platforms.connector_common import BasePlatformConnector, apply_yaml_env_fields
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageEvent,
@@ -452,7 +454,7 @@ def check_whatsapp_requirements() -> bool:
         return False
 
 
-class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
+class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformConnector, BasePlatformAdapter):
     """WhatsApp adapter driven by a local Node.js HTTP bridge.
 
     This implementation uses a simple HTTP bridge pattern where:
@@ -545,32 +547,6 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         self._text_batch_split_delay_seconds = self._coerce_float_extra("text_batch_split_delay_seconds", 10.0)
         self._pending_text_batches: Dict[str, MessageEvent] = {}
         self._pending_text_batch_tasks: Dict[str, asyncio.Task] = {}
-
-    def _coerce_float_extra(self, key: str, default: float) -> float:
-        """Read a float from ``config.extra``, guarding against bad/non-finite values.
-
-        The result is fed directly to ``asyncio.sleep()``, so NaN/Inf and
-        unparseable values fall back to ``default``.
-
-        Args:
-            key: The ``config.extra`` key to read.
-            default: Value used when the key is missing or unusable.
-
-        Returns:
-            A non-negative finite float, ``default`` when coercing failed.
-        """
-        import math
-
-        value = self.config.extra.get(key) if getattr(self.config, "extra", None) else None
-        if value is None:
-            return float(default)
-        try:
-            parsed = float(value)
-        except (TypeError, ValueError):
-            return float(default)
-        if not math.isfinite(parsed) or parsed < 0:
-            return float(default)
-        return parsed
 
     async def connect(self, *, is_reconnect: bool = False) -> bool:
         """Start the WhatsApp bridge and wait until it is usable.
@@ -1531,53 +1507,6 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
 
     _SPLIT_THRESHOLD = 6000  # WhatsApp supports ~65K chars; generous threshold
 
-    def _text_batch_key(self, event: MessageEvent) -> str:
-        """Session-scoped key for text message batching.
-
-        Args:
-            event: The inbound text event being buffered.
-
-        Returns:
-            The gateway session key the batch belongs to.
-        """
-        from encre.pluginapi.gateway import build_session_key
-
-        return build_session_key(
-            event.source,
-            group_sessions_per_user=self.config.extra.get("group_sessions_per_user", True),
-            thread_sessions_per_user=self.config.extra.get("thread_sessions_per_user", False),
-            profile=event.source.profile,
-        )
-
-    def _enqueue_text_event(self, event: MessageEvent) -> None:
-        """Buffer a text event and reset the flush timer.
-
-        When WhatsApp delivers rapid-fire messages (e.g. forwarded batches),
-        this concatenates them and waits for a short quiet period before
-        dispatching the combined message.
-
-        Args:
-            event: The inbound text event to accumulate.
-        """
-        key = self._text_batch_key(event)
-        existing = self._pending_text_batches.get(key)
-        chunk_len = len(event.text or "")
-        if existing is None:
-            event._last_chunk_len = chunk_len  # type: ignore[attr-defined]
-            self._pending_text_batches[key] = event
-        else:
-            if event.text:
-                existing.text = f"{existing.text}\n{event.text}" if existing.text else event.text
-            existing._last_chunk_len = chunk_len  # type: ignore[attr-defined]
-            if event.media_urls:
-                existing.media_urls.extend(event.media_urls)
-                existing.media_types.extend(event.media_types)
-
-        prior_task = self._pending_text_batch_tasks.get(key)
-        if prior_task and not prior_task.done():
-            prior_task.cancel()
-        self._pending_text_batch_tasks[key] = asyncio.create_task(self._flush_text_batch(key))
-
     async def _flush_text_batch(self, key: str) -> None:
         """Wait for the quiet period, then dispatch the aggregated text.
 
@@ -2061,31 +1990,18 @@ def _apply_yaml_config(yaml_cfg: dict, whatsapp_cfg: dict) -> dict | None:
     Returns:
         Always ``None`` -- everything flows through environment variables.
     """
-    import json as _json
-
-    if "require_mention" in whatsapp_cfg and not os.getenv("WHATSAPP_REQUIRE_MENTION"):
-        os.environ["WHATSAPP_REQUIRE_MENTION"] = str(whatsapp_cfg["require_mention"]).lower()
-    if "mention_patterns" in whatsapp_cfg and not os.getenv("WHATSAPP_MENTION_PATTERNS"):
-        os.environ["WHATSAPP_MENTION_PATTERNS"] = _json.dumps(whatsapp_cfg["mention_patterns"])
-    frc = whatsapp_cfg.get("free_response_chats")
-    if frc is not None and not os.getenv("WHATSAPP_FREE_RESPONSE_CHATS"):
-        if isinstance(frc, list):
-            frc = ",".join(str(v) for v in frc)
-        os.environ["WHATSAPP_FREE_RESPONSE_CHATS"] = str(frc)
-    if "dm_policy" in whatsapp_cfg and not os.getenv("WHATSAPP_DM_POLICY"):
-        os.environ["WHATSAPP_DM_POLICY"] = str(whatsapp_cfg["dm_policy"]).lower()
-    af = whatsapp_cfg.get("allow_from")
-    if af is not None and not os.getenv("WHATSAPP_ALLOWED_USERS"):
-        if isinstance(af, list):
-            af = ",".join(str(v) for v in af)
-        os.environ["WHATSAPP_ALLOWED_USERS"] = str(af)
-    if "group_policy" in whatsapp_cfg and not os.getenv("WHATSAPP_GROUP_POLICY"):
-        os.environ["WHATSAPP_GROUP_POLICY"] = str(whatsapp_cfg["group_policy"]).lower()
-    gaf = whatsapp_cfg.get("group_allow_from")
-    if gaf is not None and not os.getenv("WHATSAPP_GROUP_ALLOWED_USERS"):
-        if isinstance(gaf, list):
-            gaf = ",".join(str(v) for v in gaf)
-        os.environ["WHATSAPP_GROUP_ALLOWED_USERS"] = str(gaf)
+    apply_yaml_env_fields(
+        whatsapp_cfg,
+        (
+            ("require_mention", "WHATSAPP_REQUIRE_MENTION", "bool"),
+            ("mention_patterns", "WHATSAPP_MENTION_PATTERNS", "json"),
+            ("free_response_chats", "WHATSAPP_FREE_RESPONSE_CHATS", "csv"),
+            ("dm_policy", "WHATSAPP_DM_POLICY", "bool"),
+            ("allow_from", "WHATSAPP_ALLOWED_USERS", "csv"),
+            ("group_policy", "WHATSAPP_GROUP_POLICY", "bool"),
+            ("group_allow_from", "WHATSAPP_GROUP_ALLOWED_USERS", "csv"),
+        ),
+    )
     return None
 
 

@@ -38,11 +38,11 @@ from typing import Any
 from encre.backends.adaptive import apply_to_messages, apply_to_tools, compute_plan, expand_tool_images, relocate_tool_images, tool_intent_fallback
 from encre.backends.base import format_backend_error
 from encre.backends.multimodal import hydrate_image_paths
+from encre.contracts.ports import ModelPort
 from encre.model_gateway import (
     ModelBudget,
     ModelCallError,
     ModelErrorObservation,
-    ModelGateway,
     ModelRecorder,
 )
 from encre.recovery import RecoveryAction, RecoveryDecision
@@ -50,7 +50,7 @@ from encre.loop.stability import append_to_last_user_message, build_checkpoint_m
 from encre.loop.turn_ctx import TurnContext, TurnExit
 from encre.loop.turn_state.transition import TurnTransition
 from encre.session import compact_notice_anchor
-from encre.tracing import trace_llm_call
+from encre.contracts.spans import DomainSpan
 from encre.utils.loop_helpers import _EVOLUTION_ENABLED
 from encre.utils.tokens import count_message_tokens
 from encre.events.retry import RetryObservation
@@ -218,7 +218,12 @@ class ModelTurnMixin:
             if _evo_port is not None:
                 # One merged recall: tool experience and user corrections
                 # arrive through the same seam, so they are injected once.
-                guidance_parts.extend(_evo_port.recall(t.prompt[:300], limit=5))
+                # Offloaded: the evolution port reads the memory graph and
+                # distillation files synchronously; on the event loop that
+                # stalls streaming for every other in-flight agent.
+                guidance_parts.extend(
+                    await asyncio.to_thread(_evo_port.recall, t.prompt[:300], limit=5)
+                )
             reflex_hint = self.reflex.get_improvement_context()
             # NOTE: meta self-awareness context is deliberately NOT injected
             # here.  The prompt phase (phases/prompt.py) surfaces it in the
@@ -405,10 +410,16 @@ class ModelTurnMixin:
             bool(t.backend_tools),
         )
         _chat_first_event = True
-        t.llm_span = trace_llm_call(
-            self._tracer,
-            self.config.model,
-            str(t.backend_messages[0])[:200] if t.backend_messages else "",
+        t.llm_span = DomainSpan(
+            f"llm.{self.config.model}",
+            span_kind="CLIENT",
+            attributes={
+                "llm.model": str(self.config.model),
+                "llm.input_preview": str(t.backend_messages[0])[:200] if t.backend_messages else "",
+            },
+            session_id=self.session.id or "",
+            turn=self.session.turn_count,
+            emitter=getattr(self, "_emit_event", None),
         )
         t.llm_span.set_attribute("llm.turn", self.session.turn_count)
         self.recovery_engine.reset_for_new_turn()
@@ -423,12 +434,9 @@ class ModelTurnMixin:
         t.error_consumed = False
         while _attempt_fallback:
             _attempt_fallback = False
-            gateway = ModelGateway(
+            gateway: ModelPort = self._get_model_port(
                 self.backend,
                 model_info=self._resolve_capability_model_info(),
-                config=self.config,
-                budget=self._model_budget,
-                recorder=self._model_recorder,
             )
             try:
                 # Wrap the chat generator with a 120s timeout on the first event,
@@ -442,6 +450,11 @@ class ModelTurnMixin:
                     and plan.use_caching
                 )
                 _mpo = t.model_params_override or {}
+                _schema_kw = (
+                    {"output_schema": self._active_output_schema}
+                    if getattr(self, "_active_output_schema", None) is not None
+                    else {}
+                )
                 _chat_gen = gateway.stream(
                     messages=t.backend_messages,
                     tools=t.backend_tools,
@@ -451,6 +464,7 @@ class ModelTurnMixin:
                     stream=plan.use_streaming,
                     enable_caching=_enable_caching,
                     cache_edits_state=_cache_edits_state,
+                    **_schema_kw,
                 )
                 # Journal the attempt BEFORE the first event so a crash
                 # mid-stream leaves a persisted in-flight marker (the
@@ -1318,9 +1332,8 @@ def _make_llm_gateway(loop: Any) -> Any:
         if backend is None:
             raise RuntimeError("no active backend")
         config = getattr(loop, "config", None)
-        model_gateway = ModelGateway(
+        model_gateway: ModelPort = loop._get_model_port(
             backend,
-            config=config,
             model_name=str(getattr(config, "model", "") or ""),
         )
         return await model_gateway.complete(

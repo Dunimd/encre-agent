@@ -84,7 +84,7 @@ from encre.memdir.layers import (
     MemoryLayerStore,
 )
 from encre.memdir.recall import RecallEngine
-from encre.secure_io import read_jsonl
+from encre_agent.secure_io import read_jsonl
 from encre.skills.registry import EncreSkillRegistry
 from encre.tools.base import build_tool
 from encre.tools.registry import ToolRegistry

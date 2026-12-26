@@ -46,6 +46,11 @@ from types import SimpleNamespace
 import pytest
 
 _ROOT = Path(__file__).resolve().parents[2]
+if not (_ROOT / "ea-cwh").is_dir() or not (_ROOT / "cli" / "ea_plugin_cli").is_dir():
+    pytest.skip(
+        "sibling repositories ea-cwh and/or cli (ea_plugin_cli) are not present",
+        allow_module_level=True,
+    )
 for _pkg in (_ROOT / "ea-cwh", _ROOT / "cli"):
     if str(_pkg) not in sys.path:
         sys.path.insert(0, str(_pkg))

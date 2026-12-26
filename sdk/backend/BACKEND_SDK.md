@@ -144,7 +144,7 @@ deactivation. A missing capability degrades to a no-op, never a crash.
 | `state` | persistent per-plugin key/value |
 | `resources` | gated FS / network / system / memory access |
 | `logger` | `encre.plugin.<name>` logger |
-| `data_dir` | `<data>/plugins/<name>` writable directory |
+| `data_dir` | `<data>/plugin_data/<name>` writable directory (private per plugin) |
 
 ### Reaching the frontend
 
@@ -263,7 +263,9 @@ context.ui_providers.register({
 ```
 
 The renderer mounts each provider into its `mount_point` container inside a
-sandboxed iframe. `entry_point` is resolved against the plugin's UI root: the
+sandboxed iframe (opaque origin, `sandbox="allow-scripts"`, CSP
+`default-src 'none'; connect-src 'none'; form-action 'none'` — plugin JS/TS
+logic runs normally, but direct network/backend/storage access is blocked). `entry_point` is resolved against the plugin's UI root: the
 `<module>/ui/` directory that `encre-plugin init` scaffolds (the wheel ships it
 as package data), or a top-level `<pkg>/ui/` for packages that keep the bundle
 outside the module. `sidebar` resolves to the reserved plugin slot at the bottom
@@ -282,8 +284,9 @@ window.encre.post("action", {
 
 ### Slot injection: `ui_contributions` + `setSlot`
 
-A `js_module` contribution loads a worker module that can decorate existing
-first-party slots:
+A `js_module` contribution loads a sandboxed frontend module (CSP-locked
+frame, no direct network/host access) that can decorate existing first-party
+slots:
 
 ```python
 contributes={"ui_contributions": [
@@ -316,3 +319,42 @@ encre-plugin publish    # twine upload
 
 `encre-plugin init` scaffolds `plugin.py`, `ui/src/index.ts`, and vendors this
 kit under `ui/vendor/encre-plugin-ui-sdk/`.
+
+### Compile-time frontend checks
+
+The SDK ships a standalone checker (`encre-plugin-check`, `sdk/check.mjs`) that
+runs the TypeScript compiler when `ui/tsconfig.json` exists and then scans the
+sources against the live UI contract:
+
+```sh
+node sdk/check.mjs ./my-plugin            # worker modules (default)
+node sdk/check.mjs ./my-plugin --iframe   # iframe provider sources
+node sdk/check.mjs ./my-plugin --json     # machine-readable diagnostics
+```
+
+Every diagnostic reports `file:line:column`, a stable code and a fix hint:
+unknown `ea-ui-*` classes (nearest alias suggested), unknown EA-UI RPC names,
+worker-only RPCs used from iframe code, unknown slot ids, markup the sanitizer
+strips (`<script>`, `on*`, external URLs, CSS `url()`), and direct
+network/host/storage APIs the sandbox blocks (`fetch`, XHR, WebSocket,
+`window.parent`, `localStorage`, ...). Exit code 1 on errors, so a build
+pipeline can run it before producing a wheel.
+
+### Filesystem facade
+
+Plugins must not call `open`/`os.replace`/`tempfile` directly; use the facade:
+
+```python
+from encre.pluginapi import fs
+
+fs.atomic_write("notes.json", payload_bytes)      # temp + fsync + rename, all OSes
+fs.write_text("cache/state.txt", "ok")            # confined write
+with fs.file_lock("notes.json"):                  # cross-process lock (msvcrt/fcntl)
+    ...
+```
+
+The facade exposes `atomic_write`, `write_text`, `read_text`, `read_bytes`,
+`iter_bytes`, `open_append`, `write_exclusive`, `rename`, `temp_file`,
+`temp_dir`, `copy_file`, `copy_tree`, `remove_tree`, `makedirs`,
+`ensure_private_dir`, `list_dir`, `remove`, `exists`, `file_lock` — one
+implementation shared with the harness on Windows, macOS and Linux.

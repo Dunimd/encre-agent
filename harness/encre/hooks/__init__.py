@@ -41,7 +41,7 @@ from encre.hooks.file_loader import (
     load_hooks_file,
     load_project_hooks,
 )
-from encre.hooks.system import EncreHookSystem
+from encre.hooks.system import EncreHookSystem, HookSystem
 from encre.hooks.types import (
     HookEventType,
     HookHandler,
@@ -53,6 +53,7 @@ from encre.hooks.types import (
 
 __all__ = [
     "EncreHookSystem",
+    "HookSystem",
     "HookEntry",
     "HookEventType",
     "HookHandler",

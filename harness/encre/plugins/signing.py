@@ -39,9 +39,10 @@ import base64
 import contextlib
 import hashlib
 import json
+import os
 from pathlib import Path
 
-from encre.capabilities.fs import atomic_write
+from encre.capabilities.fs import atomic_write, write_bytes
 
 #: Sidecar filename holding the signature payload (next to the package root).
 SIGNATURE_FILENAME = "encre-plugin.sig"
@@ -223,7 +224,7 @@ def load_or_create_private_key(path: Path) -> tuple[str, bytes, bytes]:
             serialization.NoEncryption(),
         )
         key_path.parent.mkdir(parents=True, exist_ok=True)
-        key_path.write_bytes(private_pem)
+        write_bytes(key_path, private_pem, mode=0o600)
         with contextlib.suppress(OSError):
             os.chmod(key_path, 0o600)
 

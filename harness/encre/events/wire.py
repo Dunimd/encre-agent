@@ -52,6 +52,14 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+#: Version stamp for the event wire vocabulary projected here.  Transports
+#: (desktop bridge, headless JSONL, gateway) SHOULD read this and include it
+#: in their handshake so a consumer can detect a vocabulary mismatch instead
+#: of silently mis-rendering new frame kinds.  Bump on any change that adds,
+#: removes, or repurposes a frame name — additions are minor, removals and
+#: repurposings are major.
+WIRE_PROTOCOL_VERSION = 1
+
 from encre.events.retry import RetryObservation
 from encre.logging_config import get_logger
 from encre.utils.types import (
@@ -517,6 +525,7 @@ def _project_system_message(event: SystemMessage) -> WireFrame | None:
 
 
 __all__ = [
+    "WIRE_PROTOCOL_VERSION",
     "REVIEW_PREFIX",
     "SPEC_DATA_PREFIX",
     "TOOL_RESULT_TRUNCATION_SUFFIX",

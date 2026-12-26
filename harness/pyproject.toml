@@ -26,8 +26,27 @@ build-backend = "setuptools.build_meta"
 name = "encre-harness"
 version = "0.5.1"
 description = "Encre Harness — embeddable Python agent harness library"
-requires-python = ">=3.14"
+readme = "README.md"
+requires-python = ">=3.11"
 license = "Apache-2.0"
+keywords = [
+    "agent", "llm", "ai", "harness", "autonomous-agents",
+    "memory", "mcp", "multi-agent", "self-improving", "rust",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
+
 dependencies = [
     # --- HTTP / networking core ---
     "httpx>=0.27",
@@ -35,8 +54,8 @@ dependencies = [
     "websockets>=12.0,<14",
     "certifi>=2024.0",
     # --- Config / serialization ---
-    "tomli>=2.0",
     "pyyaml>=6.0",
+    "jsonschema>=4.18",
     # --- Crypto / security ---
     "cryptography>=41.0",
     # --- Web content extraction (web_fetch builtin + renderer) ---
@@ -50,6 +69,13 @@ dependencies = [
     "tiktoken>=0.5",
     "loguru>=0.7",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Dunimd/Encre-Agent-Harness"
+Repository = "https://github.com/Dunimd/Encre-Agent-Harness"
+Issues = "https://github.com/Dunimd/Encre-Agent-Harness/issues"
+Changelog = "https://github.com/Dunimd/Encre-Agent-Harness/releases"
+Gitee = "https://gitee.com/dunimd/ea-harness"
 
 [tool.setuptools.packages.find]
 where = ["."]
@@ -69,7 +95,7 @@ include = ["encre*"]
 
 [project.entry-points."ea.plugins"]
 # User-installed third-party EA plugins register here via their own wheels.
-# The bundled EA packages under core/ea_tools/ (encre-core distribution) do
+# The bundled EA packages under core/ea_tools/ (encre-agent distribution) do
 # not need entries — the registry scans that directory directly.
 
 # [tool.setuptools-rust]
@@ -101,10 +127,10 @@ native = ["encre-native==0.5.1"]
 aiohttp = ["aiohttp>=3.9"]
 local = ["torch>=2.0", "transformers>=4.36"]
 aws = ["boto3>=1.34"]
-tracing = ["opentelemetry-api>=1.25", "opentelemetry-sdk>=1.25", "opentelemetry-exporter-otlp-proto-grpc>=1.25"]
+tracing = ["opentelemetry-api>=1.25", "opentelemetry-sdk>=1.25", "opentelemetry-exporter-otlp-proto-http>=1.25"]
+otlp = ["opentelemetry-api>=1.25", "opentelemetry-sdk>=1.25", "opentelemetry-exporter-otlp-proto-http>=1.25"]
 whisper = ["openai-whisper>=20231117"]
 skills = ["playwright>=1.44", "coverage>=7.0"]
-byted = ["ark-sdk>=1.0", "veadk>=1.0", "volcengine-sdk-ark>=1.0", "volcengine-sdk-core>=1.0", "volcengine-tos>=1.0"]
 
 # --- Platform-specific desktop automation extras ---
 # Each group only works on its target OS.
@@ -124,37 +150,24 @@ windows = [
     "pywin32>=306; sys_platform == 'win32'",   # GPU/sensor/display info via WMI
 ]
 macos = [
-    "pyobjc-framework-Cocoa>=10",         # Foundation/NSData for Vision OCR
-    "pyobjc-framework-Vision>=10",        # macOS Vision.framework OCR
-    "pyobjc-framework-ApplicationServices>=10",  # Accessibility AX API
-    "pyobjc-framework-CoreLocation>=10",  # Device location
-    "pyobjc-framework-CoreGraphics>=10",  # Display info
+    "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",         # Foundation/NSData for Vision OCR
+    "pyobjc-framework-Vision>=10; sys_platform == 'darwin'",        # macOS Vision.framework OCR
+    "pyobjc-framework-ApplicationServices>=10; sys_platform == 'darwin'",  # Accessibility AX API
+    "pyobjc-framework-CoreLocation>=10; sys_platform == 'darwin'",  # Device location
+    "pyobjc-framework-CoreGraphics>=10; sys_platform == 'darwin'",  # Display info
 ]
 linux = [
-    "dbus-python>=1.3",                  # D-Bus bindings for GeoClue2 location
-    "PyGObject>=3.50",                   # GLib main loop for GeoClue2
-]
-
-# --- Database driver extras (optional) ---
-database-sqlite = ["aiosqlite>=0.20"]
-database-postgresql = ["asyncpg>=0.29"]
-database-mysql = ["aiomysql>=0.2"]
-database-mssql = ["pymssql>=2.2"]
-database-oracle = ["oracledb>=2.0"]
-database-duckdb = ["duckdb>=1.0"]
-database-clickhouse = ["clickhouse-driver>=0.2"]
-database-mongodb = ["motor>=3.0", "pymongo>=4.6"]
-database-redis = ["redis>=5.0"]
-database-all = [
-    "encre-harness[database-sqlite,database-postgresql,database-mysql,database-mssql,database-oracle,database-duckdb,database-clickhouse,database-mongodb,database-redis]",
+    "dbus-python>=1.3; sys_platform == 'linux'",                  # D-Bus bindings for GeoClue2 location
+    "PyGObject>=3.50; sys_platform == 'linux'",                   # GLib main loop for GeoClue2
 ]
 
 all = [
-    "encre-harness[anthropic,ollama,native,aiohttp,local,aws,tracing,whisper,byted,skills,pdf,ocr,desktop,windows,macos,database-all]",
+    "encre-harness[anthropic,ollama,native,aiohttp,local,aws,tracing,whisper,skills,pdf,ocr,desktop,windows,macos,linux]",
 ]
 dev = [
     "pytest>=8",
     "pytest-asyncio>=0.24",
+    "pytest-timeout>=2.4",
     "ruff>=0.5",
     "mypy>=1.10",
     "pre-commit>=3.7",
@@ -170,7 +183,10 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
-addopts = "-ra"
+pythonpath = ["."]
+asyncio_mode = "auto"
+addopts = "-ra --timeout=60"
+markers = ["asyncio: mark a test as an async test"]
 filterwarnings = [
     "error::DeprecationWarning:encre.*",
 ]
@@ -181,7 +197,7 @@ filterwarnings = [
 #   python -m ruff check encre/contracts encre/kernel tools evals tests
 [tool.ruff]
 line-length = 100
-target-version = "py314"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W", "UP", "B", "RUF", "ARG"]

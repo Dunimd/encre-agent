@@ -44,12 +44,12 @@ from unittest.mock import patch
 
 from encre.backends.base import BaseBackend
 from encre.config import EncreConfig
-from encre.protocol.handlers.base import HandlerBase
-from encre.protocol.handlers.chat import ChatHandlers
-from encre.protocol.handlers.permissions import PermissionHandlers
-from encre.protocol.session_router import SubmitBacklog
-from encre.server.protocol import ClientSetModeRunState
-from encre.server.session_manager import SessionManager
+from encre_agent.protocol.handlers.base import HandlerBase
+from encre_agent.protocol.handlers.chat import ChatHandlers
+from encre_agent.protocol.handlers.permissions import PermissionHandlers
+from encre_agent.protocol.session_router import SubmitBacklog
+from encre_agent.server.protocol import ClientSetModeRunState
+from encre_agent.server.session_manager import SessionManager
 from encre.tools import runtime as trt
 from encre.builtin_plugins import iter_builtin_plugins
 from encre.tools.builtin import register_control_tools

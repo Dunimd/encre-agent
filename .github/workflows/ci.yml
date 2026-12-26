@@ -18,14 +18,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-# Blocking quality gates for the agent harness and the Rust core.
+# Blocking quality gates for the agent harness, product layer, and Rust core.
 #
 # Every gate is a merge blocker — a red check means the change is not done:
-#   * harness pytest suite (characterization, security, confinement)
+#   * harness standalone pytest (product package not installed) + root full pytest
+#   * ruff lint (root pyproject select) on harness, core, tools, evals, sdk, tests
+#   * mypy strict type check on harness contracts + kernel
+#   * architecture budget, async-blocking, concurrency, and public API gates
 #   * offline behaviour evals (no network, no model key)
-#   * architecture budget gate (file size, silent excepts, loop→agent imports)
-#   * public API snapshot gate (agents/tools API contract)
-#   * ruff lint on the contract/kernel/tools/evals/tests surface
+#   * TS SDK build, checker contract list, and non-vacuous plugin frontend gate
 #   * Rust core unit tests + external integration tests (Linux and Windows)
 #
 # The full cross-platform installer build lives in build-binary.yml.
@@ -35,14 +36,24 @@ on:
   push:
     branches: [master]
     paths:
+      - "backend/tests/**"
       - "harness/**"
+      - "core/**"
+      - "sdk/**"
       - "native/**"
-      - ".github/workflows/ci.yml"
+      - "pyproject.toml"
+      - "build.py"
+      - ".github/workflows/**"
   pull_request:
     paths:
+      - "backend/tests/**"
       - "harness/**"
+      - "core/**"
+      - "sdk/**"
       - "native/**"
-      - ".github/workflows/ci.yml"
+      - "pyproject.toml"
+      - "build.py"
+      - ".github/workflows/**"
   workflow_dispatch:
 
 concurrency:
@@ -51,27 +62,54 @@ concurrency:
 
 jobs:
   harness:
-    name: Harness gates (Python ${{ matrix.python }})
+    name: Python gates (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
+    # Unified Python floor is 3.11; every supported minor (3.11-3.14) blocks.
+    continue-on-error: false
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
+          python-version: ${{ matrix.python }}
           cache: pip
 
-      - name: Install harness + dev tools
+      # Harness is installed and tested BEFORE the product package (encre-agent)
+      # exists in the environment, proving the harness wheel stands alone.
+      - name: Install harness + dev tools (no product layer yet)
         run: |
           python -m pip install --upgrade pip
-          pip install -e ./harness pytest pytest-asyncio ruff
+          pip install -e ./harness pytest pytest-asyncio pytest-timeout ruff mypy
 
-      - name: Lint (contracts / kernel / tools / evals / tests)
+      - name: Harness standalone pytest (product layer absent)
         working-directory: harness
-        run: python -m ruff check encre/contracts encre/kernel tools evals tests
+        run: python -m pytest tests -q -p no:cacheprovider --timeout=60
+
+      - name: Install product layer
+        run: pip install -e ./core
+
+      # Explicit --config pyproject.toml prevents ruff from discovering the
+      # placeholder pyproject.toml inside skills/builtin plugin templates
+      # (which contains literal "<name>" keys that are invalid TOML).
+      # Rule selection lives in root [tool.ruff.lint] so local and CI match.
+      - name: Lint (ruff)
+        run: python -m ruff check --config pyproject.toml harness/encre core harness/tools harness/evals sdk backend/tests harness/tests build.py
+
+      - name: Type check contracts and kernel (mypy)
+        run: python -m mypy --config-file pyproject.toml harness/encre/contracts harness/encre/kernel
 
       - name: Architecture budget gate
         run: python harness/tools/arch_check.py
+
+      - name: Async blocking-call gate
+        run: python harness/tools/async_block_check.py
+
+      - name: Concurrency model audit
+        run: python harness/tools/concurrency_audit.py
 
       - name: Public API snapshot gate
         run: python harness/tools/api_snapshot.py
@@ -79,8 +117,57 @@ jobs:
       - name: Offline behaviour evals
         run: python harness/evals/run_evals.py
 
-      - name: Harness test suite
-        run: python -m pytest harness/tests -q -p no:cacheprovider
+      # Root pyproject.toml supplies pythonpath (harness + core), testpaths
+      # (harness/tests + backend/tests) and addopts (--timeout=60).
+      - name: Full pytest suite (root config)
+        run: python -m pytest -q -p no:cacheprovider
+
+      - name: Runtime benchmark record
+        if: matrix.python == '3.14'
+        run: |
+          mkdir -p harness/benchmarks/records
+          python harness/benchmarks/bench_runtime.py --json harness/benchmarks/records/last.json
+
+      - name: Upload benchmark record
+        if: matrix.python == '3.14'
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-bench-${{ github.run_number }}
+          path: harness/benchmarks/records/last.json
+
+  ts-sdk:
+    name: TS SDK build & plugin frontend gate
+    runs-on: ubuntu-latest
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install standalone esbuild and TypeScript
+        run: npm install --no-save --prefix "$RUNNER_TEMP/sdk-tools" esbuild@0.28.2 typescript@5.9.3
+
+      - name: Build SDK and verify checker contract
+        env:
+          ENCRE_ESBUILD: ${{ runner.temp }}/sdk-tools/node_modules/esbuild
+          ENCRE_TSC: ${{ runner.temp }}/sdk-tools/node_modules/typescript/bin/tsc
+        run: |
+          npm run build --prefix sdk
+          node sdk/check.mjs --list
+
+      - name: Plugin frontend checker non-vacuous gate
+        env:
+          ENCRE_TSC: ${{ runner.temp }}/sdk-tools/node_modules/typescript/bin/tsc
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest
+          python -m pytest harness/tests/test_sdk_checker_flagship.py -q -p no:cacheprovider
 
   native:
     name: Native core tests (${{ matrix.os }})

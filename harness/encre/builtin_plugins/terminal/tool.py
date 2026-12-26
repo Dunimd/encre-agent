@@ -45,17 +45,15 @@ from encre.pluginapi.process import (
     get_session_files_dir,
 )
 from encre.pluginapi.runtime import (  # noqa: F401
-    _current_workspace,
-    _get_progress_emitter,
-    _get_workspace,
-    _resolve_loop,
+    current_workspace,
+    get_progress_emitter,
+    get_workspace,
+    resolve_loop,
     clear_bash_abort_event,
     get_bash_abort_event,
     get_loop_cancel_event,
     get_session_id,
-    reset_workspace,
     set_bash_abort_event,
-    set_workspace,
 )
 from encre.pluginapi.tools import build_tool, dumps
 from encre.pluginapi.ui import TERMINAL_LABELS, ui_dict
@@ -231,7 +229,7 @@ def _network_policy_violation(command: str) -> str:
     mode a network-capable command whose targets cannot be parsed fails
     closed.
     """
-    loop = _resolve_loop()
+    loop = resolve_loop()
     config = getattr(loop, "config", None) if loop is not None else None
     if config is None or not hasattr(config, "get_network_policy"):
         return ""
@@ -260,7 +258,7 @@ def _network_policy_violation(command: str) -> str:
 
 def _record_network_block(reason: str) -> None:
     """Write the interception into the telemetry permission channel."""
-    loop = _resolve_loop()
+    loop = resolve_loop()
     telemetry = getattr(loop, "telemetry", None) if loop is not None else None
     if telemetry is None:
         return
@@ -276,7 +274,7 @@ def _record_network_block(reason: str) -> None:
 
 def _record_git_block(reason: str) -> None:
     """Write a Git-policy interception into the telemetry permission channel."""
-    loop = _resolve_loop()
+    loop = resolve_loop()
     telemetry = getattr(loop, "telemetry", None) if loop is not None else None
     if telemetry is None:
         return
@@ -299,7 +297,7 @@ def _default_shell_cwd(session_id: str) -> str:
     files directory, which is where the prompt says output belongs.  An explicit
     ``cwd`` always wins.
     """
-    ws = str(_get_workspace() or "").strip()
+    ws = str(get_workspace() or "").strip()
     if ws and os.path.isdir(ws):
         return ws
     try:
@@ -351,7 +349,7 @@ async def _bash_execute(**kwargs: Any) -> str:
         mgr = BackgroundShellManager.instance()
         try:
             rec = await mgr.spawn(
-                command, cwd=cwd, terminal=terminal, workspace=_get_workspace(),
+                command, cwd=cwd, terminal=terminal, workspace=get_workspace(),
             )
         except Exception as exc:
             return dumps({"success": False, "error": f"spawn failed: {exc}", "summary": "background spawn failed"})
@@ -375,7 +373,7 @@ async def _bash_execute(**kwargs: Any) -> str:
     # sandbox_execute is only a fallback for platforms where no session
     # shell could be spawned at all.
     mgr = TerminalSessionManager.instance()
-    emitter = _get_progress_emitter()
+    emitter = get_progress_emitter()
     on_chunk = emitter if emitter is not None else None
     session_id = get_session_id()
     event = asyncio.Event()
@@ -399,7 +397,7 @@ async def _bash_execute(**kwargs: Any) -> str:
             timeout=timeout,
             on_chunk=on_chunk,
             stop_event=event,
-            workspace=_get_workspace(),
+            workspace=get_workspace(),
         )
     except asyncio.CancelledError:
         # The turn is being aborted: the manager already killed the shell

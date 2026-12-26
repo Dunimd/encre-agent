@@ -206,7 +206,7 @@ class PluginHost:
         # denied at execution time (zero-window, before every other layer).
         tool_name = str(getattr(tool, "name", "") or "")
         if tool_name and source:
-            from encre import native as _native
+            from encre import native_api as _native
 
             absorb(
                 _native.permission_register_plugin_tool,
@@ -499,7 +499,7 @@ class PluginHost:
         a thin forwarding shell with no Python voting logic.  ``timeout`` is
         kept for call-site compatibility; the engine answers synchronously.
         """
-        from encre import native as _native
+        from encre import native_api as _native
         vote = _native.permission_plugin_vote(tool_name)
         return [bool(vote)] if vote is not None else []
 
@@ -585,7 +585,7 @@ class PluginHost:
                 "(decide-callables) are no longer accepted -- rules live "
                 "in the Rust permission engine"
             )
-        from encre import native as _native
+        from encre import native_api as _native
         payload = json.dumps(
             {str(k): str(v).strip().lower() for k, v in rules.items()},
         )
@@ -593,7 +593,7 @@ class PluginHost:
         return lambda: self._remove_plugin_policies(source)
 
     def _remove_plugin_policies(self, source: str) -> None:
-        from encre import native as _native
+        from encre import native_api as _native
         _native.permission_remove_plugin_policies(source)
 
     # ── commands surface ────────────────────────────────────────
@@ -851,7 +851,7 @@ class PluginHost:
         Returns a snapshot ``{"<plugin>": {"<tool|*>": "allow" | "deny"}}``
         read straight from the engine table.
         """
-        from encre import native as _native
+        from encre import native_api as _native
         raw = _native.permission_get_plugin_policies()
         parsed = json.loads(raw) if raw else {}
         return parsed if isinstance(parsed, dict) else {}

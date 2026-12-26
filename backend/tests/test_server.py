@@ -35,7 +35,7 @@ broken wire contract is caught before it reaches the server loop.
 
 import json
 
-from encre.server.protocol import (
+from encre_agent.server.protocol import (
     ClientCancel,
     ClientConfigure,
     ClientPing,
@@ -59,7 +59,7 @@ from encre.server.protocol import (
     parse_client_message,
 )
 
-from encre.crypto import decrypt
+from encre_agent.crypto import decrypt
 
 
 def decode(frame: str) -> dict:

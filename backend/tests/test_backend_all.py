@@ -36,7 +36,7 @@ import asyncio
 import pytest
 from encre.backend import create_backend
 from encre.backends.base import BaseBackend
-from encre.provider_catalog import install_providers
+from encre_agent.provider_catalog import install_providers
 
 @pytest.fixture(autouse=True)
 def _installed_providers():
@@ -441,12 +441,14 @@ class TestRetryIntegration:
         asyncio.run(_test())
 
     def test_verify_default_retry_config_values(self):
-        """Validate that RetryConfig carries the expected default retry budget.
+        """Validate that RetryConfig carries the unified default retry budget.
 
-        The test instantiates RetryConfig with no arguments and asserts rate_limit_retries is 8,
-        the system-wide default for transient HTTP failures before the caller should abort.
+        Inside an agent turn all transport and recovery retries share ONE
+        RetryBudget counter (never multiplicative).  Standalone local default
+        caps are 3 retries for both 5xx/network and 429 rate-limit errors.
         """
         from encre.backends.retry import RetryConfig
 
         rc = RetryConfig()
-        assert rc.rate_limit_retries == 8, "Default rate-limit retry budget must be 8."
+        assert rc.rate_limit_retries == 3, "Unified rate-limit retry budget default is 3."
+        assert rc.max_retries == 3

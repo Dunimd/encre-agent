@@ -111,7 +111,7 @@ import subprocess
 import sys
 import time
 from collections import deque
-from typing import Any, Deque, Dict, List, Optional
+from typing import Any, Deque, Dict, Optional
 
 from aiohttp import web
 
@@ -1084,13 +1084,9 @@ class WebhookAdapter(BasePlatformAdapter):
         # "/skill-name" slash form, because the gateway's command parser
         # intercepts leading slashes before the text reaches the agent.
         #
-        # As written this block only validates names and does not add
-        # anything to the prompt: ``skill_cmds`` is created empty, so the
-        # membership test above can never be true and the ``pass`` branch is
-        # unreachable. Note also that the final log line formats ``e``,
-        # which is bound only in the request-body read paths above, so a
-        # route with a non-empty ``skills`` list reaches a NameError here
-        # instead of silently ignoring its skills.
+        # This block only validates names and does not add anything to the
+        # prompt: ``skill_cmds`` is empty, so every configured skill name logs
+        # a warning and the skill is skipped.
         skills = route_config.get("skills", [])
         if skills:
             skill_cmds = {}
@@ -1100,7 +1096,6 @@ class WebhookAdapter(BasePlatformAdapter):
                     pass
                 else:
                     logger.warning("[webhook] Skill '%s' not found", skill_name)
-                logger.warning("[webhook] Skill loading failed: %s", e)
 
         # Delivery id, read from the most specific provider header available.
         # It feeds both the idempotency cache and the session key, so

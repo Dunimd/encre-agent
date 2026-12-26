@@ -40,7 +40,7 @@ import pytest
 from encre.backend import create_backend
 from encre.backends.provider_profile import ProfileBackend
 from encre.backends.registry import REGISTRY, ModelInfo
-from encre.provider_catalog import PROFILES, install_providers
+from encre_agent.provider_catalog import PROFILES, install_providers
 from encre.utils.types import AdaptiveThinking
 
 _DEEPSEEK = next(profile for profile in PROFILES if profile.name == "deepseek")

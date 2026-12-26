@@ -51,11 +51,12 @@ native layer out of process.
 import asyncio
 import json
 import logging
-import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from encre.pluginapi.process import DEVNULL, TimeoutExpired, create_subprocess_run
 
 from ea_tool_computer_use._binary import installer
 
@@ -185,9 +186,9 @@ class AgentDesktopRunner:
         argv = self._argv(args)
         logger.debug("agent-desktop exec: %s", argv)
         # subprocess forbids passing both ``input`` and ``stdin``; pick one.
-        pipe: dict[str, Any] = {"input": stdin_text} if stdin_text is not None else {"stdin": subprocess.DEVNULL}
+        pipe: dict[str, Any] = {"input": stdin_text} if stdin_text is not None else {"stdin": DEVNULL}
         try:
-            completed = subprocess.run(
+            completed = create_subprocess_run(
                 argv,
                 capture_output=True,
                 text=True,
@@ -196,7 +197,7 @@ class AgentDesktopRunner:
                 timeout=timeout,
                 **pipe,
             )
-        except subprocess.TimeoutExpired as exc:
+        except TimeoutExpired as exc:
             raise AgentDesktopError(
                 f"agent-desktop {args[0] if args else ''} timed out after {timeout:.0f}s",
                 command=args[0] if args else "",

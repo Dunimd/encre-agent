@@ -45,7 +45,7 @@ from collections.abc import AsyncGenerator
 from typing import Any
 
 from encre import OpenAISSEBackend
-from encre import get_logger
+from encre.logging_config import get_logger
 from encre import BackendEvent
 
 logger = get_logger(__name__)

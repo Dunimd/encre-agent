@@ -38,10 +38,10 @@ remote plugin registry at runtime.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Instantiate and return the skill's plugin object.
 
     The factory shape (function returning an ``EncrePlugin``) is what the
@@ -52,24 +52,9 @@ def create_plugin() -> EncrePlugin:
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """Concrete ``EncrePlugin`` for ``ea-skill-byted-music-generate``."""
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-byted-music-generate."""
 
-    manifest = PluginManifest(
-        name="ea-skill-byted-music-generate",
-        display_name="Byted Music Generate",
-        icon="assets/icon.svg",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: byted-music-generate.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "media"],
-        provides_skills=["byted-music-generate"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-byted-music-generate'
+    display_name = 'Byted Music Generate'
+    category = 'media'

@@ -44,7 +44,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import importlib
 import inspect
 import json
 import os
@@ -162,8 +161,8 @@ def package_stamp(pkg: Any) -> str:
             for entry in sorted(module_dir.iterdir(), key=lambda item: item.name):
                 if entry.is_file() and entry.suffix == ".py":
                     _add(entry)
-        except OSError:
-            pass
+        except OSError as exc:
+            logger.debug("Plugin discovery cache walk failed: %s", exc)
     else:
         _add(pkg_dir / "plugin.py")
     return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()
@@ -623,10 +622,29 @@ class LazyEaPlugin(EncrePlugin):
                     raise RuntimeError(self._real_error)
                 if self._real is None:
                     try:
+                        from encre.plugins import ea_scan
+                        from encre.plugins._ea_loader import (
+                            bundled_import_guard_kwargs,
+                            load_module_explicit,
+                        )
+                        from encre.sandbox import guard as _guard
+
+                        pkg_dir = Path(getattr(self._pkg, "pkg_dir", "")).resolve()
+                        install_root = ea_scan.ea_tools_root().resolve()
+                        inside_install = pkg_dir.parent == install_root
+                        trusted = inside_install and ea_scan.is_trusted_ea_package(
+                            pkg_dir, str(getattr(self._pkg, "tier", "") or "")
+                        )
+                        if inside_install and not trusted:
+                            raise RuntimeError(
+                                "bundled trust/integrity verification failed before lazy import"
+                            )
                         module_path, _, attr = self._factory.partition(":")
-                        module = importlib.import_module(module_path)
-                        factory = getattr(module, attr) if attr else module
-                        plugin = factory()
+                        module_path = module_path or str(getattr(self._pkg, "module_name", "") or "")
+                        with _guard.use_policy(**bundled_import_guard_kwargs(pkg_dir, self.manifest.name)):
+                            module = load_module_explicit(pkg_dir, module_path, fresh=True)
+                            factory = getattr(module, attr) if attr else module
+                            plugin = factory()
                         if not isinstance(plugin, EncrePlugin):
                             raise TypeError(
                                 f"factory {self._factory!r} did not return an EncrePlugin"

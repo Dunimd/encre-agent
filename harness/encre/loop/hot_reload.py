@@ -231,9 +231,7 @@ def apply_config_reload(loop: Any, new_config: Any) -> ReloadReport:
     _step(failures, "thinking", lambda: _refresh_thinking(loop))
     _step(failures, "system_prompt", lambda: _invalidate_system_prompt(loop))
     _step(failures, "rules", lambda: _clear_rule_cache(loop))
-    # Skills are plugin contributions only; no legacy directory is re-scanned
-    # here (plugin activation reconciles the skill registry itself).
-    skills = 0
+    skills = _step(failures, "skills", lambda: _refresh_project_skills(loop)) or 0
     _step(failures, "learned_policies", lambda: _refresh_learned_policies(loop))
 
     report = ReloadReport(
@@ -326,6 +324,44 @@ def _clear_rule_cache(loop: Any) -> None:
     clear = getattr(loader, "clear_cache", None)
     if callable(clear):
         clear()
+
+
+def _refresh_project_skills(loop: Any) -> int:
+    """Re-read project ``.encre/skills`` definitions into the loop's skill registry.
+
+    Plugin-owned (``MANAGED``) and user skills keep their priority; previously
+    registered ``PROJECT`` entries from the scanned tree are replaced rather
+    than skipped by the registry's first-wins tie rule.
+    """
+    import os
+
+    from encre.skills.registry import EncreSkillRegistry
+    from encre.skills.types import SkillSource
+
+    registry = getattr(loop, "skill_registry", None)
+    if registry is None:
+        return 0
+    workspace = str(getattr(getattr(loop, "config", None), "workspace", "") or "")
+    if not workspace:
+        return 0
+    skills_dir = os.path.join(workspace, ".encre", "skills")
+    if not os.path.isdir(skills_dir):
+        return 0
+
+    fresh = EncreSkillRegistry()
+    fresh.load_from_dir(skills_dir, source=SkillSource.PROJECT)
+    reloaded = 0
+    for skill in fresh.list_all():
+        existing = next(
+            (item for item in registry.list_all() if item.name == skill.name),
+            None,
+        )
+        if existing is not None and existing.source == SkillSource.PROJECT:
+            registry.unregister(skill.name)
+        registry.register(skill)
+        if registry.lookup(skill.name) is skill:
+            reloaded += 1
+    return reloaded
 
 
 def _refresh_learned_policies(loop: Any) -> None:

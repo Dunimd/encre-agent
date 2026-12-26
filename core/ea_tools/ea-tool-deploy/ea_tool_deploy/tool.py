@@ -28,9 +28,9 @@ from __future__ import annotations
 Deploy implementation for the Encre tool system.
 """
 import json
-import subprocess
 from typing import Any
 
+from encre.pluginapi.process import TimeoutExpired, create_subprocess_run
 from encre.pluginapi.tools import build_tool
 
 
@@ -114,7 +114,7 @@ async def _deploy_execute(**kwargs: Any) -> str:
     cmd = _build_command(target, action, config_file, project_name)
 
     try:
-        result = subprocess.run(
+        result = create_subprocess_run(
             cmd,
             capture_output=True,
             text=True,
@@ -131,7 +131,7 @@ async def _deploy_execute(**kwargs: Any) -> str:
             "command": " ".join(cmd),
             "output": output,
         }, indent=2)
-    except subprocess.TimeoutExpired:
+    except TimeoutExpired:
         return json.dumps({
             "target": target,
             "action": action,

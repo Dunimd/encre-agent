@@ -100,22 +100,50 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set
 
-from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, Message, Update
-from telegram.constants import ChatType, ParseMode
-from telegram.error import BadRequest, Forbidden, InvalidToken, NetworkError, RetryAfter, TimedOut
-from telegram.ext import (
-    Application,
-    CallbackQueryHandler,
-    CommandHandler,
-    ContextTypes,
-    filters,
-)
-from telegram.ext import (
-    MessageHandler as TelegramMessageHandler,
-)
-from telegram.request import HTTPXRequest
+try:
+    from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, Message, Update
+    from telegram.constants import ChatType, ParseMode
+    from telegram.error import BadRequest, Forbidden, InvalidToken, NetworkError, RetryAfter, TimedOut
+    from telegram.ext import (
+        Application,
+        CallbackQueryHandler,
+        CommandHandler as CommandHandler,
+        ContextTypes,
+        filters,
+    )
+    from telegram.ext import (
+        MessageHandler as TelegramMessageHandler,
+    )
+    from telegram.request import HTTPXRequest
 
-TELEGRAM_AVAILABLE = True
+    TELEGRAM_AVAILABLE = True
+except ImportError:
+    TELEGRAM_AVAILABLE = False
+    Update = Any
+    Bot = Any
+    Message = Any
+    InlineKeyboardButton = Any
+    InlineKeyboardMarkup = Any
+    LinkPreviewOptions = None
+    Application = Any
+    CommandHandler = Any
+    CallbackQueryHandler = Any
+    TelegramMessageHandler = Any
+    HTTPXRequest = Any
+    filters = None
+    ParseMode = None
+    ChatType = None
+
+    class _TelegramUnavailableError(Exception):
+        """Sentinel exception type used only while python-telegram-bot is absent."""
+
+    BadRequest = Forbidden = InvalidToken = _TelegramUnavailableError
+    NetworkError = RetryAfter = TimedOut = _TelegramUnavailableError
+
+    class _MockContextTypes:
+        DEFAULT_TYPE = Any
+
+    ContextTypes = _MockContextTypes
 
 logger = logging.getLogger(__name__)
 
@@ -370,12 +398,17 @@ async def _shutdown_abandoned_app(app) -> None:
             logger.debug("Abandoned Telegram request shutdown failed", exc_info=True)
 
 
-import os
-
 from encre.pluginapi import Platform, PlatformConfig
 from encre.pluginapi.fs import makedirs, read_bytes, read_text, write_text
+from encre_agent.gateway.platforms.connector_common import (
+    BasePlatformConnector,
+    apply_yaml_env_fields,
+    exponential_backoff,
+    set_env_value_if_absent,
+    truncate_text_preview,
+)
 from encre.pluginapi.gateway import (
-    _TEXT_INJECT_EXTENSIONS,
+    TEXT_INJECT_EXTENSIONS,
     SUPPORTED_DOCUMENT_TYPES,
     SUPPORTED_IMAGE_DOCUMENT_TYPES,
     SUPPORTED_VIDEO_TYPES,
@@ -523,19 +556,40 @@ def _probe_voice_duration_seconds(path: str) -> Optional[int]:
 def check_telegram_requirements() -> bool:
     """Check whether the Telegram SDK is importable.
 
-    Returns ``True`` when ``TELEGRAM_AVAILABLE`` is already set. When the SDK
-    is missing, this rebinds the module-level PTB aliases (``Update``,
-    ``Bot``, ``Message``, handlers, filters, enums, ``HTTPXRequest``) from
-    the ``_*`` fallback placeholders to the real imports and flips
-    ``TELEGRAM_AVAILABLE`` to ``True`` so the adapter's class-level type
-    aliases get rebound.
+    Returns ``True`` when ``TELEGRAM_AVAILABLE`` is already set. Otherwise tries
+    importing the real python-telegram-bot classes and, on success, rebinds the
+    module-level PTB globals to them and flips ``TELEGRAM_AVAILABLE`` to True.
+    Returns ``False`` when the SDK is still missing.
     """
     global TELEGRAM_AVAILABLE, Update, Bot, Message, InlineKeyboardButton
     global InlineKeyboardMarkup, LinkPreviewOptions, Application
     global CommandHandler, CallbackQueryHandler, TelegramMessageHandler
     global ContextTypes, filters, ParseMode, ChatType, HTTPXRequest
+    global BadRequest, Forbidden, InvalidToken, NetworkError, RetryAfter, TimedOut
     if TELEGRAM_AVAILABLE:
         return True
+    try:
+        from telegram import Update as _Update, Bot as _Bot, Message as _Message
+        from telegram import InlineKeyboardButton as _IKB, InlineKeyboardMarkup as _IKM
+        from telegram import LinkPreviewOptions as _LPO
+        from telegram.error import (
+            BadRequest as _BadRequest,
+            Forbidden as _Forbidden,
+            InvalidToken as _InvalidToken,
+            NetworkError as _NetworkError,
+            RetryAfter as _RetryAfter,
+            TimedOut as _TimedOut,
+        )
+        from telegram.ext import (
+            Application as _App, CommandHandler as _CH,
+            CallbackQueryHandler as _CQH,
+            MessageHandler as _MH,
+            ContextTypes as _CT, filters as _filters,
+        )
+        from telegram.constants import ParseMode as _PM, ChatType as _CtT
+        from telegram.request import HTTPXRequest as _HR
+    except ImportError:
+        return False
     Update = _Update
     Bot = _Bot
     Message = _Message
@@ -551,6 +605,12 @@ def check_telegram_requirements() -> bool:
     ParseMode = _PM
     ChatType = _CtT
     HTTPXRequest = _HR
+    BadRequest = _BadRequest
+    Forbidden = _Forbidden
+    InvalidToken = _InvalidToken
+    NetworkError = _NetworkError
+    RetryAfter = _RetryAfter
+    TimedOut = _TimedOut
     TELEGRAM_AVAILABLE = True
     return True
 
@@ -715,7 +775,7 @@ class _PollingLifecycleAbort(RuntimeError):
     """
 
 
-class TelegramAdapter(BasePlatformAdapter):
+class TelegramAdapter(BasePlatformConnector, BasePlatformAdapter):
     """
     Telegram Bot API platform adapter for Encre's gateway layer.
 
@@ -4199,7 +4259,7 @@ class TelegramAdapter(BasePlatformAdapter):
                     break
                 except asyncio.TimeoutError:
                     if _attempt < _max_connect - 1:
-                        wait = min(2**_attempt, 15)
+                        wait = exponential_backoff(_attempt, cap=15)
                         logger.warning(
                             "[%s] Connect attempt %d/%d timed out after %.0fs — retrying in %ds",
                             self.name,
@@ -4217,7 +4277,7 @@ class TelegramAdapter(BasePlatformAdapter):
                         )
                 except OSError as init_err:
                     if _attempt < _max_connect - 1:
-                        wait = min(2**_attempt, 15)
+                        wait = exponential_backoff(_attempt, cap=15)
                         logger.warning(
                             "[%s] Connect attempt %d/%d failed: %s — retrying in %ds",
                             self.name,
@@ -4233,7 +4293,7 @@ class TelegramAdapter(BasePlatformAdapter):
                     if not self._looks_like_network_error(init_err):
                         raise
                     if _attempt < _max_connect - 1:
-                        wait = min(2**_attempt, 15)
+                        wait = exponential_backoff(_attempt, cap=15)
                         logger.warning(
                             "[%s] Connect attempt %d/%d failed: %s — retrying in %ds",
                             self.name,
@@ -5666,7 +5726,7 @@ class TelegramAdapter(BasePlatformAdapter):
             return SendResult(success=False, error="Not connected")
 
         try:
-            cmd_preview = command[:3800] + "..." if len(command) > 3800 else command
+            cmd_preview = truncate_text_preview(command, 3800)
             text = f"⚠️ <b>Command Approval Required</b>\n\n<pre>{_html.escape(cmd_preview)}</pre>\n\nReason: {_html.escape(description)}"
             if smart_denied:
                 text += "\n\n<b>Smart DENY:</b> owner override applies to this one operation only."
@@ -5683,12 +5743,16 @@ class TelegramAdapter(BasePlatformAdapter):
                 self._approval_counter = itertools.count(1)
             approval_id = next(self._approval_counter)
 
-            buttons = [InlineKeyboardButton("✅ Allow Once", callback_data=f"ea:once:{approval_id}")]
-            if not smart_denied:
-                buttons.append(InlineKeyboardButton("✅ Session", callback_data=f"ea:session:{approval_id}"))
-                if allow_permanent:
-                    buttons.append(InlineKeyboardButton("✅ Always", callback_data=f"ea:always:{approval_id}"))
-            buttons.append(InlineKeyboardButton("❌ Deny", callback_data=f"ea:deny:{approval_id}"))
+            button_labels = {
+                "once": "✅ Allow Once",
+                "session": "✅ Session",
+                "always": "✅ Always",
+                "deny": "❌ Deny",
+            }
+            buttons = [
+                InlineKeyboardButton(button_labels[key], callback_data=f"ea:{key}:{approval_id}")
+                for key in self.approval_choices(allow_permanent, smart_denied)
+            ]
             keyboard = InlineKeyboardMarkup([buttons])
 
             kwargs: Dict[str, Any] = {
@@ -8926,56 +8990,8 @@ class TelegramAdapter(BasePlatformAdapter):
     # Text message aggregation (handles Telegram client-side splits)
     # ------------------------------------------------------------------
 
-    def _text_batch_key(self, event: MessageEvent) -> str:
-        """Session-scoped key for text message batching.
-
-        Applies the installed topic-recovery hook first so DM-topic batches
-        coalesce on (and dispatch to) the recovered lane rather than the
-        raw inbound ``message_thread_id`` Telegram may have attached.
-        """
-        from encre.pluginapi.gateway import build_session_key
-
-        self._apply_topic_recovery(event)
-        return build_session_key(
-            event.source,
-            group_sessions_per_user=self.config.extra.get("group_sessions_per_user", True),
-            thread_sessions_per_user=self.config.extra.get("thread_sessions_per_user", False),
-            profile=event.source.profile,
-        )
-
-    def _enqueue_text_event(self, event: MessageEvent) -> None:
-        """Buffer a text event and reset the flush timer.
-
-        When Telegram splits a long user message into multiple updates,
-        they arrive within a few hundred milliseconds.  This method
-        concatenates them and waits for a short quiet period before
-        dispatching the combined message.
-        """
-        if self._should_drop_delayed_delivery():
-            logger.debug("[Telegram] Dropping text batch enqueue after disconnect started")
-            return
-
-        key = self._text_batch_key(event)
-        existing = self._pending_text_batches.get(key)
-        chunk_len = len(event.text or "")
-        if existing is None:
-            event._last_chunk_len = chunk_len  # type: ignore[attr-defined]
-            self._pending_text_batches[key] = event
-        else:
-            # Append text from the follow-up chunk
-            if event.text:
-                existing.text = f"{existing.text}\n{event.text}" if existing.text else event.text
-            existing._last_chunk_len = chunk_len  # type: ignore[attr-defined]
-            # Merge any media that might be attached
-            if event.media_urls:
-                existing.media_urls.extend(event.media_urls)
-                existing.media_types.extend(event.media_types)
-
-        # Cancel any pending flush and restart the timer
-        prior_task = self._pending_text_batch_tasks.get(key)
-        if prior_task and not prior_task.done():
-            prior_task.cancel()
-        self._pending_text_batch_tasks[key] = asyncio.create_task(self._flush_text_batch(key))
+    text_batch_drop_after_disconnect = True
+    text_batch_recover_topic = True
 
     async def _flush_text_batch(self, key: str) -> None:
         """Wait for the quiet period then dispatch the aggregated text.
@@ -9326,7 +9342,7 @@ class TelegramAdapter(BasePlatformAdapter):
                 # decodable ASCII headers. Binary files are surfaced as a cached
                 # path only (run.py emits a path-pointing context note).
                 MAX_TEXT_INJECT_BYTES = 100 * 1024
-                _is_text = ext in _TEXT_INJECT_EXTENSIONS or (doc_mime or "").startswith("text/")
+                _is_text = ext in TEXT_INJECT_EXTENSIONS or (doc_mime or "").startswith("text/")
                 if _is_text and len(raw_bytes) <= MAX_TEXT_INJECT_BYTES:
                     try:
                         text_content = raw_bytes.decode("utf-8")
@@ -9421,7 +9437,6 @@ class TelegramAdapter(BasePlatformAdapter):
         a description built from the sticker emoji.
         """
         from encre.pluginapi.gateway import (
-            STICKER_VISION_PROMPT,
             build_animated_sticker_injection,
             build_sticker_injection,
             cache_sticker_description,
@@ -9448,7 +9463,7 @@ class TelegramAdapter(BasePlatformAdapter):
         try:
             file_obj = await sticker.get_file()
             image_bytes = await file_obj.download_as_bytearray()
-            cached_path = cache_image_from_bytes(bytes(image_bytes), ext=".webp")
+            cache_image_from_bytes(bytes(image_bytes), ext=".webp")
             logger.info("[Telegram] Analyzing sticker stub (vision_analyze_tool not available)")
             result_json = '{"success": false}'
             result = json.loads(result_json)
@@ -9998,75 +10013,38 @@ def _apply_yaml_config(yaml_cfg: dict, telegram_cfg: dict) -> dict | None:
     precedence over YAML. Returns a dict of extras to merge into
     PlatformConfig.extra (disable_topic_auto_rename + runtime flags), or None.
     """
-    import json as _json
-
     extras: dict = {}
 
     if "disable_topic_auto_rename" in telegram_cfg:
         extras.setdefault("disable_topic_auto_rename", telegram_cfg["disable_topic_auto_rename"])
 
-    _effective_rm = telegram_cfg.get("require_mention", yaml_cfg.get("require_mention"))
-    if _effective_rm is not None and not os.getenv("TELEGRAM_REQUIRE_MENTION"):
-        os.environ["TELEGRAM_REQUIRE_MENTION"] = str(_effective_rm).lower()
-    if "mention_patterns" in telegram_cfg and not os.getenv("TELEGRAM_MENTION_PATTERNS"):
-        os.environ["TELEGRAM_MENTION_PATTERNS"] = _json.dumps(telegram_cfg["mention_patterns"])
-    if "exclusive_bot_mentions" in telegram_cfg and not os.getenv("TELEGRAM_EXCLUSIVE_BOT_MENTIONS"):
-        os.environ["TELEGRAM_EXCLUSIVE_BOT_MENTIONS"] = str(telegram_cfg["exclusive_bot_mentions"]).lower()
-    if "allow_bots" in telegram_cfg and not os.getenv("TELEGRAM_ALLOW_BOTS"):
-        os.environ["TELEGRAM_ALLOW_BOTS"] = str(telegram_cfg["allow_bots"]).lower()
-    if "guest_mode" in telegram_cfg and not os.getenv("TELEGRAM_GUEST_MODE"):
-        os.environ["TELEGRAM_GUEST_MODE"] = str(telegram_cfg["guest_mode"]).lower()
-    if "observe_unmentioned_group_messages" in telegram_cfg and not os.getenv("TELEGRAM_OBSERVE_UNMENTIONED_GROUP_MESSAGES"):
-        os.environ["TELEGRAM_OBSERVE_UNMENTIONED_GROUP_MESSAGES"] = str(telegram_cfg["observe_unmentioned_group_messages"]).lower()
-    frc = telegram_cfg.get("free_response_chats")
-    if frc is not None and not os.getenv("TELEGRAM_FREE_RESPONSE_CHATS"):
-        if isinstance(frc, list):
-            frc = ",".join(str(v) for v in frc)
-        os.environ["TELEGRAM_FREE_RESPONSE_CHATS"] = str(frc)
-    frt = telegram_cfg.get("free_response_topics")
-    if frt is not None and not os.getenv("TELEGRAM_FREE_RESPONSE_TOPICS"):
-        if isinstance(frt, list):
-            frt = ",".join(str(v) for v in frt)
-        os.environ["TELEGRAM_FREE_RESPONSE_TOPICS"] = str(frt)
-    ac = telegram_cfg.get("allowed_chats")
-    if ac is not None and not os.getenv("TELEGRAM_ALLOWED_CHATS"):
-        if isinstance(ac, list):
-            ac = ",".join(str(v) for v in ac)
-        os.environ["TELEGRAM_ALLOWED_CHATS"] = str(ac)
-    allowed_topics = telegram_cfg.get("allowed_topics")
-    if allowed_topics is not None and not os.getenv("TELEGRAM_ALLOWED_TOPICS"):
-        if isinstance(allowed_topics, list):
-            allowed_topics = ",".join(str(v) for v in allowed_topics)
-        os.environ["TELEGRAM_ALLOWED_TOPICS"] = str(allowed_topics)
-    ignored_threads = telegram_cfg.get("ignored_threads")
-    if ignored_threads is not None and not os.getenv("TELEGRAM_IGNORED_THREADS"):
-        if isinstance(ignored_threads, list):
-            ignored_threads = ",".join(str(v) for v in ignored_threads)
-        os.environ["TELEGRAM_IGNORED_THREADS"] = str(ignored_threads)
-    if "reactions" in telegram_cfg and not os.getenv("TELEGRAM_REACTIONS"):
-        os.environ["TELEGRAM_REACTIONS"] = str(telegram_cfg["reactions"]).lower()
-    if "proxy_url" in telegram_cfg and not os.getenv("TELEGRAM_PROXY"):
-        os.environ["TELEGRAM_PROXY"] = str(telegram_cfg["proxy_url"]).strip()
+    set_env_value_if_absent(
+        "TELEGRAM_REQUIRE_MENTION",
+        telegram_cfg.get("require_mention", yaml_cfg.get("require_mention")),
+        lower=True,
+    )
+    apply_yaml_env_fields(
+        telegram_cfg,
+        (
+            ("mention_patterns", "TELEGRAM_MENTION_PATTERNS", "json"),
+            ("exclusive_bot_mentions", "TELEGRAM_EXCLUSIVE_BOT_MENTIONS", "bool"),
+            ("allow_bots", "TELEGRAM_ALLOW_BOTS", "bool"),
+            ("guest_mode", "TELEGRAM_GUEST_MODE", "bool"),
+            ("observe_unmentioned_group_messages", "TELEGRAM_OBSERVE_UNMENTIONED_GROUP_MESSAGES", "bool"),
+            ("free_response_chats", "TELEGRAM_FREE_RESPONSE_CHATS", "csv"),
+            ("free_response_topics", "TELEGRAM_FREE_RESPONSE_TOPICS", "csv"),
+            ("allowed_chats", "TELEGRAM_ALLOWED_CHATS", "csv"),
+            ("allowed_topics", "TELEGRAM_ALLOWED_TOPICS", "csv"),
+            ("ignored_threads", "TELEGRAM_IGNORED_THREADS", "csv"),
+            ("reactions", "TELEGRAM_REACTIONS", "bool"),
+            ("proxy_url", "TELEGRAM_PROXY", "strip"),
+            ("reply_to_mode", "TELEGRAM_REPLY_TO_MODE", "rtm"),
+            ("allow_from", "TELEGRAM_ALLOWED_USERS", "csv"),
+            ("group_allow_from", "TELEGRAM_GROUP_ALLOWED_USERS", "csv"),
+            ("group_allowed_chats", "TELEGRAM_GROUP_ALLOWED_CHATS", "csv"),
+        ),
+    )
     _telegram_extra = telegram_cfg.get("extra") if isinstance(telegram_cfg.get("extra"), dict) else {}
-    _telegram_rtm = telegram_cfg["reply_to_mode"] if "reply_to_mode" in telegram_cfg else _telegram_extra.get("reply_to_mode")
-    if _telegram_rtm is not None and not os.getenv("TELEGRAM_REPLY_TO_MODE"):
-        _rtm_str = "off" if _telegram_rtm is False else str(_telegram_rtm).lower()
-        os.environ["TELEGRAM_REPLY_TO_MODE"] = _rtm_str
-    allowed_users = telegram_cfg.get("allow_from")
-    if allowed_users is not None and not os.getenv("TELEGRAM_ALLOWED_USERS"):
-        if isinstance(allowed_users, list):
-            allowed_users = ",".join(str(v) for v in allowed_users)
-        os.environ["TELEGRAM_ALLOWED_USERS"] = str(allowed_users)
-    group_allowed_users = telegram_cfg.get("group_allow_from")
-    if group_allowed_users is not None and not os.getenv("TELEGRAM_GROUP_ALLOWED_USERS"):
-        if isinstance(group_allowed_users, list):
-            group_allowed_users = ",".join(str(v) for v in group_allowed_users)
-        os.environ["TELEGRAM_GROUP_ALLOWED_USERS"] = str(group_allowed_users)
-    group_allowed_chats = telegram_cfg.get("group_allowed_chats")
-    if group_allowed_chats is not None and not os.getenv("TELEGRAM_GROUP_ALLOWED_CHATS"):
-        if isinstance(group_allowed_chats, list):
-            group_allowed_chats = ",".join(str(v) for v in group_allowed_chats)
-        os.environ["TELEGRAM_GROUP_ALLOWED_CHATS"] = str(group_allowed_chats)
     for _key in ("guest_mode", "disable_link_previews", "observe_unmentioned_group_messages", "free_response_topics"):
         if _key in telegram_cfg:
             extras.setdefault(_key, telegram_cfg[_key])

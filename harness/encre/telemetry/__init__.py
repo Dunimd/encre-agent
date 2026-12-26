@@ -40,11 +40,13 @@ from encre.telemetry.recorder import (
     TurnRecord,
     redact_text,
 )
+from encre.telemetry.spans import TelemetrySpanSubscriber
 from encre.telemetry.subscriber import TelemetrySubscriber
 
 __all__ = [
     "EncreTelemetry",
     "RetryObservation",
+    "TelemetrySpanSubscriber",
     "TelemetrySubscriber",
     "ToolCallRecord",
     "TurnRecord",

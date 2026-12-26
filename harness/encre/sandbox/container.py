@@ -27,10 +27,10 @@ import asyncio
 import json
 import os
 import subprocess
-import tempfile
 import time
 import uuid
 
+from encre.capabilities.fs import remove, temp_file
 from encre.capabilities.process import create_subprocess_exec, create_subprocess_run
 from encre.logging_config import get_logger
 from encre.sandbox.types import NetworkPolicy, SandboxConfig, SandboxResult
@@ -149,10 +149,12 @@ class EncreContainerSandbox:
             ])
 
         try:
-            fd, path = tempfile.mkstemp(suffix=".json", prefix="encre_seccomp_")
-            with os.fdopen(fd, "w") as f:
-                json.dump(profile, f)
-            return path
+            handle = temp_file(
+                suffix=".json", prefix="encre_seccomp_", mode="w", encoding="utf-8"
+            )
+            with handle:
+                json.dump(profile, handle)
+            return handle.name
         except Exception:
             return None
 
@@ -203,7 +205,7 @@ class EncreContainerSandbox:
         finally:
             if self._temp_seccomp and os.path.exists(self._temp_seccomp):
                 try:
-                    os.unlink(self._temp_seccomp)
+                    remove(self._temp_seccomp)
                     self._temp_seccomp = None
                 except OSError:
                     logger.debug("exception suppressed", exc_info=True)
@@ -261,7 +263,7 @@ class EncreContainerSandbox:
         finally:
             if self._temp_seccomp and os.path.exists(self._temp_seccomp):
                 try:
-                    os.unlink(self._temp_seccomp)
+                    remove(self._temp_seccomp)
                     self._temp_seccomp = None
                 except OSError:
                     logger.debug("exception suppressed", exc_info=True)
@@ -378,7 +380,7 @@ class EncreContainerSandbox:
         self.stop_container()
         if self._temp_seccomp and os.path.exists(self._temp_seccomp):
             try:
-                os.unlink(self._temp_seccomp)
+                remove(self._temp_seccomp)
             except OSError:
                 logger.debug("exception suppressed", exc_info=True)
         self._temp_seccomp = None

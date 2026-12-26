@@ -150,7 +150,7 @@ async def _skill_execute(**kwargs: Any) -> str:
     # prompt. Tool guides go to the tool-skill channel (rendered with the
     # other usage guides); domain skills go to the document channel.
     channel = ""
-    cacher = getattr(loop, "_cache_activated_skill", None)
+    cacher = loop._cache_activated_skill if hasattr(loop, "_cache_activated_skill") else None
     if callable(cacher):
         try:
             channel = cacher(canonical, body) or ""
@@ -158,7 +158,7 @@ async def _skill_execute(**kwargs: Any) -> str:
             channel = ""
     else:
         # Older loops without the bridge: write straight to the doc cache.
-        cache = getattr(loop, "_active_doc_skills", None)
+        cache = loop._active_doc_skills if hasattr(loop, "_active_doc_skills") else None
         if isinstance(cache, dict):
             cache[canonical] = body
             channel = "doc"

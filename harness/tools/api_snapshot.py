@@ -31,9 +31,9 @@ Usage:
     python harness/tools/api_snapshot.py            # verify, exit 1 on drift
     python harness/tools/api_snapshot.py --update   # rewrite the snapshot
 
-Only the harness distribution is inspected; ``encre`` is a namespace package,
-so the tool imports whatever ``core`` contributes as well.  Reflection is done
-with ``inspect`` and never executes user code.
+Only the harness distribution (``encre-harness``, the sole owner of the
+``encre`` package) is inspected.  Reflection uses ``inspect`` and never executes
+user code.
 """
 
 from __future__ import annotations
@@ -54,10 +54,8 @@ _ADDRESS = re.compile(r"0x[0-9a-fA-F]+")
 def _ensure_source_tree() -> None:
     """Put the source trees first so the tool works without an editable install.
 
-    ``encre`` is a namespace split across ``harness/`` and ``core/``; when the
-    harness wheel is not installed (common in a fresh checkout), importing
-    ``encre`` from the repository root would only see ``core`` and report an
-    empty surface.
+    Put ``harness/`` and ``core/`` first on ``sys.path`` so the tool resolves
+    the in-tree ``encre`` package even when an editable install is absent.
     """
     repo_root = Path(__file__).resolve().parents[2]
     for root in (repo_root / "harness", repo_root / "core"):

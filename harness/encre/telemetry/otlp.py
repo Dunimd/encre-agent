@@ -7,39 +7,29 @@
 # The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# You may not use this file except in compliance with the License.
+# you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-#
-# DISCLAIMER: Users must comply with applicable AI regulations.
-# Non-compliance may result in service termination or legal liability.
 
-"""OTLP/HTTP (JSON) exporter for session telemetry — zero external deps.
+"""Official OpenTelemetry OTLP bridge for session telemetry (SPEC I.1).
 
-Opt-in: only active when ``ENCRE_OTEL_ENDPOINT`` is set (e.g.
-``http://localhost:4318/v1/metrics``).  Session summaries are converted to
-OTLP gauge/sum metrics and POSTed from a daemon thread so a slow or absent
-collector never blocks or crashes the agent loop.
+All serialization and wire transport are delegated to the official
+``opentelemetry.exporter.otlp.proto.http`` exporters and the official OTel SDK
+(``LoggerProvider`` / ``BatchLogRecordProcessor`` / ``MeterProvider``).  There is
+no hand-written OTLP JSON serializer and no custom flush thread in this module.
 
-Resource attributes identify the session; metric names are prefixed with
-``encre.`` to avoid collisions in shared collectors.
+Opt-in via ``telemetry_otlp_*`` config or ``ENCRE_OTEL_ENDPOINT``.  Install the
+``encre-harness[otlp]`` extra for network export; when the extra is not
+installed every function degrades to a safe local no-op (telemetry summaries
+are still recorded locally in JSONL by ``EncreTelemetry``).
 """
 
 from __future__ import annotations
 
 import atexit
-import json
 import logging
 import os
-import threading
-import time
 from typing import Any
 
 from encre.contracts.version import HARNESS_VERSION
@@ -47,185 +37,68 @@ from encre.contracts.version import HARNESS_VERSION
 logger = logging.getLogger(__name__)
 
 _OTLP_TIMEOUT_S = 5.0
-#: Upper bound on buffered records; oldest records are dropped beyond this.
-_MAX_BUFFER = 2048
-
-
-def _endpoint() -> str:
-    """Return the configured OTLP endpoint, or an empty string when disabled."""
-    return os.environ.get("ENCRE_OTEL_ENDPOINT", "").strip()
-
-
-def _gauge(name: str, value: float, attrs: dict[str, str], ts_ns: int) -> dict[str, Any]:
-    """Build one OTLP gauge metric data point.
-
-    Wraps a scalar *value* in the OTLP ``metric.data.gauge`` envelope with
-    resource attributes (*attrs*) and a nanosecond timestamp (*ts_ns*).
-    Used by :func:`_otlp_payload` to serialise each session-summary field.
-    """
-    return {
-        "name": name,
-        "gauge": {
-            "dataPoints": [{
-                "asDouble": float(value),
-                "timeUnixNano": str(ts_ns),
-                "attributes": [
-                    {"key": k, "value": {"stringValue": v}} for k, v in attrs.items()
-                ],
-            }],
-        },
-    }
-
-
-def _otlp_payload(
-    summary: dict[str, Any],
-    session_id: str,
-    service_name: str = "encre",
-) -> dict[str, Any]:
-    """Build an OTLP/HTTP JSON metrics payload from a session summary."""
-    ts_ns = time.time_ns()
-    attrs = {"session.id": session_id, "service.name": service_name or "encre"}
-    gauges = [
-        _gauge("encre.session.duration_s", summary.get("session_duration_s", 0), attrs, ts_ns),
-        _gauge("encre.session.turns", summary.get("total_turns", 0), attrs, ts_ns),
-        _gauge("encre.session.tool_calls", summary.get("total_tool_calls", 0), attrs, ts_ns),
-        _gauge("encre.session.failed_tool_calls", summary.get("failed_tool_calls", 0), attrs, ts_ns),
-        _gauge("encre.session.avg_tool_latency_ms", summary.get("avg_tool_latency_ms", 0), attrs, ts_ns),
-        _gauge("encre.session.avg_turn_latency_ms", summary.get("avg_turn_latency_ms", 0), attrs, ts_ns),
-        _gauge("encre.session.compactions", summary.get("compactions", 0), attrs, ts_ns),
-        _gauge("encre.session.retries", summary.get("total_retries", 0), attrs, ts_ns),
-        _gauge("encre.session.cost_usd", summary.get("session_cost_usd", 0), attrs, ts_ns),
-        _gauge("encre.session.input_tokens", summary.get("session_input_tokens", 0), attrs, ts_ns),
-        _gauge("encre.session.cache_hit_tokens", summary.get("session_cache_hit_tokens", 0), attrs, ts_ns),
-        _gauge("encre.session.cache_hit_rate", summary.get("session_cache_hit_rate", 0), attrs, ts_ns),
-    ]
-    return {
-        "resourceMetrics": [{
-            "resource": {"attributes": [
-                {"key": k, "value": {"stringValue": v}} for k, v in attrs.items()
-            ]},
-            "scopeMetrics": [{
-                "scope": {"name": "encre.telemetry", "version": HARNESS_VERSION},
-                "metrics": gauges,
-            }],
-        }],
-    }
-
-
-def _metrics_endpoint(endpoint: str) -> str:
-    """Derive the OTLP metrics URL from a logs/summary endpoint."""
-    endpoint = (endpoint or "").strip()
-    if not endpoint:
-        return ""
-    if endpoint.endswith("/v1/logs"):
-        return endpoint[: -len("/v1/logs")] + "/v1/metrics"
-    return endpoint
-
-
-def export_session_summary(
-    summary: dict[str, Any],
-    session_id: str,
-    *,
-    endpoint: str = "",
-    service_name: str = "",
-) -> bool:
-    """Fire-and-forget export of a session summary to the OTLP endpoint.
-
-    Runs in a daemon thread; never raises.  Returns ``True`` when an export
-    was dispatched.
-
-    Args:
-        summary: The session summary produced by ``EncreTelemetry.flush``.
-        session_id: The session identifier attached as a resource attribute.
-        endpoint: Explicit metrics endpoint; falls back to
-            ``ENCRE_OTEL_ENDPOINT`` when empty.
-        service_name: OTLP ``service.name``; defaults to ``encre``.
-
-    Returns:
-        True when the export thread was started, False when disabled or the
-        summary is empty.
-    """
-    endpoint = _metrics_endpoint(endpoint) or _endpoint()
-    if not endpoint or not summary:
-        return False
-
-    def _post() -> None:
-        try:
-            from encre.capabilities.net import post_bytes_sync
-
-            payload = json.dumps(
-                _otlp_payload(summary, session_id, service_name or "encre")
-            ).encode("utf-8")
-            post_bytes_sync(
-                endpoint,
-                payload,
-                headers={"Content-Type": "application/json"},
-                timeout=_OTLP_TIMEOUT_S,
-            )
-            logger.debug("[otlp] session summary exported to %s", endpoint)
-        except Exception as exc:
-            logger.warning("[otlp] export failed: %s", exc)
-
-    threading.Thread(target=_post, name="encre-otlp-export", daemon=True).start()
-    return True
-
-
-# ---------------------------------------------------------------------------
-# OTLP/HTTP (JSON) logs exporter -- buffered, config-driven, zero deps
-# ---------------------------------------------------------------------------
-
-def _otlp_attr(key: str, value: Any) -> dict[str, Any] | None:
-    """Map a Python scalar to one OTLP attribute entry (``None`` to skip)."""
-    if value is None or isinstance(value, dict | list):
-        return None
-    if isinstance(value, bool):
-        return {"key": key, "value": {"boolValue": value}}
-    if isinstance(value, int):
-        # OTLP JSON encodes int64 as a decimal string.
-        return {"key": key, "value": {"intValue": str(value)}}
-    if isinstance(value, float):
-        return {"key": key, "value": {"doubleValue": value}}
-    return {"key": key, "value": {"stringValue": str(value)}}
-
-
-#: Body size cap so huge tool payloads cannot blow up one export batch.
+_MAX_QUEUE = 2048
 _PAYLOAD_BODY_LIMIT = 8000
 
 
-def _log_record(record: dict[str, Any]) -> dict[str, Any]:
-    """Convert one telemetry record into an OTLP log record."""
-    ts_ns = time.time_ns()
+def _otlp_sdk_available() -> bool:
+    """Whether official opentelemetry SDK + OTLP HTTP exporter packages import."""
+    try:
+        from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter  # noqa: F401
+        from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter  # noqa: F401
+        from opentelemetry.sdk.logs import LoggerProvider  # noqa: F401
+        from opentelemetry.sdk.metrics import MeterProvider  # noqa: F401
+
+        return True
+    except Exception:
+        return False
+
+
+def _endpoint() -> str:
+    return os.environ.get("ENCRE_OTEL_ENDPOINT", "").strip()
+
+
+def _derive_endpoint(endpoint: str, signal: str) -> str:
+    """Normalize a configured OTLP base/logs/metrics URL for a signal."""
+    base = (endpoint or "").strip().rstrip("/")
+    if not base:
+        return ""
+    for suffix in ("/v1/logs", "/v1/metrics", "/v1/traces"):
+        if base.endswith(suffix):
+            base = base[: -len(suffix)]
+            break
+    return f"{base}/v1/{signal}"
+
+
+def _severity_for(record: dict[str, Any]) -> tuple[Any, str]:
+    from opentelemetry.logs import SeverityNumber
+
     event = str(record.get("event") or record.get("type") or "unknown")
-    severity_number, severity_text = 9, "INFO"
     if event == "tool_call" and not record.get("success", True):
-        severity_number, severity_text = 17, "ERROR"
-    elif event == "retry":
-        severity_number, severity_text = 13, "WARN"
-    attributes = []
+        return SeverityNumber.ERROR, "ERROR"
+    if event == "retry":
+        return SeverityNumber.WARN, "WARN"
+    return SeverityNumber.INFO, "INFO"
+
+
+def _attributes_for(record: dict[str, Any]) -> dict[str, Any]:
+    attrs: dict[str, Any] = {}
     for key, value in record.items():
-        attr = _otlp_attr(key, value)
-        if attr is not None:
-            attributes.append(attr)
-    body = json.dumps(record, ensure_ascii=False, default=str)
-    return {
-        "timeUnixNano": str(ts_ns),
-        "observedTimeUnixNano": str(ts_ns),
-        "severityNumber": severity_number,
-        "severityText": severity_text,
-        "body": {"stringValue": body[:_PAYLOAD_BODY_LIMIT]},
-        "attributes": attributes,
-    }
+        if value is None or isinstance(value, bool):
+            attrs[str(key)] = value if value is not None else False
+        elif isinstance(value, int | float | str):
+            attrs[str(key)] = value if not isinstance(value, str) else value[:2000]
+        else:
+            attrs[str(key)] = str(value)[:2000]
+    return attrs
 
 
 class OTLPExporter:
-    """Buffered OTLP/HTTP (JSON) logs exporter with a background flusher.
+    """Buffered official OTLP/HTTP logs bridge backed by the OTel SDK.
 
-    Telemetry records are appended to an in-memory buffer at the existing
-    write points; a daemon thread posts them as OTLP ``resourceLogs`` every
-    ``interval_seconds``.  Push failures degrade to a single log line and
-    keep the records buffered (bounded); the exporter never raises into the
-    caller.  A best-effort final flush runs at interpreter shutdown via
-    ``atexit``.
+    Public signature is preserved for compatibility with ``EncreTelemetry``;
+    batching, queue bounds and background flushing are handled by the official
+    ``BatchLogRecordProcessor`` rather than bespoke serialization/thread code.
     """
 
     def __init__(
@@ -235,107 +108,96 @@ class OTLPExporter:
         interval_seconds: int = 30,
         session_id: str = "",
     ) -> None:
-        """Create a buffered exporter and start the background flush thread.
-
-        Args:
-            endpoint: OTLP/HTTP ``/v1/logs`` URL to POST to.
-            service_name: OTLP ``service.name`` resource attribute.
-            interval_seconds: How often the flusher thread posts (>= 1s).
-            session_id: Session identifier attached to every resource.
-        """
         self._endpoint = endpoint
         self._service_name = service_name or "encre-harness"
         self._session_id = session_id
         self._interval = max(1, int(interval_seconds))
-        self._buffer: list[dict[str, Any]] = []
-        self._lock = threading.Lock()
-        self._stop = threading.Event()
-        self._thread = threading.Thread(
-            target=self._run,
-            name="encre-otlp-logs",
-            daemon=True,
-        )
-        self._thread.start()
+        self._closed = False
+        self._logger: Any = None
+        self._provider: Any = None
+
+        if not endpoint or not _otlp_sdk_available():
+            if endpoint and not _otlp_sdk_available():
+                logger.info(
+                    "[otlp] official opentelemetry-exporter-otlp package not installed; "
+                    "OTLP export disabled (telemetry continues locally in JSONL)"
+                )
+            return
+
+        try:
+            from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter
+            from opentelemetry.sdk.logs import LoggerProvider
+            from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
+            from opentelemetry.sdk.resources import Resource
+
+            res = Resource.create({
+                "service.name": self._service_name,
+                "session.id": self._session_id,
+            })
+            self._provider = LoggerProvider(resource=res)
+            logs_url = _derive_endpoint(endpoint, "logs") or endpoint
+            exporter = OTLPLogExporter(endpoint=logs_url, timeout=_OTLP_TIMEOUT_S)
+            self._provider.add_log_record_processor(BatchLogRecordProcessor(
+                exporter,
+                schedule_delay_millis=self._interval * 1000,
+                max_queue_size=_MAX_QUEUE,
+                max_export_batch_size=512,
+            ))
+            self._logger = self._provider.get_logger("encre.telemetry", HARNESS_VERSION)
+        except Exception as exc:
+            logger.warning("[otlp] failed to initialize official OTLP log provider: %s", exc)
+            self._provider = None
+            self._logger = None
 
     def append(self, record: dict[str, Any]) -> None:
-        """Buffer one telemetry record (never raises)."""
+        """Emit one telemetry record as an official OTel log record (never raises)."""
+        if self._closed or self._logger is None or not isinstance(record, dict):
+            return
         try:
-            with self._lock:
-                if len(self._buffer) >= _MAX_BUFFER:
-                    self._buffer.pop(0)
-                self._buffer.append(record)
-        except Exception:
-            logger.debug("[otlp] append failed", exc_info=True)
+            import time
 
-    def _run(self) -> None:
-        """Flush loop: post the buffer every interval until stopped."""
-        while not self._stop.wait(self._interval):
-            try:
-                self.flush()
-            except Exception:
-                logger.debug("[otlp] periodic flush failed", exc_info=True)
-
-    def _payload(self, records: list[dict[str, Any]]) -> dict[str, Any]:
-        """Build one OTLP logs payload from buffered records."""
-        resource_attrs = [
-            {"key": "service.name", "value": {"stringValue": self._service_name}},
-            {"key": "session.id", "value": {"stringValue": self._session_id}},
-        ]
-        return {
-            "resourceLogs": [{
-                "resource": {"attributes": resource_attrs},
-                "scopeLogs": [{
-                    "scope": {"name": "encre.telemetry", "version": HARNESS_VERSION},
-                    "logRecords": [_log_record(r) for r in records],
-                }],
-            }],
-        }
+            sev_num, sev_text = _severity_for(record)
+            attrs = _attributes_for(record)
+            attrs["session.id"] = self._session_id
+            body = str(record)[:_PAYLOAD_BODY_LIMIT]
+            self._logger.emit(
+                timestamp=time.time_ns(),
+                body=body,
+                attributes=attrs,
+                severity_number=sev_num,
+                severity_text=sev_text,
+            )
+        except Exception as exc:
+            logger.debug("[otlp] append failed: %s", exc)
 
     def flush(self) -> bool:
-        """Post the buffered records; returns True when a batch was sent.
-
-        On push failure the records are kept (bounded) so the next interval
-        retries; a failure logs one line and never raises.
-        """
-        with self._lock:
-            records = self._buffer
-            self._buffer = []
-        if not records:
+        """Flush the official batch processor; returns True on success."""
+        if self._closed or self._provider is None:
             return False
         try:
-            from encre.capabilities.net import post_bytes_sync
-
-            payload = json.dumps(self._payload(records)).encode("utf-8")
-            post_bytes_sync(
-                self._endpoint,
-                payload,
-                headers={"Content-Type": "application/json"},
-                timeout=_OTLP_TIMEOUT_S,
-            )
+            self._provider.force_flush(timeout_millis=10000)
             return True
         except Exception as exc:
-            logger.warning("[otlp] log export failed: %s", exc)
-            with self._lock:
-                self._buffer = records + self._buffer
-                if len(self._buffer) > _MAX_BUFFER:
-                    del self._buffer[_MAX_BUFFER:]
+            logger.debug("[otlp] flush failed: %s", exc)
             return False
 
     def close(self) -> None:
-        """Stop the flusher thread and do a best-effort final flush."""
-        self._stop.set()
+        """Shut down the official provider (flushes queued logs, best effort)."""
+        if self._closed:
+            return
+        self._closed = True
         try:
-            self.flush()
-        except Exception:
-            logger.debug("[otlp] final flush failed", exc_info=True)
+            atexit.unregister(self.close)
+        except Exception as exc:
+            logger.debug("[otlp] unregister atexit hook failed: %s", exc)
+        try:
+            if self._provider is not None:
+                self._provider.shutdown()
+        except Exception as exc:
+            logger.debug("[otlp] shutdown failed: %s", exc)
 
     def export_summary(self, summary: dict[str, Any], session_id: str = "") -> bool:
-        """Export a session-summary metrics payload through this exporter.
-
-        Uses the configured endpoint and service name so the config-driven
-        path (``telemetry_otlp_*``) exports both logs and session metrics,
-        not only logs.  Fire-and-forget; never raises.
-        """
+        """Export session-summary metrics via official OTLP metric exporter."""
         try:
             return export_session_summary(
                 summary,
@@ -343,19 +205,102 @@ class OTLPExporter:
                 endpoint=self._endpoint,
                 service_name=self._service_name,
             )
-        except Exception:
-            logger.debug("[otlp] summary export failed", exc_info=True)
+        except Exception as exc:
+            logger.debug("[otlp] summary export failed: %s", exc)
             return False
 
 
-def build_otlp_exporter(config: Any, session_id: str = "") -> OTLPExporter | None:
-    """Create an :class:`OTLPExporter` from config, or ``None`` when disabled.
+#: Summary keys mapped to official OTel Gauge instruments (metric names unchanged).
+_SUMMARY_GAUGES: tuple[tuple[str, str], ...] = (
+    ("encre.session.duration_s", "session_duration_s"),
+    ("encre.session.turns", "total_turns"),
+    ("encre.session.tool_calls", "total_tool_calls"),
+    ("encre.session.failed_tool_calls", "failed_tool_calls"),
+    ("encre.session.avg_tool_latency_ms", "avg_tool_latency_ms"),
+    ("encre.session.avg_turn_latency_ms", "avg_turn_latency_ms"),
+    ("encre.session.compactions", "compactions"),
+    ("encre.session.retries", "total_retries"),
+    ("encre.session.cost_usd", "session_cost_usd"),
+    ("encre.session.input_tokens", "session_input_tokens"),
+    ("encre.session.cache_hit_tokens", "session_cache_hit_tokens"),
+    ("encre.session.cache_hit_rate", "session_cache_hit_rate"),
+)
 
-    Accepts the flat :class:`~encre.config.EncreConfig` (fields
-    ``telemetry_otlp_*``) or a plain dict with the same keys.  Returns
-    ``None`` (zero overhead) unless ``enabled`` is true and an endpoint is
-    configured.  Registers a best-effort ``atexit`` final flush.
+
+def _export_summary_with_official_sdk(
+    summary: dict[str, Any],
+    metrics_url: str,
+    service_name: str,
+    session_id: str,
+) -> bool:
+    from opentelemetry.exporter.otlp.proto.http.metric_exporter import (
+        OTLPMetricExporter,
+        MetricExportResult,
+    )
+    from opentelemetry.sdk.metrics import MeterProvider
+    from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+    from opentelemetry.sdk.resources import Resource
+
+    reader = InMemoryMetricReader()
+    res = Resource.create({"service.name": service_name or "encre", "session.id": session_id})
+    provider = MeterProvider(resource=res, metric_readers=[reader])
+    try:
+        meter = provider.get_meter("encre.telemetry", HARNESS_VERSION)
+        attrs = {"session.id": session_id, "service.name": service_name or "encre"}
+        for instrument_name, key in _SUMMARY_GAUGES:
+            try:
+                val = float(summary.get(key, 0) or 0.0)
+            except (TypeError, ValueError):
+                val = 0.0
+            gauge = meter.create_gauge(instrument_name)
+            gauge.set(val, attrs)
+        md = reader.get_metrics_data()
+        exporter = OTLPMetricExporter(endpoint=metrics_url, timeout=_OTLP_TIMEOUT_S)
+        result = exporter.export(md)
+        try:
+            exporter.shutdown()
+        except Exception as exc:
+            logger.debug("[otlp] metric exporter shutdown failed: %s", exc)
+        return result == MetricExportResult.SUCCESS
+    finally:
+        try:
+            provider.shutdown()
+        except Exception as exc:
+            logger.debug("[otlp] meter provider shutdown failed: %s", exc)
+
+
+def export_session_summary(
+    summary: dict[str, Any],
+    session_id: str,
+    *,
+    endpoint: str = "",
+    service_name: str = "",
+) -> bool:
+    """Export session-summary gauges to OTLP via the official exporter.
+
+    Never raises.  Returns ``False`` when disabled, empty or the ``otlp`` extra
+    is not installed (session summary is still persisted locally by recorder).
     """
+    if not summary:
+        return False
+    target = endpoint or _endpoint()
+    metrics_url = _derive_endpoint(target, "metrics")
+    if not metrics_url:
+        return False
+    if not _otlp_sdk_available():
+        logger.info("[otlp] official OTLP exporter not installed; summary kept locally")
+        return False
+    try:
+        return bool(_export_summary_with_official_sdk(
+            summary, metrics_url, service_name or "encre", session_id,
+        ))
+    except Exception as exc:
+        logger.debug("[otlp] session summary export failed: %s", exc)
+        return False
+
+
+def build_otlp_exporter(config: Any, session_id: str = "") -> OTLPExporter | None:
+    """Create an :class:`OTLPExporter` from config, or ``None`` when disabled."""
     try:
         if config is None:
             return None
@@ -366,15 +311,9 @@ def build_otlp_exporter(config: Any, session_id: str = "") -> OTLPExporter | Non
             interval = int(config.get("export_interval_seconds", 30) or 30)
         else:
             enabled = bool(getattr(config, "telemetry_otlp_enabled", False))
-            endpoint = str(
-                getattr(config, "telemetry_otlp_endpoint", "") or ""
-            ).strip()
-            service = str(
-                getattr(config, "telemetry_otlp_service_name", "") or "encre-harness"
-            )
-            interval = int(
-                getattr(config, "telemetry_otlp_export_interval_seconds", 30) or 30
-            )
+            endpoint = str(getattr(config, "telemetry_otlp_endpoint", "") or "").strip()
+            service = str(getattr(config, "telemetry_otlp_service_name", "") or "encre-harness")
+            interval = int(getattr(config, "telemetry_otlp_export_interval_seconds", 30) or 30)
         if not enabled or not endpoint:
             return None
         exporter = OTLPExporter(
@@ -385,6 +324,6 @@ def build_otlp_exporter(config: Any, session_id: str = "") -> OTLPExporter | Non
         )
         atexit.register(exporter.close)
         return exporter
-    except Exception:
-        logger.debug("[otlp] exporter build failed", exc_info=True)
+    except Exception as exc:
+        logger.debug("[otlp] exporter build failed: %s", exc)
         return None

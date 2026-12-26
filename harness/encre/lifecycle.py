@@ -60,7 +60,7 @@ indices (``SessionManager``, ``workspaces`` handler).
 
 import json
 import logging
-import shutil
+from encre.capabilities.fs import remove, remove_tree
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -229,12 +229,12 @@ def _remove(path: Path, report: PurgeReport) -> None:
     size = _path_size(path)
     try:
         if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path, ignore_errors=True)
+            remove_tree(path, ignore_errors=True)
             if path.exists():
                 report.failed.append((path, "rmtree left residue behind"))
                 return
         else:
-            path.unlink()
+            remove(path)
         report.removed.append(path)
         report.bytes_freed += size
     except Exception as exc:

@@ -109,6 +109,7 @@ HTTPX_AVAILABLE = True
 
 from encre.pluginapi import Platform, PlatformConfig
 from encre.pluginapi.fs import makedirs, read_bytes, write_text
+from encre_agent.gateway.platforms.connector_common import BasePlatformConnector, table_backoff
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageDeduplicator,
@@ -276,7 +277,7 @@ def _entry_matches(entries: List[str], target: str) -> bool:
     return False
 
 
-class WeComAdapter(BasePlatformAdapter):
+class WeComAdapter(BasePlatformConnector, BasePlatformAdapter):
     """WeCom AI Bot adapter over a persistent WebSocket connection.
 
     Responsibilities:
@@ -616,7 +617,7 @@ class WeComAdapter(BasePlatformAdapter):
                 # Clamp the index into the backoff table so a prolonged outage
                 # cannot run past the end of the list; a successful reconnect
                 # resets it.
-                delay = RECONNECT_BACKOFF[min(backoff_idx, len(RECONNECT_BACKOFF) - 1)]
+                delay = table_backoff(RECONNECT_BACKOFF, backoff_idx)
                 backoff_idx += 1
                 await asyncio.sleep(delay)
 
@@ -976,69 +977,6 @@ class WeComAdapter(BasePlatformAdapter):
             await self.handle_message(event)
 
     # ---- Text message aggregation (handles WeCom client-side splits) ----
-
-    def _text_batch_key(self, event: MessageEvent) -> str:
-        """Derive the session-scoped key used to bucket text batches.
-
-        Delegating to ``build_session_key`` keeps the batching boundary
-        identical to the session boundary, so a batch is never split across
-        sessions and never merges two sessions together.
-
-        Args:
-            event: The incoming event, whose source drives the key.
-
-        Returns:
-            str: The session key.
-        """
-        from encre.pluginapi.gateway import build_session_key
-
-        return build_session_key(
-            event.source,
-            group_sessions_per_user=self.config.extra.get("group_sessions_per_user", True),
-            thread_sessions_per_user=self.config.extra.get("thread_sessions_per_user", False),
-            profile=event.source.profile,
-        )
-
-    def _enqueue_text_event(self, event: MessageEvent) -> None:
-        """Buffer a text event and restart the flush timer.
-
-        WeCom clients split a long user message near 4000 characters, so the
-        chunks land within a few hundred milliseconds of each other. Merging
-        them into one event before dispatch keeps the agent from seeing a
-        half-sentence.
-
-        Each incoming event replaces the previous flush task, so the quiet
-        period is measured from the most recent chunk rather than from the
-        first one. Any media carried by a later chunk is folded into the batch
-        as well.
-
-        Args:
-            event: The text event to buffer.
-
-        Returns:
-            None
-        """
-        key = self._text_batch_key(event)
-        existing = self._pending_text_batches.get(key)
-        chunk_len = len(event.text or "")
-        if existing is None:
-            event._last_chunk_len = chunk_len  # type: ignore[attr-defined]
-            self._pending_text_batches[key] = event
-        else:
-            if event.text:
-                existing.text = f"{existing.text}\n{event.text}" if existing.text else event.text
-            existing._last_chunk_len = chunk_len  # type: ignore[attr-defined]
-            # Fold any media carried by a later chunk into the batch as well.
-            if event.media_urls:
-                existing.media_urls.extend(event.media_urls)
-                existing.media_types.extend(event.media_types)
-
-        # Replace the previous flush task so the quiet period is measured from
-        # the newest chunk instead of the first one.
-        prior_task = self._pending_text_batch_tasks.get(key)
-        if prior_task and not prior_task.done():
-            prior_task.cancel()
-        self._pending_text_batch_tasks[key] = asyncio.create_task(self._flush_text_batch(key))
 
     async def _flush_text_batch(self, key: str) -> None:
         """Wait out the quiet period and then dispatch the aggregated text.
@@ -1418,20 +1356,6 @@ class WeComAdapter(BasePlatformAdapter):
 
     # ---- Policy helpers ----
 
-    @property
-    def enforces_own_access_policy(self) -> bool:
-        """Signal that this adapter enforces its own access control.
-
-        The gateway consults this flag to decide whether to apply its generic
-        allow/deny handling. WeCom gates messages itself at callback intake
-        through ``_is_dm_intake_allowed`` and ``_is_group_allowed``, so the
-        generic layer must stand down.
-
-        Returns:
-            bool: Always ``True``.
-        """
-        return True
-
     def _open_dm_opted_in(self) -> bool:
         """Report whether an "open" DM policy has been opted into.
 
@@ -1446,54 +1370,17 @@ class WeComAdapter(BasePlatformAdapter):
             return True
         return os.getenv("WECOM_ALLOW_ALL_USERS", "").lower() in {"true", "1", "yes"}
 
+    def _match_allow_entry(self, entries: list[str], principal: str) -> bool:
+        """Match one principal against an allowlist using wildcard rules."""
+        return _entry_matches(entries, principal)
+
     def _is_dm_allowed(self, sender_id: str) -> bool:
-        """Check DM permission without the pairing shortcut.
-
-        This answers "may this user be served", which is stricter than
-        ``_is_dm_intake_allowed``, which answers "may this message enter the
-        pipeline". The ``pairing`` policy is deliberately not accepted here, so
-        a message admitted for pairing is still subject to the real decision.
-
-        Args:
-            sender_id: The sender's user id.
-
-        Returns:
-            bool: ``True`` when the sender is allowed.
-        """
-        if self._dm_policy == "disabled":
-            return False
-        if self._dm_policy == "allowlist":
-            return _entry_matches(self._allow_from, sender_id)
-        if self._dm_policy == "open":
-            return self._open_dm_opted_in()
-        return False
+        """Check DM permission without the pairing shortcut."""
+        return self._dm_policy_allows(sender_id, for_intake=False, strip_principal=False)
 
     def _is_dm_intake_allowed(self, sender_id: str) -> bool:
-        """Check whether an inbound DM may enter the pipeline.
-
-        A sender id that is empty or whitespace is rejected outright.
-        ``pairing`` admits the message so a pairing flow can start; ``open``
-        requires an explicit opt-in; ``allowlist`` requires a matching entry;
-        ``disabled`` and any unknown policy reject.
-
-        Args:
-            sender_id: The sender's user id.
-
-        Returns:
-            bool: ``True`` when the message may be processed.
-        """
-        principal = str(sender_id or "").strip()
-        if not principal:
-            return False
-        if self._dm_policy == "disabled":
-            return False
-        if self._dm_policy == "allowlist":
-            return _entry_matches(self._allow_from, principal)
-        if self._dm_policy == "pairing":
-            return True
-        if self._dm_policy == "open":
-            return self._open_dm_opted_in()
-        return False
+        """Check whether an inbound DM may enter the pipeline."""
+        return self._dm_policy_allows(sender_id, for_intake=True)
 
     def _is_group_allowed(self, chat_id: str, sender_id: str) -> bool:
         """Check whether a group message may be processed.

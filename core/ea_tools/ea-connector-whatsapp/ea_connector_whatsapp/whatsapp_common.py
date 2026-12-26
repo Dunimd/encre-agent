@@ -61,6 +61,7 @@ import json
 import logging
 import os
 import re
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 from encre.pluginapi.fs import copy_tree, makedirs, remove, write_text
@@ -808,8 +809,6 @@ def resolve_whatsapp_bridge_dir() -> Path:
     Raises:
         Nothing; a failed mirror falls back to the in-tree path.
     """
-    from pathlib import Path
-
     # Default location in install tree (may be read-only)
     from encre.pluginapi.system import get_data_dir
 

@@ -31,14 +31,82 @@ releases, gists) via the provider API using configured credentials.
 
 import json
 import os
+import urllib.parse
 from typing import Any
 
-import httpx
-
 from encre.pluginapi.tools import build_tool
+from encre.pluginapi.web import request as _http_request
 
 _GITHUB_API = "https://api.github.com"
 _GITLAB_API = "https://gitlab.com/api/v4"
+
+
+class _ApiResponse:
+    """Minimal response wrapper backed by ``pluginapi.web.request``."""
+
+    def __init__(self, status: int, headers: dict[str, str], body: bytes) -> None:
+        self.status_code = status
+        self.headers = headers
+        self._body = body
+
+    @property
+    def is_error(self) -> bool:
+        return self.status_code >= 400
+
+    @property
+    def text(self) -> str:
+        return self._body.decode("utf-8", errors="replace")
+
+    def json(self) -> Any:
+        return json.loads(self._body.decode("utf-8"))
+
+
+class _ApiClient:
+    """Thin GitHub/GitLab API client over the ``pluginapi.web`` HTTP seam."""
+
+    def __init__(self, base_url: str, headers: dict[str, str], timeout: float = 60.0) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._headers = dict(headers)
+        self._timeout = timeout
+
+    async def __aenter__(self) -> "_ApiClient":
+        return self
+
+    async def __aexit__(self, *exc: Any) -> None:
+        return None
+
+    async def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json_payload: Any = None,
+    ) -> _ApiResponse:
+        url = self._base_url + "/" + path.lstrip("/")
+        if params:
+            url = url + ("&" if "?" in url else "?") + urllib.parse.urlencode(params, doseq=True)
+        resp = await _http_request(
+            method,
+            url,
+            headers=self._headers,
+            json_body=json_payload,
+            timeout=self._timeout,
+            max_bytes=32 * 1024 * 1024,
+        )
+        return _ApiResponse(resp.status, dict(resp.headers), resp.body)
+
+    async def get(self, path: str, params: dict[str, Any] | None = None) -> _ApiResponse:
+        return await self._send("GET", path, params=params)
+
+    async def post(self, path: str, json: Any = None) -> _ApiResponse:
+        return await self._send("POST", path, json_payload=json)
+
+    async def put(self, path: str, json: Any = None) -> _ApiResponse:
+        return await self._send("PUT", path, json_payload=json)
+
+    async def patch(self, path: str, json: Any = None) -> _ApiResponse:
+        return await self._send("PATCH", path, json_payload=json)
 
 
 def _get_token(platform: str) -> str:
@@ -73,7 +141,7 @@ async def _github_execute(**kwargs: Any) -> str:
         "User-Agent": "encre-agent",
     }
 
-    async with httpx.AsyncClient(base_url=api_base, headers=headers, timeout=httpx.Timeout(60.0)) as client:
+    async with _ApiClient(api_base, headers, timeout=60.0) as client:
 
         # ── Issues ─────────────────────────────────────────────────────
         if action == "issues_list":
@@ -419,7 +487,7 @@ async def _github_execute(**kwargs: Any) -> str:
             return f"Error: Unknown action '{action}'. See tool description for available actions."
 
 
-def _error(resp: httpx.Response) -> str:
+def _error(resp: Any) -> str:
     """Error.
 
     Args:

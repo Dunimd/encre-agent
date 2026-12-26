@@ -51,7 +51,6 @@ _PERMISSION_MODES = frozenset(
         "bypass",
         "dont_ask",
         "accept_edits",
-        "spec",
         "auto",
         "default",
     }

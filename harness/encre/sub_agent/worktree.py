@@ -24,13 +24,23 @@
 from __future__ import annotations
 
 import os
-import shutil
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from encre.capabilities.fs import (
+    copy_file,
+    copy_tree,
+    makedirs,
+    remove_dir,
+    remove_tree,
+    temp_dir,
+)
 from encre.capabilities.process import create_subprocess_run
+
+from encre.logging_config import get_logger
+
+logger = get_logger(__name__)
 
 
 @dataclass
@@ -103,8 +113,8 @@ class WorktreeIsolation:
                     with open(src, "rb") as f_src, open(dst, "rb") as f_dst:
                         if f_src.read() == f_dst.read():
                             continue
-                os.makedirs(os.path.dirname(dst), exist_ok=True)
-                shutil.copy2(src, dst)
+                makedirs(os.path.dirname(dst))
+                copy_file(src, dst)
                 changed.append(rel)
         return changed
 
@@ -135,14 +145,14 @@ class WorktreeIsolation:
                         capture_output=True,
                         timeout=30,
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("worktree cleanup hook failed: %s", exc)
         if os.path.isdir(self.temp_dir):
-            shutil.rmtree(self.temp_dir, ignore_errors=True)
+            remove_tree(self.temp_dir, ignore_errors=True)
         self.temp_dir = ""
 
     def _create_copy_worktree(self) -> str:
-        td = tempfile.mkdtemp(prefix="encre_sub_agent_")
+        td = temp_dir(prefix="encre_sub_agent_")
         root = Path(self.workspace_root)
         if root.is_dir():
             for entry in root.iterdir():
@@ -150,16 +160,16 @@ class WorktreeIsolation:
                     continue
                 dst = Path(td) / entry.name
                 if entry.is_dir():
-                    shutil.copytree(str(entry), str(dst), symlinks=True, ignore_dangling_symlinks=True)
+                    copy_tree(str(entry), str(dst), symlinks=True, ignore_dangling_symlinks=True)
                 else:
-                    shutil.copy2(str(entry), str(dst))
+                    copy_file(str(entry), str(dst))
                 self._copied_paths.append(entry.name)
         return td
 
     def _create_git_worktree(self) -> str:
-        td = tempfile.mkdtemp(prefix="encre_sub_agent_")
+        td = temp_dir(prefix="encre_sub_agent_")
         # ``git worktree add`` wants to create the directory itself.
-        os.rmdir(td)
+        remove_dir(td)
         branch = f"_sub_agent_{os.urandom(4).hex()}"
         try:
             result = create_subprocess_run(
@@ -176,7 +186,7 @@ class WorktreeIsolation:
             self.use_git_worktree = False
             self._branch = ""
             if os.path.isdir(td):
-                shutil.rmtree(td, ignore_errors=True)
+                remove_tree(td, ignore_errors=True)
             return self._create_copy_worktree()
         self._branch = branch
         return td

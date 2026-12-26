@@ -78,7 +78,7 @@ Encre Agent 是一个 AI Agent 平台。你说出想要的结果，它会规划�
 |:------|:------|:------|
 | **Encre Agent Core** | Rust | 异步引擎：文件 I/O、搜索、diff、Token 计数、权限判定、沙箱 Shell、LSP 组帧 |
 | **Encre Agent Harness** | Python | Agent 本体：回合循环、后端、工具、技能、记忆、委派、插件 API |
-| **Encre Agent** | Python | 运行时本体：WebSocket/HTTP 服务器、IM 适配器、设置、市场目录。运行命令 `python -m encre.server.app --port 7110` |
+| **Encre Agent** | Python | 运行时本体：WebSocket/HTTP 服务器、IM 适配器、设置、市场目录。运行命令 `python -m encre_agent.server.app --port 7110` |
 | **Encre Agent Desktop** | Electron + TypeScript | 聊天界面、Monaco 编辑器、终端、设置、托盘 |
 
 依赖方向只有一条：桌面 → 运行时 → Harness → 原生引擎。`desktop/` 不含 Agent 逻辑，`harness/` 不含 UI 与 IM 代码。
@@ -251,7 +251,7 @@ cd desktop && npm start
 
 ### 环境要求
 
-完整源码构建需要 **Python 3.14+**、**Rust 1.65+** 与 **Node 20**。桌面端连接 `ws://127.0.0.1:7110/ws`；单独启动网关用 `python -m encre.server.app --port 7110`。
+完整源码构建需要 **Python 3.11+**、**Rust 1.65+** 与 **Node 20**。桌面端连接 `ws://127.0.0.1:7110/ws`；单独启动网关用 `python -m encre_agent.server.app --port 7110`。
 
 ### 基础用法
 

@@ -24,7 +24,7 @@
  * Encre Agent Desktop application entry point (Electron main process).
  *
  * Responsibilities of this module:
- *  - Boot a Python backend service (`encre.server.app`) as a child process and
+ *  - Boot a Python backend service (`encre_agent.server.app`) as a child process and
  *    manage its lifecycle (start, restart, kill on quit, free its TCP port).
  *  - Create and manage the main BrowserWindow and auxiliary child windows.
  *  - Provide a system tray icon + popup for quick session switching.
@@ -2336,15 +2336,15 @@ function startPythonServer(): Promise<void> {
       // Development mode: always run the in-repo Python source backend.
       console.log("[server] development mode (unpackaged) -> using system Python source backend");
       const pythonCmd = resolveBackendPython(isWin, rootDir);
-      // The "encre" package spans harness/encre (library) and core/encre
-      // (server layer); both trees must be on PYTHONPATH.
+      // The runtime spans harness/encre ("encre" library) and
+      // core/encre_agent ("encre_agent" server layer); both trees must be on PYTHONPATH.
       const harnessDir = path.resolve(rootDir, "harness");
       const coreDir = path.resolve(rootDir, "core");
       const pythonPath = isWin
         ? `${harnessDir};${coreDir};${rootDir};${process.env.PYTHONPATH || ""}`
         : `${harnessDir}:${coreDir}:${rootDir}:${process.env.PYTHONPATH || ""}`;
       spawnCmd = pythonCmd;
-      spawnArgs = ["-m", "encre.server.app", "--port", String(WS_PORT), "--service", "--log-level", "INFO"];
+      spawnArgs = ["-m", "encre_agent.server.app", "--port", String(WS_PORT), "--service", "--log-level", "INFO"];
       if (LOCAL_TLS) spawnArgs.push("--tls");
       spawnEnv = { ...process.env, PYTHONPATH: pythonPath, ENCRE_DATA_DIR: DATA_DIR };
       spawnCwd = rootDir;

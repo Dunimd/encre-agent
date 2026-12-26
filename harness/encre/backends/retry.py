@@ -208,7 +208,7 @@ class RetryConfig:
             decorator reduces max_tokens and retries.
     """
 
-    max_retries: int = 8
+    max_retries: int = 3
     base_delay: float = 2.0
     max_delay: float = 120.0
     retryable_status_codes: set[int] = field(
@@ -222,7 +222,7 @@ class RetryConfig:
             httpx.TransportError,
         }
     )
-    rate_limit_retries: int = 8
+    rate_limit_retries: int = 3
 
     # --- Layered retry enhancements ----------------------------------------
     consecutive_529_threshold: int = 3
@@ -261,6 +261,13 @@ RETRY_NOTICE_SINK: ContextVar[Callable[[RetryEvent], Any] | None] = ContextVar(
 #: the transport retry self-contained.
 RETRY_BUDGET_SINK: ContextVar[Any | None] = ContextVar(
     "encre_retry_budget_sink", default=None
+)
+
+
+from encre.backends.retry_budget import (  # noqa: F401 -- public re-exports
+    CURRENT_ATTEMPT_BUDGET,
+    DEFAULT_REQUEST_MAX_RETRIES,
+    RequestAttemptBudget,
 )
 
 # Static 529 close-code that some providers return.
@@ -476,14 +483,10 @@ async def _notify_on_retry(config: RetryConfig, event: RetryEvent) -> None:
 
 
 def _spend_transport_budget() -> bool:
-    """Spend one ``model`` unit of the ambient turn budget before a retry.
-
-    Returns ``False`` when the turn's budget is exhausted, so the transport
-    stops retrying and surfaces the error to the loop (which owns the final
-    decision) instead of stacking an independent retry counter.  When no turn
-    is active (compaction, background probe) there is nothing to spend from,
-    so the transport retry stays self-contained.
-    """
+    """Spend one ``model`` unit of the shared request/turn budget before a retry."""
+    cab = CURRENT_ATTEMPT_BUDGET.get()
+    if cab is not None:
+        return cab.spend()
     budget = RETRY_BUDGET_SINK.get()
     if budget is None:
         return True
@@ -633,6 +636,13 @@ def retry_with_backoff(
                     if not _spend_transport_budget():
                         raise
                     delay = state.compute_delay()
+                    cab = CURRENT_ATTEMPT_BUDGET.get()
+                    if cab is not None:
+                        rem = cab.deadline_remaining()
+                        if rem is not None:
+                            if rem <= 0:
+                                raise
+                            delay = min(delay, rem)
                     delay_ms = int(delay * 1000)
                     event = state.make_retry_event(delay_ms, attempt)
                     await _notify_on_retry(config, event)

@@ -62,7 +62,8 @@ class TurnContext:
         "prompt",
         "system_prompt",
         "custom_instructions",
-        "slash_command_mode",
+        "_initial_mode",
+        "_mode_mgr",
         "slash_commands",
         "intents",
         "register",
@@ -133,7 +134,8 @@ class TurnContext:
         self.prompt = prompt
         self.system_prompt = system_prompt
         self.custom_instructions = custom_instructions
-        self.slash_command_mode = slash_command_mode
+        self._initial_mode = slash_command_mode
+        self._mode_mgr = None
         self.slash_commands = slash_commands
         self.intents: list[str] = []
         # Response register for this run: chat / answer / work.  Defaults to
@@ -162,6 +164,24 @@ class TurnContext:
         self.tool_id_token = uuid4().hex[:10]
         # ── Turn-scoped state ──
         self.reset_turn()
+
+    def bind_mode_manager(self, mode_mgr: Any) -> None:
+        """Bind the loop's ``ModeManager`` so ``run_mode`` is live and single-source."""
+        self._mode_mgr = mode_mgr
+
+    @property
+    def run_mode(self) -> Any:
+        """Live :class:`~encre.modes.run_mode.RunMode` from ``ModeManager``."""
+        from encre.modes.run_mode import RunMode
+
+        if self._mode_mgr is not None:
+            return self._mode_mgr.run_mode
+        return RunMode.parse(self._initial_mode)
+
+    @property
+    def slash_command_mode(self) -> str:
+        """Read-only compatibility view of ``run_mode.wire`` (never a second state)."""
+        return self.run_mode.wire
 
     def rotate_tool_id_token(self) -> None:
         """Start a new tool-call id namespace (called when a turn completes)."""

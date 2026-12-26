@@ -110,9 +110,7 @@ import json
 import logging
 import os
 import re
-import secrets
 import stat
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
@@ -168,14 +166,6 @@ except (ModuleNotFoundError, ImportError):
             return "~/" + str(home.relative_to(Path.home()))
         except ValueError:
             return str(home)
-
-
-# Token/pending-file writes go through `_write_private_json`, which
-# performs its own fsync + owner-only mode + atomic rename. Replace that
-# with a no-op when the real atomic-rename helper is not importable; the
-# surrounding try/finally in `_write_private_json` still cleans the temp
-# file up, so a stub here cannot leave partial state behind.
-atomic_replace = lambda *a, **kw: 0
 
 
 def _data_dir() -> Path:
@@ -514,18 +504,29 @@ def install_deps() -> bool:
         into the boolean return value so CLI callers can map it to an
         exit code.
     """
-    print("Dependencies already installed.")
-    return True
+    import importlib.util
+
+    def _importable() -> bool:
+        return all(
+            importlib.util.find_spec(mod) is not None
+            for mod in ("googleapiclient", "google_auth_oauthlib")
+        )
+
+    if _importable():
+        print("Dependencies already installed.")
+        return True
 
     print("Installing Google Chat OAuth dependencies...")
     try:
-        from encre.pluginapi.system import _pip_install
+        from encre.pluginapi.runtime import ensure as _lazy_ensure
 
-        result = _pip_install(["--quiet"] + _REQUIRED_PACKAGES)
-        if result.returncode != 0:
-            raise RuntimeError((result.stderr or "install failed").strip()[:300])
-        print("Dependencies installed.")
-        return True
+        ok = bool(_lazy_ensure("platform.google_chat")) and _importable()
+        if ok:
+            print("Dependencies installed.")
+            return True
+        print("ERROR: Dependency installation did not provide required imports.")
+        print("  pip install google-api-python-client google-auth-oauthlib google-auth-httplib2")
+        return False
     except Exception as exc:
         print(f"ERROR: Failed to install dependencies: {exc}")
         print("Or install via the optional extra:")

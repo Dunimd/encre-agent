@@ -34,6 +34,7 @@ import contextlib
 import logging
 import os
 import shutil
+from pathlib import Path
 from typing import Any
 
 from encre.capabilities.search.lsp.client import EncreLSPClient
@@ -349,8 +350,9 @@ class EncreLSPManager:
             # Already opened by a previous query; keep it open and skip didOpen.
             return
         try:
-            with open(file_path, encoding="utf-8", errors="replace") as f:
-                text = f.read()
+            text = await asyncio.to_thread(
+                Path(file_path).read_text, encoding="utf-8", errors="replace"
+            )
         except Exception:
             text = ""
         await client.send_notification("textDocument/didOpen", {

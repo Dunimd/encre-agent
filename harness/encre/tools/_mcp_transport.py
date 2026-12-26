@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
@@ -45,10 +44,10 @@ from typing import Any
 
 import httpx
 
+from encre.capabilities._encoding import decode_bytes
 from encre.capabilities.process import create_subprocess_exec
 from encre.contracts.version import HARNESS_VERSION
 from encre.logging_config import get_logger
-from encre.tools._encoding import decode_bytes
 
 logger = get_logger("encre.tools.mcp.transport")
 
@@ -248,7 +247,7 @@ class StdioTransport(MCPTransport):
                     self._process.kill()
                     await self._process.wait()
         except ProcessLookupError:
-            pass  # Already exited
+            logger.debug("stdio subprocess already exited during close")
         except Exception as exc:
             logger.warning("Error while terminating MCP server: %s", exc)
 
@@ -353,7 +352,7 @@ class StdioTransport(MCPTransport):
                 try:
                     return json.loads(line), data[newline + 1:]
                 except json.JSONDecodeError:
-                    pass  # Not JSON -- might be Content-Length framing
+                    logger.debug("newline line is not JSON, trying Content-Length framing")
 
         # Fallback: Content-Length framing
         header_end = data.find(b"\r\n\r\n")

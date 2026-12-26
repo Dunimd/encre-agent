@@ -1,55 +1,165 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
+"""Orchestration, sub-agent and delegation SDK facade."""
 
-# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
-#
-# This file is part of Encre Agent.
-# The Encre Agent project belongs to the Dunimd Team.
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# You may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-#
-# DISCLAIMER: Users must comply with applicable AI regulations.
-# Non-compliance may result in service termination or legal liability.
+from encre.pluginapi._resolver import install_facade
 
-"""Orchestration facade for plugins.
+_EXPORTS = {
+    'AdaptiveThinking': 'encre.utils.types',
+    'AgentEvent': 'encre.utils.types',
+    'AgentRole': 'encre.swarm',
+    'Artifact': 'encre.utils.types',
+    'AssistantBoundary': 'encre.utils.types',
+    'AudioResult': 'encre.utils.types',
+    'BackendError': 'encre.utils.types',
+    'BackendEvent': 'encre.utils.types',
+    'BackendFinish': 'encre.utils.types',
+    'BackendMultimodalResult': 'encre.utils.types',
+    'BackendText': 'encre.utils.types',
+    'BackendThinking': 'encre.utils.types',
+    'BackendToolCall': 'encre.utils.types',
+    'BackendToolCallDelta': 'encre.utils.types',
+    'BatchListResponse': 'encre.utils.types',
+    'BatchObject': 'encre.utils.types',
+    'BatchRequest': 'encre.utils.types',
+    'BlackboardEntry': 'encre.swarm',
+    'BranchEvent': 'encre.utils.types',
+    'BranchMetaData': 'encre.utils.types',
+    'BranchRolledBack': 'encre.utils.types',
+    'BranchSwitched': 'encre.utils.types',
+    'BranchUpdated': 'encre.utils.types',
+    'CacheContext': 'encre.sub_agent.cache',
+    'CompactFailed': 'encre.utils.types',
+    'CompactNotification': 'encre.utils.types',
+    'CompactStarting': 'encre.utils.types',
+    'ContentBlock': 'encre.utils.types',
+    'DagExecutionResult': 'encre.dag.executor',
+    'DagExecutor': 'encre.dag.executor',
+    'DelegationEngine': 'encre.delegation',
+    'DelegationHandle': 'encre.contracts.delegation',
+    'DelegationKind': 'encre.contracts.delegation',
+    'DelegationRequest': 'encre.contracts.delegation',
+    'DelegationResult': 'encre.contracts.delegation',
+    'DelegationStatus': 'encre.contracts.delegation',
+    'DisabledThinking': 'encre.utils.types',
+    'EditProposal': 'encre.utils.types',
+    'EmbeddingResponse': 'encre.utils.types',
+    'EmbeddingResult': 'encre.utils.types',
+    'EnabledThinking': 'encre.utils.types',
+    'EncreBlackboard': 'encre.swarm',
+    'EncreMailbox': 'encre.dag.executor',
+    'EncreNotebookSession': 'encre.notebook.session',
+    'EncreSwarmSession': 'encre.swarm',
+    'EncreTaskPlanner': 'encre.swarm',
+    'EngineInstallProgress': 'encre.utils.types',
+    'EngineInstallRequest': 'encre.utils.types',
+    'ExecutionConflict': 'encre.dag.executor',
+    'ExecutionStatus': 'encre.dag.executor',
+    'FileContent': 'encre.utils.types',
+    'FileListResponse': 'encre.utils.types',
+    'FileObject': 'encre.utils.types',
+    'FineTuneEvent': 'encre.utils.types',
+    'FineTuneHyperparameters': 'encre.utils.types',
+    'FineTuneJob': 'encre.utils.types',
+    'FineTuneJobList': 'encre.utils.types',
+    'Finish': 'encre.utils.types',
+    'FinishReason': 'encre.utils.types',
+    'GoalModeChanged': 'encre.utils.types',
+    'ImageContent': 'encre.utils.types',
+    'ImageGenerationResponse': 'encre.utils.types',
+    'ImageResult': 'encre.utils.types',
+    'LostExecutionOwnership': 'encre.dag.executor',
+    'MailboxMessage': 'encre.swarm',
+    'ModelSwitch': 'encre.utils.types',
+    'ModerationCategory': 'encre.utils.types',
+    'ModerationResponse': 'encre.utils.types',
+    'ModerationResult': 'encre.utils.types',
+    'NodeResult': 'encre.dag.executor',
+    'NodeRunner': 'encre.dag.executor',
+    'PIPE': 'encre.notebook.session',
+    'PermissionAllow': 'encre.utils.types',
+    'PermissionAsk': 'encre.utils.types',
+    'PermissionBehavior': 'encre.utils.types',
+    'PermissionDecision': 'encre.utils.types',
+    'PermissionDeny': 'encre.utils.types',
+    'PermissionMode': 'encre.utils.types',
+    'PermissionRequest': 'encre.utils.types',
+    'PlanUpdate': 'encre.utils.types',
+    'PolicyDecision': 'encre.utils.types',
+    'PromptLoader': 'encre.swarm.planner',
+    'ProviderFileContent': 'encre.utils.types',
+    'QuestionRequest': 'encre.utils.types',
+    'ROLE_ARCHITECT': 'encre.swarm',
+    'ROLE_CODER': 'encre.swarm',
+    'ROLE_DEBUGGER': 'encre.swarm',
+    'ROLE_GENERAL': 'encre.swarm',
+    'ROLE_RESEARCHER': 'encre.swarm',
+    'ROLE_REVIEWER': 'encre.swarm',
+    'ROLE_TESTER': 'encre.swarm',
+    'RealtimeSession': 'encre.utils.types',
+    'RealtimeSessionConfig': 'encre.utils.types',
+    'Reference': 'encre.utils.types',
+    'ResponseObject': 'encre.utils.types',
+    'RetryObservation': 'encre.utils.types',
+    'ReviewData': 'encre.utils.types',
+    'ReviewerGate': 'encre.dag.executor',
+    'RoleRegistry': 'encre.swarm',
+    'SkipNodeError': 'encre.dag.executor',
+    'SwarmEvent': 'encre.swarm',
+    'SwarmResult': 'encre.swarm',
+    'SystemMessage': 'encre.utils.types',
+    'TaskNode': 'encre.dag.executor',
+    'TaskTree': 'encre.dag.executor',
+    'TextContent': 'encre.utils.types',
+    'TextDelta': 'encre.utils.types',
+    'ThinkingConfig': 'encre.utils.types',
+    'ThinkingDelta': 'encre.utils.types',
+    'ToolCallDelta': 'encre.utils.types',
+    'ToolCallEnd': 'encre.utils.types',
+    'ToolCallStart': 'encre.utils.types',
+    'ToolProgress': 'encre.utils.types',
+    'ToolResult': 'encre.utils.types',
+    'ToolResultContent': 'encre.utils.types',
+    'ToolUseContent': 'encre.utils.types',
+    'WorkflowCompletedEvent': 'encre.utils.types',
+    'WorkflowStartedEvent': 'encre.utils.types',
+    'WorkflowTaskEvent': 'encre.utils.types',
+    'WorktreeIsolation': 'encre.sub_agent.worktree',
+    'copy_file': 'encre.sub_agent.worktree',
+    'copy_tree': 'encre.sub_agent.worktree',
+    'create_artifact': 'encre.utils.types',
+    'create_assistant_boundary': 'encre.utils.types',
+    'create_backend_error': 'encre.utils.types',
+    'create_backend_finish': 'encre.utils.types',
+    'create_backend_text': 'encre.utils.types',
+    'create_backend_thinking': 'encre.utils.types',
+    'create_backend_tool_call': 'encre.utils.types',
+    'create_backend_tool_call_delta': 'encre.utils.types',
+    'create_edit_proposal': 'encre.utils.types',
+    'create_finish': 'encre.utils.types',
+    'create_goal_mode_changed': 'encre.utils.types',
+    'create_permission_request': 'encre.utils.types',
+    'create_popen': 'encre.notebook.session',
+    'create_question_request': 'encre.utils.types',
+    'create_retry_notice': 'encre.utils.types',
+    'create_review_data': 'encre.utils.types',
+    'create_subprocess_run': 'encre.sub_agent.worktree',
+    'create_system_message': 'encre.utils.types',
+    'create_text_delta': 'encre.utils.types',
+    'create_thinking_delta': 'encre.utils.types',
+    'create_tool_call_delta': 'encre.utils.types',
+    'create_tool_call_end': 'encre.utils.types',
+    'create_tool_call_start': 'encre.utils.types',
+    'create_tool_progress': 'encre.utils.types',
+    'create_tool_result': 'encre.utils.types',
+    'decode_bytes': 'encre.notebook.session',
+    'delegate': 'encre.delegation',
+    'get_execution_kernel': 'encre.dag.executor',
+    'get_logger': 'encre.swarm.planner',
+    'makedirs': 'encre.sub_agent.worktree',
+    'remove_dir': 'encre.sub_agent.worktree',
+    'remove_tree': 'encre.sub_agent.worktree',
+    'temp_dir': 'encre.sub_agent.worktree',
+}
+__all__ = sorted(_EXPORTS)
 
-Lazy delegation over the DAG / swarm / task / notebook / sub-agent
-internals so workflow-style plugins stop importing those modules
-directly.
-"""
 
-from __future__ import annotations
-
-from encre.pluginapi._resolver import delegate_dir, resolve_from_sources
-
-_SOURCES: tuple[str, ...] = (
-    "encre.dag.executor",
-    "encre.swarm",
-    "encre.swarm.planner",
-    "encre.utils.types",
-    "encre.notebook.session",
-    "encre.sub_agent.cache",
-    "encre.sub_agent.worktree",
-    "encre.delegation",
-    "encre.contracts.delegation",
-)
-
-_cache: dict = {}
-
-
-def __getattr__(name: str):
-    return resolve_from_sources(name, _SOURCES, _cache)
-
-
-def __dir__() -> list[str]:
-    return delegate_dir(_SOURCES, _cache)
+install_facade(globals(), _EXPORTS, __all__)

@@ -72,6 +72,16 @@ get_secret = lambda key, default=None: __import__("os").environ.get(key, default
 from encre.pluginapi import Platform, PlatformConfig
 from encre.pluginapi.fs import makedirs, write_text
 from encre.pluginapi.gateway import MessageDeduplicator
+from encre_agent.gateway.platforms.connector_common import (
+    BasePlatformConnector,
+    apply_yaml_env_fields,
+    build_section_context_blocks,
+    exponential_backoff,
+    is_csv_entry_allowed,
+    map_approval_action,
+    map_slash_confirm_action,
+    truncate_text_preview,
+)
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageEvent,
@@ -80,7 +90,7 @@ from encre.pluginapi.gateway import (
     SendResult,
     SUPPORTED_DOCUMENT_TYPES,
     SUPPORTED_VIDEO_TYPES,
-    _TEXT_INJECT_EXTENSIONS,
+    TEXT_INJECT_EXTENSIONS,
     is_host_excluded_by_no_proxy,
     resolve_proxy_url,
     safe_url_for_log,
@@ -155,7 +165,7 @@ def check_slack_requirements() -> bool:
             "SLACK_AVAILABLE": True,
         }
 
-    from tools.lazy_deps import ensure_and_bind
+    from encre.pluginapi.runtime import ensure_and_bind
 
     return ensure_and_bind("platform.slack", _import, globals(), prompt=False)
 
@@ -553,7 +563,7 @@ def _is_slack_voice_clip(file_obj: Dict[str, Any]) -> bool:
     return name.startswith("audio_message")
 
 
-class SlackAdapter(BasePlatformAdapter):
+class SlackAdapter(BasePlatformConnector, BasePlatformAdapter):
     """Slack bot adapter, speaking to Slack over Socket Mode.
 
     Needs two tokens:
@@ -2157,7 +2167,7 @@ class SlackAdapter(BasePlatformAdapter):
         try:
             import httpx as _httpx
             from urllib.parse import unquote as _unquote
-            from tools.url_safety import is_safe_url as _is_safe_url
+            from encre.pluginapi.web import is_safe_url as _is_safe_url
         except Exception:
             await super().send_multiple_images(chat_id, images, metadata, human_delay)
             return
@@ -2617,7 +2627,7 @@ class SlackAdapter(BasePlatformAdapter):
         if not self._app:
             return SendResult(success=False, error="Not connected")
 
-        from tools.url_safety import is_safe_url
+        from encre.pluginapi.web import is_safe_url
 
         if not is_safe_url(image_url):
             logger.warning("[Slack] Blocked unsafe image URL (SSRF protection)")
@@ -2628,7 +2638,7 @@ class SlackAdapter(BasePlatformAdapter):
 
             async def _ssrf_redirect_guard(response):
                 """Re-validate redirect targets so a public URL cannot bounce into a private IP."""
-                from tools.url_safety import redirect_target_from_response
+                from encre.pluginapi.web import redirect_target_from_response
 
                 redirect_url = redirect_target_from_response(response)
                 if redirect_url and not is_safe_url(redirect_url):
@@ -3800,7 +3810,7 @@ class SlackAdapter(BasePlatformAdapter):
                     # carry decodable ASCII headers. Binary files are surfaced
                     # as a cached path only (run.py emits a path-pointing note).
                     MAX_TEXT_INJECT_BYTES = 100 * 1024
-                    _is_text = ext in _TEXT_INJECT_EXTENSIONS or (mimetype or "").startswith("text/")
+                    _is_text = ext in TEXT_INJECT_EXTENSIONS or (mimetype or "").startswith("text/")
                     if _is_text and len(raw_bytes) <= MAX_TEXT_INJECT_BYTES:
                         try:
                             text_content = raw_bytes.decode("utf-8")
@@ -3981,44 +3991,26 @@ class SlackAdapter(BasePlatformAdapter):
                 header += "*Smart DENY:* owner override applies to this one operation only.\n"
             reason = f"Reason: {description[:500]}"
             budget = 3000 - len(header) - len(reason) - len("``````\n") - len("...")
-            cmd_preview = command[:budget] + "..." if len(command) > budget else command
+            cmd_preview = truncate_text_preview(command, budget)
 
-            actions = [
-                {
+            action_specs = {
+                "once": ("Allow Once", "encre_approve_once", "primary"),
+                "session": ("Allow Session", "encre_approve_session", None),
+                "always": ("Always Allow", "encre_approve_always", None),
+                "deny": ("Deny", "encre_deny", "danger"),
+            }
+            actions = []
+            for key in self.approval_choices(allow_permanent, smart_denied):
+                text_label, action_id, style = action_specs[key]
+                button: Dict[str, Any] = {
                     "type": "button",
-                    "text": {"type": "plain_text", "text": "Allow Once"},
-                    "style": "primary",
-                    "action_id": "encre_approve_once",
-                    "value": session_key,
-                },
-            ]
-            if not smart_denied:
-                actions.append(
-                    {
-                        "type": "button",
-                        "text": {"type": "plain_text", "text": "Allow Session"},
-                        "action_id": "encre_approve_session",
-                        "value": session_key,
-                    }
-                )
-                if allow_permanent:
-                    actions.append(
-                        {
-                            "type": "button",
-                            "text": {"type": "plain_text", "text": "Always Allow"},
-                            "action_id": "encre_approve_always",
-                            "value": session_key,
-                        }
-                    )
-            actions.append(
-                {
-                    "type": "button",
-                    "text": {"type": "plain_text", "text": "Deny"},
-                    "style": "danger",
-                    "action_id": "encre_deny",
-                    "value": session_key,
+                    "text": {"type": "plain_text", "text": text_label},
                 }
-            )
+                if style is not None:
+                    button["style"] = style
+                button["action_id"] = action_id
+                button["value"] = session_key
+                actions.append(button)
             blocks = [
                 {
                     "type": "section",
@@ -4229,15 +4221,13 @@ class SlackAdapter(BasePlatformAdapter):
 
         # Interactive authorization already ran above.
         allowed_csv = ""
-        if allowed_csv:
-            allowed_ids = {uid.strip() for uid in allowed_csv.split(",") if uid.strip()}
-            if "*" not in allowed_ids and user_id not in allowed_ids:
-                logger.warning(
-                    "[Slack] Unauthorized slash-confirm click by %s (%s) —ignoring",
-                    user_name,
-                    user_id,
-                )
-                return
+        if not is_csv_entry_allowed(allowed_csv, user_id):
+            logger.warning(
+                "[Slack] Unauthorized slash-confirm click by %s (%s) —ignoring",
+                user_name,
+                user_id,
+            )
+            return
 
         # Recover session_key and confirm_id from the button value
         if "|" not in value:
@@ -4245,12 +4235,7 @@ class SlackAdapter(BasePlatformAdapter):
             return
         session_key, confirm_id = value.split("|", 1)
 
-        choice_map = {
-            "encre_confirm_once": "once",
-            "encre_confirm_always": "always",
-            "encre_confirm_cancel": "cancel",
-        }
-        choice = choice_map.get(action_id, "cancel")
+        choice = map_slash_confirm_action(action_id)
 
         label_map = {
             "once": f"✅Approved once by {user_name}",
@@ -4259,29 +4244,9 @@ class SlackAdapter(BasePlatformAdapter):
         }
         decision_text = label_map.get(choice, f"Resolved by {user_name}")
 
-        # Read the original prompt body out of the section block so the
-        # decision can be shown inline without dropping the context.
-        original_text = ""
-        for block in message.get("blocks", []):
-            if block.get("type") == "section":
-                original_text = block.get("text", {}).get("text", "")
-                break
-
-        updated_blocks = [
-            {
-                "type": "section",
-                "text": {
-                    "type": "mrkdwn",
-                    "text": original_text or "Confirmation prompt",
-                },
-            },
-            {
-                "type": "context",
-                "elements": [
-                    {"type": "mrkdwn", "text": decision_text},
-                ],
-            },
-        ]
+        updated_blocks = build_section_context_blocks(
+            message, decision_text, "Confirmation prompt"
+        )
 
         try:
             await self._get_client(channel_id, team_id=team_id or None).chat_update(
@@ -4296,9 +4261,7 @@ class SlackAdapter(BasePlatformAdapter):
         # Resolve the confirmation through the module-level primitive, then
         # post whatever follow-up it produced.
         try:
-            from tools import slash_confirm as _slash_confirm_mod
-
-            result_text = await _slash_confirm_mod.resolve(session_key, confirm_id, choice)
+            result_text = await self.resolve_slash_confirm(session_key, confirm_id, choice)
             if result_text:
                 post_kwargs: Dict[str, Any] = {
                     "channel": channel_id,
@@ -4368,24 +4331,16 @@ class SlackAdapter(BasePlatformAdapter):
         # normal message auth flow in gateway/run.py, so the gate has to be
         # repeated here.
         allowed_csv = ""  # Interactive auth already ran above.
-        if allowed_csv:
-            allowed_ids = {uid.strip() for uid in allowed_csv.split(",") if uid.strip()}
-            if "*" not in allowed_ids and user_id not in allowed_ids:
-                logger.warning(
-                    "[Slack] Unauthorized approval click by %s (%s) —ignoring",
-                    user_name,
-                    user_id,
-                )
-                return
+        if not is_csv_entry_allowed(allowed_csv, user_id):
+            logger.warning(
+                "[Slack] Unauthorized approval click by %s (%s) —ignoring",
+                user_name,
+                user_id,
+            )
+            return
 
         # Translate the button's action_id into an approval choice
-        choice_map = {
-            "encre_approve_once": "once",
-            "encre_approve_session": "session",
-            "encre_approve_always": "always",
-            "encre_deny": "deny",
-        }
-        choice = choice_map.get(action_id, "deny")
+        choice = map_approval_action(action_id, "deny")
 
         # Guard against double clicks: an atomic pop lets exactly one caller
         # through (first caller sees False, later ones get True and return).
@@ -4401,28 +4356,9 @@ class SlackAdapter(BasePlatformAdapter):
         }
         decision_text = label_map.get(choice, f"Resolved by {user_name}")
 
-        # Pull the original request text out of the section block
-        original_text = ""
-        for block in message.get("blocks", []):
-            if block.get("type") == "section":
-                original_text = block.get("text", {}).get("text", "")
-                break
-
-        updated_blocks = [
-            {
-                "type": "section",
-                "text": {
-                    "type": "mrkdwn",
-                    "text": original_text or "Command approval request",
-                },
-            },
-            {
-                "type": "context",
-                "elements": [
-                    {"type": "mrkdwn", "text": decision_text},
-                ],
-            },
-        ]
+        updated_blocks = build_section_context_blocks(
+            message, decision_text, "Command approval request"
+        )
 
         try:
             await self._get_client(channel_id, team_id=team_id or None).chat_update(
@@ -4436,9 +4372,7 @@ class SlackAdapter(BasePlatformAdapter):
 
         # Resolve the approval, which unblocks the waiting agent thread
         try:
-            from tools.approval import resolve_gateway_approval
-
-            count = resolve_gateway_approval(session_key, choice)
+            count = self.resolve_exec_approval(session_key, choice)
             logger.info(
                 "Slack button resolved %d approval(s) for session %s (choice=%s, user=%s)",
                 count,
@@ -4500,7 +4434,7 @@ class SlackAdapter(BasePlatformAdapter):
                     err_str = str(exc).lower()
                     is_rate_limit = "ratelimited" in err_str or "429" in err_str or "rate_limited" in err_str
                     if is_rate_limit and attempt < 2:
-                        retry_after = 1.0 * (2**attempt)  # 1s, 2s
+                        retry_after = exponential_backoff(attempt, base=1.0)  # 1s, 2s
                         logger.warning(
                             "[Slack] conversations.replies rate limited; retrying in %.1fs (attempt %d/3)",
                             retry_after,
@@ -5104,11 +5038,11 @@ def interactive_setup() -> None:
         the paste-into-Slack instructions. Failures are non-fatal.
         """
         try:
-            from encre.pluginapi.system import _build_full_manifest
+            from encre.pluginapi.system import build_full_manifest
             from encre.pluginapi.system import get_data_dir
             import json as _json
 
-            manifest = _build_full_manifest(
+            manifest = build_full_manifest(
                 bot_name="Encre",
                 bot_description="Your Encre agent on Slack",
             )
@@ -5209,24 +5143,17 @@ def _apply_yaml_config(yaml_cfg: dict, slack_cfg: dict) -> dict | None:
     because nothing is seeded into ``PlatformConfig.extra`` directly (every
     setting flows through env).
     """
-    if "require_mention" in slack_cfg and not os.getenv("SLACK_REQUIRE_MENTION"):
-        os.environ["SLACK_REQUIRE_MENTION"] = str(slack_cfg["require_mention"]).lower()
-    if "strict_mention" in slack_cfg and not os.getenv("SLACK_STRICT_MENTION"):
-        os.environ["SLACK_STRICT_MENTION"] = str(slack_cfg["strict_mention"]).lower()
-    if "allow_bots" in slack_cfg and not os.getenv("SLACK_ALLOW_BOTS"):
-        os.environ["SLACK_ALLOW_BOTS"] = str(slack_cfg["allow_bots"]).lower()
-    frc = slack_cfg.get("free_response_channels")
-    if frc is not None and not os.getenv("SLACK_FREE_RESPONSE_CHANNELS"):
-        if isinstance(frc, list):
-            frc = ",".join(str(v) for v in frc)
-        os.environ["SLACK_FREE_RESPONSE_CHANNELS"] = str(frc)
-    if "reactions" in slack_cfg and not os.getenv("SLACK_REACTIONS"):
-        os.environ["SLACK_REACTIONS"] = str(slack_cfg["reactions"]).lower()
-    ac = slack_cfg.get("allowed_channels")
-    if ac is not None and not os.getenv("SLACK_ALLOWED_CHANNELS"):
-        if isinstance(ac, list):
-            ac = ",".join(str(v) for v in ac)
-        os.environ["SLACK_ALLOWED_CHANNELS"] = str(ac)
+    apply_yaml_env_fields(
+        slack_cfg,
+        (
+            ("require_mention", "SLACK_REQUIRE_MENTION", "bool"),
+            ("strict_mention", "SLACK_STRICT_MENTION", "bool"),
+            ("allow_bots", "SLACK_ALLOW_BOTS", "bool"),
+            ("free_response_channels", "SLACK_FREE_RESPONSE_CHANNELS", "csv"),
+            ("reactions", "SLACK_REACTIONS", "bool"),
+            ("allowed_channels", "SLACK_ALLOWED_CHANNELS", "csv"),
+        ),
+    )
     return None  # every setting flows through env, so nothing merges into extras
 
 

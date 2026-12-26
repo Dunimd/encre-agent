@@ -99,3 +99,97 @@ jobs:
         with:
           name: encre-cli-${{ matrix.target }}
           path: build/cli/encre-plugin*
+
+  ################################################################################
+  # PUBLISH: push the built wheels to PyPI / TestPyPI (dunimd/ri scheme)
+  #
+  # Only fires on a GitHub Release — push / dispatch runs build and stop there,
+  # so nothing reaches PyPI without an explicit release.  Release title
+  # containing "Test" -> TestPyPI (secret PYPI_TEST_API_TOKEN); otherwise the
+  # production index (secret PYPI_API_TOKEN).  Wheels are the ones the build
+  # job above already produced (dist/wheels, per-platform native included) —
+  # nothing is published that was not compiled in this run.
+  ################################################################################
+
+  publish-pypi:
+    needs: build
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Collect wheels from all platform builds
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: encre-wheels-*
+          merge-multiple: true
+
+      - name: Check tag matches wheel versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ github.event.release.tag_name }}"
+          TAG="${TAG#v}"
+          echo "wheels:"; ls dist/
+          for f in dist/*.whl; do
+            VER=$(basename "$f" | cut -d- -f2)
+            if [ "$VER" != "$TAG" ]; then
+              echo "::error::wheel $f carries version $VER, release tag is $TAG"
+              exit 1
+            fi
+          done
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install twine
+        run: python -m pip install --upgrade twine
+
+      - name: Check metadata renders
+        run: python -m twine check dist/*
+
+      - name: Publish to TestPyPI
+        if: contains(github.event.release.name, 'Test')
+        run: python -m twine upload --repository-url https://test.pypi.org/legacy/ dist/*
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_TEST_API_TOKEN }}
+
+      - name: Publish to PyPI
+        if: "!contains(github.event.release.name, 'Test')"
+        run: python -m twine upload dist/*
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+
+  ################################################################################
+  # SYNC: mirror the GitHub release entry to Gitee (dunimd/encre)
+  ################################################################################
+
+  sync-to-gitee:
+    needs: build
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync Release to Gitee
+        run: |
+          jq -n \
+            --arg token "${{ secrets.GITEE_TOKEN }}" \
+            --arg tag "${{ github.event.release.tag_name }}" \
+            --arg name "${{ github.event.release.name }}" \
+            --arg body "${{ github.event.release.body }}" \
+            '{
+              access_token: $token,
+              tag_name: $tag,
+              name: $name,
+              body: $body,
+              prerelease: false,
+              target_commitish: "master"
+            }' > payload.json
+
+          curl -sS -X POST "https://gitee.com/api/v5/repos/dunimd/encre/releases" \
+            -H "Content-Type: application/json" \
+            -d @payload.json
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}

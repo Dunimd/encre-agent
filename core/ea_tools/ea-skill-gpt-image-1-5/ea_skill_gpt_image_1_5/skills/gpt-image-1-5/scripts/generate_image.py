@@ -213,8 +213,6 @@ def edit_image_with_mask(
     Returns:
         The decoded edited image bytes.
     """
-    from PIL import Image
-
     # Choose the mask source: user-supplied file or synthesised transparent mask.
     # The BytesIO object needs a ``name`` attribute set to ``"mask.png"`` so
     # the OpenAI SDK can infer the media type from the filename extension.

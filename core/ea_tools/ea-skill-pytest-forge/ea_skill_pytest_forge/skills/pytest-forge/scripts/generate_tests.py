@@ -40,7 +40,6 @@ import ast
 import argparse
 import os
 import sys
-import subprocess
 import datetime
 import traceback
 

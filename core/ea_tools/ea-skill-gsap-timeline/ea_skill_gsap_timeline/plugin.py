@@ -35,10 +35,10 @@ requirements, and activation behaviour that the plugin registry uses for
 discovery, UI rendering, and policy enforcement.
 """
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Return a new instance of the gsap-timeline skill plugin.
 
     This factory function is the entry point that the Encre Agent plugin loader
@@ -53,34 +53,9 @@ def create_plugin() -> EncrePlugin:
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """Encre Agent plugin implementation for the gsap-timeline skill.
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-gsap-timeline."""
 
-    Inherits from :class:`EncrePlugin` and exposes a single ``manifest`` class
-    attribute. The manifest is the primary contract between this plugin and the
-    Encre Agent harness. It declares the skill name, display name, icon path,
-    version, description, source tier (system-default), engine version
-    requirements, tags for filtering, the list of skill identifiers provided,
-    activation events (empty because this skill is manually invoked), and
-    permissions (empty because this skill provides GSAP timeline guidance
-    without requiring system-level permissions).
-    """
-
-    manifest = PluginManifest(
-        name="ea-skill-gsap-timeline",
-        display_name="Gsap Timeline",
-        icon="assets/icon.svg",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: gsap-timeline.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "web"],
-        provides_skills=["gsap-timeline"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-gsap-timeline'
+    display_name = 'Gsap Timeline'
+    category = 'web'

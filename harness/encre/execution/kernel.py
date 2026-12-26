@@ -55,9 +55,11 @@ __all__ = [
     "ExecutionClaim",
     "ExecutionConflict",
     "ExecutionKernel",
+    "ExecutionOwnershipError",
     "ExecutionRecord",
     "ExecutionStatus",
     "LostExecutionOwnership",
+    "StaleFenceError",
     "get_execution_kernel",
     "make_owner_id",
     "reset_execution_kernel",
@@ -93,6 +95,11 @@ class ExecutionConflict(RuntimeError):
 
 class LostExecutionOwnership(RuntimeError):
     """A writer presented a stale fence or an expired claim."""
+
+
+#: Public aliases for side-effect fence failures (all catchable as one type).
+StaleFenceError = LostExecutionOwnership
+ExecutionOwnershipError = LostExecutionOwnership
 
 
 @dataclass(frozen=True)
@@ -393,6 +400,32 @@ class ExecutionKernel:
             return current
 
         return self._mutate(claim.execution_id, mutate).claim()
+
+    def verify(self, claim: ExecutionClaim, *, now: float | None = None) -> None:
+        """Assert that ``claim`` is the live owner right now (fail-closed).
+
+        Unlike :meth:`heartbeat` this never extends the lease: it only reads
+        the durable record and checks token, fence, owner, status and lease
+        deadline.  Raises :class:`LostExecutionOwnership` on any mismatch.
+        """
+        now_ts = time.time() if now is None else now
+        if claim.lease_until <= now_ts:
+            raise LostExecutionOwnership("execution lease expired")
+        current = self.get(claim.execution_id)
+        if current is None:
+            raise LostExecutionOwnership("execution record disappeared")
+        if (
+            current.claim_token != claim.token
+            or current.fence != claim.fence
+            or current.owner_id != claim.owner_id
+        ):
+            raise LostExecutionOwnership("execution fence is no longer current")
+        if current.status is not ExecutionStatus.RUNNING:
+            raise LostExecutionOwnership(
+                f"execution is {current.status.value}, not running"
+            )
+        if current.lease_until <= now_ts:
+            raise LostExecutionOwnership("execution lease expired")
 
     def settle(
         self,

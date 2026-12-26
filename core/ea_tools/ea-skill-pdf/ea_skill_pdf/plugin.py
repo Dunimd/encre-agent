@@ -30,32 +30,17 @@ create, and annotate PDF documents without an extra install step.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Build and return the pdf skill plugin instance."""
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """EncrePlugin implementation carrying the skill manifest."""
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-pdf."""
 
-    manifest = PluginManifest(
-        name="ea-skill-pdf",
-        display_name="PDF",
-        icon="assets/icon.svg",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: pdf.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "office"],
-        provides_skills=["pdf"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-pdf'
+    display_name = 'PDF'
+    category = 'office'

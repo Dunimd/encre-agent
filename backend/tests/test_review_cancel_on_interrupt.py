@@ -278,7 +278,7 @@ class _StubManager:
 
 
 def test_resolve_loop_uses_get_session_not_renderer_rows():
-    from encre.protocol.handlers.base import HandlerBase
+    from encre_agent.protocol.handlers.base import HandlerBase
 
     loop = _make_loop()
     loop.spec_engine = object()
@@ -320,7 +320,7 @@ class _StubPermissionHandler:
     """Minimal stand-in for what the approval handlers touch on ``self``."""
 
     def __init__(self, loop) -> None:
-        from encre.protocol.handlers.permissions import PermissionHandlers
+        from encre_agent.protocol.handlers.permissions import PermissionHandlers
 
         # Review approval lives on the spec surface: goal mode has no
         # approval step and no separate plan-approval handler.

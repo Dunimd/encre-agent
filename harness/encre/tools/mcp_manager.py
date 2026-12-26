@@ -93,6 +93,11 @@ class MCPServerSpec:
     timeout: float = 60.0
     enabled: bool = True
     prefix: str | None = None  # default: f"mcp__{name}__"
+    auth: Any = None  # bearer/OAuth2 config dict, or bearer token env name string
+    roots: Any = None
+    on_elicitation: Any = field(default=None, repr=False, compare=False)
+    on_roots_list: Any = field(default=None, repr=False, compare=False)
+    on_sampling: Any = field(default=None, repr=False, compare=False)
 
     @classmethod
     def from_dict(cls, name: str, raw: dict[str, Any]) -> MCPServerSpec:
@@ -128,11 +133,20 @@ class MCPServerSpec:
             timeout=float(raw.get("timeout", 60.0)),
             enabled=bool(raw.get("enabled", True)),
             prefix=raw.get("prefix"),
+            auth=raw.get("auth"),
+            roots=raw.get("roots"),
+            on_elicitation=raw.get("on_elicitation"),
+            on_roots_list=raw.get("on_roots_list"),
+            on_sampling=raw.get("on_sampling"),
         )
 
     def fingerprint(self) -> tuple[Any, ...]:
         """Identity tuple used to decide whether a running server's config has
         changed and it needs restarting."""
+        auth_key = (
+            json.dumps(self.auth, sort_keys=True, default=str)
+            if isinstance(self.auth, dict) else str(self.auth or "")
+        )
         return (
             self.command,
             tuple(self.args),
@@ -141,14 +155,24 @@ class MCPServerSpec:
             self.cwd,
             tuple(sorted(self.headers.items())),
             self.timeout,
+            auth_key,
         )
 
     def build_transport(self) -> MCPTransport:
         """Build transport."""
+        handlers = {
+            "on_elicitation": self.on_elicitation,
+            "on_roots_list": self.on_roots_list,
+            "on_sampling": self.on_sampling,
+            "roots": self.roots,
+        }
         if self.command:
             cmd_line = [self.command, *list(self.args)] if self.args else self.command
-            return StdioTransport(cmd_line, env=self.env, cwd=self.cwd)
-        return HttpTransport(self.url, timeout=self.timeout, headers=self.headers)
+            return StdioTransport(cmd_line, env=self.env, cwd=self.cwd, **handlers)
+        return HttpTransport(
+            self.url, timeout=self.timeout, headers=self.headers,
+            auth=self.auth, server_name=self.name, **handlers,
+        )
 
     @property
     def resolved_prefix(self) -> str:
@@ -241,7 +265,13 @@ class MCPManager:
             raise ValueError(f"Server {spec.name!r} is already running")
 
         transport = spec.build_transport()
-        client = MCPClient(transport)
+        client = MCPClient(
+            transport,
+            on_elicitation=spec.on_elicitation,
+            on_roots_list=spec.on_roots_list,
+            on_sampling=spec.on_sampling,
+            roots=spec.roots,
+        )
         connect_timeout = max(5.0, min(float(spec.timeout or 60.0), 30.0))
         try:
             await asyncio.wait_for(client.initialize(), timeout=connect_timeout)

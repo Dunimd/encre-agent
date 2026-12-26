@@ -170,8 +170,10 @@ def classify_drum(t: float, bc: dict, sr: int) -> tuple:
     fl = float(bc["flux_low"][win].max())
     fm = float(bc["flux_mid"][win].max())
     fh = float(bc["flux_high"][win].max())
-    lo = float(bc["low"][win].mean()); md = float(bc["mid"][win].mean())
-    hi = float(bc["high"][win].mean()); tot = float(bc["total"][win].mean())
+    lo = float(bc["low"][win].mean())
+    md = float(bc["mid"][win].mean())
+    hi = float(bc["high"][win].mean())
+    tot = float(bc["total"][win].mean())
     flat = float(bc["flatness"][win].mean())
     lr, mr, hr = lo / tot, md / tot, hi / tot
 
@@ -204,11 +206,11 @@ def energy_structure(y: np.ndarray, sr: int, dur: float, first_onset: float = 0.
 
     phases, cur, cs = [], None, 0
     for i, n in enumerate(norms):
-        l = lvl(n)
-        if l != cur:
+        level_name = lvl(n)
+        if level_name != cur:
             if cur:
                 phases.append({"s": cs, "e": i, "lvl": cur})
-            cur, cs = l, i
+            cur, cs = level_name, i
     if cur:
         phases.append({"s": cs, "e": len(norms), "lvl": cur})
 

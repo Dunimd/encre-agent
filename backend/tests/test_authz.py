@@ -33,15 +33,12 @@ Covers:
 - Reject notice sent on denial; authorized message dispatched.
 """
 
-import asyncio
-import os
-import time
 
 import pytest
 
-from encre.gateway.platforms.base import BasePlatformAdapter, MessageEvent, MessageType, SendResult
-from encre.gateway.session import SessionSource
-from encre.gateway.authz import (
+from encre_agent.gateway.platforms.base import BasePlatformAdapter, MessageEvent, SendResult
+from encre_agent.gateway.session import SessionSource
+from encre_agent.gateway.authz import (
     AuthorizationChecker,
     LAYER_ALLOWLIST,
     LAYER_DEFAULT_ALLOW,
@@ -50,7 +47,7 @@ from encre.gateway.authz import (
     LAYER_PAIRING,
     LAYER_PLATFORM_ALLOW_ALL,
 )
-from encre.gateway.pairing import PairingStore
+from encre_agent.gateway.pairing import PairingStore
 
 
 # ---- PairingStore ----

@@ -38,6 +38,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from encre.pluginapi._resolver import install_facade
+
 # Flags that request a force push; blocked unless ``force_push`` is allowed.
 FORCE_FLAGS: tuple[str, ...] = (
     "--force",
@@ -452,3 +454,7 @@ __all__ = [
     "force_push_violation",
     "read_git_settings",
 ]
+
+
+_EXPORTS = {name: ("encre.pluginapi.git_policy", name) for name in __all__}
+install_facade(globals(), _EXPORTS, __all__)

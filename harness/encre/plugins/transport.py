@@ -1,26 +1,3 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-
-# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
-#
-# This file is part of Encre Agent.
-# The Encre Agent project belongs to the Dunimd Team.
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# You may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-#
-# DISCLAIMER: Users must comply with applicable AI regulations.
-# Non-compliance may result in service termination or legal liability.
-
 """Distributed plugin transport layer.
 
 Plugins can run in three execution contexts, selected by the manifest's
@@ -52,51 +29,88 @@ that has the same ``name`` / ``description`` / ``input_schema`` /
 so the agent loop is unaware of transport details.
 """
 
+
 from __future__ import annotations
 
-import asyncio
+
+import asyncio as asyncio
+
+
 import contextlib
+
+
+import contextvars as contextvars
+
+
+import inspect as inspect
+
+
 import json
+
+
 import os
+
+
 import signal
+
+
 import subprocess
+
+
 import sys
+
+
 import threading
+
+
 import time
-from dataclasses import dataclass, field
+
+
+from dataclasses import dataclass  # noqa: F401
+from dataclasses import field  # noqa: F401
+
+
 from pathlib import Path
-from queue import Empty, Queue
-from typing import Any
+
+
+from queue import Empty  # noqa: F401
+from queue import Queue  # noqa: F401
+
+
+from typing import Any  # noqa: F401
+
 
 from encre.capabilities.process import create_popen
+
+
 from encre.logging_config import get_logger
+
+
 from encre.plugins.audit import log_tool_call
+
+
+from ._transport_part import ToolMetadata as ToolMetadata, CallResult as CallResult, _skill_from_meta as _skill_from_meta, _hook_from_meta as _hook_from_meta, PluginTransport as PluginTransport, LocalTransport as LocalTransport, _LineReader as _LineReader, _NativeStdin as _NativeStdin, _plugin_read_paths as _plugin_read_paths, _plugin_write_paths as _plugin_write_paths, PluginIsolationError as PluginIsolationError, _ProcessTransportRpcMixin as _ProcessTransportRpcMixin
+from ._transport_part import allow_untrusted_local_plugins as allow_untrusted_local_plugins, effective_allow_local as effective_allow_local, guard_policy_kwargs_for as guard_policy_kwargs_for, is_trusted_manifest as is_trusted_manifest, set_local_plugin_policy as set_local_plugin_policy
+from ._transport_part import RemoteToolProxy as RemoteToolProxy  # noqa: F401
+
 
 logger = get_logger("encre.plugins.transport")
 
-#: Path to the subprocess worker script (relative to this module).
+
 _WORKER_SCRIPT = Path(__file__).parent / "_worker.py"
 
-#: Polling interval (seconds) for the resource watchdog thread.
+
 _WATCHDOG_INTERVAL = 0.5
-# CPU-limit enforcement grace: freshly spawned workers legitimately spike
-# above their CPU rate while importing plugin dependencies (single-shot
-# imports parallelised by the interpreter).  Killing during this window
-# produced "connects then instantly dies" failures for CPU-capped plugins.
+
+
 _CPU_GRACE_S = 10.0
-# Sustained-over-limit tolerance before the watchdog kills the child: a
-# single 0.5 s poll above the rate is normal scheduling noise, persistent
-# overshoot is a runaway plugin.
+
+
 _CPU_OVER_LIMIT_POLLS = 3
 
-# ---------------------------------------------------------------------------
-# OS-level sandbox — the Rust core owns all confinement.  The native
-# SandboxSession applies AppContainer / Landlock / Seatbelt; POSIX workers
-# additionally self-apply RLIMIT_AS (value computed by Rust).  Python keeps
-# no Job-object implementation of its own.
-# ---------------------------------------------------------------------------
 
 _IS_WINDOWS = sys.platform == "win32"
+
 
 def _prepare_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """Build the child-process environment via the Rust sandbox policy.
@@ -106,258 +120,13 @@ def _prepare_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     every platform shares one implementation.
     """
     try:
-        from encre import native as _native
+        from encre import native_api as _native
 
         return dict(_native.plugin_sandbox_prepare_env(dict(extra or {})))
     except Exception as exc:
         # The native core is the authoritative filter; if it is somehow
         # unavailable, fail closed — spawn no child with a dirty environment.
         raise RuntimeError(f"plugin_sandbox_prepare_env unavailable: {exc}") from exc
-
-
-@dataclass
-class ToolMetadata:
-    """Serialisable description of a tool (no execute reference)."""
-    name: str
-    description: str
-    input_schema: dict[str, Any]
-    category: str = "general"
-    intents: list[str] = field(default_factory=lambda: ["general"])
-
-
-@dataclass
-class CallResult:
-    """Result of a remote tool execution."""
-    ok: bool
-    data: Any = None
-    error: str = ""
-
-
-def _skill_from_meta(meta: dict[str, Any], transport: PluginTransport) -> Any:
-    """Rebuild a ``BundledSkillDefinition`` from a plugin-process metadata dict.
-
-    The prompt renderer is a proxy that calls back into the plugin process
-    (``get_skill_prompt`` RPC), so skills registered by non-local plugins
-    behave like local ones instead of being stringified and dropped.
-    """
-    from encre.skills.types import BundledSkillDefinition, SkillContext, SkillSource
-
-    name = meta.get("name", "")
-
-    async def _get_prompt(args: Any = None, ctx: Any = None) -> str:
-        return transport.call_rpc(
-            "get_skill_prompt", {"name": name, "args": args, "context": ctx}
-        )
-
-    def _enum(enum_cls: Any, value: Any, default: Any) -> Any:
-        try:
-            return enum_cls(value)
-        except Exception:
-            return default
-
-    return BundledSkillDefinition(
-        name=name,
-        description=meta.get("description", ""),
-        get_prompt_for_command=_get_prompt,
-        aliases=list(meta.get("aliases") or []),
-        when_to_use=meta.get("when_to_use", ""),
-        argument_hint=meta.get("argument_hint", ""),
-        allowed_tools=meta.get("allowed_tools"),
-        model=meta.get("model"),
-        disable_model_invocation=bool(meta.get("disable_model_invocation", False)),
-        user_invocable=bool(meta.get("user_invocable", True)),
-        context=_enum(SkillContext, meta.get("context"), SkillContext.INLINE),
-        source=_enum(SkillSource, meta.get("source"), SkillSource.BUNDLED),
-        file_path=meta.get("file_path") or "",
-        body=meta.get("body", ""),
-        hidden=bool(meta.get("hidden", False)),
-        auto_activate=bool(meta.get("auto_activate", False)),
-    )
-
-
-def _hook_from_meta(
-    event_type: str, meta: dict[str, Any], transport: PluginTransport
-) -> Any:
-    """Build a proxy callable for a hook handler living in a plugin process."""
-    handler_ref = meta.get("handler_ref", "")
-
-    def _handler(*args: Any, **kwargs: Any) -> Any:
-        return transport.call_rpc(
-            "execute_hook",
-            {"event_type": event_type, "args": list(args), "kwargs": kwargs},
-        )
-
-    _handler.__name__ = f"plugin_hook_{event_type}"
-    _handler.__qualname__ = handler_ref or _handler.__name__
-    return _handler
-
-
-class PluginTransport:
-    """Abstract transport for plugin execution.
-
-    Concrete subclasses implement the five lifecycle methods.
-    The registry selects the transport based on the plugin manifest's
-    ``transport`` field.
-    """
-
-    transport_name: str = "abstract"
-
-    def activate(self, context_snapshot: dict[str, Any] | None = None) -> bool:
-        raise NotImplementedError
-
-    def deactivate(self) -> None:
-        raise NotImplementedError
-
-    def get_tool_metas(self) -> list[ToolMetadata]:
-        raise NotImplementedError
-
-    def get_skill_metas(self) -> list[dict[str, Any]]:
-        raise NotImplementedError
-
-    def get_hook_metas(self) -> list[tuple[str, dict[str, Any]]]:
-        raise NotImplementedError
-
-    def call_rpc(self, method: str, params: dict[str, Any] | None = None) -> Any:
-        """Invoke a method on the plugin (used by skill/hook proxies)."""
-        raise NotImplementedError
-
-    def execute_tool(self, name: str, args: dict[str, Any]) -> CallResult:
-        raise NotImplementedError
-
-    def health_check(self) -> bool:
-        return True
-
-    def close(self) -> None:
-        pass
-
-
-class LocalTransport(PluginTransport):
-    """In-process transport — the plugin runs in the host process.
-
-    This is the zero-overhead default.  The plugin instance is held
-    directly; tool calls are Python method invocations with no IPC.
-    """
-
-    transport_name = "local"
-
-    def __init__(self, plugin: Any) -> None:
-        self._plugin = plugin
-        self._activated = False
-
-    def activate(self, context_snapshot: dict[str, Any] | None = None) -> bool:  # noqa: ARG002
-        """In-process plugins receive the live context via on_activate."""
-        self._activated = True
-        return True
-
-    def deactivate(self) -> None:
-        self._activated = False
-
-    def get_tool_metas(self) -> list[ToolMetadata]:
-        if not self._activated:
-            return []
-        tools = self._plugin.get_tools()
-        return [
-            ToolMetadata(
-                name=getattr(t, "name", ""),
-                description=getattr(t, "description", ""),
-                input_schema=getattr(t, "input_schema", {}),
-                category=getattr(t, "category", "general"),
-                intents=getattr(t, "intents", ["general"]),
-            )
-            for t in tools
-        ]
-
-    def get_skill_metas(self) -> list[dict[str, Any]]:
-        if not self._activated:
-            return []
-        return [
-            {"name": getattr(s, "name", ""), "data": s}
-            for s in self._plugin.get_skills()
-        ]
-
-    def get_hook_metas(self) -> list[tuple[str, dict[str, Any]]]:
-        if not self._activated:
-            return []
-        return [
-            (event_type, {"handler": handler})
-            for event_type, handler in self._plugin.get_hooks()
-        ]
-
-    def execute_tool(self, name: str, args: dict[str, Any]) -> CallResult:
-        t0 = time.monotonic()
-        for tool in self._plugin.get_tools():
-            if getattr(tool, "name", None) == name:
-                try:
-                    result = tool.execute(**args)
-                    log_tool_call(
-                        getattr(self._plugin, "manifest", type("", (), {"name": "local"})).name,
-                        name, "local",
-                        ok=True, duration_ms=(time.monotonic() - t0) * 1000, args=args,
-                    )
-                    return CallResult(ok=True, data=result)
-                except Exception as exc:
-                    log_tool_call(
-                        getattr(self._plugin, "manifest", type("", (), {"name": "local"})).name,
-                        name, "local",
-                        ok=False, error=str(exc),
-                        duration_ms=(time.monotonic() - t0) * 1000, args=args,
-                    )
-                    return CallResult(ok=False, error=str(exc))
-        return CallResult(ok=False, error=f"Tool '{name}' not found")
-
-    @property
-    def plugin(self) -> Any:
-        return self._plugin
-
-
-class _LineReader:
-    """Line reader over a Rust ``SandboxSession`` byte pipe."""
-
-    def __init__(self, session: Any, stream: str) -> None:
-        self._session = session
-        self._stream = stream
-        self._queue: Queue[str | None] = Queue()
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._pump, daemon=True)
-        self._thread.start()
-
-    def _drain(self) -> bytes:
-        if self._stream == "stdout":
-            return self._session.drain_stdout(65536, 100)
-        return self._session.drain_stderr(65536, 100)
-
-    def _pump(self) -> None:
-        pending = b""
-        while not self._stop.is_set():
-            try:
-                chunk = self._drain()
-            except Exception:
-                break
-            if chunk:
-                pending += chunk
-                while b"\n" in pending:
-                    line, pending = pending.split(b"\n", 1)
-                    self._queue.put(line.decode("utf-8", "replace") + "\n")
-                continue
-            try:
-                running = self._session.is_running()
-            except Exception:
-                running = False
-            if not running:
-                break
-        if pending:
-            self._queue.put(pending.decode("utf-8", "replace") + "\n")
-        self._queue.put(None)
-
-    def readline(self) -> str:
-        try:
-            value = self._queue.get()
-        except Empty:
-            return ""
-        return value or ""
-
-    def close(self) -> None:
-        self._stop.set()
 
 
 class _NativeSandboxProcess:
@@ -419,93 +188,6 @@ class _NativeSandboxProcess:
         self.stdin.close()
 
 
-class _NativeStdin:
-    def __init__(self, session: Any) -> None:
-        self._session = session
-        self._closed = False
-
-    def write(self, data: str) -> int:
-        if self._closed:
-            raise ValueError("stdin closed")
-        return int(self._session.write_stdin(data.encode("utf-8")))
-
-    def flush(self) -> None:
-        return None
-
-    def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        with contextlib.suppress(Exception):
-            self._session.close_stdin()
-
-
-def _plugin_read_paths(pkg_dir: Path, grants: dict[str, Any] | None) -> list[str]:
-    """Read-only roots a plugin worker legitimately needs."""
-    import sysconfig
-
-    paths: list[str] = [
-        sys.prefix,
-        sys.base_prefix,
-        os.path.dirname(sys.executable),
-        sysconfig.get_path("stdlib") or "",
-        sysconfig.get_path("platstdlib") or "",
-        str(pkg_dir),
-    ]
-    paths.extend(p for p in sys.path if p and os.path.isdir(p))
-    for pattern in (grants or {}).get("file_read") or []:
-        raw = str(pattern)
-        candidate = Path(raw.split("*", 1)[0]).parent if "*" in raw else Path(raw)
-        if candidate.is_dir():
-            paths.append(str(candidate))
-    seen: set[str] = set()
-    out: list[str] = []
-    for p in paths:
-        if p and p not in seen and os.path.exists(p):
-            seen.add(p)
-            out.append(p)
-    return out
-
-
-def _plugin_write_paths(plugin_name: str, grants: dict[str, Any] | None) -> list[str]:
-    """Read-write roots: only the plugin's own state directory + declared grants."""
-    paths: list[str] = []
-    if plugin_name:
-        from encre.plugins.state import state_path
-
-        state_dir = state_path(plugin_name).parent
-        state_dir.mkdir(parents=True, exist_ok=True)
-        paths.append(str(state_dir))
-    for pattern in (grants or {}).get("file_write") or []:
-        raw = str(pattern)
-        candidate = Path(raw.split("*", 1)[0]).parent if "*" in raw else Path(raw)
-        if candidate.is_dir():
-            paths.append(str(candidate))
-    return paths
-
-
-#: Set when a native sandbox spawn has timed out.  The Rust call that hung
-#: cannot be interrupted from Python, so retrying immediately would burn
-#: another full timeout (and strand another thread) while the plain-subprocess
-#: fallback is still available.  The block is a cooldown, not a verdict: the
-#: hung call usually *finishes* in the background — on Windows it is paying the
-#: one-time AppContainer ACL propagation through the interpreter and
-#: site-packages trees (minutes on a large install, milliseconds once cached) —
-#: so the next attempt after the cooldown gets real OS confinement.
-_native_spawn_unavailable = False
-_native_spawn_unavailable_at = 0.0
-
-#: How long to stay on the plain-subprocess fallback after a timed-out spawn.
-_NATIVE_RETRY_COOLDOWN = 60.0
-
-
-def _native_spawn_allowed() -> bool:
-    """Whether to attempt the native sandbox spawn again."""
-    if not _native_spawn_unavailable:
-        return True
-    return time.monotonic() - _native_spawn_unavailable_at >= _NATIVE_RETRY_COOLDOWN
-
-
 def _spawn_native_worker(
     argv: list[str],
     cwd: str,
@@ -513,14 +195,16 @@ def _spawn_native_worker(
     pkg_dir: Path,
     plugin_name: str,
     grants: dict[str, Any] | None,
-    timeout: float = 15.0,
+    timeout: float = 120.0,
 ) -> _NativeSandboxProcess | None:
-    """Spawn through Rust; ``None`` means this native build has no API."""
-    global _native_spawn_unavailable, _native_spawn_unavailable_at
-    if not _native_spawn_allowed():
-        return None
+    """Spawn through the native OS sandbox; ``None`` means unavailable/failed.
+
+    Never falls back to an unisolated process itself: the caller decides
+    whether isolation is mandatory (default, fail-closed) or explicitly
+    allowed to run unisolated (``allow_unisolated=True``).
+    """
     try:
-        from encre import native as _native
+        from encre import native_api as _native
 
         cls = getattr(_native, "SandboxSession", None)
         spawn = getattr(cls, "spawn_confined", None) if cls is not None else None
@@ -540,7 +224,7 @@ def _spawn_native_worker(
                 )
                 result["value"] = value
                 if result.get("abandoned"):
-                    # The caller already fell back: kill the child instead of
+                    # Caller already timed out: kill the child instead of
                     # leaking a confined process that nobody owns.
                     with contextlib.suppress(Exception):
                         value[0].kill()
@@ -552,29 +236,23 @@ def _spawn_native_worker(
         worker.join(timeout=timeout)
         if worker.is_alive():
             result["abandoned"] = True
-            _native_spawn_unavailable = True
-            _native_spawn_unavailable_at = time.monotonic()
             logger.warning(
                 "Native plugin sandbox spawn timed out for '%s' after %.0fs; "
-                "using subprocess isolation meanwhile (the OS sandbox is "
-                "retried after %.0fs)",
+                "native confinement unavailable for this attempt",
                 plugin_name,
                 timeout,
-                _NATIVE_RETRY_COOLDOWN,
             )
             return None
         if "error" in result:
             raise result["error"]
         session, level = result["value"]
         return _NativeSandboxProcess(session, str(level))
-    except RuntimeError:
-        raise
     except Exception as exc:
-        logger.warning("Native plugin sandbox unavailable: %s", exc)
+        logger.warning("Native plugin sandbox spawn failed for '%s': %s", plugin_name, exc)
         return None
 
 
-class ProcessTransport(PluginTransport):
+class ProcessTransport(_ProcessTransportRpcMixin, PluginTransport):
     """Subprocess sandbox transport — plugin runs in a child process.
 
     Communication is line-delimited JSON-RPC over the child's
@@ -601,12 +279,18 @@ class ProcessTransport(PluginTransport):
         resource_limits: dict[str, Any] | None = None,
         resource_grants: dict[str, Any] | None = None,
         plugin_name: str = "",
-        require_isolation: bool = False,
+        require_isolation: bool = True,
+        allow_unisolated: bool = False,
+        native_spawn_timeout: float = 120.0,
+        module_file: str = "",
     ) -> None:
         self._factory_target = factory_target
-        self._pkg_dir = pkg_dir
+        self._module_file = str(module_file or "")
+        self._pkg_dir = Path(pkg_dir)
         self._plugin_name = plugin_name
-        self._require_isolation = require_isolation
+        self._require_isolation = bool(require_isolation)
+        self._allow_unisolated = bool(allow_unisolated)
+        self._native_spawn_timeout = float(native_spawn_timeout)
         # Exact ``activate`` RPC (context + grants), replayed verbatim on
         # respawn so a restarted worker is never left without its grants.
         self._activate_params: dict[str, Any] | None = None
@@ -643,33 +327,6 @@ class ProcessTransport(PluginTransport):
         self._seq += 1
         return self._seq
 
-    def _resolve_limits(self) -> tuple[int, int, float]:
-        """Resolve manifest limits via the Rust sandbox policy (cached).
-
-        Returns ``(memory_bytes, cpu_rate, cpu_fraction)``.  The native core
-        is the single source of truth for what the declared limits mean on
-        this platform; fail-closed — a missing native core aborts the spawn
-        instead of degrading to unrestricted resources.
-        """
-        if self._resolved is None:
-            memory_mb = self._limits.get("memory_mb")
-            cpu = self._limits.get("cpu")
-            try:
-                from encre import native as _native
-
-                self._resolved = tuple(
-                    _native.plugin_sandbox_resolve_limits(
-                        float(memory_mb) if memory_mb is not None else None,
-                        float(cpu) if cpu is not None else None,
-                    )
-                )
-            except Exception as exc:
-                raise RuntimeError(
-                    f"plugin_sandbox_resolve_limits unavailable for "
-                    f"'{self._plugin_name}': {exc}"
-                ) from exc
-        return self._resolved
-
     def _kill_process_tree(self) -> None:
         """Terminate the whole child tree on every platform.
 
@@ -695,13 +352,21 @@ class ProcessTransport(PluginTransport):
             return True
         # S3: the sensitive-variable filter is Rust policy, shared across
         # all platforms.  Failing closed means we never spawn with secrets.
-        env = _prepare_env({
+        env_extra: dict[str, str] = {
             "ENCRE_PLUGIN_FACTORY": self._factory_target,
-        })
+            "ENCRE_PLUGIN_PKG_DIR": str(self._pkg_dir),
+        }
+        if self._module_file:
+            env_extra["ENCRE_PLUGIN_MODULE_FILE"] = self._module_file
+        env = _prepare_env(env_extra)
+        env["ENCRE_PLUGIN_PKG_DIR"] = str(self._pkg_dir)
+        if self._module_file:
+            env["ENCRE_PLUGIN_MODULE_FILE"] = self._module_file
         if self._plugin_name:
-            from encre.plugins.state import state_path
+            from encre.plugins.state import plugin_data_dir, state_path
 
             env["ENCRE_PLUGIN_STATE_PATH"] = str(state_path(self._plugin_name))
+            env["ENCRE_PLUGIN_DATA_DIR"] = str(plugin_data_dir(self._plugin_name))
             # Grants travel with the spawn, not just with the later ``activate``
             # RPC: the worker installs its interception layer with these in
             # force, so import-time I/O is arbitrated too.
@@ -717,18 +382,10 @@ class ProcessTransport(PluginTransport):
         pythonpath = env.get("PYTHONPATH", "")
         if pkg_dir_str not in pythonpath:
             env["PYTHONPATH"] = pkg_dir_str + os.pathsep + pythonpath
+        native_path_unsafe = _IS_WINDOWS and not (
+            str(self._pkg_dir).isascii() and sys.executable.isascii()
+        )
         try:
-            # The native Windows sandbox deadlocks inside spawn_confined when
-            # a path it has to confine is non-ASCII: the plugin package path
-            # (the product data root lives under the user profile) and the
-            # interpreter path are both handed to it.  Optional isolation
-            # therefore falls back to the plain child process; plugins that
-            # explicitly require isolation still take the native path and
-            # fail honestly instead of silently downgrading.
-            native_path_unsafe = _IS_WINDOWS and not (
-                str(self._pkg_dir).isascii() and sys.executable.isascii()
-            )
-            use_native = not (native_path_unsafe and not self._require_isolation)
             native = (
                 _spawn_native_worker(
                     [sys.executable, str(_WORKER_SCRIPT)],
@@ -737,26 +394,36 @@ class ProcessTransport(PluginTransport):
                     self._pkg_dir,
                     self._plugin_name,
                     self._resource_grants,
-                    # Isolation is a bonus here, not a requirement: do not
-                    # stall the first tool call while Windows propagates the
-                    # AppContainer ACLs through the interpreter trees.
-                    timeout=15.0 if self._require_isolation else 5.0,
+                    timeout=self._native_spawn_timeout,
                 )
-                if use_native
+                if not native_path_unsafe
                 else None
             )
-            if native is not None:
-                if self._require_isolation and native.isolation == "none":
-                    native.kill()
-                    raise RuntimeError("native sandbox reported no isolation")
+            if native is not None and native.isolation != "none":
                 self._proc = native
                 self._isolation_level = native.isolation
                 logger.info("plugin '%s' worker isolation: %s", self._plugin_name, native.isolation)
             else:
-                if self._require_isolation:
-                    raise RuntimeError(
-                        "strong isolation required but this native build has no SandboxSession.spawn_confined"
+                if native is not None:
+                    # Native path produced an unconfined child; never keep it.
+                    with contextlib.suppress(Exception):
+                        native.kill()
+                if self._require_isolation or not self._allow_unisolated:
+                    reason = (
+                        "non-ASCII confinement path unsupported by native sandbox"
+                        if native_path_unsafe
+                        else "native OS sandbox unavailable or reported no isolation"
                     )
+                    raise PluginIsolationError(
+                        f"Refusing to start plugin '{self._plugin_name}' without OS isolation: "
+                        f"{reason} (allow_unisolated=False, require_isolation="
+                        f"{self._require_isolation})"
+                    )
+                logger.warning(
+                    "Plugin '%s' starting UNISOLATED subprocess because allow_unisolated=True "
+                    "(native OS sandbox unavailable)",
+                    self._plugin_name,
+                )
                 self._proc = create_popen(
                     [sys.executable, str(_WORKER_SCRIPT)],
                     stdin=subprocess.PIPE,
@@ -764,15 +431,21 @@ class ProcessTransport(PluginTransport):
                     stderr=subprocess.PIPE,
                     env=env,
                     text=True,
+                    encoding="utf-8",
                     bufsize=1,
                 )
                 self._isolation_level = "none"
             self._respawned = True
             self._spawn_time = time.monotonic()
+        except PluginIsolationError:
+            self._proc = None
+            raise
         except Exception as exc:
             logger.error("Failed to spawn plugin subprocess: %s", exc)
             self._proc = None
-            return False
+            raise PluginIsolationError(
+                f"Failed to spawn sandboxed plugin worker for '{self._plugin_name}': {exc}"
+            ) from exc
         # S1: start resource watchdog if limits are configured.
         if self._proc.poll() is None and self._limits:
             self._watchdog_stop.clear()
@@ -784,22 +457,6 @@ class ProcessTransport(PluginTransport):
             )
             self._watchdog.start()
         return self._proc.poll() is None
-
-    def _rpc(
-        self,
-        method: str,
-        params: dict[str, Any] | None = None,
-        *,
-        timeout_override: float | None = None,
-    ) -> Any:
-        """Send a JSON-RPC request and read the response with a timeout.
-
-        ``timeout_override`` shrinks the wait for lifecycle RPCs (e.g. a
-        hung ``deactivate`` must not stall uninstall for the full tool
-        timeout — the process is killed right afterwards anyway).
-        """
-        with self._rpc_lock:
-            return self._rpc_locked(method, params, timeout_override)
 
     def _rpc_locked(
         self,
@@ -945,131 +602,6 @@ class ProcessTransport(PluginTransport):
             self._watchdog.join(timeout=2.0)
             self._watchdog = None
 
-    def activate(self, context_snapshot: dict[str, Any] | None = None) -> bool:
-        params: dict[str, Any] = {
-            "context": context_snapshot or {},
-            # Deploy the manifest resource grants into the child's own
-            # permission-engine instance (every process runs one) and
-            # name the plugin so its controlled ``resources`` API
-            # arbitrates identically to a local plugin.
-            "plugin": self._plugin_name,
-            "resources": self._resource_grants,
-        }
-        self._activate_params = params
-        if not self._ensure_process():
-            return False
-        result = self._rpc("activate", params)
-        if isinstance(result, dict):
-            if result.get("ok") is False:
-                return False
-            unsupported = result.get("unsupported") or []
-            if unsupported:
-                raise RuntimeError(
-                    "plugin used surfaces that cannot cross the process boundary: "
-                    + ", ".join(str(s) for s in unsupported)
-                )
-        if bool(result):
-            # Remember activation so a respawned worker (crash / timeout
-            # kill recovery) can replay it transparently.
-            self._was_activated = True
-            self._respawned = False
-        return bool(result)
-
-    def deactivate(self) -> None:
-        if self._proc is not None and self._proc.poll() is None:
-            # Short timeout: a hung on_deactivate must not stall uninstall
-            # or disable for the full tool timeout — the child is killed
-            # right after by close() anyway.
-            with contextlib.suppress(Exception):
-                self._rpc(
-                    "deactivate",
-                    timeout_override=min(float(self._limits.get("timeout_s", 30.0)), 5.0),
-                )
-        self._was_activated = False
-        self._respawned = False
-        self.close()
-
-    def get_tool_metas(self) -> list[ToolMetadata]:
-        if self._tool_cache is not None:
-            return self._tool_cache
-        raw = self._rpc("get_tools")
-        self._tool_cache = [
-            ToolMetadata(
-                name=t["name"],
-                description=t["description"],
-                input_schema=t["input_schema"],
-                category=t.get("category", "general"),
-                intents=t.get("intents", ["general"]),
-            )
-            for t in raw
-        ]
-        return self._tool_cache
-
-    def get_skill_metas(self) -> list[dict[str, Any]]:
-        if self._skill_cache is not None:
-            return self._skill_cache
-        raw = self._rpc("get_skills") or []
-        self._skill_cache = [_skill_from_meta(m, self) for m in raw]
-        return self._skill_cache
-
-    def get_hook_metas(self) -> list[tuple[str, dict[str, Any]]]:
-        if self._hook_cache is not None:
-            return self._hook_cache
-        raw = self._rpc("get_hooks") or []
-        self._hook_cache = [
-            (h[0], {"handler": _hook_from_meta(h[0], h[1], self)}) for h in raw
-        ]
-        return self._hook_cache
-
-    def call_rpc(self, method: str, params: dict[str, Any] | None = None) -> Any:
-        return self._rpc(method, params)
-
-    def execute_tool(self, name: str, args: dict[str, Any]) -> CallResult:
-        t0 = time.monotonic()
-        try:
-            result = self._rpc("execute_tool", {"name": name, "args": args})
-            log_tool_call(
-                self._plugin_name, name, "process",
-                ok=True, duration_ms=(time.monotonic() - t0) * 1000, args=args,
-            )
-            return CallResult(ok=True, data=result)
-        except Exception as exc:
-            log_tool_call(
-                self._plugin_name, name, "process",
-                ok=False, error=str(exc),
-                duration_ms=(time.monotonic() - t0) * 1000, args=args,
-            )
-            return CallResult(ok=False, error=str(exc))
-
-    def health_check(self) -> bool:
-        if self._proc is None:
-            return False
-        if self._proc.poll() is not None:
-            return False
-        try:
-            self._rpc("ping")
-            return True
-        except Exception:
-            return False
-
-    def close(self) -> None:
-        self._stop_watchdog()
-        # Tree-kill on every platform: Windows Job close (KILL_ON_JOB_CLOSE)
-        # and POSIX process-group kill both reach grandchildren, which a
-        # plain TerminateProcess/kill on the child would leave running.
-        self._kill_process_tree()
-        if self._proc is not None:
-            with contextlib.suppress(Exception):
-                self._proc.stdin.close()
-            try:
-                self._proc.terminate()
-                self._proc.wait(timeout=3)
-            except Exception:
-                with contextlib.suppress(Exception):
-                    self._proc.kill()
-            self._proc = None
-        self._respawned = False
-
 
 class RemoteTransport(PluginTransport):
     """Network plugin transport — tools executed at a remote HTTP endpoint.
@@ -1184,55 +716,6 @@ class RemoteTransport(PluginTransport):
             return False
 
 
-class RemoteToolProxy:
-    """Transparent proxy wrapping a remote/process tool.
-
-    Has the same interface as :class:`~encre.tools.base.EncreTool`
-    (``name``, ``description``, ``input_schema``, ``execute``) so the
-    agent loop and tool registry are unaware of transport details.
-    The first call to ``execute()`` is proxied over the transport;
-    the result is cached for stateless tools.
-    """
-
-    def __init__(
-        self,
-        meta: ToolMetadata,
-        transport: PluginTransport,
-    ) -> None:
-        self.name = meta.name
-        self.description = meta.description
-        self.input_schema = meta.input_schema
-        self.category = meta.category
-        self.intents = meta.intents
-        self._transport = transport
-
-    def execute(self, **kwargs: Any) -> Any:
-        result = self._transport.execute_tool(self.name, kwargs)
-        if not result.ok:
-            raise RuntimeError(result.error)
-        return result.data
-
-    async def aexecute(self, **kwargs: Any) -> Any:
-        return await asyncio.to_thread(self.execute, **kwargs)
-
-    def to_openai_format(self) -> dict[str, Any]:
-        return {
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description,
-                "parameters": self.input_schema,
-            },
-        }
-
-    def to_anthropic_format(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "description": self.description,
-            "input_schema": self.input_schema,
-        }
-
-
 def create_transport(
     manifest: Any,
     plugin: Any = None,
@@ -1241,55 +724,60 @@ def create_transport(
 ) -> PluginTransport:
     """Select and instantiate the appropriate transport for a plugin.
 
-    *mode* overrides the manifest value (used by the registry's strong-
-    isolation default for untrusted tiers).  An untrusted plugin forced to
-    ``process`` without a resolvable factory fails instead of silently
-    falling back to an in-process execution.
+    *mode* overrides the manifest value.  Fail-closed: an untrusted plugin
+    whose local execution is not authorised by BOTH host policy and manifest
+    never receives a ``LocalTransport`` here (it resolves to ``process`` or
+    raises); ``process`` without a factory, ``remote`` without an endpoint,
+    and unknown transport modes all raise rather than falling back to
+    in-process execution.
     """
-    mode = mode or getattr(manifest, "transport", "local")
-    plugin_name = getattr(manifest, "name", "")
-    forced = mode != getattr(manifest, "transport", "local")
-    if mode == "local" or plugin is None:
-        return LocalTransport(plugin)
-    if mode == "process":
-        # Factory target: manifest.factory > derive from plugin module > endpoint
-        factory_target = getattr(manifest, "factory", "")
-        if not factory_target and plugin is not None:
+    requested = mode or getattr(manifest, "transport", "local") or "local"
+    plugin_name = str(getattr(manifest, "name", "") or "")
+    effective_mode = requested
+    if effective_mode == "local":
+        if is_trusted_manifest(manifest) or effective_allow_local(manifest):
+            return LocalTransport(plugin)
+        effective_mode = "process"
+    if effective_mode == "process":
+        factory_target = str(getattr(manifest, "factory", "") or "")
+        if not factory_target and plugin is not None and is_trusted_manifest(manifest):
             mod_name = getattr(type(plugin), "__module__", "") or getattr(plugin, "__module__", "")
             mod = sys.modules.get(mod_name) if mod_name else None
             if mod is not None and callable(getattr(mod, "create_plugin", None)):
                 factory_target = f"{mod_name}:create_plugin"
+        if not factory_target and getattr(manifest, "module_file", ""):
+            module_file_stem = str(manifest.module_file).replace("\\", "/")
+            if module_file_stem.endswith(".py"):
+                module_file_stem = module_file_stem[:-3]
+            parts = [p for p in module_file_stem.split("/") if p and p != "__init__"]
+            if parts and all(p.isidentifier() for p in parts):
+                factory_target = f"{'.'.join(parts)}:create_plugin"
         if not factory_target:
-            factory_target = getattr(manifest, "endpoint", "")
-        if not factory_target:
-            if forced:
-                raise RuntimeError("untrusted plugin requires process transport but declares no factory target")
-            logger.warning(
-                "Plugin '%s' declares transport=process but no factory target; "
-                "falling back to local",
-                plugin_name,
+            raise PluginIsolationError(
+                f"Plugin '{plugin_name}' requires process transport but declares no factory target; "
+                "refusing in-process fallback"
             )
-            return LocalTransport(plugin)
         if pkg_dir is None:
-            pkg_dir = Path(".")
+            manifest_pkg = str(getattr(manifest, "pkg_dir", "") or "")
+            pkg_dir = Path(manifest_pkg) if manifest_pkg else Path(".")
+        payload_fn = getattr(manifest, "resources_payload", None)
+        raw_grants = payload_fn() if callable(payload_fn) else "{}"
+        resource_grants = json.loads(raw_grants) if isinstance(raw_grants, str) else dict(raw_grants or {})
         return ProcessTransport(
             factory_target=factory_target,
             pkg_dir=pkg_dir,
             resource_limits=getattr(manifest, "resource_limits", {}),
-            resource_grants=json.loads(manifest.resources_payload()),
+            resource_grants=resource_grants,
             plugin_name=plugin_name,
-            require_isolation=forced,
+            require_isolation=bool(getattr(manifest, "require_isolation", True)),
+            allow_unisolated=bool(getattr(manifest, "allow_unisolated", False)),
+            module_file=str(getattr(manifest, "module_file", "") or ""),
         )
-    if mode == "remote":
+    if effective_mode == "remote":
         endpoint = getattr(manifest, "endpoint", "")
         if not endpoint:
-            logger.warning(
-                "Plugin '%s' declares transport=remote but no endpoint; "
-                "falling back to local",
-                plugin_name,
+            raise PluginIsolationError(
+                f"Plugin '{plugin_name}' declares transport=remote but has no endpoint"
             )
-            return LocalTransport(plugin)
         return RemoteTransport(endpoint, plugin_name=plugin_name)
-    logger.warning("Unknown transport '%s' for plugin '%s'; using local",
-                   mode, plugin_name)
-    return LocalTransport(plugin)
+    raise ValueError(f"Unknown plugin transport '{requested}' for plugin '{plugin_name}'")

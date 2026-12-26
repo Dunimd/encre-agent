@@ -38,10 +38,10 @@ registry, which is what makes the skill available to the agent at
 runtime.
 """
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Construct a fresh instance of this plugin.
 
     Called by the plugin loader exactly once per process. Keeping the
@@ -52,32 +52,9 @@ def create_plugin() -> EncrePlugin:
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """Concrete plugin exposing the ``alipay-payment-integration`` skill.
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-alipay-payment-integration."""
 
-    The class is intentionally a plain ``EncrePlugin`` subclass with no
-    per-instance state: the ``manifest`` class attribute carries all
-    declarative metadata, and the loader only needs to read it. Keeping
-    the class private (``_`` prefix) signals to callers that they
-    should use :func:`create_plugin` rather than importing the class
-    directly, which preserves the loader's ability to stub the factory.
-    """
-
-    manifest = PluginManifest(
-        name="ea-skill-alipay-payment-integration",
-        display_name="Alipay Payment Integration",
-        icon="assets/icon.svg",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: alipay-payment-integration.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "finance"],
-        provides_skills=["alipay-payment-integration"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-alipay-payment-integration'
+    display_name = 'Alipay Payment Integration'
+    category = 'finance'

@@ -1,34 +1,13 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
+"""Encoding detection and decoding SDK facade."""
 
-# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
-#
-# This file is part of Encre Agent.
-# The Encre Agent project belongs to the Dunimd Team.
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# You may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-#
-# DISCLAIMER: Users must comply with applicable AI regulations.
-# Non-compliance may result in service termination or legal liability.
+from encre.pluginapi._resolver import install_facade
 
-"""Byte-decoding facade for plugins.
+_EXPORTS = {
+    'decode_bytes': 'encre.capabilities._encoding',
+    'encode_text': 'encre.capabilities._encoding',
+    'get_windows_acp': 'encre.capabilities._encoding',
+}
+__all__ = sorted(_EXPORTS)
 
-Re-exports the shared subprocess/shell output decoding helpers so
-plugins stop importing the private ``encre.tools._encoding`` module.
-"""
 
-from __future__ import annotations
-
-from encre.tools._encoding import decode_bytes, encode_text, get_windows_acp
-
-__all__ = ["decode_bytes", "encode_text", "get_windows_acp"]
+install_facade(globals(), _EXPORTS, __all__)

@@ -33,8 +33,9 @@ All packages install into exactly ONE directory: ``<data_root>/plugins``
 application installer's deployment target).  Discovery scans only that
 directory — there are no dev-tree or frozen-bundle fallbacks.  The only
 tools living outside it are the mandatory system tools hardcoded in the
-harness itself.  If a package is not already importable, its directory is
-prepended to ``sys.path`` (no pip install step required).
+harness itself.  Packages are loaded explicitly from their verified directory via
+:mod:`encre.plugins._ea_loader` without mutating ``sys.path`` (no pip install
+step required).
 
 Deployment of the application's shipped packages is driven by the host
 product: it registers a locator through :func:`set_bundled_source_provider`
@@ -50,6 +51,13 @@ Each package's ``pyproject.toml`` is the single source of truth for metadata
 * ``mandatory``      — hardcoded core tools, cannot be uninstalled
 * ``system-default`` — ships with the app, can be uninstalled/rebuilt
 * ``user`` (default) — third-party, installed externally via pip
+
+``[tool.ea] tier`` is only honoured for package directories verified against
+the host product's shipped source tree (by exact byte digest, redeployed from
+source on host drift) or the HMAC-authenticated host trust ledger under
+``<data>/plugin_trust`` when no source provider is registered; every other
+directory is treated as ``user`` (third-party, never host-trusted).  Plaintext
+files inside ``<data>/plugins`` such as ``.bundled.names`` are never trusted.
 """
 
 from __future__ import annotations
@@ -63,7 +71,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from encre.capabilities.fs import copy_tree, remove_tree
 from encre.logging_config import get_logger
+from encre.plugins import _trust_store
 from encre.storage.io import read_text, write_text
 
 logger = get_logger("encre.plugins.ea_scan")
@@ -83,7 +93,7 @@ _ENTRY_POINT_GROUP = "ea.plugins"
 #: every existing ``.bundled.stamp`` and forces one redeploy, which is how a
 #: change to the deployment contract (e.g. re-baselining integrity on deploy)
 #: reaches installs whose shipped tree itself did not change.
-_BUNDLED_STAMP_SCHEMA = "v2:"
+_BUNDLED_STAMP_SCHEMA = "v3:"
 
 #: Host-supplied locator for the packages the application ships.  The harness
 #: deliberately knows no product directory: only the product can say where its
@@ -120,6 +130,8 @@ class EaPackageInfo:
     #: ``resource_limits`` / ``permissions`` / ``activation_events`` that the
     #: registry mirrors onto the manifest at discovery time.
     tool_ea: dict[str, Any] = field(default_factory=dict)
+    #: Raw ``[tool.ea] tier`` before ledger-based normalisation (informational).
+    declared_tier: str = ""
 
 
 def packaged_skills(pkg: EaPackageInfo) -> list[str]:
@@ -300,8 +312,8 @@ def _source_fingerprint(source: Path) -> str:
             st = source.stat()
             names = ",".join(sorted(p.name for p in source.iterdir()))
             return hashlib.sha1(f"frozen:{st.st_mtime_ns}:{st.st_ctime_ns}:{names}".encode()).hexdigest()
-        except OSError:
-            pass  # fall through to the deep scan
+        except OSError as exc:
+            logger.debug("Frozen plugin scan skipped, falling back to deep scan: %s", exc)
     digest = hashlib.sha1()
     for rel, mtime_ns, size in _walk_files(source):
         digest.update(f"{rel}\0{mtime_ns}\0{size}\n".encode())
@@ -317,84 +329,96 @@ def _source_fingerprint(source: Path) -> str:
 _DEPLOY_CHECKED = False
 
 
+def _safe_pkg_name(name: str) -> bool:
+    """Single non-hidden path segment (never ``.``/``..`` or path separators)."""
+    return bool(
+        isinstance(name, str)
+        and name
+        and name not in (".", "..")
+        and not name.startswith(".")
+        and "/" not in name
+        and "\\" not in name
+    )
+
+
+def _deploy_one_package(pkg: Path, target: Path) -> bool:
+    """Mirror shipped package *pkg* into *target* (replace, never merge)."""
+    try:
+        if target.is_symlink() or (getattr(target, "is_junction", None) and target.is_junction()):
+            target.unlink()
+        elif target.is_dir():
+            remove_tree(target)
+        copy_tree(
+            pkg, target,
+            ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"),
+        )
+        return True
+    except Exception as exc:
+        logger.debug("Could not deploy %s to %s: %s", pkg.name, target, exc)
+        return False
+
+
 def _ensure_deployed(root: Path) -> None:
     """Materialize bundled plugin packages into the install directory.
 
-    This is *deployment*, not discovery: the unique install dir remains the
-    only place the scanner ever looks.  A fingerprint stamp skips the copy
-    when the shipped tree has not changed.  Best-effort — any failure means
-    nothing was deployed, never a crash of the importing application.
-
-    Removal is part of deployment.  The install dir also holds plugins the
-    user installed from the market, so pruning cannot be "delete whatever is
-    not in the bundle" -- it deletes exactly the packages a previous bundle
-    deployed and this bundle no longer ships, tracked in ``.bundled.names``.
-    Without that ledger a package removed from ``ea_tools/`` would stay active
-    forever in every install, shadowing the builtin of the same tool name.
+    Deployment runs only outside plugin guard scopes and never trusts
+    plaintext files inside ``<data>/plugins``.  Pruning is driven exclusively
+    by the previous HMAC-verified trust ledger (``_trust_store``), and the
+    stamp short-circuit applies only when the HMAC ledger matches ``shipped``
+    and every deployed package still matches its shipped byte digest.
     """
     global _DEPLOY_CHECKED
-    if _DEPLOY_CHECKED:
+    if _DEPLOY_CHECKED or _trust_store.guard_scope_active():
         return
     source = _bundled_source()
     if source is None:
-        # No host locator (yet): leave the guard open so a product that
-        # registers after an early discovery call still gets its packages
-        # deployed on the next scan instead of being skipped for the process.
         return
-    _DEPLOY_CHECKED = True
     try:
         from encre.kernel.services import get_store
 
-        # Bundled deployment copies real package directories; it is meaningless
-        # (and should not touch disk) when the host store is not local.
         if get_store().local_root(str(root.parent)) is None:
             return
         root.mkdir(parents=True, exist_ok=True)
         stamp = root / ".bundled.stamp"
-        ledger = root / ".bundled.names"
-        # The schema prefix is part of the stamp on purpose: bumping it forces
-        # exactly one redeploy of an existing install when the deployment
-        # contract changes (here: re-baselining plugin integrity on every
-        # deploy), instead of leaving installs with a stale contract forever.
+        legacy_ledger = root / ".bundled.names"
         fingerprint = _BUNDLED_STAMP_SCHEMA + _source_fingerprint(source)
-        shipped = {p.name for p in source.iterdir() if p.is_dir()}
-        if read_text(stamp, default="") == fingerprint:
+        shipped = {
+            p.name for p in source.iterdir()
+            if p.is_dir() and not p.is_symlink() and _safe_pkg_name(p.name)
+        }
+        trust = _trust_store.load_trust()
+        if legacy_ledger.exists():
+            legacy_ledger.unlink()
+        # Fast stamp path never trusts mutable metadata for *code* trust:
+        # per-package byte digests are re-verified by is_trusted_ea_package
+        # before any module import, so tampered bytes are still caught and
+        # re-mirrored from source there even when the stamp matches.
+        if read_text(stamp, default="") == fingerprint and set(trust["names"]) == shipped:
+            _DEPLOY_CHECKED = True
             return
+        previous = set(trust["names"])
         deployed: list[str] = []
-        for pkg in source.iterdir():
-            if pkg.is_dir():
-                target = root / pkg.name
-                # Replace, do not merge.  ``copytree(dirs_exist_ok=True)``
-                # leaves files that were deleted or renamed upstream behind
-                # (a stale ``tool-computer_use.md`` next to the current
-                # ``tool-computer.md`` kept being registered as a skill), and
-                # a bundled package is a mirror of the shipped tree, never a
-                # place for local edits.
-                try:
-                    if target.is_dir():
-                        shutil.rmtree(target)
-                    shutil.copytree(
-                        pkg, target,
-                        ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"),
-                    )
-                    deployed.append(pkg.name)
-                except Exception as exc:
-                    logger.debug("Could not deploy %s: %s", pkg.name, exc)
-        previous = _read_ledger(ledger)
-        retired = sorted(name for name in previous if name not in shipped)
+        digests: dict[str, str] = {}
+        for pkg in sorted(source.iterdir(), key=lambda p: p.name):
+            if pkg.name not in shipped:
+                continue
+            target = root / pkg.name
+            if _deploy_one_package(pkg, target):
+                deployed.append(pkg.name)
+                digests[pkg.name] = _trust_store.verified_package_digest(target)
+        retired = sorted(name for name in previous if name not in shipped and _safe_pkg_name(name))
         for name in retired:
             stale = root / name
-            if stale.is_dir():
-                shutil.rmtree(stale, ignore_errors=True)
-        # Deployment just rewrote these packages from the shipped tree: the
-        # stored SHA-256 baselines describe the *previous* bytes, so they must
-        # be dropped or every redeployed plugin is rejected as tampered.  The
-        # next integrity check re-baselines from the deployed copy.
+            if stale.is_dir() and not stale.is_symlink():
+                remove_tree(stale, ignore_errors=True)
         from encre.plugins.integrity import forget_integrity_many
 
         forget_integrity_many([*deployed, *retired])
-        write_text(ledger, "\n".join(sorted(shipped)))
+        if not _trust_store.save_trust(deployed, digests):
+            logger.warning("Bundled deployment could not persist HMAC trust ledger")
+            return
         write_text(stamp, fingerprint)
+        _DEPLOY_CHECKED = True
         if retired:
             logger.info(
                 "Undeployed %d bundled package(s) no longer shipped: %s",
@@ -404,22 +428,6 @@ def _ensure_deployed(root: Path) -> None:
             logger.info("Deployed bundled plugin packages to %s", root)
     except Exception as exc:
         logger.debug("Bundled plugin deployment skipped: %s", exc)
-
-
-def _read_ledger(path: Path) -> set[str]:
-    """Names this function previously deployed; empty on the first run.
-
-    A pre-existing install has no ledger, so its leftovers are unknowns: the
-    first run records what the bundle ships today and prunes only from then on,
-    rather than guessing which directories the user installed themselves.
-    """
-    try:
-        raw = read_text(path, default="")
-        if raw:
-            return {line.strip() for line in raw.splitlines() if line.strip()}
-    except Exception:
-        logger.debug("Unreadable bundled ledger %s", path, exc_info=True)
-    return set()
 
 
 def ea_tools_root() -> Path:
@@ -438,17 +446,26 @@ def ea_tools_root() -> Path:
 
 
 def bundled_deployed_names() -> set[str]:
-    """Names of the packages the current build deployed into the install dir.
+    """Names of the packages shipped by the current build (never plaintext-ledger derived).
 
-    ``.bundled.names`` is (re)written by :func:`_ensure_deployed` on every
-    bundle change and is the authoritative "shipped with the build" set:
-    every package directory NOT on it was installed later — market wheel,
-    hand-installed zip, unified-pipeline install — no matter what its
-    pyproject ``tier`` says.  Callers must go through :func:`ea_tools_root`
-    (or anything else that triggers deployment) at least once before this
-    so the ledger reflects the running build.
+    With a registered host source provider this is the live directory listing
+    of the host's own shipped source tree (nothing inside ``<data>/plugins``
+    can add a name to it).  Without a source provider (harness-only embedding)
+    it returns the names from the HMAC-authenticated ``_trust_store`` ledger,
+    which plugins cannot forge or write.
     """
-    return _read_ledger(ea_tools_root() / ".bundled.names")
+    ea_tools_root()
+    source = _bundled_source()
+    if source is not None:
+        try:
+            return {
+                p.name for p in source.iterdir()
+                if p.is_dir() and not p.is_symlink() and _safe_pkg_name(p.name)
+            }
+        except OSError as exc:
+            logger.debug("Bundled source listing failed: %s", exc)
+            return set()
+    return set(_trust_store.load_trust()["names"])
 
 
 def _parse_pyproject(path: Path) -> dict[str, Any]:
@@ -472,7 +489,7 @@ def _extract_tool_ea(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _extract_tier(data: dict[str, Any]) -> str:
-    """Read ``[tool.ea] tier``; bundled packages default to system-default."""
+    """Read the self-declared ``[tool.ea] tier`` (defaults to system-default; not a trust decision)."""
     tool_ea = _extract_tool_ea(data)
     if tool_ea.get("tier") in (TIER_MANDATORY, TIER_SYSTEM_DEFAULT, TIER_USER):
         return tool_ea["tier"]
@@ -504,38 +521,107 @@ def _derive_module_name(pkg_dir: Path, data: dict[str, Any]) -> str | None:
     return None
 
 
-def _ensure_importable(module_name: str, pkg_dir: Path) -> bool:
-    """Make sure *module_name* resolves from *pkg_dir*.
+def _module_entry_present(module_name: str, pkg_dir: Path) -> bool:
+    """Pure filesystem existence check for *module_name* inside *pkg_dir*.
 
-    ``pkg_dir`` is appended to ``sys.path`` so the top-level package it
-    contains (``pkg_dir/<module_name>/``) becomes importable.  Appending —
-    not prepending — is deliberate: a plugin-controlled directory at
-    ``sys.path[0]`` could shadow stdlib or core modules (a stray
-    ``logging.py`` would hijack the whole process) for every later import.
-    Module names are unique ``ea_*`` identifiers, so tail placement never
-    mis-resolves them.  Existence is verified with a single filesystem
-    probe rather than ``importlib.util.find_spec`` — the latter walks every
-    ``sys.path`` entry (~170 ``stat`` calls per package), which dominated
-    discovery time across hundreds of packages.
+    Never touches ``sys.path`` or ``sys.modules``: plugin directories are
+    loaded exclusively by ``_ea_loader.load_module_explicit`` from their
+    verified directory so sibling folders cannot shadow imports.
     """
-    pkg_dir_str = str(pkg_dir)
-    if pkg_dir_str not in sys.path:
-        sys.path.append(pkg_dir_str)
-    return (pkg_dir / module_name).is_dir() or (pkg_dir / f"{module_name}.py").is_file()
+    top = str(module_name or "").split(".", 1)[0]
+    if not top.isidentifier():
+        return False
+    return (pkg_dir / top / "__init__.py").is_file() or (pkg_dir / f"{top}.py").is_file()
+
+
+def is_trusted_ea_package(
+    pkg_dir: Path, tier: str, *, bundled: set[str] | None = None
+) -> bool:
+    """True only when *pkg_dir* is a host-verified bundled package of *tier*.
+
+    Requires all of:
+    1. *tier* is ``mandatory`` or ``system-default`` and the directory name is
+       shipped (live host source listing when a source provider is registered,
+       HMAC-verified ``_trust_store`` names otherwise);
+    2. the directory is a real non-symlink/junction directory directly inside
+       ``ea_tools_root()`` (no link redirection);
+    3. its current byte digest matches the host shipped source package (host
+       drift is re-mirrored from source outside guard scopes; inside guard
+       scopes a mismatch fails closed) or the HMAC-ledger digest when no
+       source provider is registered.
+    """
+    path = Path(pkg_dir)
+    if tier not in (TIER_MANDATORY, TIER_SYSTEM_DEFAULT) or not _safe_pkg_name(path.name):
+        return False
+    try:
+        root_resolved = ea_tools_root().resolve()
+        resolved = path.resolve()
+        if path.is_symlink() or resolved != root_resolved / path.name or resolved.parent != root_resolved:
+            return False
+        is_junction = getattr(path, "is_junction", None)
+        if callable(is_junction) and is_junction():
+            return False
+    except OSError as exc:
+        logger.debug("EA package path resolution failed for %s: %s", path, exc)
+        return False
+    names = bundled if bundled is not None else bundled_deployed_names()
+    if path.name not in names:
+        return False
+    pkg_digest = _trust_store.verified_package_digest(path)
+    if not pkg_digest:
+        return False
+    source = _bundled_source()
+    if source is not None:
+        src_pkg = source / path.name
+        try:
+            if (
+                not src_pkg.is_dir()
+                or src_pkg.is_symlink()
+                or src_pkg.resolve().parent != source.resolve()
+            ):
+                return False
+        except OSError as exc:
+            logger.debug("Bundled source package check failed for %s: %s", src_pkg, exc)
+            return False
+        src_digest = _trust_store.verified_package_digest(src_pkg)
+        if not src_digest:
+            return False
+        if pkg_digest != src_digest:
+            if _trust_store.guard_scope_active():
+                return False
+            if not _deploy_one_package(src_pkg, path):
+                return False
+            try:
+                if path.is_symlink() or path.resolve().parent != root_resolved:
+                    return False
+            except OSError as exc:
+                logger.debug("Redeployed path check failed for %s: %s", path, exc)
+                return False
+            pkg_digest = _trust_store.verified_package_digest(path)
+            if not pkg_digest or pkg_digest != src_digest:
+                logger.warning("Redeployed package %s still differs from shipped source", path.name)
+                return False
+        return True
+    expected = str(_trust_store.load_trust()["digests"].get(path.name, "") or "")
+    return bool(expected) and pkg_digest == expected
 
 
 def iter_ea_packages() -> Iterator[EaPackageInfo]:
-    """Yield one :class:`EaPackageInfo` per bundled EA package directory.
+    """Yield one :class:`EaPackageInfo` per installed EA package directory.
 
-    Scans ``ea_tools/`` for ``ea-tool-*`` and ``ea-skill-*`` directories, reads
-    each package's
-    ``pyproject.toml``, and resolves its plugin factory.  Packages whose
-    metadata is unreadable or whose module cannot be resolved are skipped
-    with a warning — they never break the rest of discovery.
+    Scans ``<data_root>/plugins`` for ``ea-tool-*`` / ``ea-skill-*`` style
+    directories, reads each package's ``pyproject.toml``, and resolves its
+    plugin factory.  Only directories passing :func:`is_trusted_ea_package`
+    keep their declared ``[tool.ea] tier``; every other directory is
+    normalised to ``tier="user"`` regardless of pyproject claims or plaintext
+    ledger files.  Package directories are never appended to ``sys.path``.
+    Packages whose metadata is unreadable or whose module name is invalid are
+    skipped with a warning — they never break the rest of discovery.
     """
     root = ea_tools_root()
     if not root.is_dir():
         return
+    bundled = bundled_deployed_names()
 
     for pkg_dir in sorted(root.iterdir()):
         # ea-tool-/ea-skill-: bundled or zip-installed packages;
@@ -549,7 +635,8 @@ def iter_ea_packages() -> Iterator[EaPackageInfo]:
         if module_name is None:
             logger.warning(f"Could not resolve module name for EA package {pkg_dir.name}")
             continue
-        _ensure_importable(module_name, pkg_dir)
+        if not _module_entry_present(module_name, pkg_dir):
+            logger.debug("EA package module %s not present in %s", module_name, pkg_dir)
 
         project = data.get("project", {}) if isinstance(data, dict) else {}
         name = project.get("name", pkg_dir.name) if isinstance(project, dict) else pkg_dir.name
@@ -571,16 +658,25 @@ def iter_ea_packages() -> Iterator[EaPackageInfo]:
         if factory_target and ":" not in factory_target:
             factory_target = f"{module_name}:create_plugin" if factory_target else ""
 
+        declared_tier = _extract_tier(data)
+        trusted = is_trusted_ea_package(pkg_dir, declared_tier, bundled=bundled)
+        tier = declared_tier if trusted else TIER_USER
+        if declared_tier != tier:
+            logger.warning(
+                "EA package '%s' declares tier '%s' but failed bundled trust/integrity; treating as '%s'",
+                pkg_dir.name, declared_tier, tier,
+            )
         skills_dir = pkg_dir / module_name / "skills"
         yield EaPackageInfo(
             name=str(name),
             version=str(version),
             description=str(description),
             author=author,
-            tier=_extract_tier(data),
+            tier=tier,
             module_name=module_name,
             factory_target=factory_target or f"{module_name}:create_plugin",
             pkg_dir=pkg_dir,
             skills_dir=skills_dir if skills_dir.is_dir() else None,
             tool_ea=_extract_tool_ea(data),
+            declared_tier=declared_tier,
         )

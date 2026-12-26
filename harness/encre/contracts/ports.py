@@ -38,8 +38,9 @@ validated at wiring time without nominal inheritance.
 
 from __future__ import annotations
 
+import builtins
 from collections.abc import AsyncIterator
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from encre.contracts.decisions import PolicyDecision
 from encre.contracts.delegation import (
@@ -52,9 +53,10 @@ from encre.contracts.events import EventEnvelope
 from encre.contracts.evolution import EvolutionReport, EvolutionSignal, SleepBudget
 from encre.contracts.storage import StoreEntry
 
+if TYPE_CHECKING:
+    from encre.memdir.layers import MemoryEntry, MemorySearchHit
+
 __all__ = [
-    "ClockPort",
-    "ContextPort",
     "DelegationPort",
     "EventPort",
     "EvolutionPort",
@@ -69,9 +71,14 @@ __all__ = [
 
 @runtime_checkable
 class ModelPort(Protocol):
-    """A streaming model backend (mirrors ``BaseBackend.chat``)."""
+    """Canonical model gateway contract (mirrors ``ModelGateway``).
 
-    def chat(
+    The loop drives model calls through ``ModelPort`` (``stream`` / ``complete``)
+    so budget accounting, capability plan and model-call recording stay on the
+    gateway seam rather than ad-hoc ``backend.chat`` calls inside phases.
+    """
+
+    def stream(
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
@@ -81,16 +88,20 @@ class ModelPort(Protocol):
         stream: bool = True,
         enable_caching: bool = False,
         cache_edits_state: Any = None,
+        output_schema: dict[str, Any] | type | None = None,
     ) -> AsyncIterator[Any]:
-        """Yield backend events (deltas, tool calls, usage, finish)."""
+        """Yield canonical backend events (deltas, tool calls, usage, finish)."""
         ...
 
-    def context_window_size(self) -> int:
-        """Return the model's context window in tokens."""
-        ...
-
-    def supports_tool_calling(self) -> bool:
-        """Return whether the model can emit tool calls."""
+    async def complete(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        max_tokens: int | None = None,
+        system: str | None = None,
+        output_schema: dict[str, Any] | type | None = None,
+    ) -> str:
+        """Collect the assistant text of one non-streaming call."""
         ...
 
 
@@ -109,15 +120,6 @@ class ToolPort(Protocol):
 
     def get(self, name: str) -> Any | None:
         """Return one tool by name, or ``None`` when absent."""
-        ...
-
-
-@runtime_checkable
-class ContextPort(Protocol):
-    """The single context compiler."""
-
-    def compile(self, inputs: Any) -> Any:
-        """Compile candidate content into a budgeted context."""
         ...
 
 
@@ -157,13 +159,22 @@ class DelegationPort(Protocol):
 
 @runtime_checkable
 class MemoryPort(Protocol):
-    """Recall and persistence of the layered memory graph."""
+    """Recall and persistence of the layered memory graph (``MemoryLayerStore``)."""
 
-    def search(self, query: str, *, top_k: int = 10, **kwargs: Any) -> list[Any]:
+    def search(
+        self,
+        query: str,
+        *,
+        top_k: int = 10,
+        min_score: float = 0.0,
+        types: Any = None,
+        exclude_session: str = "",
+        include_archived: bool = False,
+    ) -> list[MemorySearchHit]:
         """Return the most relevant memory entries for ``query``."""
         ...
 
-    def store(self, entry: Any) -> Any:
+    def store(self, entry: MemoryEntry) -> MemoryEntry:
         """Persist one memory entry and return the stored node."""
         ...
 
@@ -185,11 +196,12 @@ class PolicyPort(Protocol):
         self,
         tool_name: str,
         tool_input: dict[str, Any],
-    ) -> PolicyDecision | Any:
+    ) -> PolicyDecision:
         """Decide whether one tool call may proceed.
 
-        The concrete engine returns its ``PermissionDecision`` union; the
-        kernel accepts any of allow / deny / ask.
+        Returns the canonical :class:`~encre.contracts.decisions.PolicyDecision`
+        (in practice a ``PermissionAllow`` / ``PermissionDeny`` / ``PermissionAsk``
+        subclass; ``PermissionDecision`` is an alias of ``PolicyDecision``).
         """
         ...
 
@@ -264,7 +276,7 @@ class StorePort(Protocol):
         """Append ``record`` as one line of the log stored at ``key``."""
         ...
 
-    def read_lines(self, key: str) -> list[bytes]:
+    def read_lines(self, key: str) -> builtins.list[bytes]:
         """Return every log line stored at ``key`` (``[]`` when absent)."""
         ...
 
@@ -289,15 +301,6 @@ class StorePort(Protocol):
         stores) return ``None``, which tells local-only sidecars -- the SQLite
         summary database -- to stay disabled.
         """
-        ...
-
-
-@runtime_checkable
-class ClockPort(Protocol):
-    """Injectable time source (makes timeout/retry tests deterministic)."""
-
-    def now(self) -> float:
-        """Return the current monotonic time in seconds."""
         ...
 
 

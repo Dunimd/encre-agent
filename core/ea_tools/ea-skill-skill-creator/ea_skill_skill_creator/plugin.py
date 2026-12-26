@@ -25,10 +25,10 @@ from __future__ import annotations
 
 """EA skill-creator skill plugin."""
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Instantiate and return the skill-creator plugin.
 
     The plugin loader calls this factory to obtain a configured
@@ -41,31 +41,10 @@ def create_plugin() -> EncrePlugin:
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """Encre plugin that provides the skill-creator skill.
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-skill-creator."""
 
-    Inherits from `encre.pluginapi.EncrePlugin` and declares a class-level
-    `PluginManifest` describing the plugin's identity, capabilities, and
-    safety classification. The manifest marks the `skill-creator` skill as
-    provided (`provides_skills`) and the plugin as a bundled system-default
-    skill.
-    """
-
-    manifest = PluginManifest(
-        name="ea-skill-skill-creator",
-        display_name="Skill Creator",
-        icon="package-plus",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: skill-creator.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "dev"],
-        provides_skills=["skill-creator"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-skill-creator'
+    display_name = 'Skill Creator'
+    icon = 'package-plus'
+    category = 'dev'

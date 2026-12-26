@@ -68,10 +68,14 @@ from urllib.parse import urlparse
 import aiohttp
 import httpx
 import pilk
-import qrcode
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from encre.pluginapi import Platform, PlatformConfig
 from encre.pluginapi.fs import copy_file, read_bytes, remove, temp_file, write_text
+from encre_agent.gateway.platforms.connector_common import (
+    BasePlatformConnector,
+    exponential_backoff,
+    table_backoff,
+)
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageEvent,
@@ -252,7 +256,7 @@ Reference: https://bot.q.qq.com/wiki/develop/api-v2/
 """
 
 
-class QQAdapter(BasePlatformAdapter):
+class QQAdapter(BasePlatformConnector, BasePlatformAdapter):
     """QQ Bot adapter backed by the official QQ Bot WebSocket Gateway + REST API.
 
     This adapter implements the complete message lifecycle for QQ Bot v2:
@@ -450,11 +454,6 @@ class QQAdapter(BasePlatformAdapter):
         exactly.
         """
         return "QQBot"
-
-    @property
-    def enforces_own_access_policy(self) -> bool:
-        """QQBot enforces DM/group access at intake via dm_policy/group_policy."""
-        return True
 
     # ------------------------------------------------------------------
     # Connection lifecycle
@@ -893,7 +892,7 @@ class QQAdapter(BasePlatformAdapter):
 
     async def _reconnect(self, backoff_idx: int) -> bool:
         """Attempt to reconnect the WebSocket. Returns True on success."""
-        delay = RECONNECT_BACKOFF[min(backoff_idx, len(RECONNECT_BACKOFF) - 1)]
+        delay = table_backoff(RECONNECT_BACKOFF, backoff_idx)
         logger.info(
             "[%s] Reconnecting in %ds (attempt %d)...",
             self._log_tag,
@@ -2691,15 +2690,14 @@ class QQAdapter(BasePlatformAdapter):
             True if reconnected within the timeout, False otherwise.
         """
         logger.info("[%s] Not connected —waiting for reconnection (up to %.0fs)", self._log_tag, self._RECONNECT_WAIT_SECONDS)
-        waited = 0.0
-        while waited < self._RECONNECT_WAIT_SECONDS:
-            await asyncio.sleep(self._RECONNECT_POLL_INTERVAL)
-            waited += self._RECONNECT_POLL_INTERVAL
-            if self.is_connected:
-                logger.info("[%s] Reconnected after %.1fs", self._log_tag, waited)
-                return True
-        logger.warning("[%s] Still not connected after %.0fs", self._log_tag, self._RECONNECT_WAIT_SECONDS)
-        return False
+        reconnected = await self.wait_for_reconnection(
+            self._RECONNECT_WAIT_SECONDS,
+            self._RECONNECT_POLL_INTERVAL,
+            on_reconnected=lambda w: logger.info("[%s] Reconnected after %.1fs", self._log_tag, w),
+        )
+        if not reconnected:
+            logger.warning("[%s] Still not connected after %.0fs", self._log_tag, self._RECONNECT_WAIT_SECONDS)
+        return reconnected
 
     async def send(
         self,
@@ -2791,7 +2789,7 @@ class QQAdapter(BasePlatformAdapter):
                     break
                 # Transient -- back off and retry with exponential delay.
                 if attempt < 2:
-                    delay = 1.0 * (2**attempt)
+                    delay = exponential_backoff(attempt, base=1.0)
                     logger.warning(
                         "[%s] send retry %d/3 after %.1fs: %s",
                         self._log_tag,
@@ -3495,8 +3493,6 @@ class QQAdapter(BasePlatformAdapter):
     def _strip_at_mention(content: str) -> str:
         """Strip the @bot mention prefix from group message content."""
         # QQ group @-messages may have the bot's QQ/ID as prefix
-        import re
-
         stripped = re.sub(r"^@\S+\s*", "", content.strip())
         return stripped
 
@@ -3517,55 +3513,12 @@ class QQAdapter(BasePlatformAdapter):
         return os.getenv("QQ_ALLOW_ALL_USERS", "").lower() in {"true", "1", "yes"}
 
     def _is_dm_allowed(self, user_id: str) -> bool:
-        """Whether the adapter may reply to a DM from ``user_id``.
-
-        Governs the outbound half of the policy: after a message is accepted for
-        intake, send() still consults this before pushing a response back, so a
-        policy change mid-session takes effect immediately.
-
-        Args:
-            user_id: QQ openid of the DM counterpart.
-
-        Returns:
-            True when the configured dm_policy permits replying. Pairing mode is
-            intentionally excluded -- a paired user must have been confirmed
-            first, which is enforced on the intake side.
-        """
-        if self._dm_policy == "disabled":
-            return False
-        if self._dm_policy == "allowlist":
-            return self._entry_matches(self._allow_from, user_id)
-        if self._dm_policy == "open":
-            return self._open_dm_opted_in()
-        return False
+        """Whether the adapter may reply to a DM from ``user_id``."""
+        return self._dm_policy_allows(user_id, for_intake=False, strip_principal=False)
 
     def _is_dm_intake_allowed(self, user_id: str) -> bool:
-        """Whether an inbound DM from ``user_id`` should be processed at all.
-
-        This is the intake gate, consulted before a message is even parsed. It
-        deliberately permits pairing mode, since a first DM from an unpaired
-        user is exactly what starts the pairing flow -- rejecting it here would
-        make pairing unreachable.
-
-        Args:
-            user_id: QQ openid of the sender, possibly empty.
-
-        Returns:
-            False for blank ids and disabled policy; True in pairing mode;
-            allowlist and open modes defer to their respective checks.
-        """
-        principal = str(user_id or "").strip()
-        if not principal:
-            return False
-        if self._dm_policy == "disabled":
-            return False
-        if self._dm_policy == "allowlist":
-            return self._entry_matches(self._allow_from, principal)
-        if self._dm_policy == "pairing":
-            return True
-        if self._dm_policy == "open":
-            return self._open_dm_opted_in()
-        return False
+        """Whether an inbound DM from ``user_id`` should be processed at all."""
+        return self._dm_policy_allows(user_id, for_intake=True)
 
     def _is_group_allowed(self, group_id: str, user_id: str) -> bool:
         """Whether a message from ``group_id`` is permitted under group_policy.

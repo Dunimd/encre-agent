@@ -52,11 +52,12 @@ import contextlib
 import json
 import logging
 import queue
-import subprocess
 import threading
 import time
 from pathlib import Path
 from typing import Any
+
+from encre.pluginapi.process import DEVNULL, PIPE, create_popen
 
 logger = logging.getLogger("ea_tool_computer_use.mcp")
 
@@ -113,7 +114,7 @@ class McpSession:
         self.binary = binary
         self.headed = headed
         self.session = session
-        self._proc: subprocess.Popen | None = None
+        self._proc: Any = None
         self._reader: _Reader | None = None
         self._lock = threading.Lock()
         self._next_id = 0
@@ -138,11 +139,11 @@ class McpSession:
             argv += ["--session", self.session]
 
         try:
-            self._proc = subprocess.Popen(
+            self._proc = create_popen(
                 argv,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
+                stdin=PIPE,
+                stdout=PIPE,
+                stderr=DEVNULL,
                 text=True,
                 encoding="utf-8",
                 errors="replace",

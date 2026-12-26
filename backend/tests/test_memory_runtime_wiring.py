@@ -55,7 +55,7 @@ from encre.improve.verification import SkillStatus, SkillVerifier
 from encre.loop import EncreLoop
 from encre.memdir.judgment import MemoryCandidate
 from encre.memdir.layers import MemoryLayerStore, MemoryType
-from encre.secure_io import is_encrypted
+from encre_agent.secure_io import is_encrypted
 from encre.session import EncreSession
 from encre.skills.registry import EncreSkillRegistry
 from encre.tools.base import build_tool

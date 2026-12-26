@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
@@ -47,9 +46,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from encre.capabilities._encoding import decode_bytes, encode_text
 from encre.capabilities.process.sandbox import ConfinedProcess, spawn_confined_shell
 from encre.logging_config import get_logger
-from encre.tools._encoding import decode_bytes, encode_text
 
 logger = get_logger(__name__)
 
@@ -382,13 +381,22 @@ class TerminalSessionManager:
             async def _read_stream(drain, parts, marker_bytes, emit_text):
                 nonlocal found_marker, flushed_len
                 carry = b""
-                while time.monotonic() < deadline and not found_marker:
-                    remaining = max(0.1, deadline - time.monotonic())
-                    # drain waits up to its timeout for data and returns b""
-                    # on timeout or EOF (ConfinedProcess contract).
-                    chunk = await drain(4096, int(remaining * 1000))
-                    if not chunk:
+                while not found_marker:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
                         break
+                    # Bound each native drain slice to <=250ms.  Cancelling an
+                    # asyncio.to_thread wrapper does not interrupt a thread
+                    # blocked inside a native condvar wait, and EOF does not
+                    # always notify the native drain condvar; short slices
+                    # guarantee worker threads finish promptly so default
+                    # executor shutdown never stalls after Stop or timeout.
+                    slice_s = min(remaining, 0.25)
+                    chunk = await drain(4096, max(50, int(slice_s * 1000)))
+                    if not chunk:
+                        if not session.process.running():
+                            break
+                        continue
                     parts.append(chunk)
                     if not found_marker:
                         if marker_bytes in carry + chunk:

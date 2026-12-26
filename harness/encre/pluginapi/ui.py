@@ -1,85 +1,41 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
+"""Tool UI description SDK facade."""
 
-# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
-#
-# This file is part of Encre Agent.
-# The Encre Agent project belongs to the Dunimd Team.
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# You may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-#
-# DISCLAIMER: Users must comply with applicable AI regulations.
-# Non-compliance may result in service termination or legal liability.
+from encre.pluginapi._resolver import install_facade
 
-"""Tool UI metadata facade for plugins.
+_EXPORTS = {
+    'BODIES': 'encre.tools.tool_ui',
+    'BODY_DIFF': 'encre.tools.tool_ui',
+    'BODY_PRE': 'encre.tools.tool_ui',
+    'BODY_TERMINAL': 'encre.tools.tool_ui',
+    'BODY_WEB_FETCHED': 'encre.tools.tool_ui',
+    'BODY_WEB_RESULTS': 'encre.tools.tool_ui',
+    'BUILTIN_TOOL_UI': 'encre.tools.tool_ui',
+    'CARDS': 'encre.tools.tool_ui',
+    'CARD_AGENT': 'encre.tools.tool_ui',
+    'CARD_FILE': 'encre.tools.tool_ui',
+    'CARD_HIDDEN': 'encre.tools.tool_ui',
+    'CARD_INFO': 'encre.tools.tool_ui',
+    'CARD_ITEM': 'encre.tools.tool_ui',
+    'CARD_PLUGIN_ERROR': 'encre.tools.tool_ui',
+    'CARD_QUESTION': 'encre.tools.tool_ui',
+    'CARD_STRIP': 'encre.tools.tool_ui',
+    'RESULT_DISCOVER': 'encre.tools.tool_ui',
+    'RESULT_FILE': 'encre.tools.tool_ui',
+    'RESULT_FILE_COUNT': 'encre.tools.tool_ui',
+    'RESULT_JSON': 'encre.tools.tool_ui',
+    'RESULT_MATCH_COUNT': 'encre.tools.tool_ui',
+    'RESULT_PATH': 'encre.tools.tool_ui',
+    'RESULT_TEXT': 'encre.tools.tool_ui',
+    'RESULT_URL': 'encre.tools.tool_ui',
+    'TERMINAL_LABELS': 'encre.tools.tool_ui',
+    'ToolUi': 'encre.tools.tool_ui',
+    'all_ui_entries': 'encre.tools.tool_ui',
+    'get_builtin_ui': 'encre.tools.tool_ui',
+    'resolve_label': 'encre.tools.tool_ui',
+    'title_case_tool_name': 'encre.tools.tool_ui',
+    'ui_dict': 'encre.tools.tool_ui',
+}
+__all__ = sorted(_EXPORTS)
 
-Re-exports :func:`ui_dict`, the :class:`ToolUi` model and the card /
-body / result-kind constants so plugins declare tool presentation
-through the SDK instead of ``encre.tools.tool_ui`` directly.
-"""
 
-from __future__ import annotations
-
-from encre.tools.tool_ui import (
-    BODY_DIFF,
-    BODY_PRE,
-    BODY_TERMINAL,
-    BODY_WEB_FETCHED,
-    BODY_WEB_RESULTS,
-    CARD_AGENT,
-    CARD_FILE,
-    CARD_HIDDEN,
-    CARD_INFO,
-    CARD_ITEM,
-    CARD_PLUGIN_ERROR,
-    CARD_QUESTION,
-    CARD_STRIP,
-    RESULT_DISCOVER,
-    RESULT_FILE,
-    RESULT_FILE_COUNT,
-    RESULT_JSON,
-    RESULT_MATCH_COUNT,
-    RESULT_PATH,
-    RESULT_TEXT,
-    RESULT_URL,
-    TERMINAL_LABELS,
-    ToolUi,
-    ui_dict,
-)
-
-__all__ = [
-    "BODY_DIFF",
-    "BODY_PRE",
-    "BODY_TERMINAL",
-    "BODY_WEB_FETCHED",
-    "BODY_WEB_RESULTS",
-    "CARD_AGENT",
-    "CARD_FILE",
-    "CARD_HIDDEN",
-    "CARD_INFO",
-    "CARD_ITEM",
-    "CARD_PLUGIN_ERROR",
-    "CARD_QUESTION",
-    "CARD_STRIP",
-    "RESULT_DISCOVER",
-    "RESULT_FILE",
-    "RESULT_FILE_COUNT",
-    "RESULT_JSON",
-    "RESULT_MATCH_COUNT",
-    "RESULT_PATH",
-    "RESULT_TEXT",
-    "RESULT_URL",
-    "TERMINAL_LABELS",
-    "ToolUi",
-    "ui_dict",
-]
+install_facade(globals(), _EXPORTS, __all__)

@@ -138,7 +138,7 @@ def cmd_auto_install_app(args):
     """
     kwargs = cli.request_kwargs(args)
     for field in ['install_type', 'download_url', 'package_name', 'version_code', 'image_id', 'absolute_path']:
-        value = getattr(args, field, None)
+        value = vars(args).get(field)
         if value is not None:
             kwargs[field] = value
     if args.is_preinstall is not None:

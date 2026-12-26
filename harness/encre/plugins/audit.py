@@ -49,6 +49,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from encre.capabilities.fs import open_append
 from encre.logging_config import get_logger
 
 logger = get_logger("encre.plugins.audit")
@@ -118,7 +119,7 @@ def log_tool_call(
         "args_summary": _summarise_args(args or {}),
     }
     try:
-        with _AUDIT_LOCK, open(_audit_file(), "a", encoding="utf-8") as fh:
+        with _AUDIT_LOCK, open_append(_audit_file(), encoding="utf-8", newline="") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except Exception:
         logger.debug("Failed to write audit log entry", exc_info=True)
@@ -160,7 +161,7 @@ def log_builtin_call(
         "args_summary": _summarise_args(args or {}),
     }
     try:
-        with _AUDIT_LOCK, open(_audit_file(), "a", encoding="utf-8") as fh:
+        with _AUDIT_LOCK, open_append(_audit_file(), encoding="utf-8", newline="") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except Exception:
         logger.debug("Failed to write builtin audit log entry", exc_info=True)

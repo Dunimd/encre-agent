@@ -46,10 +46,12 @@ import atexit
 import contextlib
 import json
 import os
+import sys
 import time
 from pathlib import Path
 from typing import Any
 
+from encre.capabilities.fs import remove, write_text
 from encre.logging_config import get_logger
 
 logger = get_logger("encre.plugins.cache")
@@ -65,6 +67,8 @@ _MAX_ENTRIES = 4000
 _mem_cache: dict[str, Any] | None = None
 #: Whether the cache has been modified and needs flushing.
 _dirty = False
+#: Interpreter exit in progress: skip disk cache flushes entirely.
+_SHUTTING_DOWN = False
 
 
 def _cache_file() -> Path:
@@ -105,8 +109,8 @@ def _load_cache_once() -> dict[str, Any]:
                     _dirty = True
                     _flush_cache()
                 return _mem_cache
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Manifest cache load failed, starting empty: %s", exc)
     _mem_cache = {"_version": 1, "_built_at": 0.0, "entries": {}}
     return _mem_cache
 
@@ -122,6 +126,10 @@ def _flush_cache() -> None:
     pathological tree from growing without bound.
     """
     global _dirty
+    guard = sys.modules.get("encre.sandbox.guard")
+    policy_var = getattr(guard, "_POLICY_VAR", None) if guard is not None else None
+    if _SHUTTING_DOWN or (policy_var is not None and policy_var.get() is not None):
+        return
     if not _dirty or _mem_cache is None:
         return
     try:
@@ -143,8 +151,7 @@ def _flush_cache() -> None:
                 )
             _mem_cache["entries"] = entries
         _mem_cache["_built_at"] = time.time()
-        with open(_cache_file(), "w", encoding="utf-8") as f:
-            json.dump(_mem_cache, f, ensure_ascii=False)
+        write_text(_cache_file(), json.dumps(_mem_cache, ensure_ascii=False))
         _dirty = False
     except Exception as exc:
         logger.debug("Failed to write manifest cache: %s", exc)
@@ -264,7 +271,24 @@ def clear_cache() -> None:
     _mem_cache = None
     _dirty = False
     with contextlib.suppress(Exception):
-        _cache_file().unlink(missing_ok=True)
+        remove(_cache_file())
 
 
-atexit.register(flush)
+def _on_atexit() -> None:
+    """Best-effort flush of a dirty cache without logging during shutdown."""
+    global _SHUTTING_DOWN, _dirty
+    guard = sys.modules.get("encre.sandbox.guard")
+    policy_var = getattr(guard, "_POLICY_VAR", None) if guard is not None else None
+    in_guard = policy_var is not None and policy_var.get() is not None
+    try:
+        if _dirty and _mem_cache is not None and not in_guard:
+            _ensure_cache_dir()
+            write_text(_cache_file(), json.dumps(_mem_cache, ensure_ascii=False))
+    except Exception:
+        # Never invoke logging handlers or emit stderr noise at teardown.
+        _dirty = False
+    _dirty = False
+    _SHUTTING_DOWN = True
+
+
+atexit.register(_on_atexit)

@@ -106,6 +106,7 @@ class TelemetrySubscriber:
     def __init__(self, recorder: EncreTelemetry) -> None:
         self._recorder = recorder
         self._bus: EventSourcedBus | None = None
+        self._reg_subs: list[Any] = []
 
     @property
     def attached(self) -> bool:
@@ -113,29 +114,43 @@ class TelemetrySubscriber:
         return self._bus is not None
 
     def attach(self, bus: EventSourcedBus) -> None:
-        """Subscribe every handler to ``bus`` (idempotent per bus)."""
+        """Subscribe every handler to ``bus`` via SubscriptionRegistry (idempotent)."""
         if bus is self._bus:
             return
         self.detach()
-        bus.subscribe(_TOOL_CALL_KIND, self._on_tool_call)
-        bus.subscribe(_PERMISSION_KIND, self._on_permission_decision)
-        bus.subscribe(_CONTEXT_BREAKDOWN_KIND, self._on_context_breakdown)
-        bus.subscribe(_CONTEXT_USAGE_KIND, self._on_context_usage)
-        bus.subscribe(_TURN_KIND, self._on_turn_completed)
-        bus.subscribe(_RETRY_KIND, self._on_retry)
+        from encre.triggers import get_shared_registry
+
+        reg = get_shared_registry()
+        pairs = [
+            (_TOOL_CALL_KIND, self._on_tool_call),
+            (_PERMISSION_KIND, self._on_permission_decision),
+            (_CONTEXT_BREAKDOWN_KIND, self._on_context_breakdown),
+            (_CONTEXT_USAGE_KIND, self._on_context_usage),
+            (_TURN_KIND, self._on_turn_completed),
+            (_RETRY_KIND, self._on_retry),
+        ]
+        self._reg_subs = [
+            reg.subscribe_kinds(
+                owner="telemetry.recorder",
+                kinds=kind,
+                handler=handler,
+                bus=bus,
+                name=f"telemetry.recorder:{kind}:{id(self):x}",
+            )
+            for kind, handler in pairs
+        ]
         self._bus = bus
 
     def detach(self) -> None:
-        """Remove every handler from the current bus."""
-        bus = self._bus
-        if bus is None:
+        """Remove every handler via SubscriptionRegistry."""
+        if self._bus is None and not self._reg_subs:
             return
-        bus.unsubscribe(_TOOL_CALL_KIND, self._on_tool_call)
-        bus.unsubscribe(_PERMISSION_KIND, self._on_permission_decision)
-        bus.unsubscribe(_CONTEXT_BREAKDOWN_KIND, self._on_context_breakdown)
-        bus.unsubscribe(_CONTEXT_USAGE_KIND, self._on_context_usage)
-        bus.unsubscribe(_TURN_KIND, self._on_turn_completed)
-        bus.unsubscribe(_RETRY_KIND, self._on_retry)
+        from encre.triggers import get_shared_registry
+
+        reg = get_shared_registry()
+        for token in self._reg_subs:
+            reg.unregister(token)
+        self._reg_subs.clear()
         self._bus = None
 
     def _on_tool_call(self, event: LedgerEvent) -> None:

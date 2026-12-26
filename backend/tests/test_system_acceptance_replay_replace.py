@@ -58,7 +58,7 @@ from encre.events.ledger import EventSourcedBus, LedgerEvent
 from encre.memdir.judgment import MemoryCandidate
 from encre.memdir.layers import LinkRelation, MemoryEntry, MemoryLayerStore
 from encre.memdir.recall import RecallEngine
-from encre.file_store import install_storage
+from encre_agent.file_store import install_storage
 from encre.kernel.services import set_store
 from encre.storage.io import read_json, read_jsonl
 from encre.builtin_plugins.file_edit import file_edit_tool

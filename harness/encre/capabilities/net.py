@@ -51,7 +51,10 @@ proxy settings itself; those policies stay in the caller.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+import contextlib
+import contextvars
+import ipaddress
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -68,15 +71,21 @@ __all__ = [
     "check_url",
     "egress_allowed",
     "fetch_bytes",
+    "fetch_bytes_sync",
     "fetch_json",
+    "fetch_json_sync",
     "fetch_text",
+    "fetch_text_sync",
     "listener_allowed",
     "listen",
     "post_bytes_sync",
     "proxy_url",
     "request",
+    "request_sync",
     "set_egress_policy",
     "system_proxies",
+    "use_egress_policy",
+    "use_listen_hosts",
 ]
 
 
@@ -98,6 +107,36 @@ _DEFAULT = "allow"
 
 #: Hosts an adapter may listen on.  Loopback only by construction.
 _LISTEN_ALLOWED: frozenset[str] = frozenset({"127.0.0.1", "::1", "localhost"})
+_DEFAULT_LISTEN_HOSTS = _LISTEN_ALLOWED
+
+
+@dataclass(frozen=True, slots=True)
+class _EgressScope:
+    """Context-local egress policy (never mutates process-global state)."""
+
+    patterns: tuple[tuple[str, str], ...]
+    default: str
+    guard: EncreSSRFGuard = field(repr=False, compare=False)
+    listen_hosts: frozenset[str] = _DEFAULT_LISTEN_HOSTS
+    allow_loopback: bool = False
+
+
+_EGRESS_VAR: contextvars.ContextVar[_EgressScope | None] = contextvars.ContextVar(
+    "encre_net_egress_policy", default=None
+)
+
+
+def _active_scope() -> _EgressScope | None:
+    return _EGRESS_VAR.get()
+
+
+def _active_guard() -> EncreSSRFGuard:
+    scope = _EGRESS_VAR.get()
+    return scope.guard if scope is not None else _GUARD
+
+
+_LOOPBACK_V4_CIDR = "127.0.0.0/8"
+_LOOPBACK_V6_CIDR = "::1/128"
 
 #: Default response cap: a hostile or accidental stream cannot exhaust RAM.
 MAX_BYTES = 8 * 1024 * 1024
@@ -132,7 +171,11 @@ class Response:
 # ----------------------------------------------------------------------
 
 def set_egress_policy(patterns: Mapping[str, str] | None = None, default: str = "allow") -> None:
-    """Install the egress policy for in-process traffic.
+    """Install the process-default egress policy (host startup initialisation only).
+
+    Mutates process-global policy state (including the proxy for spawned
+    subprocesses).  Runtime/plugin sandboxes must never call this per plugin
+    or per request -- use :func:`use_egress_policy` for scoped isolation.
 
     Args:
         patterns: Glob pattern -> ``"allow"`` / ``"deny"``, as accepted by
@@ -151,6 +194,107 @@ def set_egress_policy(patterns: Mapping[str, str] | None = None, default: str = 
     logger.debug("[capabilities.net] egress policy: default={} patterns={}", _DEFAULT, len(_PATTERNS))
 
 
+def _build_scope(
+    patterns: Mapping[str, str] | None,
+    default: str,
+    listen_hosts: frozenset[str] | None = None,
+    *,
+    allow_loopback: bool = False,
+) -> _EgressScope:
+    clean = tuple(
+        (str(k), str(v))
+        for k, v in (patterns or {}).items()
+        if str(v) in ("allow", "deny")
+    )
+    default_v = default if default in ("allow", "deny") else "allow"
+    scope_guard = EncreSSRFGuard()
+    if allow_loopback:
+        # Only loopback destinations are whitelisted (never RFC1918 private or
+        # link-local metadata addresses such as 169.254.169.254).  Mirrors the
+        # sandbox socket guard, which always permits host loopback.
+        scope_guard.ALLOWED_HOSTNAMES = frozenset({"localhost"})  # type: ignore[misc]
+        scope_guard._whitelist_v4 = [*scope_guard._whitelist_v4, _LOOPBACK_V4_CIDR]
+        scope_guard._whitelist_v6 = [*scope_guard._whitelist_v6, _LOOPBACK_V6_CIDR]
+    scope_guard.set_domain_policy(dict(clean), default_v)
+    if listen_hosts is None:
+        current = _EGRESS_VAR.get()
+        listen_hosts = current.listen_hosts if current is not None else _LISTEN_ALLOWED
+    return _EgressScope(
+        patterns=clean,
+        default=default_v,
+        guard=scope_guard,
+        listen_hosts=listen_hosts,
+        allow_loopback=allow_loopback,
+    )
+
+
+@contextlib.contextmanager
+def use_egress_policy(
+    patterns: Mapping[str, str] | None = None,
+    default: str = "allow",
+    *,
+    allow_loopback: bool = False,
+) -> Iterator[None]:
+    """Context-local egress policy for the current scope.
+
+    Uses a :class:`contextvars.ContextVar` token (restored on exit) and a
+    dedicated :class:`EncreSSRFGuard` instance per scope, so neither the
+    process-global ``_GUARD``/``_PATTERNS``/``_DEFAULT`` nor the subprocess
+    policy proxy is ever modified.  ``asyncio`` tasks and ``asyncio.to_thread``
+    inherit the scope; separate threads have independent scopes.
+
+    Args:
+        patterns: Glob pattern -> ``"allow"``/``"deny"`` domain policy.
+        default: Verdict for hosts matching no pattern.
+        allow_loopback: Also permit loopback hosts (``localhost``, ``127.0.0.0/8``
+            and IPv6 ``::1``) for self-hosted local services such as a local
+            LibreTranslate instance.  Private and link-local ranges stay
+            blocked, and the domain policy still applies to loopback URLs.
+    """
+    scope = _build_scope(patterns, default, allow_loopback=allow_loopback)
+    token = _EGRESS_VAR.set(scope)
+    try:
+        yield
+    finally:
+        _EGRESS_VAR.reset(token)
+
+
+@contextlib.contextmanager
+def use_listen_hosts(
+    hosts: Iterable[str] | Mapping[str, bool] | None = None,
+) -> Iterator[None]:
+    """Context-local inbound listener allowlist (restored on exit)."""
+    current = _EGRESS_VAR.get()
+    base_patterns: Mapping[str, str] = dict(current.patterns) if current is not None else _PATTERNS
+    base_default = current.default if current is not None else _DEFAULT
+    base_guard = current.guard if current is not None else _GUARD
+    if hosts is None:
+        allowed = _DEFAULT_LISTEN_HOSTS
+    elif isinstance(hosts, Mapping):
+        base = set(current.listen_hosts if current is not None else _LISTEN_ALLOWED)
+        for host, granted in hosts.items():
+            key = str(host).strip()
+            if granted:
+                base.add(key)
+            else:
+                base.discard(key)
+        allowed = frozenset(base)
+    else:
+        allowed = frozenset(str(h).strip() for h in hosts if str(h).strip())
+    scope = _EgressScope(
+        patterns=tuple(base_patterns.items()),
+        default=base_default,
+        guard=base_guard,
+        listen_hosts=allowed,
+        allow_loopback=current.allow_loopback if current is not None else False,
+    )
+    token = _EGRESS_VAR.set(scope)
+    try:
+        yield
+    finally:
+        _EGRESS_VAR.reset(token)
+
+
 def _host_from_target(target: Any) -> str:
     """Extract the host part from a URL, ``host:port`` or bare hostname."""
     text = str(target or "").strip()
@@ -164,6 +308,8 @@ def _host_from_target(target: Any) -> str:
     if text.startswith("["):
         end = text.find("]")
         return text[1:end] if end > 0 else ""
+    if text.count(":") >= 2 and "/" not in text:
+        return text
     return text.split("/")[0].split(":")[0]
 
 
@@ -175,7 +321,10 @@ def _ip_allowed(host: str) -> bool:
         addr = ipaddress.ip_address(host)
     except ValueError:
         return False
-    return not _GUARD.is_blocked_address(addr)
+    scope = _active_scope()
+    if scope is not None and scope.allow_loopback and addr.is_loopback:
+        return True
+    return not _active_guard().is_blocked_address(addr)
 
 
 def egress_allowed(target: Any, port: int | None = None) -> bool:
@@ -184,7 +333,8 @@ def egress_allowed(target: Any, port: int | None = None) -> bool:
     This is the question the audit guard asks for every raw
     ``socket.connect``.  It accepts a URL, a ``host:port`` authority or a
     bare host, and answers conservatively: an unparseable or unresolvable
-    target is denied.
+    target is denied.  Reads the current :func:`use_egress_policy` scope
+    (falling back to the host default policy).
 
     Args:
         target: URL, ``host:port`` or hostname.
@@ -197,14 +347,16 @@ def egress_allowed(target: Any, port: int | None = None) -> bool:
     host = _host_from_target(target)
     if not host:
         return False
+    active = _active_guard()
     # Private / loopback / link-local / internal suffix: denied unless the
     # compiled engine says otherwise.  An IP literal skips DNS entirely.
     if _looks_like_ip(host):
         if not _ip_allowed(host):
             return False
-    elif _GUARD.is_blocked_hostname(host):
+    elif active.is_blocked_hostname(host):
         return False
-    allowed, _reason = _GUARD.check_domain(f"https://{host}/")
+    authority_host = f"[{host}]" if ":" in host else host
+    allowed, _reason = active.check_domain(f"https://{authority_host}/")
     if not allowed:
         return False
     if port is not None and not 0 < int(port) < 65536:
@@ -235,7 +387,27 @@ def check_url(url: str) -> str:
         raise EgressDenied("empty URL")
     if not text.lower().startswith(("http://", "https://")):
         raise EgressDenied(f"unsupported scheme: {text[:32]}")
-    if not _GUARD.validate_url(text):
+    scope = _active_scope()
+    if scope is not None and scope.allow_loopback:
+        try:
+            parts = urlsplit(text)
+            host = (parts.hostname or "").strip("[]")
+        except ValueError as exc:
+            raise EgressDenied(f"unparseable URL: {text[:64]}") from exc
+        if parts.scheme.lower() in ("http", "https") and host:
+            try:
+                is_loopback_ip = ipaddress.ip_address(host).is_loopback
+            except ValueError:
+                is_loopback_ip = False
+            if is_loopback_ip:
+                # Native ssrf_check_url ignores IPv6 loopback whitelists; for
+                # literal loopback IPs enforce scheme/hostname (above) and the
+                # scope domain policy directly instead of the IP block table.
+                domain_ok, _reason = scope.guard.check_domain(text)
+                if not domain_ok:
+                    raise EgressDenied(f"egress denied: {host}")
+                return text
+    if not _active_guard().validate_url(text):
         host = _host_from_target(text)
         raise EgressDenied(f"egress denied: {host or text}")
     return text
@@ -243,11 +415,13 @@ def check_url(url: str) -> str:
 
 def listener_allowed(host: str) -> bool:
     """True when an inbound listener may bind *host* (loopback by default)."""
-    return _host_from_target(host or "127.0.0.1") in _LISTEN_ALLOWED
+    scope = _active_scope()
+    allowed = scope.listen_hosts if scope is not None else _LISTEN_ALLOWED
+    return _host_from_target(host or "127.0.0.1") in allowed
 
 
 def set_listen_hosts(hosts: Mapping[str, bool] | None = None) -> None:
-    """Widen the listener allowlist (product adapters binding 0.0.0.0).
+    """Widen the process-default listener allowlist (host startup only).
 
     Args:
         hosts: Mapping of host -> permission.  ``True`` adds, ``False``
@@ -293,23 +467,17 @@ def post_bytes_sync(
     """Blocking POST for exporters that cannot await (telemetry flush).
 
     Sync callers still get the policy check and the redirect-free contract;
-    only the socket handling is synchronous.
+    only the socket handling is synchronous (same seam as :func:`request`).
     """
-    import urllib.error
-    import urllib.request
-
-    check_url(url)
-    request = urllib.request.Request(
+    resp = request_sync(
+        "POST",
         url,
-        data=bytes(data),
-        headers=dict(headers or {}),
-        method="POST",
+        headers=headers,
+        content=bytes(data),
+        timeout=timeout,
+        follow_redirects=False,
     )
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as resp:  # noqa: S310 (validated)
-            return int(resp.status), resp.read(MAX_BYTES)
-    except urllib.error.HTTPError as exc:
-        return int(exc.code), exc.read() or b""
+    return resp.status, resp.body
 
 
 # ----------------------------------------------------------------------
@@ -417,6 +585,102 @@ async def fetch_text(url: str, **kwargs: Any) -> str:
 async def fetch_json(url: str, **kwargs: Any) -> Any:
     """GET *url* and return the body decoded as JSON."""
     return (await request("GET", url, **kwargs)).json()
+
+
+def _read_capped_sync(resp: Any, max_bytes: int) -> bytes:
+    """Read a raw response body, aborting past *max_bytes*."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = resp.read(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise RuntimeError(f"response exceeds {max_bytes} bytes")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def request_sync(
+    method: str,
+    url: str,
+    *,
+    headers: Mapping[str, str] | None = None,
+    content: bytes | str | None = None,
+    timeout: float = 30.0,
+    max_bytes: int = MAX_BYTES,
+    follow_redirects: bool = True,
+) -> Response:
+    """Blocking equivalent of :func:`request` for sync product callers.
+
+    Same contract: every hop (initial URL and each redirect target) passes
+    :func:`check_url`, the body is read with a hard cap, and environment
+    proxies are honoured through urllib's default opener handlers.  This is
+    the single sync HTTP implementation; callers must not open urllib/httpx
+    clients of their own.
+    """
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, hdrs, newurl):  # noqa: N802
+            return None
+
+    current = check_url(url)
+    merged_headers = {str(k): str(v) for k, v in (headers or {}).items()}
+    body = content.encode("utf-8") if isinstance(content, str) else content
+    opener = urllib.request.build_opener(_NoRedirect)
+    for _hop in range(MAX_REDIRECTS + 1):
+        req = urllib.request.Request(
+            current,
+            data=body,
+            headers=merged_headers,
+            method=method.upper(),
+        )
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                data = _read_capped_sync(resp, max_bytes)
+                return Response(
+                    status=int(resp.status),
+                    url=str(resp.geturl()),
+                    headers={k.lower(): v for k, v in resp.headers.items()},
+                    body=data,
+                )
+        except urllib.error.HTTPError as exc:
+            if follow_redirects and exc.code in (301, 302, 303, 307, 308):
+                location = exc.headers.get("location", "")
+                if not location:
+                    raise EgressDenied(f"redirect without location: {current}") from exc
+                current = check_url(urllib.parse.urljoin(current, str(location)))
+                if exc.code == 303:
+                    method = "GET"
+                    body = None
+                continue
+            data = _read_capped_sync(exc, max_bytes)
+            return Response(
+                status=int(exc.code),
+                url=str(exc.geturl() or current),
+                headers={k.lower(): v for k, v in exc.headers.items()},
+                body=data,
+            )
+    raise EgressDenied(f"too many redirects: {url}")
+
+
+def fetch_bytes_sync(url: str, **kwargs: Any) -> bytes:
+    """Blocking GET *url*; returns the body bytes."""
+    return request_sync("GET", url, **kwargs).body
+
+
+def fetch_text_sync(url: str, **kwargs: Any) -> str:
+    """Blocking GET *url*; returns the body decoded as UTF-8."""
+    return request_sync("GET", url, **kwargs).text
+
+
+def fetch_json_sync(url: str, **kwargs: Any) -> Any:
+    """Blocking GET *url*; returns the body decoded as JSON."""
+    return request_sync("GET", url, **kwargs).json()
 
 
 async def listen(

@@ -43,8 +43,8 @@ from dataclasses import dataclass
 
 # Diff computation/application is delegated to the Rust-backed native module
 # for speed; these wrappers expose a small, typed Python-facing surface.
-from encre.native import apply_diff as _native_apply_diff
-from encre.native import compute_diff as _native_compute_diff
+from encre.native_api import apply_diff as _native_apply_diff
+from encre.native_api import compute_diff as _native_compute_diff
 
 
 @dataclass
@@ -124,7 +124,7 @@ class EncreGitDiff:
                     deletions += dlt
                 except ValueError:
                     # Skip malformed count columns rather than failing.
-                    pass
+                    continue
         return {"total_files": files, "total_insertions": insertions, "total_deletions": deletions}
 
     @staticmethod

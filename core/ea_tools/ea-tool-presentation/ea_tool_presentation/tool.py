@@ -120,18 +120,18 @@ def _ensure_pptx() -> None:
 
     Called at the top of every action so the failure is attributed to
     the specific call the user is making, not to a module-level
-    import. Uses ``importlib.util.find_spec`` rather than a bare
-    ``import pptx`` because ``find_spec`` does not execute the module
-    -- it only checks whether the loader can find it -- so this check
-    is cheap and side-effect free.
+    import. Imports ``pptx`` via ``importlib.import_module`` (cached in
+    ``sys.modules`` on success) and re-raises with a pip install hint.
 
     Raises:
         ImportError: When ``python-pptx`` cannot be imported. The
             message names the pip package so a caller can paste the
             install command straight out of the tool result.
     """
-    if importlib.util.find_spec("pptx") is None:
-        raise ImportError("python-pptx is required. Install with: pip install python-pptx")
+    try:
+        importlib.import_module("pptx")
+    except ImportError as exc:
+        raise ImportError("python-pptx is required. Install with: pip install python-pptx") from exc
 
 
 def _ppt_read(file_path: str) -> str:

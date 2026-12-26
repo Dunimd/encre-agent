@@ -39,8 +39,10 @@ overrides a bundled one of the same name.
 
 from encre.skills.registry import EncreSkillRegistry
 from encre.skills.types import BundledSkillDefinition
+from encre.skills.plugin import SkillPlugin
 
 __all__ = [
     "BundledSkillDefinition",
     "EncreSkillRegistry",
+    "SkillPlugin",
 ]

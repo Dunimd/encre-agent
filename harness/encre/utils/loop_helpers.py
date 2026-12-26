@@ -114,8 +114,9 @@ def _canonical_tool_signature(name: str, args_raw: str) -> str:
         parsed = json.loads(compact) if compact else {}
         if isinstance(parsed, dict):
             compact = json.dumps(parsed, sort_keys=True, separators=(",", ":"))
-    except Exception:
-        pass  # keep the whitespace-normalized raw string as the canonical form
+    except Exception as exc:
+        # keep the whitespace-normalized raw string as the canonical form
+        logger.debug("Loop helper compact JSON normalization skipped: %s", exc)
     return hashlib.sha256(f"{name}|{compact}".encode()).hexdigest()[:16]
 
 
@@ -578,11 +579,10 @@ def _split_writes_by_path_conflict(
     return parallel, sequential
 
 
-async def _try_lsp_diagnostics(file_path: str) -> str:
+async def _try_lsp_diagnostics(file_path: str, lsp_manager: Any = None) -> str:
+    """Return formatted LSP diagnostics for *file_path* when a manager is given."""
     try:
-        from encre.tools.runtime import get_lsp_manager as _get_manager
-
-        mgr = _get_manager()
+        mgr = lsp_manager
         if not getattr(mgr, "_workspace", ""):
             return ""
         diags = await mgr.get_diagnostics(file_path)

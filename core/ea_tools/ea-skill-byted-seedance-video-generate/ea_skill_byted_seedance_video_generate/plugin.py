@@ -30,10 +30,10 @@ Agent plugin loader uses to register, tier and gate the Seedance video
 generation skill.
 """
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Construct the byted-seedance-video-generate plugin instance.
 
     The loader calls this factory once per load. Manifest metadata is
@@ -43,29 +43,9 @@ def create_plugin() -> EncrePlugin:
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """Bundled skill plugin exposing the ``byted-seedance-video-generate`` skill.
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-byted-seedance-video-generate."""
 
-    ``provides_skills`` is what the loader matches against when a user
-    asks for the skill by name; ``engines`` declares the minimum Encre
-    version so older installs decline to load it.
-    """
-
-    manifest = PluginManifest(
-        name="ea-skill-byted-seedance-video-generate",
-        display_name="Byted Seedance Video Generate",
-        icon="assets/icon.svg",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: byted-seedance-video-generate.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "media"],
-        provides_skills=["byted-seedance-video-generate"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-byted-seedance-video-generate'
+    display_name = 'Byted Seedance Video Generate'
+    category = 'media'

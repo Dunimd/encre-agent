@@ -33,6 +33,7 @@ import os
 import time
 from typing import Any
 
+from encre.capabilities.fs import remove
 from encre.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -72,6 +73,6 @@ class DeviceContextCache:
     def clear(self) -> None:
         try:
             if os.path.isfile(self._path):
-                os.remove(self._path)
+                remove(self._path)
         except Exception:
             logger.debug("exception suppressed", exc_info=True)

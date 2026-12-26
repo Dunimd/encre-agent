@@ -132,7 +132,7 @@ def cmd_subscribe_resource_auto(args):
     """
     kwargs = cli.request_kwargs(args)
     for field in ['configuration_code', 'server_type_code', 'dc', 'apply_num', 'resource_type', 'term', 'period', 'pay_type', 'charge_type', 'region', 'volc_region', 'round_id', 'auto_create_pod', 'image_id', 'display_layout_id']:
-        value = getattr(args, field, None)
+        value = vars(args).get(field)
         if value is not None:
             parts = field.split('_')
             kwargs[parts[0].capitalize() + ''.join(part.capitalize() for part in parts[1:])] = value
@@ -151,7 +151,7 @@ def cmd_renew_resource_auto(args):
     """
     kwargs = cli.request_kwargs(args)
     for field in ['resource_set_id', 'host_id', 'term', 'period', 'round_id']:
-        value = getattr(args, field, None)
+        value = vars(args).get(field)
         if value is not None:
             parts = field.split('_')
             kwargs[parts[0].capitalize() + ''.join(part.capitalize() for part in parts[1:])] = value

@@ -39,31 +39,54 @@ import {
   EA_UI_MODULE_NAMES,
   EA_UI_RPC_NAMES,
   EA_UI_IFRAME_RPC_ALLOWLIST,
+  EA_UI_WIDGETS,
   PLUGIN_SLOTS,
   PLUGIN_LOCATION_KINDS,
   PLUGIN_CONTRIBUTION_KINDS,
   PLUGIN_SDK_VERSION,
   PLUGIN_UI_CONTRACT_VERSION,
   type EaUiClassAlias,
+  type EaUiIframeRpcName,
   type EaUiModuleName,
   type EaUiRpcName,
   type PluginSlotId,
   type PluginContributionKind,
   type PluginLocationKind,
 } from "./contract.js";
+import {
+  nearestName,
+  validateContribution as checkContribution,
+  validatePluginHtml,
+  validatePluginSource,
+  formatDiagnostics,
+  type PluginDiagnostic,
+} from "./validate.js";
 
 export {
   EA_UI_CLASS_MAP,
   EA_UI_MODULE_NAMES,
   EA_UI_RPC_NAMES,
   EA_UI_IFRAME_RPC_ALLOWLIST,
+  EA_UI_WIDGETS,
   PLUGIN_SLOTS,
   PLUGIN_LOCATION_KINDS,
   PLUGIN_CONTRIBUTION_KINDS,
   PLUGIN_SDK_VERSION,
   PLUGIN_UI_CONTRACT_VERSION,
+  validatePluginHtml,
+  validatePluginSource,
+  formatDiagnostics,
 };
-export type { EaUiClassAlias, EaUiModuleName, EaUiRpcName, PluginSlotId, PluginContributionKind, PluginLocationKind };
+export type {
+  EaUiClassAlias,
+  EaUiIframeRpcName,
+  EaUiModuleName,
+  EaUiRpcName,
+  PluginSlotId,
+  PluginContributionKind,
+  PluginLocationKind,
+};
+export type { PluginDiagnostic, DiagnosticSeverity, ValidateOptions } from "./validate.js";
 
 /**
  * Options for an additive {@link setSlot} mount.
@@ -161,6 +184,7 @@ const MAX_HTML = 256 * 1024;
 const IFRAME_CALL_TIMEOUT_MS = 15_000;
 /** Contract slot ids — the only ids {@link setSlot} may target. */
 const SLOT_IDS: readonly string[] = Object.values(PLUGIN_SLOTS);
+const RPC_NAMES: readonly string[] = EA_UI_RPC_NAMES;
 /** Mount anchors are not enumerated, so only their selector syntax is checked. */
 const ANCHOR_RE = /^[A-Za-z0-9_#.\[\]="'^$*:()>+~,\s-]{1,200}$/;
 let _seq = 0;
@@ -311,10 +335,13 @@ export function render(html: string): void {
  * @throws When the slot is not in the contract, the anchor or location kind is
  *   invalid, no worker or iframe bridge is available, or the markup fails validation.
  */
-export function setSlot(slot: string, html: string, opts?: SlotOptions): void {
+export function setSlot(slot: PluginSlotId, html: string, opts?: SlotOptions): void {
   if (!slot) throw new Error("Encre plugin SDK: slot id is required");
   if (!SLOT_IDS.includes(slot)) {
-    throw new Error(`Encre plugin SDK: unknown slot '${slot}' — see PLUGIN_SLOTS`);
+    const near = nearestName(String(slot), SLOT_IDS);
+    throw new Error(
+      `Encre plugin SDK: unknown slot '${slot}'${near ? ` — did you mean '${near}'?` : ""} (valid slots: ${SLOT_IDS.join(", ")})`,
+    );
   }
   const safe = checkHtml(html);
   if (opts?.anchor !== undefined) {
@@ -325,7 +352,10 @@ export function setSlot(slot: string, html: string, opts?: SlotOptions): void {
     }
   }
   if (opts?.kind !== undefined && !(PLUGIN_LOCATION_KINDS as readonly string[]).includes(opts.kind)) {
-    throw new Error(`Encre plugin SDK: unknown location kind '${String(opts.kind)}'`);
+    const near = nearestName(String(opts.kind), PLUGIN_LOCATION_KINDS);
+    throw new Error(
+      `Encre plugin SDK: unknown location kind '${String(opts.kind)}'${near ? ` — did you mean '${near}'?` : ""} (valid kinds: ${PLUGIN_LOCATION_KINDS.join(", ")})`,
+    );
   }
   const worker = workerHost();
   if (worker?.ui?.setSlot) {
@@ -346,6 +376,12 @@ export function setSlot(slot: string, html: string, opts?: SlotOptions): void {
  */
 export async function call<T = unknown>(name: EaUiRpcName, ...args: unknown[]): Promise<T> {
   if (!name) throw new Error("Encre plugin SDK: EA-UI method name is required");
+  if (!RPC_NAMES.includes(name)) {
+    const near = nearestName(String(name), RPC_NAMES);
+    throw new Error(
+      `Encre plugin SDK: unknown EA-UI method '${String(name)}'${near ? ` — did you mean '${near}'?` : ""} (see EA_UI_RPC_NAMES)`,
+    );
+  }
   const worker = workerHost();
   if (worker?.eaui?.call) {
     return (await worker.eaui.call(name, ...args)) as T;
@@ -366,6 +402,17 @@ export async function call<T = unknown>(name: EaUiRpcName, ...args: unknown[]): 
     _pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
     frame.post!("eaui.call", { id, name, args });
   });
+}
+
+/**
+ * Invoke an EA-UI method that is in the iframe allowlist; compile-time typed
+ * so iframe provider code cannot reference worker-only RPCs.
+ * @param name One of EA_UI_IFRAME_RPC_ALLOWLIST.
+ * @param args Arguments forwarded to the EA-UI method.
+ * @returns The method result resolved through the active bridge.
+ */
+export async function callIframe<T = unknown>(name: EaUiIframeRpcName, ...args: unknown[]): Promise<T> {
+  return call<T>(name, ...args);
 }
 
 export const actions = {
@@ -463,6 +510,56 @@ export function request<T = unknown>(
   });
 }
 
+/** Typed action client bound to one plugin/action kind. */
+export interface ActionClient<TActions extends Record<string, unknown>> {
+  /** Fire-and-forget action. */
+  send<K extends keyof TActions & string>(action: K, payload?: TActions[K], requestId?: string): void;
+  /** Action with a correlated `plugin_ui_result` response. */
+  request<T = unknown, K extends keyof TActions & string = keyof TActions & string>(
+    action: K,
+    payload?: TActions[K],
+    opts?: { timeoutMs?: number },
+  ): Promise<T>;
+}
+
+/**
+ * Build a compile-time typed action client for one plugin.
+ *
+ * ```ts
+ * interface NotesActions {
+ *   list: Record<string, never>;
+ *   save: { text: string };
+ * }
+ * const notes = defineActions<NotesActions>("notes");
+ * await notes.request("save", { text: "hi" }); // arg type checked
+ * ```
+ * @param kind Action kind sent to the backend `plugin_ui_action` handler.
+ * @param plugin Optional plugin id; defaults to the bridge's plugin id.
+ * @returns A typed `{ send, request }` client.
+ */
+export function defineActions<TActions extends Record<string, unknown> = Record<string, unknown>>(
+  kind: string,
+  plugin?: string,
+): ActionClient<TActions> {
+  if (!kind) throw new Error("Encre plugin SDK: action kind is required");
+  return {
+    send(action, payload, requestId) {
+      actions.send(kind, action, (payload || {}) as Record<string, unknown>, plugin, requestId);
+    },
+    request(action, payload, opts) {
+      return request(kind, action, (payload || {}) as Record<string, unknown>, {
+        plugin,
+        timeoutMs: opts?.timeoutMs,
+      });
+    },
+  };
+}
+
+/** Validate a contribution and return diagnostics (non-throwing). */
+export function validateContribution(contribution: unknown): PluginDiagnostic[] {
+  return checkContribution(contribution);
+}
+
 /**
  * Subscribe to host events (`ui_result`, `contributions_changed`, `eaui_event`).
  * @param eventName The host event name to subscribe to.
@@ -494,13 +591,11 @@ export function on(eventName: string, cb: (detail: unknown) => void): () => void
  * @returns The same contribution, returned after validation passes.
  * @throws When the contribution is not an object, its kind is unknown, or its spec is not an object.
  */
-function validateContribution<T>(value: PluginContribution<T>): PluginContribution<T> {
-  if (!value || typeof value !== "object") throw new Error("Encre plugin SDK: contribution must be an object");
-  if (!(PLUGIN_CONTRIBUTION_KINDS as readonly string[]).includes(value.kind)) {
-    throw new Error(`Encre plugin SDK: unknown contribution kind '${String(value.kind)}'`);
-  }
-  if (!value.spec || typeof value.spec !== "object" || Array.isArray(value.spec)) {
-    throw new Error("Encre plugin SDK: contribution.spec must be an object");
+function assertContribution<T>(value: PluginContribution<T>): PluginContribution<T> {
+  const diagnostics = checkContribution(value);
+  if (diagnostics.length) {
+    const first = diagnostics[0];
+    throw new Error(`Encre plugin SDK: ${first.message}${first.hint ? ` ${first.hint}` : ""}`);
   }
   return value;
 }
@@ -508,30 +603,30 @@ function validateContribution<T>(value: PluginContribution<T>): PluginContributi
 /** Declarative contribution builders; each returns a validated `PluginContribution`. */
 export const ui = {
   settingsSection(input: { title: string; icon?: string; rows: PluginSettingsRow[] }): PluginContribution {
-    return validateContribution({ kind: "settings", spec: { page: "general", ...input } });
+    return assertContribution({ kind: "settings", spec: { page: "general", ...input } });
   },
   settingsPage(input: { pageId: string; title: string; icon?: string; rows: PluginSettingsRow[] }): PluginContribution {
-    return validateContribution({
+    return assertContribution({
       kind: "settings",
       spec: { page: "new", page_id: input.pageId, title: input.title, icon: input.icon, rows: input.rows },
     });
   },
   contextMenu(input: { label: string; surface?: string; icon?: string; danger?: boolean; action?: string }): PluginContribution {
-    return validateContribution({ kind: "context_menu", spec: { ...input } });
+    return assertContribution({ kind: "context_menu", spec: { ...input } });
   },
   searchMode(input: { id: string; label: string; description?: string; icon?: string }): PluginContribution {
-    return validateContribution({ kind: "search_mode", spec: { ...input } });
+    return assertContribution({ kind: "search_mode", spec: { ...input } });
   },
   theme(css: string): PluginContribution {
-    return validateContribution({ kind: "theme", spec: { css } });
+    return assertContribution({ kind: "theme", spec: { css } });
   },
-  override(input: { slot: string; template: string; priority?: number }): PluginContribution {
+  override(input: { slot: PluginSlotId; template: string; priority?: number }): PluginContribution {
     if (!input.slot || !input.template) throw new Error("Encre plugin SDK: override needs slot + template");
-    return validateContribution({ kind: "ui_override", spec: { ...input } });
+    return assertContribution({ kind: "ui_override", spec: { ...input } });
   },
   jsModule(input: { path?: string; code?: string }): PluginContribution {
     if (!input.path && !input.code) throw new Error("Encre plugin SDK: jsModule needs path or code");
-    return validateContribution({ kind: "js_module", spec: { ...input } });
+    return assertContribution({ kind: "js_module", spec: { ...input } });
   },
 };
 
@@ -566,7 +661,7 @@ export function definePluginUi(definition: PluginUiDefinition): PluginUiDefiniti
   }
   if (definition.slots) {
     for (const [slot, producer] of Object.entries(definition.slots)) {
-      if (typeof producer === "function") setSlot(slot, producer());
+      if (typeof producer === "function") setSlot(slot as PluginSlotId, producer());
     }
   }
   return definition;

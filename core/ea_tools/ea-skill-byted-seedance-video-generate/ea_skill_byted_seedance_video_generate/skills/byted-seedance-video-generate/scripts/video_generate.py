@@ -39,6 +39,7 @@ video-specific key, or the general agent key.
 
 import argparse
 import asyncio
+import inspect
 import json
 import os
 import sys
@@ -245,7 +246,7 @@ def _build_request_body(
         "watermark",
     ]
     for field_name in optional_fields:
-        value = getattr(config, field_name, None)
+        value = inspect.getattr_static(config, field_name, None)
         if value is not None:
             body[field_name] = value
 

@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import asyncio
 
-from encre.protocol.handlers.run import _coalesce_stream_deltas
+from encre_agent.protocol.handlers.run import _coalesce_stream_deltas
 from encre.utils.types import (
     BackendError,
     BackendFinish,

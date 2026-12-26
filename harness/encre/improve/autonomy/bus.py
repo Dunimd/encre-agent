@@ -77,9 +77,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from encre.capabilities.fs import open_append, write_text
 from encre.improve.autonomy.gate import ProactiveReportGate
 from encre.logging_config import get_logger
 from encre.time_format import format_datetime
+from encre.tools.path_guard import set_extra_path_roots_policy
 
 logger = get_logger(__name__)
 
@@ -370,10 +372,7 @@ class FirmianaAuthority:
             snapshot = dict(self._grants)
             try:
                 path = self._grants_path()
-                path.parent.mkdir(parents=True, exist_ok=True)
-                tmp = path.with_suffix(".tmp")
-                tmp.write_text(json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
-                tmp.replace(path)
+                write_text(path, json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
             except Exception:
                 logger.warning("[firmiana] grants persist failed", exc_info=True)
         self.audit(
@@ -394,8 +393,7 @@ class FirmianaAuthority:
         }
         try:
             path = self._audit_path()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding="utf-8") as handle:
+            with open_append(path, encoding="utf-8") as handle:
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")
         except Exception:
             logger.debug("[firmiana] audit append failed", exc_info=True)
@@ -427,6 +425,23 @@ def get_firmiana_authority() -> FirmianaAuthority:
         if _shared_authority is None:
             _shared_authority = FirmianaAuthority()
         return _shared_authority
+
+
+def _firmiana_extra_path_roots(session_id: str) -> list[str]:
+    """Extra roots Firmiana can access; home access requires the files grant."""
+    if session_id != FIRMIANA_SESSION_ID:
+        return []
+    from encre.config import get_data_dir
+
+    roots = [str(get_data_dir() / "sessions")]
+    if get_firmiana_authority().is_granted("files"):
+        home = str(Path.home())
+        if home not in roots:
+            roots.append(home)
+    return roots
+
+
+set_extra_path_roots_policy(_firmiana_extra_path_roots)
 
 
 class ProactiveReportBus:

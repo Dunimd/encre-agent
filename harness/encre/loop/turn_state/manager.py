@@ -49,32 +49,34 @@ from typing import Any
 
 from encre.logging_config import get_logger
 from encre.modes.goal import GOAL_META_KEY
+from encre.session.turn_meta import (
+    META_ACTIVE_COMMAND as META_ACTIVE_COMMAND,
+    META_CHANNEL as META_CHANNEL,
+    META_DELEGATE_HISTORY as META_DELEGATE_HISTORY,
+    META_GOAL_MODE_ACTIVE as META_GOAL_MODE_ACTIVE,
+    META_MODE_RUN_PAUSED as META_MODE_RUN_PAUSED,
+    META_SLASH_COMMAND_DRIVE as META_SLASH_COMMAND_DRIVE,
+    META_SLASH_COMMAND_MODE as META_SLASH_COMMAND_MODE,
+    META_STUCK_EVENTS as META_STUCK_EVENTS,
+    META_TASK_STAGE as META_TASK_STAGE,
+    META_TASK_STAGE_HISTORY as META_TASK_STAGE_HISTORY,
+    META_TEMP_CHAT as META_TEMP_CHAT,
+    META_TOOL_SEMANTICS as META_TOOL_SEMANTICS,
+    META_TURN_SUMMARIES as META_TURN_SUMMARIES,
+    META_USER_REQ_SUMMARY as META_USER_REQ_SUMMARY,
+    META_WORKING_SET as META_WORKING_SET,
+    META_WORKSPACE as META_WORKSPACE,
+)
 
 logger = get_logger(__name__)
 
 # -- Metadata key constants to avoid string drift ----------------------------
 
-META_CHANNEL = "channel"
-META_TEMP_CHAT = "temp_chat"
-META_WORKSPACE = "workspace"
-META_TASK_STAGE = "task_stage"
-META_TASK_STAGE_HISTORY = "task_stage_history"
-META_WORKING_SET = "working_set"
-META_TURN_SUMMARIES = "turn_summaries"
-META_TOOL_SEMANTICS = "tool_semantics"
-META_STUCK_EVENTS = "stuck_events"
-META_DELEGATE_HISTORY = "delegate_history"
-META_USER_REQ_SUMMARY = "user_requirements_summary"
-META_SLASH_COMMAND_MODE = "slash_command_mode"
-META_SLASH_COMMAND_DRIVE = "slash_command_drive"
 #: Run state of the goal/spec drive machine.  Persisted with the mode so a
 #: session switch restores "paused" instead of silently resuming the drive.
-META_MODE_RUN_PAUSED = "slash_command_mode_paused"
-META_GOAL_MODE_ACTIVE = "goal_mode_active"
 #: The standing goal is owned by :mod:`encre.modes.goal`; its metadata key is
 #: defined once there and reused here so the two cannot drift apart.
 META_ACTIVE_GOAL = GOAL_META_KEY
-META_ACTIVE_COMMAND = "active_command"
 
 # Sentinel for change detection
 _UNSET: dict[str, Any] = {}
@@ -357,13 +359,21 @@ class StateManager:
     def user_requirements_summary(self, value: str) -> None:
         self._set(META_USER_REQ_SUMMARY, value)
 
+    def bind_run_mode_source(self, source: Any) -> None:
+        """Bind the canonical ``ModeManager`` owning the run-mode axis."""
+        self._run_mode_source = source
+
     @property
     def slash_command_mode(self) -> str:
-        return self._get(META_SLASH_COMMAND_MODE, "")
+        """Read-only wire view of the bound canonical ``RunMode``.
 
-    @slash_command_mode.setter
-    def slash_command_mode(self, value: str) -> None:
-        self._set(META_SLASH_COMMAND_MODE, value)
+        Only an unbound standalone ``StateManager`` (not attached to a
+        ``ModeManager``) falls back to the persisted metadata projection.
+        """
+        source = getattr(self, "_run_mode_source", None)
+        if source is not None:
+            return source.run_mode.wire
+        return str(self._get(META_SLASH_COMMAND_MODE, "") or "")
 
     @property
     def slash_command_drive(self) -> dict[str, Any] | None:

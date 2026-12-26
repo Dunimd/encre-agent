@@ -302,15 +302,19 @@ class PhaseModelMixin(ModelTurnMixin):
             "[tier] escalated light model %s -> %s (%s)", current, _next.model_id, reason
         )
         try:
-            self.event_bus.publish(
-                "tier_escalation",
-                session_id=self.session.id or "",
-                payload={
-                    "from_model": current,
-                    "to_model": _next.model_id,
-                    "reason": reason,
-                    "turn": self.session.turn_count,
-                },
+            from encre.contracts.events import new_envelope
+
+            self.events.publish(
+                new_envelope(
+                    "tier_escalation",
+                    session_id=self.session.id or "",
+                    payload={
+                        "from_model": current,
+                        "to_model": _next.model_id,
+                        "reason": reason,
+                        "turn": self.session.turn_count,
+                    },
+                )
             )
         except Exception:
             logger.debug("[tier] tier_escalation publish failed", exc_info=True)
@@ -328,19 +332,23 @@ class PhaseModelMixin(ModelTurnMixin):
         ``self.event_bus`` 不可用时静默降级, 绝不因观测失败中断模型调用。
         """
         try:
-            self.event_bus.publish(
-                "capability_degraded",
-                session_id=self.session.id or "",
-                payload={
-                    "model": getattr(self.backend, "model", "") or "",
-                    "plan": {
-                        "use_tools": plan.use_tools,
-                        "use_vision": plan.use_vision,
-                        "use_caching": plan.use_caching,
-                        "use_streaming": plan.use_streaming,
+            from encre.contracts.events import new_envelope
+
+            self.events.publish(
+                new_envelope(
+                    "capability_degraded",
+                    session_id=self.session.id or "",
+                    payload={
+                        "model": getattr(self.backend, "model", "") or "",
+                        "plan": {
+                            "use_tools": plan.use_tools,
+                            "use_vision": plan.use_vision,
+                            "use_caching": plan.use_caching,
+                            "use_streaming": plan.use_streaming,
+                        },
+                        "reasons": dict(plan.reasons),
                     },
-                    "reasons": dict(plan.reasons),
-                },
+                )
             )
         except Exception:
             logger.debug("[capability] capability_degraded publish failed", exc_info=True)

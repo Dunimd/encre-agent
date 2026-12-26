@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
@@ -51,7 +50,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from encre.tools._encoding import decode_bytes
+from encre.capabilities._encoding import decode_bytes
 
 logger = logging.getLogger(__name__)
 

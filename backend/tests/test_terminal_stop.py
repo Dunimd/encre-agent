@@ -104,6 +104,8 @@ async def test_stop_event_kills_silent_command_and_keeps_loop_responsive():
         mgr.execute(
             _default_terminal(),
             _silent_command(30),
+            # Full 60s command budget: production _read_stream bounds each
+            # native drain slice so Stop/timeout never strands worker threads.
             timeout=60,
             stop_event=stop_event,
             workspace=_sandbox_workspace(),
@@ -135,9 +137,9 @@ async def test_stop_event_kills_silent_command_and_keeps_loop_responsive():
 
 def test_native_drain_does_not_hold_the_session_lock():
     """is_running()/kill() stay reachable while a silent drain is waiting."""
-    from encre import native
+    from encre import native_api
 
-    session_cls = getattr(native, "SandboxSession", None)
+    session_cls = getattr(native_api, "SandboxSession", None)
     if session_cls is None:
         pytest.skip("native extension unavailable")
 

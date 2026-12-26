@@ -78,6 +78,13 @@ def is_valid_plugin_name(name: Any) -> bool:
         return False
     if name != name.strip():
         return False
+    if name in (".", "..") or name.startswith(".") or name.endswith("."):
+        return False
+    stem = name.split(".", 1)[0].upper()
+    if stem in ("CON", "PRN", "AUX", "NUL") or (
+        len(stem) == 4 and stem[:3] in ("COM", "LPT") and stem[3] in "123456789"
+    ):
+        return False
     return not any(ch in (":", "\\", "/") or ord(ch) < 0x20 or ch == "\x7f" for ch in name)
 
 
@@ -170,6 +177,8 @@ def load_manifest(path: Path) -> PluginManifest | None:
     ui_permissions = raw.get("ui_permissions") if isinstance(raw.get("ui_permissions"), dict) else {}
     resource_limits = raw.get("resource_limits") if isinstance(raw.get("resource_limits"), dict) else {}
     transport = str(raw.get("transport") or "local")
+    factory = str(raw.get("factory", "") or "")
+    pkg_dir = str(raw.get("pkg_dir", "") or path.resolve().parent)
 
     manifest = PluginManifest(
         name=str(name),
@@ -191,7 +200,7 @@ def load_manifest(path: Path) -> PluginManifest | None:
         provides_skills=provides_skills,
         provides_backends=provides_backends,
         activation=str(raw.get("activation", "") or "") or "deferred",
-        activation_events=list(raw.get("activationEvents", [])),
+        activation_events=list(raw.get("activationEvents") or raw.get("activation_events") or []),
         permissions=list(raw.get("permissions", [])),
         engines={k: str(v) for k, v in (raw.get("engines") or {}).items() if k in _ENGINE_KEYS},
         contributes=contributes,
@@ -202,6 +211,11 @@ def load_manifest(path: Path) -> PluginManifest | None:
         provides_hooks=provides_hooks,
         transport=transport,
         allow_local=bool(raw.get("allow_local", False)),
+        factory=factory,
+        pkg_dir=pkg_dir,
+        require_isolation=bool(raw.get("require_isolation", True)),
+        allow_unisolated=bool(raw.get("allow_unisolated", False)),
+        module_file=str(raw.get("module_file", "") or ""),
         endpoint=str(raw.get("endpoint", "")),
         resource_limits=resource_limits,
         danger_levels=danger_levels,

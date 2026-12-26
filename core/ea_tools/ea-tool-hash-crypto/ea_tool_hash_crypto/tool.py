@@ -35,7 +35,6 @@ import base64
 import hashlib
 import json
 import os
-from pathlib import Path
 from typing import Any
 
 from encre.pluginapi.fs import atomic_write, read_bytes

@@ -50,6 +50,8 @@ from encre.session.persistence import (
 )
 
 logger = logging.getLogger("encre.session")
+
+
 class SessionCheckpoints:
     """Mixin: checkpoint snapshots and time-travel for a session.
 
@@ -364,8 +366,6 @@ class SessionCheckpoints:
             removed_msgs: The message dicts the rollback is about to remove.
         """
         try:
-            from encre.improve.evolution.answer_lessons import get_shared_lesson_store
-
             rejected = [
                 str(m.get("content") or "")
                 for m in removed_msgs
@@ -373,6 +373,8 @@ class SessionCheckpoints:
             ]
             if not rejected:
                 return
+            from encre.improve.evolution.answer_lessons import get_shared_lesson_store
+
             # The request the removed exchange answered: the nearest user
             # message at or before the removed range.
             request_text = ""
@@ -386,9 +388,7 @@ class SessionCheckpoints:
                         request_text = str(m.get("content") or "")
                         break
             get_shared_lesson_store().record_rejection(
-                request_text,
-                "\n\n".join(rejected),
-                source="rollback",
+                request_text, "\n\n".join(rejected), source="rollback"
             )
         except Exception:
             logger.debug("[rollback] answer-rejection capture failed", exc_info=True)

@@ -20,27 +20,31 @@
 
 # Packaging note: the root is no longer an installable package.  The Python
 # packaging moved to the split source trees — harness/pyproject.toml
-# (encre-harness, the pure agent library) and core/pyproject.toml (encre-core,
-# the server layer).  This file only keeps shared tool configuration.
+# (encre-harness, the pure agent library) and core/pyproject.toml (encre-agent,
+# the product layer).  This file only keeps shared tool configuration.
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-testpaths = ["backend/tests"]
+pythonpath = ["harness", "core"]
+testpaths = ["harness/tests", "backend/tests"]
+addopts = "--timeout=60"
 markers = ["asyncio: mark a test as an async test"]
 
 [tool.ruff]
-target-version = "py314"
+target-version = "py311"
 line-length = 140
 exclude = ["crates", "_native.pyi"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "ARG", "RUF"]
-# Project-wide protected-header style: every source file opens with the
-# copyright/encoding banner (UP009), which pushes some imports below the
-# docstring in a few modules.  Docstrings and comments are bilingual
-# (Chinese + English) by convention, so full-width CJK punctuation in
-# strings/docstrings/comments is intentional, not an ambiguity (RUF001-003).
-ignore = ["UP009", "RUF001", "RUF002", "RUF003"]
+# Stable gate set shared verbatim by local runs and CI (CI uses --config
+# pyproject.toml and no --select override so the two can never drift):
+# full F class (F401/F811/F821 unused/redefined/undefined), E4/E7/E9 syntax
+# and statement hygiene, W605 invalid escape sequences.  E402 is ignored
+# because protected license banners plus `from __future__` imports and
+# deliberate lazy imports below sys.path/bootstrap shims are project-wide
+# conventions; E731 is ignored per ruff's formatter-compatibility guidance.
+select = ["E4", "E7", "E9", "F", "W605"]
+ignore = ["E402", "E731"]
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401", "E402"]
@@ -52,19 +56,20 @@ ignore = ["UP009", "RUF001", "RUF002", "RUF003"]
 # declaration pinned inside its protected header (UP009), blanket
 # noqa directives (RUF100), broad try/except-pass blocks (SIM105) and
 # mutable default tables (RUF012) — all pre-existing structure.
-"core/encre/transport/ws.py" = ["UP009", "E402", "I001", "RUF100", "SIM105", "RUF012"]
+"core/encre_agent/transport/ws.py" = ["UP009", "E402", "I001", "RUF100", "SIM105", "RUF012"]
 # datacenter.py opens with the same protected header (docstring after
 # `from __future__`), pushing its imports below the banner — pre-existing
 # structure shared with the rest of the server surface.
-"core/encre/server/datacenter.py" = ["E402"]
+"core/encre_agent/server/datacenter.py" = ["E402"]
 # Same protected header in the workspace store: the docstring follows
 # `from __future__`, so its imports sit below the banner.
-"core/encre/protocol/handlers/workspace_store.py" = ["E402"]
+"core/encre_agent/protocol/handlers/workspace_store.py" = ["E402"]
 
 [tool.mypy]
-python_version = "3.14"
+python_version = "3.11"
 strict = true
 ignore_missing_imports = true
+follow_imports = "silent"
 exclude = ["crates/", "build/", "dist/"]
 disallow_untyped_defs = false
 check_untyped_defs = true

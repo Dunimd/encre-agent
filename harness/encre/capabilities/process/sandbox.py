@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
@@ -58,7 +57,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from encre import native
+from encre import native_api as native
 
 try:
     from encre.logging_config import get_logger
@@ -152,7 +151,7 @@ def remap_tool_path(file_path: str) -> str:
     root are forced back into the allowed root by keeping only the
     filename.
     """
-    from encre.tools.runtime import _resolve_loop
+    from encre.capabilities._loop_context import _resolve_loop
     loop = _resolve_loop()
     if loop is None:
         return file_path
@@ -316,7 +315,7 @@ class _NativeConfined(ConfinedProcess):
     runs in a worker thread so the asyncio loop stays responsive).
     """
 
-    __slots__ = ("_session", "isolation", "capabilities", "pid")
+    __slots__ = ("_session", "capabilities", "isolation", "pid")
 
     def __init__(self, session: Any, isolation: str) -> None:
         self._session = session
@@ -362,7 +361,7 @@ class _PlainConfined(ConfinedProcess):
     ``isolation`` level is honestly ``"none"``.
     """
 
-    __slots__ = ("_proc", "isolation", "capabilities", "pid")
+    __slots__ = ("_proc", "capabilities", "isolation", "pid")
 
     def __init__(self, proc: asyncio.subprocess.Process) -> None:
         self._proc = proc
@@ -454,7 +453,7 @@ async def spawn_confined(
         workspace: Confinement root for all three platforms (Landlock,
             Seatbelt, AppContainer ACL).
     """
-    from encre import native as _native
+    from encre import native_api as _native
 
     if getattr(_native, "_HAS_NATIVE", False):
         session, level = await asyncio.to_thread(

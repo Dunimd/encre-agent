@@ -28,6 +28,7 @@ Split out of :mod:`encre.loop.phases.prompt` (which composes this mixin into ``P
 from __future__ import annotations
 
 from encre.logging_config import get_logger
+import asyncio
 import contextlib
 import hashlib
 import time
@@ -579,10 +580,10 @@ class PromptBuildMixin:
             # contract and must not inherit the parent's recalled context.
             if self.sub_agent_depth == 0:
                 try:
-                    memory_prompt = self._ctx_bldr.build_recall_prompt(prompt)
+                    memory_prompt = await asyncio.to_thread(self._ctx_bldr.build_recall_prompt, prompt)
                     if memory_prompt:
                         _supply(ContextSection.RETRIEVED_MEMORY, "Memory", memory_prompt)
-                    stable_prompt = self._ctx_bldr.build_stable_profile_prompt()
+                    stable_prompt = await asyncio.to_thread(self._ctx_bldr.build_stable_profile_prompt)
                     if stable_prompt:
                         _supply(ContextSection.BACKGROUND, "Self-Evolution", stable_prompt)
                 except Exception:
@@ -592,14 +593,14 @@ class PromptBuildMixin:
             # turn's user prompt, retrieved through the single recall path
             # (associative recall over the layered memory store).
             try:
-                memory_prompt = self._ctx_bldr.build_recall_prompt(prompt)
+                memory_prompt = await asyncio.to_thread(self._ctx_bldr.build_recall_prompt, prompt)
                 if memory_prompt:
                     _supply(ContextSection.RETRIEVED_MEMORY, "Memory", memory_prompt)
                 # Inject the stable self-evolution profile: high-confidence
                 # beliefs about the user, selected structurally by the engine's
                 # math (not query-driven) so month-old knowledge reaches every
                 # turn without depending on recall similarity.
-                stable_prompt = self._ctx_bldr.build_stable_profile_prompt()
+                stable_prompt = await asyncio.to_thread(self._ctx_bldr.build_stable_profile_prompt)
                 _is_firmiana_thread = str(getattr(self.session, "id", "")) == _features.FIRMIANA_SESSION_ID
                 _firmiana_persona = (
                     _features.persona_brief(bool(stable_prompt)) if _is_firmiana_thread else ""

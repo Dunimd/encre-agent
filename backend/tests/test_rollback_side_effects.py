@@ -49,7 +49,7 @@ import os
 import pytest
 
 from encre.config import EncreConfig
-from encre.file_store import install_storage
+from encre_agent.file_store import install_storage
 from encre.kernel.services import set_store
 from encre.memdir.judgment import MemoryCandidate
 from encre.memdir.layers import MemoryLayerStore
@@ -67,6 +67,17 @@ def _durable_store():
     install_storage()
     yield
     set_store(None)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_active_loop(monkeypatch):
+    """Keep earlier tests' global parent/active loop from overriding session roots."""
+    from encre.capabilities import _loop_context
+
+    monkeypatch.setattr(_loop_context, "_parent_loop", None)
+    token = _loop_context._current_loop.set(None)
+    yield
+    _loop_context._current_loop.reset(token)
 
 
 @pytest.fixture
@@ -241,7 +252,7 @@ def test_rollback_restores_a_session_files_dir_write(tmp_path, monkeypatch):
     monkeypatch.setenv("ENCRE_DATA_DIR", str(tmp_path / "data"))
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    os.chdir(str(elsewhere))
+    monkeypatch.chdir(elsewhere)
     config = EncreConfig()
     config.workspace = ""
     session = EncreSession(config)
@@ -294,7 +305,7 @@ def test_snapshots_survive_the_directory_round_trip(workspace):
 
 def test_snapshot_blob_is_encrypted_at_rest(workspace):
     """Rollback state is user content: never plaintext on disk."""
-    from encre.secure_io import is_encrypted
+    from encre_agent.secure_io import is_encrypted
 
     ws, config = workspace
     target = ws / "notes.md"

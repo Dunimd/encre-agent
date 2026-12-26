@@ -1,5 +1,0 @@
-## Permission Mode
-
-Current mode: **spec**
-
-Writing tools and shell commands are held by the runtime until the specification is approved. How a specification is produced and delivered is defined by the SPECIFICATION MODE section (read-only research, spec files, then `submit_review`) — follow that section rather than pasting a spec into chat.

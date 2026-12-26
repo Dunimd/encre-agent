@@ -591,3 +591,7 @@ class EncreHookSystem:
     def _dispatch_event(self, event: HookStartedEvent | HookResponseEvent) -> None:
         """Publish a hook lifecycle event onto the shared EventStream bus."""
         self._stream.publish(event)
+
+
+# Canonical architecture name (SPEC E.3): HookSystem is the single event-hook bus.
+HookSystem = EncreHookSystem

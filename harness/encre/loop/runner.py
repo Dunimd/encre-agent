@@ -21,42 +21,20 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""The agent loop runner: assembles the loop from mixins and drives the
-pluggable phase pipeline.
+"""The agent loop runner: assembles ``EncreLoop`` from mixins and drives the phase pipeline.
 
-``EncreLoop`` is the heart of the Encre backend: it drives a single
-conversational agent turn-by-turn, streaming model output and tool calls to the
-frontend while managing an extensive set of cross-cutting concerns. In
-addition to calling the model backend it orchestrates:
+``EncreLoop`` drives conversational turns while orchestrating tool execution
+(discovery, permission gating, safety, bounded concurrency), recovery
+(:class:`~encre.recovery.RecoveryEngine`), reactive/background compaction, goal
+and spec modes, skills and sub-agent delegation, stability guards, and session
+persistence/observability.
 
-* **Tool execution** -- discovery, permission gating, safety checks, streaming
-  pre-execution, and bounded concurrency.
-* **Recovery** -- a unified :class:`~encre.recovery.RecoveryEngine` that
-  classifies backend/tool errors and decides retry, fallback, compact, or
-  graceful-stop actions.
-* **Compaction** -- reactive and background context compaction to stay under
-  token budgets, with a frontend refresh flag.
-* **Goal / spec modes** -- a standing goal driven to done, and a reviewed
-  specification that gates implementation writes until approved.
-* **Skills & sub-agents** -- dynamic skill activation and delegation to
-  specialised sub-agent roles (researcher / executor / critic).
-* **Stability** -- token-budget "grace" calls, steer injections, and stuck-loop
-  detection.
-* **Persistence & observability** -- session metadata, OpenTelemetry tracing,
-  and turn summaries.
-
-The loop is intentionally a thin coordinator; fine-grained behaviour lives in
-the phase implementations (``encre.loop.phases.*``), the collaborator wiring
-(``encre.loop.wiring``), the control surface (``encre.loop.control``), the
-cross-phase helpers (``encre.loop.support``) and the manager objects those
-modules construct (``StateManager``, ``CommandManager``, ``ModeManager``,
-``SkillManager``, ``WorkingSetManager``, ``DelegationEngine`` and the
-``loop_stability`` helpers).  This module keeps only the run orchestration:
-the pluggable phase pipeline driver -- the loop iterates the
-:class:`~encre.loop.phase_registry.PhaseRegistry` built by the wiring and
-dispatches on the :class:`~encre.loop.phase_api.PhaseResult` each phase
-returns -- plus the turn-lifecycle bookkeeping (turn start events,
-checkpoints) and the post-loop finalisation.
+The loop is a thin coordinator: fine-grained behaviour lives in
+``encre.loop.phases.*``, ``encre.loop.wiring``, ``encre.loop.control`` and
+``encre.loop.support``.  This module keeps run orchestration: iterating the
+snapshotted :class:`~encre.loop.phase_registry.PhaseRegistry`, dispatching on
+each :class:`~encre.loop.phase_api.PhaseResult`, and turn-lifecycle bookkeeping
+(start events, checkpoints, post-loop finalisation).
 """
 
 import asyncio
@@ -103,9 +81,16 @@ from encre.loop.turn_ctx import TurnContext
 from encre.loop.turn_state.state import LoopTurnState
 from encre.loop.turn_state.transition import TurnTransition
 from encre.loop.wiring import _LoopWiringMixin
-from encre.tracing import begin_turn_trace, end_turn_trace
 from encre.utils.loop_helpers import build_turn_resume_instruction
-from encre.utils.types import AgentEvent, Finish, create_finish, create_system_message
+from encre.utils.types import (
+    AgentEvent,
+    Finish,
+    TextDelta,
+    ToolCallStart,
+    ToolResult,
+    create_finish,
+    create_system_message,
+)
 
 logger = get_logger(__name__)
 
@@ -204,15 +189,13 @@ class EncreLoop(
         custom_instructions: str = "",
         slash_command_mode: str = "",
         slash_commands: list[dict[str, Any]] | None = None,
+        output_schema: dict | type | None = None,
     ) -> AsyncGenerator[AgentEvent]:
         """Run a single agent turn and stream its events to the caller.
 
-        Sets this loop as the "active loop" for context-aware tools (so nested
-        sub-agents see the correct registry/session/workspace), delegates to
-        :meth:`_run_impl`, and -- whether the run finishes normally or is torn
-        down by an exception or a hard cancel -- guarantees that any orphaned
-        tool-use left by an interrupted tool execution is finalized so the
-        persisted session history stays self-consistent.
+        Sets this loop as the active loop, delegates to :meth:`_run_impl`, and always
+        finalizes any orphaned tool-use left by an interrupted execution (even on error
+        or hard cancel) so persisted session history stays self-consistent.
 
         Args:
             prompt: The user prompt for this turn.
@@ -222,12 +205,10 @@ class EncreLoop(
             slash_commands: Optional slash-command definitions.
 
         Yields:
-            :class:`~encre.utils.types.AgentEvent` items (text deltas, tool
-            events, finish, etc.).
+            :class:`~encre.utils.types.AgentEvent` items.
 
         Raises:
-            Propagates unexpected exceptions after the cleanup ``finally`` block
-            has run.
+            Propagates unexpected exceptions after cleanup has run.
         """
         if self.backend is None:
             logger.warning("Agent run requested but no backend configured")
@@ -250,47 +231,100 @@ class EncreLoop(
             yield create_finish("error", error=str(exc))
             return
 
-        heartbeat = asyncio.create_task(self._heartbeat_execution(claim))
+        schema_dict: dict[str, Any] | None = None
+        if output_schema is not None:
+            from encre.backends.structured import normalize_output_schema
+
+            schema_dict = normalize_output_schema(output_schema)
+
+        from dataclasses import replace
+
+        from encre.execution.scope import execution_fence_scope
+
         final_status = ExecutionStatus.COMPLETED
         final_error = ""
+        prev_active_schema = getattr(self, "_active_output_schema", None)
+        self._active_output_schema = schema_dict
+        self.last_structured_output = None
+        self.structured_text_override = ""
+        answer_parts: list[str] = []
         try:
             # A saved session can be attached to this loop after construction.
             self._bind_session_sidecars()
             run_cancel = asyncio.Event()
             self._cancel_event = run_cancel
             self._mode_mgr.rebind_cancel_event(run_cancel)
-            try:
-                async for event in self._run_owned(
-                    prompt,
-                    system_prompt,
-                    custom_instructions,
-                    slash_command_mode,
-                    slash_commands,
-                ):
-                    if isinstance(event, Finish):
-                        reason = str(event.reason)
-                        if reason == "cancelled":
-                            final_status = ExecutionStatus.CANCELLED
-                        elif reason == "error":
-                            final_status = ExecutionStatus.FAILED
-                            final_error = str(event.error or "agent run failed")
-                    yield event
-            except GeneratorExit:
-                final_status = ExecutionStatus.CANCELLED
-                final_error = "consumer closed the event stream"
-                raise
-            except asyncio.CancelledError:
-                final_status = ExecutionStatus.CANCELLED
-                final_error = "agent run cancelled"
-                raise
-            except BaseException as exc:
-                final_status = ExecutionStatus.FAILED
-                final_error = f"{type(exc).__name__}: {exc}"
-                raise
+            with execution_fence_scope(self.execution_kernel, claim) as fence_ctx:
+                heartbeat = asyncio.create_task(
+                    self._heartbeat_execution(claim, fence_ctx)
+                )
+                try:
+                    async for event in self._run_owned(
+                        prompt,
+                        system_prompt,
+                        custom_instructions,
+                        slash_command_mode,
+                        slash_commands,
+                    ):
+                        if isinstance(event, TextDelta):
+                            answer_parts.append(event.text)
+                        elif isinstance(event, (ToolCallStart, ToolResult)):
+                            answer_parts.clear()
+                        if isinstance(event, Finish):
+                            reason = str(event.reason)
+                            if reason == "cancelled":
+                                final_status = ExecutionStatus.CANCELLED
+                            elif reason == "error":
+                                final_status = ExecutionStatus.FAILED
+                                final_error = str(event.error or "agent run failed")
+                            if (
+                                schema_dict is not None
+                                and event.reason == "stop"
+                                and not event.error
+                                and not run_cancel.is_set()
+                            ):
+                                value, verror, cjson = await self._resolve_structured_output(
+                                    "".join(answer_parts),
+                                    schema_dict,
+                                    output_schema,
+                                    prompt,
+                                )
+                                if not verror:
+                                    self.last_structured_output = value
+                                    self.structured_text_override = cjson
+                                    event = replace(event, structured_output=value)
+                                else:
+                                    final_status = ExecutionStatus.FAILED
+                                    final_error = verror
+                                    event = replace(
+                                        event,
+                                        reason="error",
+                                        error=verror,
+                                        error_code="structured_output_invalid",
+                                        error_category="validation",
+                                    )
+                        yield event
+                except GeneratorExit:
+                    final_status = ExecutionStatus.CANCELLED
+                    final_error = "consumer closed the event stream"
+                    raise
+                except asyncio.CancelledError:
+                    final_status = ExecutionStatus.CANCELLED
+                    final_error = "agent run cancelled"
+                    raise
+                except BaseException as exc:
+                    final_status = ExecutionStatus.FAILED
+                    final_error = f"{type(exc).__name__}: {exc}"
+                    raise
+                finally:
+                    heartbeat.cancel()
+                    with contextlib.suppress(BaseException):
+                        await heartbeat
         finally:
-            heartbeat.cancel()
-            with contextlib.suppress(BaseException):
-                await heartbeat
+            self._active_output_schema = prev_active_schema
+            if final_status is ExecutionStatus.COMPLETED and "fence_ctx" in locals() and fence_ctx.lost:
+                final_status = ExecutionStatus.CANCELLED
+                final_error = fence_ctx.lost_reason or "execution lease lost"
             try:
                 await asyncio.to_thread(
                     self.execution_kernel.settle,
@@ -304,6 +338,71 @@ class EncreLoop(
                     execution_id,
                 )
 
+    async def _resolve_structured_output(
+        self,
+        text: str,
+        schema_dict: dict[str, Any],
+        schema_type: Any,
+        prompt: str,
+    ) -> tuple[Any, str, str]:
+        """Validate final answer and run at most ONE corrective model call.
+
+        Returns ``(value, error_text, canonical_json)``.  ``error_text`` is empty
+        on success (either initial or corrected).  Never loops more than once.
+        """
+        from encre.backends.structured import (
+            schema_system_instruction,
+            validate_structured_text,
+        )
+
+        value, error_text, cjson = validate_structured_text(
+            text, schema_dict, schema_type=schema_type
+        )
+        if not error_text:
+            return value, "", cjson
+
+        first_error = error_text
+        gateway = self._get_model_port(self.backend)
+        correction_messages = [
+            {"role": "system", "content": schema_system_instruction(schema_dict)},
+            {"role": "user", "content": prompt},
+            {"role": "assistant", "content": text or "(empty response)"},
+            {
+                "role": "user",
+                "content": (
+                    "Your previous answer failed JSON Schema validation with the "
+                    f"following specific errors:\n{error_text}\n"
+                    "Return ONLY the corrected JSON value that fixes these errors. "
+                    "Do not include markdown fences or explanations."
+                ),
+            },
+        ]
+        try:
+            corrected = await asyncio.wait_for(
+                gateway.complete(
+                    correction_messages,
+                    max_tokens=4096,
+                    output_schema=schema_dict,
+                ),
+                timeout=120.0,
+            )
+        except Exception as exc:
+            msg = (
+                f"Structured output correction call failed ({type(exc).__name__}: {exc}); "
+                f"initial validation errors: {first_error}"
+            )
+            return None, msg[:1500], ""
+
+        value2, error2, cjson2 = validate_structured_text(
+            corrected, schema_dict, schema_type=schema_type
+        )
+        if not error2:
+            return value2, "", cjson2
+        msg = (
+            "Structured output failed schema validation after one corrective attempt.\n"
+            f"Final validation errors:\n{error2}"
+        )
+        return None, msg[:1500], ""
 
     async def _run_owned(
         self,
@@ -397,7 +496,7 @@ class EncreLoop(
             reset_active_loop(_loop_token)
             # Settle the turn trace span on every teardown path (normal
             # completion, GeneratorExit, exception, hard cancel).
-            end_turn_trace()
+            self._emit_event("turn_trace_ended", {"end_time_ns": time.time_ns()})
 
     async def _run_impl(
         self,
@@ -407,38 +506,24 @@ class EncreLoop(
         slash_command_mode: str = "",
         slash_commands: list[dict[str, Any]] | None = None,
     ) -> AsyncGenerator[AgentEvent]:
-        """Execute one agent turn; the pluggable phase-pipeline driver.
+        """Execute one agent turn through the pluggable phase pipeline.
 
-        For a single user prompt it resets the per-run recovery/loop state,
-        then runs the phases registered on ``self.phase_registry``:
+        Resets per-run recovery/loop state, runs run-scoped phases once
+        (``system_prompt`` -> ``session_start``), then runs the turn-scoped pipeline
+        each iteration (``pre_model_compact`` -> ``model`` -> ``post_stream`` ->
+        ``prepare_tools`` -> ``execute_tools`` -> ``secondary_tools`` ->
+        ``post_tool_compact`` -> ``end_of_turn``).
 
-        * the **run-scoped** phases execute once, before the turn loop
-          (``system_prompt`` -> ``session_start``);
-        * every turn iteration then executes the **turn-scoped** pipeline in
-          registration order (``pre_model_compact`` -> ``model`` ->
-          ``post_stream`` -> ``prepare_tools`` -> ``execute_tools`` ->
-          ``secondary_tools`` -> ``post_tool_compact`` -> ``end_of_turn``).
-
-        Phases share state through the :class:`~encre.loop.turn_ctx.TurnContext`
-        and return a :class:`~encre.loop.phase_api.PhaseResult` the runner
-        dispatches on.  The actions encode the exact control-flow branches
-        the original monolith expressed inline:
-
-        * ``END_TURN`` -- skip the remaining phases, start the next turn
-          iteration (mirrors ``continue``);
-        * ``END_RUN`` -- skip the remaining phases and leave the turn loop
-          (mirrors ``break``);
-        * ``EXIT`` -- terminate the whole run immediately (mirrors
-          :class:`~encre.loop.turn_ctx.TurnExit`: ``return`` from inside the
-          monolithic loop, skipping the post-loop finalisation).
-
-        The pipeline is snapshotted when the run starts, so registry
-        mutations take effect on the next ``run()``.
+        Phases share state via :class:`~encre.loop.turn_ctx.TurnContext` and return
+        :class:`~encre.loop.phase_api.PhaseResult`: ``END_TURN`` skips to the next
+        iteration (``continue``), ``END_RUN`` leaves the turn loop (``break``), and
+        ``EXIT`` terminates the whole run immediately (skipping post-loop finalisation,
+        like :class:`~encre.loop.turn_ctx.TurnExit`).  Registry mutations apply to the
+        next ``run()``.
 
         Args:
             prompt: The user prompt for this turn.
-            system_prompt: Optional override; when ``None`` the full system
-                prompt is built and cached.
+            system_prompt: Optional override; ``None`` builds and caches the default.
             custom_instructions: Extra instructions appended to the context.
             slash_command_mode: Optional initial slash-command mode.
             slash_commands: Optional slash-command definitions.
@@ -453,6 +538,11 @@ class EncreLoop(
             slash_command_mode,
             slash_commands,
         )
+        t.bind_mode_manager(self._mode_mgr)
+        if slash_command_mode:
+            # An explicit run(..., slash_command_mode=...) switches the loop's
+            # authoritative RunMode through the single transition entry point.
+            self.set_run_mode(slash_command_mode)
 
         # Reset per-run recovery state via the unified recovery engine.
         self.recovery_engine.reset_for_new_turn()
@@ -552,8 +642,12 @@ class EncreLoop(
             self._fallback_tried.clear()
             # Turn-scoped trace correlation: every llm.*/tool.* span emitted
             # inside this turn becomes a child of the turn span and carries
-            # session.id/turn attributes (see encre.tracing).
-            begin_turn_trace(self.session.id or "", self.session.turn_count)
+            # session.id/turn attributes (spans created by telemetry subscriber).
+            self._emit_event("turn_trace_started", {
+                "session_id": self.session.id or "",
+                "turn": self.session.turn_count,
+                "start_time_ns": time.time_ns(),
+            })
             _t_ts = time.time()
             await self.hook_system.emit_turn_start(self.session.turn_count)
             self.event_stream.publish(TurnStarted(turn=self.session.turn_count))

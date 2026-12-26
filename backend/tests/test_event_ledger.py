@@ -36,7 +36,7 @@ import asyncio
 from pathlib import Path
 
 from encre.events.ledger import EventSourcedBus, LedgerEvent
-from encre.secure_io import read_jsonl
+from encre_agent.secure_io import read_jsonl
 
 
 def _publish(

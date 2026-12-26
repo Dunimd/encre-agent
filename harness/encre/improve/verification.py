@@ -1080,7 +1080,9 @@ class SkillVerifier:
             disabled = self._skills_dir / f"{artifact.name}.md.disabled"
             if disabled.exists():
                 with contextlib.suppress(OSError):
-                    disabled.unlink()
+                    from encre.capabilities.fs import remove
+
+                    remove(disabled)
             write_text(
                 self._active_md_path(artifact),
                 self._render_md(artifact, SkillStatus.ACTIVE),
@@ -1094,6 +1096,8 @@ class SkillVerifier:
         if not path.is_file():
             return
         try:
-            path.replace(path.with_suffix(".md.disabled"))
+            from encre.capabilities.fs import rename
+
+            rename(str(path), str(path.with_suffix(".md.disabled")))
         except OSError:
             logger.warning("Failed to disable skill markdown %s", path, exc_info=True)

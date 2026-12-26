@@ -20,18 +20,6 @@
       "kind": "class",
       "signature": "(values:VAR_POSITIONAL)"
     },
-    "AssistantBoundary": {
-      "kind": "class",
-      "signature": "()->None"
-    },
-    "BASE_TOOLS": {
-      "kind": "data",
-      "signature": ""
-    },
-    "BUILTIN_SLASH_COMMANDS": {
-      "kind": "data",
-      "signature": ""
-    },
     "Backend": {
       "kind": "class",
       "signature": "()"
@@ -60,89 +48,25 @@
       "kind": "class",
       "signature": "(name:POSITIONAL_OR_KEYWORD,title:POSITIONAL_OR_KEYWORD,description:POSITIONAL_OR_KEYWORD,kind:POSITIONAL_OR_KEYWORD,icon:POSITIONAL_OR_KEYWORD='wand-2',argument_hint:POSITIONAL_OR_KEYWORD='',prompt_body:POSITIONAL_OR_KEYWORD='',source:POSITIONAL_OR_KEYWORD=<CommandSource.BUNDLED: 'bundled'>,file_path:POSITIONAL_OR_KEYWORD='',availability:POSITIONAL_OR_KEYWORD=())->None"
     },
-    "CommitmentWatcher": {
+    "DelegationPort": {
       "kind": "class",
-      "signature": "(scheduler:POSITIONAL_OR_KEYWORD,push_gateways:POSITIONAL_OR_KEYWORD=None,agent_config:POSITIONAL_OR_KEYWORD=None)->None"
-    },
-    "CompactNotification": {
-      "kind": "class",
-      "signature": "(old_count:POSITIONAL_OR_KEYWORD,new_count:POSITIONAL_OR_KEYWORD,old_tokens:POSITIONAL_OR_KEYWORD,new_tokens:POSITIONAL_OR_KEYWORD,notice_id:POSITIONAL_OR_KEYWORD='',anchor_id:POSITIONAL_OR_KEYWORD='')->None"
-    },
-    "DEFAULT_RETRY_CONFIG": {
-      "kind": "data",
-      "signature": ""
-    },
-    "DelegationGoalExecutor": {
-      "kind": "class",
-      "signature": "(delegation:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "DisabledThinking": {
-      "kind": "class",
-      "signature": "(enabled:POSITIONAL_OR_KEYWORD=False,level:POSITIONAL_OR_KEYWORD='')->None"
-    },
-    "EmbeddingResponse": {
-      "kind": "class",
-      "signature": "(object:POSITIONAL_OR_KEYWORD='list',data:POSITIONAL_OR_KEYWORD=<default>,model:POSITIONAL_OR_KEYWORD='',usage:POSITIONAL_OR_KEYWORD=<default>,provider:POSITIONAL_OR_KEYWORD='')->None"
-    },
-    "EmbeddingResult": {
-      "kind": "class",
-      "signature": "(index:POSITIONAL_OR_KEYWORD=0,embedding:POSITIONAL_OR_KEYWORD=<default>,object:POSITIONAL_OR_KEYWORD='embedding',model:POSITIONAL_OR_KEYWORD='')->None"
+      "signature": "(args:VAR_POSITIONAL,kwargs:VAR_KEYWORD)"
     },
     "EncreAgent": {
       "kind": "class",
       "signature": "(config:POSITIONAL_OR_KEYWORD=None,tool_registry:POSITIONAL_OR_KEYWORD=None,hook_system:POSITIONAL_OR_KEYWORD=None,memory_system:POSITIONAL_OR_KEYWORD=None,profile_system:POSITIONAL_OR_KEYWORD=None,soul_system:POSITIONAL_OR_KEYWORD=None,skill_registry:POSITIONAL_OR_KEYWORD=None,command_registry:POSITIONAL_OR_KEYWORD=None,safety:POSITIONAL_OR_KEYWORD=None,recovery:POSITIONAL_OR_KEYWORD=None,plugin_registry:POSITIONAL_OR_KEYWORD=None,feedback:POSITIONAL_OR_KEYWORD=None,mode:POSITIONAL_OR_KEYWORD=None,defer_plugins:POSITIONAL_OR_KEYWORD=False)->None"
     },
-    "EncreBlackboard": {
-      "kind": "class",
-      "signature": "()->None"
-    },
-    "EncreCommandRegistry": {
-      "kind": "class",
-      "signature": "()->None"
-    },
     "EncreConfig": {
       "kind": "class",
       "signature": "(model:POSITIONAL_OR_KEYWORD='',host:POSITIONAL_OR_KEYWORD='localhost',port:POSITIONAL_OR_KEYWORD=8000,api_key:POSITIONAL_OR_KEYWORD='',base_url:POSITIONAL_OR_KEYWORD='',max_tokens:POSITIONAL_OR_KEYWORD=4096,max_turns:POSITIONAL_OR_KEYWORD=0,tool_result_max_chars:POSITIONAL_OR_KEYWORD=80000,permission_mode:POSITIONAL_OR_KEYWORD='auto',tool_timeout_seconds:POSITIONAL_OR_KEYWORD=300.0,trust_project_hooks:POSITIONAL_OR_KEYWORD=False,slash_command_mode:POSITIONAL_OR_KEYWORD='',active_command:POSITIONAL_OR_KEYWORD=None,sandbox_enabled:POSITIONAL_OR_KEYWORD=True,fetch_domain_policy:POSITIONAL_OR_KEYWORD=<default>,fetch_domain_default:POSITIONAL_OR_KEYWORD='allow',workspace:POSITIONAL_OR_KEYWORD='',session_max_age_hours:POSITIONAL_OR_KEYWORD=24.0,thinking_config:POSITIONAL_OR_KEYWORD=None,backend_type:POSITIONAL_OR_KEYWORD='',backend_kwargs:POSITIONAL_OR_KEYWORD=<default>,enable_prompt_caching:POSITIONAL_OR_KEYWORD=True,enable_streaming_tool_execution:POSITIONAL_OR_KEYWORD=True,enable_multi_stage_compact:POSITIONAL_OR_KEYWORD=True,enable_unified_recovery:POSITIONAL_OR_KEYWORD=True,enable_context_collapse:POSITIONAL_OR_KEYWORD=True,enable_project_rules:POSITIONAL_OR_KEYWORD=True,enable_file_watcher:POSITIONAL_OR_KEYWORD=False,fallback_model:POSITIONAL_OR_KEYWORD='',fallback_base_url:POSITIONAL_OR_KEYWORD='',fallback_api_key:POSITIONAL_OR_KEYWORD='',fallback_backend_type:POSITIONAL_OR_KEYWORD='',classifier_model:POSITIONAL_OR_KEYWORD='',default_slot_tokens:POSITIONAL_OR_KEYWORD=0,thinking_prefill_enabled:POSITIONAL_OR_KEYWORD=False,token_budget:POSITIONAL_OR_KEYWORD=0,enable_global_rules:POSITIONAL_OR_KEYWORD=True,checkpoint_max_count:POSITIONAL_OR_KEYWORD=10,telemetry_enabled:POSITIONAL_OR_KEYWORD=True,log_level:POSITIONAL_OR_KEYWORD='INFO',active_model_index:POSITIONAL_OR_KEYWORD=0,providers:POSITIONAL_OR_KEYWORD=<default>,target_model_ids:POSITIONAL_OR_KEYWORD=<default>,workspace_pool_state:POSITIONAL_OR_KEYWORD='off',mcp_servers:POSITIONAL_OR_KEYWORD=<default>,enabled_skills:POSITIONAL_OR_KEYWORD=<default>,tool_pin:POSITIONAL_OR_KEYWORD=<default>,system_prompt:POSITIONAL_OR_KEYWORD='',default_specialty:POSITIONAL_OR_KEYWORD='general',language:POSITIONAL_OR_KEYWORD='en',language_preference:POSITIONAL_OR_KEYWORD='auto',sub_agent_language_preference:POSITIONAL_OR_KEYWORD='auto',timezone:POSITIONAL_OR_KEYWORD='system',date_format:POSITIONAL_OR_KEYWORD='YYYY-MM-DD',time_format:POSITIONAL_OR_KEYWORD='24h',default_link_behavior:POSITIONAL_OR_KEYWORD='ask',auto_expand:POSITIONAL_OR_KEYWORD=True,tool_timeline_mode:POSITIONAL_OR_KEYWORD='standard',sub_agent_auto_open_view:POSITIONAL_OR_KEYWORD=True,automation_auto_open_view:POSITIONAL_OR_KEYWORD=False,assist_tiles:POSITIONAL_OR_KEYWORD='',goal_mode_max_turns:POSITIONAL_OR_KEYWORD=-1,spec_mode_max_turns:POSITIONAL_OR_KEYWORD=-1,task_complete_notify:POSITIONAL_OR_KEYWORD=True,prevent_sleep:POSITIONAL_OR_KEYWORD=False,branch_prefix:POSITIONAL_OR_KEYWORD='ea/',force_push:POSITIONAL_OR_KEYWORD=False,commit_message_instruction:POSITIONAL_OR_KEYWORD='',worktree_isolation:POSITIONAL_OR_KEYWORD=False,shortcut_send_mode:POSITIONAL_OR_KEYWORD='enter',default_search_engine:POSITIONAL_OR_KEYWORD='bing',default_search_engine_url:POSITIONAL_OR_KEYWORD='https://www.bing.com/search?q={query}',startup_session_mode:POSITIONAL_OR_KEYWORD='normal',startup_session_behavior:POSITIONAL_OR_KEYWORD='new',terminal_font_size:POSITIONAL_OR_KEYWORD=13,terminal_cursor_blink:POSITIONAL_OR_KEYWORD=True,terminal_scrollback:POSITIONAL_OR_KEYWORD=10000,terminal_font_family:POSITIONAL_OR_KEYWORD='default',terminal_line_height:POSITIONAL_OR_KEYWORD=1.3,terminal_cursor_style:POSITIONAL_OR_KEYWORD='bar',terminal_cursor_inactive:POSITIONAL_OR_KEYWORD='outline',terminal_bold_bright:POSITIONAL_OR_KEYWORD=True,terminal_bell:POSITIONAL_OR_KEYWORD='visual',terminal_copy_on_select:POSITIONAL_OR_KEYWORD=False,terminal_right_click:POSITIONAL_OR_KEYWORD='menu',terminal_cols_mode:POSITIONAL_OR_KEYWORD='auto',terminal_shell:POSITIONAL_OR_KEYWORD='auto',terminal_start_dir:POSITIONAL_OR_KEYWORD='home',terminal_cursor_width:POSITIONAL_OR_KEYWORD=1,terminal_font_weight:POSITIONAL_OR_KEYWORD='normal',terminal_letter_spacing:POSITIONAL_OR_KEYWORD=0,terminal_min_contrast:POSITIONAL_OR_KEYWORD=1,terminal_convert_eol:POSITIONAL_OR_KEYWORD=False,terminal_word_separator:POSITIONAL_OR_KEYWORD='  ()[]{}\",\\'`',editor_font_size:POSITIONAL_OR_KEYWORD=13,editor_word_wrap:POSITIONAL_OR_KEYWORD=False,editor_minimap:POSITIONAL_OR_KEYWORD=False,editor_line_numbers:POSITIONAL_OR_KEYWORD=True,editor_tab_size:POSITIONAL_OR_KEYWORD=4,editor_detect_indentation:POSITIONAL_OR_KEYWORD=True,editor_render_whitespace:POSITIONAL_OR_KEYWORD='selection',editor_cursor_blink:POSITIONAL_OR_KEYWORD=True,editor_font_ligatures:POSITIONAL_OR_KEYWORD=False,editor_sticky_scroll:POSITIONAL_OR_KEYWORD=True,editor_auto_save:POSITIONAL_OR_KEYWORD=False,editor_tab_indent:POSITIONAL_OR_KEYWORD='indent',editor_use_spaces:POSITIONAL_OR_KEYWORD=True,editor_word_wrap_column:POSITIONAL_OR_KEYWORD=80,editor_folding:POSITIONAL_OR_KEYWORD=True,editor_glyph_margin:POSITIONAL_OR_KEYWORD=False,editor_format_on_paste:POSITIONAL_OR_KEYWORD=False,editor_rulers:POSITIONAL_OR_KEYWORD=True,editor_cursor_style:POSITIONAL_OR_KEYWORD='line',editor_cursor_blinking:POSITIONAL_OR_KEYWORD='smooth',review_split_view:POSITIONAL_OR_KEYWORD=False,review_collapse_unified:POSITIONAL_OR_KEYWORD=False,review_wrap:POSITIONAL_OR_KEYWORD=False,review_word_diff:POSITIONAL_OR_KEYWORD=False,review_hide_whitespace:POSITIONAL_OR_KEYWORD=False,review_full_file:POSITIONAL_OR_KEYWORD=True,review_default_filter:POSITIONAL_OR_KEYWORD='all',review_max_lines:POSITIONAL_OR_KEYWORD=4000,browser_homepage:POSITIONAL_OR_KEYWORD='search',browser_record_history:POSITIONAL_OR_KEYWORD=True,browser_do_not_track:POSITIONAL_OR_KEYWORD=False,browser_deny_site_permissions:POSITIONAL_OR_KEYWORD=False,browser_block_popups:POSITIONAL_OR_KEYWORD=False,browser_zoom_percent:POSITIONAL_OR_KEYWORD=75,browser_ask_before_download:POSITIONAL_OR_KEYWORD=True,browser_download_dir:POSITIONAL_OR_KEYWORD='default',browser_block_third_party_cookies:POSITIONAL_OR_KEYWORD=False,browser_fresh_session:POSITIONAL_OR_KEYWORD=False,browser_force_light_page:POSITIONAL_OR_KEYWORD=True,browser_identity:POSITIONAL_OR_KEYWORD='desktop',browser_history_limit:POSITIONAL_OR_KEYWORD=5000,theme:POSITIONAL_OR_KEYWORD='system',theme_skin:POSITIONAL_OR_KEYWORD='ink',account_display_name:POSITIONAL_OR_KEYWORD='',esd_sidebar_launcher:POSITIONAL_OR_KEYWORD=True,browser_autosave_credentials:POSITIONAL_OR_KEYWORD=True,model_pool_fallback_enabled:POSITIONAL_OR_KEYWORD=True,model_pool_enabled:POSITIONAL_OR_KEYWORD=True,model_pool_cycle_order:POSITIONAL_OR_KEYWORD=<default>,model_pool_cooldown_ms:POSITIONAL_OR_KEYWORD=-1,model_pool_recycle_wait_ms:POSITIONAL_OR_KEYWORD=-1,model_pool_max_fallbacks:POSITIONAL_OR_KEYWORD=-1,agents:POSITIONAL_OR_KEYWORD=<default>,active_agent_index:POSITIONAL_OR_KEYWORD=-1,sub_agents:POSITIONAL_OR_KEYWORD=<default>,current_tool_policy:POSITIONAL_OR_KEYWORD='all',dangerous_command_patterns:POSITIONAL_OR_KEYWORD=<default>,adapter_configs:POSITIONAL_OR_KEYWORD=<default>,tracing_enabled:POSITIONAL_OR_KEYWORD=False,tracing_endpoint:POSITIONAL_OR_KEYWORD='',tracing_service_name:POSITIONAL_OR_KEYWORD='encre',telemetry_otlp_enabled:POSITIONAL_OR_KEYWORD=False,telemetry_otlp_endpoint:POSITIONAL_OR_KEYWORD='',telemetry_otlp_service_name:POSITIONAL_OR_KEYWORD='encre-harness',telemetry_otlp_export_interval_seconds:POSITIONAL_OR_KEYWORD=30,permission_settings:POSITIONAL_OR_KEYWORD=<default>,permissions:POSITIONAL_OR_KEYWORD=<default>,device_context_enabled:POSITIONAL_OR_KEYWORD=True,device_context_cache_ttl:POSITIONAL_OR_KEYWORD=86400,device_permissions:POSITIONAL_OR_KEYWORD=<default>,network_proxy_mode:POSITIONAL_OR_KEYWORD='system',network_proxy_scheme:POSITIONAL_OR_KEYWORD='http',network_proxy_host:POSITIONAL_OR_KEYWORD='',network_proxy_port:POSITIONAL_OR_KEYWORD=0,network_proxy_username:POSITIONAL_OR_KEYWORD='',network_proxy_password:POSITIONAL_OR_KEYWORD='',network_proxy_bypass:POSITIONAL_OR_KEYWORD='')->None"
     },
-    "EncreEvolutionLearner": {
+    "EncreGoalLoop": {
       "kind": "class",
-      "signature": "(storage_path:POSITIONAL_OR_KEYWORD=None)->None"
-    },
-    "EncreFeedbackLearner": {
-      "kind": "class",
-      "signature": "(storage_path:POSITIONAL_OR_KEYWORD=None)->None"
-    },
-    "EncreGitRepo": {
-      "kind": "class",
-      "signature": "(workspace:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "EncreGoalRunner": {
-      "kind": "class",
-      "signature": "(config:POSITIONAL_OR_KEYWORD,executor:POSITIONAL_OR_KEYWORD=None)->None"
-    },
-    "EncreLibraryManager": {
-      "kind": "class",
-      "signature": "(data_dir:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "EncreMetaCognition": {
-      "kind": "class",
-      "signature": "()->None"
-    },
-    "EncreReflexLoop": {
-      "kind": "class",
-      "signature": "(enabled:POSITIONAL_OR_KEYWORD=True)->None"
-    },
-    "EncreRollbackGit": {
-      "kind": "class",
-      "signature": "()->None"
+      "signature": "(agent:POSITIONAL_OR_KEYWORD=None,description:POSITIONAL_OR_KEYWORD='',success_criteria:POSITIONAL_OR_KEYWORD='',max_attempts:POSITIONAL_OR_KEYWORD=20,timeout_seconds:POSITIONAL_OR_KEYWORD=3600,executor:POSITIONAL_OR_KEYWORD=None,config:KEYWORD_ONLY=None)->None"
     },
     "EncreSDK": {
       "kind": "class",
       "signature": "(session:POSITIONAL_OR_KEYWORD,tools:POSITIONAL_OR_KEYWORD=None,mode:KEYWORD_ONLY=None,register_builtins:KEYWORD_ONLY=True,hook_system:KEYWORD_ONLY=None,safety:KEYWORD_ONLY=None,memory_system:KEYWORD_ONLY=None,profile_system:KEYWORD_ONLY=None,soul_system:KEYWORD_ONLY=None,skill_registry:KEYWORD_ONLY=None,telemetry:KEYWORD_ONLY=None,evolution:KEYWORD_ONLY=None,recovery:KEYWORD_ONLY=None,feedback:KEYWORD_ONLY=None)->None"
-    },
-    "EncreSSRFGuard": {
-      "kind": "class",
-      "signature": "()->None"
     },
     "EncreScheduler": {
       "kind": "class",
@@ -152,25 +76,9 @@
       "kind": "class",
       "signature": "(config:POSITIONAL_OR_KEYWORD)->None"
     },
-    "EncreSpecEngine": {
-      "kind": "class",
-      "signature": "(spec_prompt:POSITIONAL_OR_KEYWORD=None)->None"
-    },
-    "EncreSwarmSession": {
-      "kind": "class",
-      "signature": "(agent:POSITIONAL_OR_KEYWORD,goal:POSITIONAL_OR_KEYWORD='',max_concurrent:POSITIONAL_OR_KEYWORD=5,enable_reviewer:POSITIONAL_OR_KEYWORD=True,timeout_seconds:POSITIONAL_OR_KEYWORD=3600.0,delegate:POSITIONAL_OR_KEYWORD=None)->None"
-    },
     "EncreTaskPlanner": {
       "kind": "class",
       "signature": "()->None"
-    },
-    "EncreTelemetry": {
-      "kind": "class",
-      "signature": "(enabled:POSITIONAL_OR_KEYWORD=True,session_id:POSITIONAL_OR_KEYWORD='',parent_session_id:POSITIONAL_OR_KEYWORD='',otlp_config:POSITIONAL_OR_KEYWORD=None)->None"
-    },
-    "EngineRequester": {
-      "kind": "class",
-      "signature": "(timeout_s:KEYWORD_ONLY=300.0,on_request:KEYWORD_ONLY=None,on_progress:KEYWORD_ONLY=None,emit:KEYWORD_ONLY=None)->None"
     },
     "ErrorKind": {
       "kind": "class",
@@ -194,7 +102,7 @@
     },
     "Finish": {
       "kind": "class",
-      "signature": "(reason:POSITIONAL_OR_KEYWORD,usage:POSITIONAL_OR_KEYWORD=None,error:POSITIONAL_OR_KEYWORD=None,error_code:POSITIONAL_OR_KEYWORD='',error_category:POSITIONAL_OR_KEYWORD='',compacted:POSITIONAL_OR_KEYWORD=False,context_usage:POSITIONAL_OR_KEYWORD=None)->None"
+      "signature": "(reason:POSITIONAL_OR_KEYWORD,usage:POSITIONAL_OR_KEYWORD=None,error:POSITIONAL_OR_KEYWORD=None,error_code:POSITIONAL_OR_KEYWORD='',error_category:POSITIONAL_OR_KEYWORD='',compacted:POSITIONAL_OR_KEYWORD=False,structured_output:POSITIONAL_OR_KEYWORD=None,context_usage:POSITIONAL_OR_KEYWORD=None)->None"
     },
     "GoalDefinition": {
       "kind": "class",
@@ -220,22 +128,6 @@
       "kind": "class",
       "signature": "(event_type:POSITIONAL_OR_KEYWORD,matcher:POSITIONAL_OR_KEYWORD,hook_type:POSITIONAL_OR_KEYWORD,command:POSITIONAL_OR_KEYWORD,timeout_ms:POSITIONAL_OR_KEYWORD,source_path:POSITIONAL_OR_KEYWORD)->None"
     },
-    "ImageGenerationResponse": {
-      "kind": "class",
-      "signature": "(created:POSITIONAL_OR_KEYWORD=0,data:POSITIONAL_OR_KEYWORD=<default>,provider:POSITIONAL_OR_KEYWORD='',model:POSITIONAL_OR_KEYWORD='')->None"
-    },
-    "ImageResult": {
-      "kind": "class",
-      "signature": "(url:POSITIONAL_OR_KEYWORD='',b64_json:POSITIONAL_OR_KEYWORD='',revised_prompt:POSITIONAL_OR_KEYWORD='',mime_type:POSITIONAL_OR_KEYWORD='image/png',width:POSITIONAL_OR_KEYWORD=None,height:POSITIONAL_OR_KEYWORD=None,model:POSITIONAL_OR_KEYWORD='',metadata:POSITIONAL_OR_KEYWORD=<default>)->None"
-    },
-    "LearningEngine": {
-      "kind": "class",
-      "signature": "(agent:POSITIONAL_OR_KEYWORD,verifier:KEYWORD_ONLY=None)->None"
-    },
-    "MODE_SCOPES": {
-      "kind": "data",
-      "signature": ""
-    },
     "MemoryLayerStore": {
       "kind": "class",
       "signature": "(root:POSITIONAL_OR_KEYWORD=None,consolidator:KEYWORD_ONLY=None,buffer_capacity:KEYWORD_ONLY=64,buffer_ttl:KEYWORD_ONLY=3600.0,project:KEYWORD_ONLY='')->None"
@@ -248,33 +140,21 @@
       "kind": "class",
       "signature": "(name:POSITIONAL_OR_KEYWORD='',model_id:POSITIONAL_OR_KEYWORD='',backend_type:POSITIONAL_OR_KEYWORD='',protocol:POSITIONAL_OR_KEYWORD='',api_key:POSITIONAL_OR_KEYWORD='',base_url:POSITIONAL_OR_KEYWORD='',max_tokens:POSITIONAL_OR_KEYWORD=4096,context_window:POSITIONAL_OR_KEYWORD=0,enabled:POSITIONAL_OR_KEYWORD=True,multimodal:POSITIONAL_OR_KEYWORD=False,multimodal_support:POSITIONAL_OR_KEYWORD='unknown',reasoning_levels:POSITIONAL_OR_KEYWORD=<default>,headers:POSITIONAL_OR_KEYWORD=<default>,provider_key:POSITIONAL_OR_KEYWORD='',capabilities:POSITIONAL_OR_KEYWORD=<default>,thinking_config:POSITIONAL_OR_KEYWORD=None,temperature:POSITIONAL_OR_KEYWORD=None,top_p:POSITIONAL_OR_KEYWORD=None,top_k:POSITIONAL_OR_KEYWORD=None,validated_key:POSITIONAL_OR_KEYWORD='')->None"
     },
+    "ModelPort": {
+      "kind": "class",
+      "signature": "(args:VAR_POSITIONAL,kwargs:VAR_KEYWORD)"
+    },
     "ModelSwitch": {
       "kind": "class",
       "signature": "(from_model:POSITIONAL_OR_KEYWORD='',to_model:POSITIONAL_OR_KEYWORD='',reason:POSITIONAL_OR_KEYWORD='',source:POSITIONAL_OR_KEYWORD='manual',notice_id:POSITIONAL_OR_KEYWORD='',anchor_id:POSITIONAL_OR_KEYWORD='')->None"
-    },
-    "OpenAISSEBackend": {
-      "kind": "class",
-      "signature": "(api_key:POSITIONAL_OR_KEYWORD='',base_url:POSITIONAL_OR_KEYWORD='',model:POSITIONAL_OR_KEYWORD='',retry_config:POSITIONAL_OR_KEYWORD=<default>,http_timeout:POSITIONAL_OR_KEYWORD=120.0,auth_manager:POSITIONAL_OR_KEYWORD=None,connection_monitor:POSITIONAL_OR_KEYWORD=None,fallback_keys:POSITIONAL_OR_KEYWORD=None,reasoning_effort:POSITIONAL_OR_KEYWORD='',thinking_enabled:POSITIONAL_OR_KEYWORD=True,extra_headers:POSITIONAL_OR_KEYWORD=None,protocol:POSITIONAL_OR_KEYWORD='',_kwargs:VAR_KEYWORD)->None"
-    },
-    "PROBE_CHAT_TIMEOUT": {
-      "kind": "data",
-      "signature": ""
-    },
-    "PROBE_REASONING_TIMEOUT": {
-      "kind": "data",
-      "signature": ""
-    },
-    "PROBE_TOTAL_TIMEOUT": {
-      "kind": "data",
-      "signature": ""
     },
     "PackageSpec": {
       "kind": "class",
       "signature": "(kind:POSITIONAL_OR_KEYWORD,name:POSITIONAL_OR_KEYWORD,description:POSITIONAL_OR_KEYWORD='',entries:POSITIONAL_OR_KEYWORD=<default>,files:POSITIONAL_OR_KEYWORD=<default>,source_dir:POSITIONAL_OR_KEYWORD=None,ident:POSITIONAL_OR_KEYWORD='',display_name:POSITIONAL_OR_KEYWORD='',author:POSITIONAL_OR_KEYWORD='user',source:POSITIONAL_OR_KEYWORD='user',provides:POSITIONAL_OR_KEYWORD=<default>,root_payload:POSITIONAL_OR_KEYWORD=False)->None"
     },
     "PermissionDecision": {
-      "kind": "data",
-      "signature": ""
+      "kind": "class",
+      "signature": "(decision:POSITIONAL_OR_KEYWORD,reason:POSITIONAL_OR_KEYWORD,policy_id:POSITIONAL_OR_KEYWORD='',risk:POSITIONAL_OR_KEYWORD=0.0,metadata:POSITIONAL_OR_KEYWORD=<default>,ts:POSITIONAL_OR_KEYWORD=<default>,rule:POSITIONAL_OR_KEYWORD='')->None"
     },
     "PermissionMode": {
       "kind": "data",
@@ -296,61 +176,33 @@
       "kind": "class",
       "signature": "(action:POSITIONAL_OR_KEYWORD=<default>,reason:POSITIONAL_OR_KEYWORD='')->None"
     },
-    "PlanUpdate": {
-      "kind": "class",
-      "signature": "(plan_items:POSITIONAL_OR_KEYWORD)->None"
-    },
     "Plugin": {
       "kind": "class",
       "signature": "()"
-    },
-    "PluginHost": {
-      "kind": "class",
-      "signature": "(tool_registry:KEYWORD_ONLY=None,hook_system:KEYWORD_ONLY=None,backend_registry:KEYWORD_ONLY=None,permission_registry:KEYWORD_ONLY=None,memory:KEYWORD_ONLY=None,service_registry:KEYWORD_ONLY=None)->None"
-    },
-    "PluginHotReloader": {
-      "kind": "class",
-      "signature": "(registry:POSITIONAL_OR_KEYWORD,on_reload:POSITIONAL_OR_KEYWORD=None,watch_paths:POSITIONAL_OR_KEYWORD=None)->None"
     },
     "Policy": {
       "kind": "class",
       "signature": "(args:VAR_POSITIONAL,kwargs:VAR_KEYWORD)"
     },
-    "ProbeTimeoutError": {
+    "PolicyDecision": {
       "kind": "class",
-      "signature": ""
+      "signature": "(decision:POSITIONAL_OR_KEYWORD,reason:POSITIONAL_OR_KEYWORD,policy_id:POSITIONAL_OR_KEYWORD='',risk:POSITIONAL_OR_KEYWORD=0.0,metadata:POSITIONAL_OR_KEYWORD=<default>,ts:POSITIONAL_OR_KEYWORD=<default>,rule:POSITIONAL_OR_KEYWORD='')->None"
     },
-    "ProfileAdapter": {
+    "PolicyPort": {
       "kind": "class",
-      "signature": "(profile:POSITIONAL_OR_KEYWORD)->None"
+      "signature": "(args:VAR_POSITIONAL,kwargs:VAR_KEYWORD)"
     },
-    "PromptLoader": {
+    "RunMode": {
       "kind": "class",
-      "signature": "(root:POSITIONAL_OR_KEYWORD=None)->None"
+      "signature": "(values:VAR_POSITIONAL)"
     },
-    "ProviderConfig": {
+    "RunState": {
       "kind": "class",
-      "signature": "(backend_type:POSITIONAL_OR_KEYWORD='',name:POSITIONAL_OR_KEYWORD='',api_key:POSITIONAL_OR_KEYWORD='',base_url:POSITIONAL_OR_KEYWORD='',headers:POSITIONAL_OR_KEYWORD=<default>,temperature:POSITIONAL_OR_KEYWORD=None,top_p:POSITIONAL_OR_KEYWORD=None,top_k:POSITIONAL_OR_KEYWORD=None,models:POSITIONAL_OR_KEYWORD=<default>,enabled:POSITIONAL_OR_KEYWORD=True)->None"
-    },
-    "ProviderProfile": {
-      "kind": "class",
-      "signature": "(name:POSITIONAL_OR_KEYWORD,protocol:POSITIONAL_OR_KEYWORD,base_url:POSITIONAL_OR_KEYWORD='',docs:POSITIONAL_OR_KEYWORD='',auth:POSITIONAL_OR_KEYWORD='api_key',include_stream_usage:POSITIONAL_OR_KEYWORD=False,normalize_openai_url:POSITIONAL_OR_KEYWORD=False,multimodal_kinds:POSITIONAL_OR_KEYWORD=('image',),thinking_mode:POSITIONAL_OR_KEYWORD='none',thinking_effort:POSITIONAL_OR_KEYWORD='',thinking_budget_key:POSITIONAL_OR_KEYWORD='',context_window:POSITIONAL_OR_KEYWORD=0,drop_sampling:POSITIONAL_OR_KEYWORD=False,strip_history_reasoning:POSITIONAL_OR_KEYWORD=False,keep_tool_reasoning:POSITIONAL_OR_KEYWORD=False,strict_tool_schema:POSITIONAL_OR_KEYWORD=False,headers:POSITIONAL_OR_KEYWORD=(),request_extra:POSITIONAL_OR_KEYWORD=(),supports_thinking:POSITIONAL_OR_KEYWORD=True,supports_prompt_caching:POSITIONAL_OR_KEYWORD=False,capabilities:POSITIONAL_OR_KEYWORD=())->None"
-    },
-    "ReplayPlayer": {
-      "kind": "class",
-      "signature": "(session_id:POSITIONAL_OR_KEYWORD,telemetry_dir:POSITIONAL_OR_KEYWORD=None)->None"
-    },
-    "RoleRegistry": {
-      "kind": "class",
-      "signature": "()->None"
-    },
-    "SIMPLE_SCOPES": {
-      "kind": "data",
-      "signature": ""
+      "signature": "(run_id:POSITIONAL_OR_KEYWORD,session_id:POSITIONAL_OR_KEYWORD,active_branch_id:POSITIONAL_OR_KEYWORD='',schema_version:POSITIONAL_OR_KEYWORD=1,created_at:POSITIONAL_OR_KEYWORD=<default>,status:POSITIONAL_OR_KEYWORD='waiting_permission',pending_tool_calls:POSITIONAL_OR_KEYWORD=<default>,completed_tool_results:POSITIONAL_OR_KEYWORD=<default>,messages_snapshot:POSITIONAL_OR_KEYWORD=<default>,mode:POSITIONAL_OR_KEYWORD='',budget_state:POSITIONAL_OR_KEYWORD=<default>,permission_mode:POSITIONAL_OR_KEYWORD='',workspace:POSITIONAL_OR_KEYWORD='')->None"
     },
     "ScheduledJob": {
       "kind": "class",
-      "signature": "(id:POSITIONAL_OR_KEYWORD,name:POSITIONAL_OR_KEYWORD,prompt:POSITIONAL_OR_KEYWORD,schedule_type:POSITIONAL_OR_KEYWORD,cron:POSITIONAL_OR_KEYWORD=None,fire_at:POSITIONAL_OR_KEYWORD=None,state:POSITIONAL_OR_KEYWORD=<default>,created_at:POSITIONAL_OR_KEYWORD=<default>,last_fired:POSITIONAL_OR_KEYWORD=None,last_result:POSITIONAL_OR_KEYWORD=None,fail_count:POSITIONAL_OR_KEYWORD=0,max_failures:POSITIONAL_OR_KEYWORD=3,suspended:POSITIONAL_OR_KEYWORD=False,metadata:POSITIONAL_OR_KEYWORD=<default>,model_index:POSITIONAL_OR_KEYWORD=-1,session_id:POSITIONAL_OR_KEYWORD=None,_agent_config:POSITIONAL_OR_KEYWORD=None,dag_definition:POSITIONAL_OR_KEYWORD='',push_gateways:POSITIONAL_OR_KEYWORD=<default>)->None"
+      "signature": "(id:POSITIONAL_OR_KEYWORD,name:POSITIONAL_OR_KEYWORD,prompt:POSITIONAL_OR_KEYWORD,schedule_type:POSITIONAL_OR_KEYWORD,cron:POSITIONAL_OR_KEYWORD=None,fire_at:POSITIONAL_OR_KEYWORD=None,state:POSITIONAL_OR_KEYWORD=<default>,created_at:POSITIONAL_OR_KEYWORD=<default>,last_fired:POSITIONAL_OR_KEYWORD=None,last_result:POSITIONAL_OR_KEYWORD=None,fail_count:POSITIONAL_OR_KEYWORD=0,max_failures:POSITIONAL_OR_KEYWORD=3,suspended:POSITIONAL_OR_KEYWORD=False,metadata:POSITIONAL_OR_KEYWORD=<default>,model_index:POSITIONAL_OR_KEYWORD=-1,session_id:POSITIONAL_OR_KEYWORD=None,_agent_config:POSITIONAL_OR_KEYWORD=None,dag_definition:POSITIONAL_OR_KEYWORD='',push_gateways:POSITIONAL_OR_KEYWORD=<default>,notify_policy:POSITIONAL_OR_KEYWORD='on_change')->None"
     },
     "Session": {
       "kind": "class",
@@ -359,10 +211,6 @@
     "SessionSnapshot": {
       "kind": "class",
       "signature": "(renderer_messages:POSITIONAL_OR_KEYWORD=<default>,tail_message:POSITIONAL_OR_KEYWORD=None,plan_items:POSITIONAL_OR_KEYWORD=None,artifacts:POSITIONAL_OR_KEYWORD=None,references:POSITIONAL_OR_KEYWORD=None)->None"
-    },
-    "SimpleBackendAdapter": {
-      "kind": "class",
-      "signature": "(name:POSITIONAL_OR_KEYWORD,backend_cls:POSITIONAL_OR_KEYWORD,protocol:POSITIONAL_OR_KEYWORD='openai-chat')->None"
     },
     "Skill": {
       "kind": "class",
@@ -404,10 +252,6 @@
       "kind": "class",
       "signature": "(name:POSITIONAL_OR_KEYWORD='',description:POSITIONAL_OR_KEYWORD='',system_prompt:POSITIONAL_OR_KEYWORD='',hidden:POSITIONAL_OR_KEYWORD=False,source:POSITIONAL_OR_KEYWORD='user',tool_policy:POSITIONAL_OR_KEYWORD='all',permission_mode:POSITIONAL_OR_KEYWORD='',model_index:POSITIONAL_OR_KEYWORD=None)->None"
     },
-    "SystemMessage": {
-      "kind": "class",
-      "signature": "(content:POSITIONAL_OR_KEYWORD,kind:POSITIONAL_OR_KEYWORD='info')->None"
-    },
     "TextDelta": {
       "kind": "class",
       "signature": "(text:POSITIONAL_OR_KEYWORD)->None"
@@ -428,6 +272,10 @@
       "kind": "class",
       "signature": "(name:POSITIONAL_OR_KEYWORD,id:POSITIONAL_OR_KEYWORD)->None"
     },
+    "ToolPort": {
+      "kind": "class",
+      "signature": "(args:VAR_POSITIONAL,kwargs:VAR_KEYWORD)"
+    },
     "ToolRegistry": {
       "kind": "class",
       "signature": "()->None"
@@ -440,429 +288,21 @@
       "kind": "class",
       "signature": "(name:POSITIONAL_OR_KEYWORD,description:POSITIONAL_OR_KEYWORD,input_schema:POSITIONAL_OR_KEYWORD=<default>,permissions:POSITIONAL_OR_KEYWORD=(),timeout_s:POSITIONAL_OR_KEYWORD=60.0,cancellable:POSITIONAL_OR_KEYWORD=True,idempotent:POSITIONAL_OR_KEYWORD=False,concurrency_safe:POSITIONAL_OR_KEYWORD=False,concurrency_key:POSITIONAL_OR_KEYWORD='',version:POSITIONAL_OR_KEYWORD='0.5.1',metadata:POSITIONAL_OR_KEYWORD=<default>,spec_version:POSITIONAL_OR_KEYWORD=1)->None"
     },
-    "WORKSPACE_SCOPE": {
-      "kind": "data",
-      "signature": ""
-    },
-    "add_workspace": {
-      "kind": "function",
-      "signature": "(workspace_path:POSITIONAL_OR_KEYWORD)->bool"
-    },
-    "adjust_context_usage_for_messages": {
-      "kind": "function",
-      "signature": "(usage:POSITIONAL_OR_KEYWORD,messages:POSITIONAL_OR_KEYWORD,model:POSITIONAL_OR_KEYWORD='',message_tokens:POSITIONAL_OR_KEYWORD=None)->dict[str, Any] | None"
-    },
-    "agent_spec": {
-      "kind": "function",
-      "signature": "(definition:POSITIONAL_OR_KEYWORD,source:KEYWORD_ONLY='user')->PackageSpec"
-    },
-    "apply_hooks_for_mode": {
-      "kind": "function",
-      "signature": "(hook_system:POSITIONAL_OR_KEYWORD,mode:POSITIONAL_OR_KEYWORD,workspace:POSITIONAL_OR_KEYWORD=None)->int"
-    },
-    "apply_network_proxy": {
-      "kind": "function",
-      "signature": "(settings:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "build_codex_context": {
-      "kind": "function",
-      "signature": "(workspace_path:POSITIONAL_OR_KEYWORD,cwd:POSITIONAL_OR_KEYWORD=None)->CodexContext"
-    },
-    "build_secret": {
-      "kind": "function",
-      "signature": "()->str | None"
-    },
-    "build_text_attachments": {
-      "kind": "function",
-      "signature": "(attachments:POSITIONAL_OR_KEYWORD,text_formatter:POSITIONAL_OR_KEYWORD=None)->str"
-    },
-    "build_user_content_blocks": {
-      "kind": "function",
-      "signature": "(prompt:POSITIONAL_OR_KEYWORD,attachments:POSITIONAL_OR_KEYWORD,max_images:KEYWORD_ONLY=10,text_formatter:KEYWORD_ONLY=None,allowed_media:KEYWORD_ONLY=None)->list[dict[str, Any]]"
-    },
-    "cfg_get": {
-      "kind": "function",
-      "signature": "(cfg:POSITIONAL_OR_KEYWORD,path:VAR_POSITIONAL,default:KEYWORD_ONLY=None)->typing.Any"
-    },
-    "classify_error_code": {
-      "kind": "function",
-      "signature": "(error_text:POSITIONAL_OR_KEYWORD,status_code:POSITIONAL_OR_KEYWORD=None,finish_reason:KEYWORD_ONLY=None)->ErrorCode"
-    },
-    "clear_cdp_url": {
-      "kind": "function",
-      "signature": "()->None"
-    },
-    "collect_tool_meta": {
-      "kind": "function",
-      "signature": "(tools:POSITIONAL_OR_KEYWORD=(),plugin_entries:POSITIONAL_OR_KEYWORD=(),include_builtin:POSITIONAL_OR_KEYWORD=True)->list[dict[str, Any]]"
-    },
-    "config_store": {
-      "kind": "module",
-      "signature": ""
-    },
-    "count_message_tokens": {
-      "kind": "function",
-      "signature": "(messages:POSITIONAL_OR_KEYWORD,model:POSITIONAL_OR_KEYWORD='')->int"
-    },
-    "crawl_url_to_text": {
-      "kind": "function",
-      "signature": "(name:POSITIONAL_OR_KEYWORD,url:POSITIONAL_OR_KEYWORD)->str"
-    },
-    "create_backend": {
-      "kind": "function",
-      "signature": "(type:POSITIONAL_OR_KEYWORD,kwargs:VAR_KEYWORD)->BaseBackend | None"
-    },
-    "create_backend_error": {
-      "kind": "function",
-      "signature": "(error:POSITIONAL_OR_KEYWORD,code:POSITIONAL_OR_KEYWORD='unknown',category:POSITIONAL_OR_KEYWORD='unknown',retryable:POSITIONAL_OR_KEYWORD=False,retry_after:POSITIONAL_OR_KEYWORD=None,details:POSITIONAL_OR_KEYWORD=None)->BackendError"
-    },
-    "create_backend_finish": {
-      "kind": "function",
-      "signature": "(reason:POSITIONAL_OR_KEYWORD,usage:POSITIONAL_OR_KEYWORD=None)->BackendFinish"
-    },
-    "create_backend_text": {
-      "kind": "function",
-      "signature": "(text:POSITIONAL_OR_KEYWORD)->BackendText"
-    },
-    "create_backend_thinking": {
-      "kind": "function",
-      "signature": "(text:POSITIONAL_OR_KEYWORD,signature_delta:POSITIONAL_OR_KEYWORD=None)->BackendThinking"
-    },
-    "create_backend_tool_call": {
-      "kind": "function",
-      "signature": "(id:POSITIONAL_OR_KEYWORD,name:POSITIONAL_OR_KEYWORD,arguments:POSITIONAL_OR_KEYWORD)->BackendToolCall"
-    },
-    "create_backend_tool_call_delta": {
-      "kind": "function",
-      "signature": "(index:POSITIONAL_OR_KEYWORD,key:POSITIONAL_OR_KEYWORD,value:POSITIONAL_OR_KEYWORD)->BackendToolCallDelta"
-    },
-    "create_finish": {
-      "kind": "function",
-      "signature": "(reason:POSITIONAL_OR_KEYWORD,usage:POSITIONAL_OR_KEYWORD=None,error:POSITIONAL_OR_KEYWORD=None,error_code:POSITIONAL_OR_KEYWORD='',error_category:POSITIONAL_OR_KEYWORD='',compacted:POSITIONAL_OR_KEYWORD=False,context_usage:POSITIONAL_OR_KEYWORD=None)->Finish"
-    },
-    "create_subprocess_run": {
-      "kind": "function",
-      "signature": "(cmd_parts:POSITIONAL_OR_KEYWORD,timeout:POSITIONAL_OR_KEYWORD=None,kwargs:VAR_KEYWORD)->subprocess.CompletedProcess"
-    },
-    "declared_multimodal_kinds": {
-      "kind": "function",
-      "signature": "(backend:POSITIONAL_OR_KEYWORD)->frozenset[str]"
-    },
-    "decode_bytes": {
-      "kind": "function",
-      "signature": "(raw:POSITIONAL_OR_KEYWORD)->str"
-    },
-    "default_mcp_config_path": {
-      "kind": "function",
-      "signature": "()->str"
-    },
     "delegate": {
       "kind": "function",
       "signature": "(agent:POSITIONAL_OR_KEYWORD,prompt:POSITIONAL_OR_KEYWORD,options:VAR_KEYWORD)->dict[str, Any]"
     },
-    "delete_mode_hook": {
-      "kind": "function",
-      "signature": "(scope:POSITIONAL_OR_KEYWORD,hook_id:POSITIONAL_OR_KEYWORD)->bool"
-    },
-    "delete_workspace_hook": {
-      "kind": "function",
-      "signature": "(workspace_path:POSITIONAL_OR_KEYWORD,hook_id:POSITIONAL_OR_KEYWORD)->bool"
-    },
-    "evolution_snapshot": {
-      "kind": "function",
-      "signature": "(store:POSITIONAL_OR_KEYWORD=None,queue:KEYWORD_ONLY=None,persist:KEYWORD_ONLY=True)->dict[str, Any]"
-    },
-    "evolution_tree": {
-      "kind": "function",
-      "signature": "(store:POSITIONAL_OR_KEYWORD=None)->dict[str, Any]"
-    },
-    "extract_file_paths_from_messages": {
-      "kind": "function",
-      "signature": "(messages:POSITIONAL_OR_KEYWORD,session:POSITIONAL_OR_KEYWORD=None)->set[str]"
-    },
-    "extract_image_source": {
-      "kind": "function",
-      "signature": "(part:POSITIONAL_OR_KEYWORD)->tuple[str, bytes] | None"
-    },
-    "extract_media_source": {
-      "kind": "function",
-      "signature": "(part:POSITIONAL_OR_KEYWORD)->tuple[str, bytes] | None"
-    },
-    "format_backend_error": {
-      "kind": "function",
-      "signature": "(exc:POSITIONAL_OR_KEYWORD,prefix:POSITIONAL_OR_KEYWORD='')->str"
-    },
-    "get_bash_abort_event": {
-      "kind": "function",
-      "signature": "(session_id:POSITIONAL_OR_KEYWORD)->asyncio.Event | None"
-    },
-    "get_data_dir": {
-      "kind": "function",
-      "signature": "(parts:VAR_POSITIONAL,ensure:KEYWORD_ONLY=True)->Path"
-    },
-    "get_engine_requester": {
-      "kind": "function",
-      "signature": "()->Any"
-    },
-    "get_logger": {
-      "kind": "function",
-      "signature": "(name:POSITIONAL_OR_KEYWORD='encre')->typing.Any"
-    },
-    "get_search_manager": {
-      "kind": "function",
-      "signature": "()->Any"
-    },
-    "get_session_files_dir": {
-      "kind": "function",
-      "signature": "(session_id:POSITIONAL_OR_KEYWORD='')->Path"
-    },
-    "get_shared_autonomy_governor": {
-      "kind": "function",
-      "signature": "(engine:POSITIONAL_OR_KEYWORD=None)->AutonomyGovernor"
-    },
-    "get_shared_evolution_engine": {
-      "kind": "function",
-      "signature": "(evolution:POSITIONAL_OR_KEYWORD=None)->SelfEvolutionEngine"
-    },
-    "get_shared_proactive_report_bus": {
-      "kind": "function",
-      "signature": "(engine:POSITIONAL_OR_KEYWORD=None)->ProactiveReportBus"
-    },
-    "get_slash_command_defs": {
-      "kind": "function",
-      "signature": "(registry:POSITIONAL_OR_KEYWORD=None)->list[dict]"
-    },
-    "get_store": {
-      "kind": "function",
-      "signature": "()->Any"
-    },
-    "hidden_subprocess_kwargs": {
-      "kind": "function",
-      "signature": "()->dict[str, Any]"
-    },
-    "hkdf_sha256_expand": {
-      "kind": "function",
-      "signature": "(prk:POSITIONAL_OR_KEYWORD,info:POSITIONAL_OR_KEYWORD,length:POSITIONAL_OR_KEYWORD=32)->bytes"
-    },
-    "hkdf_sha256_extract": {
-      "kind": "function",
-      "signature": "(salt:POSITIONAL_OR_KEYWORD,ikm:POSITIONAL_OR_KEYWORD)->bytes"
-    },
-    "install_package": {
-      "kind": "function",
-      "signature": "(registry:POSITIONAL_OR_KEYWORD,spec:POSITIONAL_OR_KEYWORD,root:KEYWORD_ONLY=None)->InstallResult"
-    },
-    "is_synthetic_user_message": {
-      "kind": "function",
-      "signature": "(msg:POSITIONAL_OR_KEYWORD)->bool"
-    },
-    "iter_json_objects": {
-      "kind": "function",
-      "signature": "(text:POSITIONAL_OR_KEYWORD)->Iterator[str]"
-    },
-    "list_workspaces": {
-      "kind": "function",
-      "signature": "()->list[dict[str, Any]]"
-    },
-    "load_config": {
-      "kind": "function",
-      "signature": "()->dict[str, Any]"
-    },
-    "load_evolution_config": {
-      "kind": "function",
-      "signature": "()->dict[str, Any]"
-    },
-    "load_mode_hooks": {
-      "kind": "function",
-      "signature": "(scope:POSITIONAL_OR_KEYWORD)->list[dict[str, Any]]"
-    },
-    "load_project_hooks": {
-      "kind": "function",
-      "signature": "(hook_system:POSITIONAL_OR_KEYWORD,workspace_path:POSITIONAL_OR_KEYWORD,trusted:KEYWORD_ONLY=False)->int"
-    },
-    "load_user_commands": {
-      "kind": "function",
-      "signature": "(registry:POSITIONAL_OR_KEYWORD=None)->EncreCommandRegistry"
-    },
-    "mcp_catalog_payload": {
-      "kind": "function",
-      "signature": "()->dict[str, Any]"
-    },
-    "mcp_spec": {
-      "kind": "function",
-      "signature": "(name:POSITIONAL_OR_KEYWORD,server:POSITIONAL_OR_KEYWORD,source:KEYWORD_ONLY='user')->PackageSpec"
-    },
-    "parse_terminal_slash_command": {
-      "kind": "function",
-      "signature": "(prompt:POSITIONAL_OR_KEYWORD)->SlashCommandDef | None"
-    },
-    "plugin_ui_allowed": {
-      "kind": "function",
-      "signature": "(plugin_id:POSITIONAL_OR_KEYWORD,surface:POSITIONAL_OR_KEYWORD,detail:POSITIONAL_OR_KEYWORD='')->bool"
-    },
-    "plugins_root": {
-      "kind": "function",
-      "signature": "()->Path"
-    },
-    "probe_backend_capabilities": {
-      "kind": "function",
-      "signature": "(backend:POSITIONAL_OR_KEYWORD,include_multimodal:POSITIONAL_OR_KEYWORD=False)->dict[str, str]"
-    },
-    "probe_reasoning_levels": {
-      "kind": "function",
-      "signature": "(backend_type:POSITIONAL_OR_KEYWORD,api_key:POSITIONAL_OR_KEYWORD,base_url:POSITIONAL_OR_KEYWORD,model_id:POSITIONAL_OR_KEYWORD,headers:POSITIONAL_OR_KEYWORD=None,sampling:POSITIONAL_OR_KEYWORD=None)->tuple[list[str], str]"
-    },
-    "project_event": {
-      "kind": "function",
-      "signature": "(event:POSITIONAL_OR_KEYWORD,session_id:KEYWORD_ONLY=None,snapshot:KEYWORD_ONLY=None)->WireFrame | None"
-    },
-    "project_hook_file": {
-      "kind": "function",
-      "signature": "(workspace_path:POSITIONAL_OR_KEYWORD)->str | None"
-    },
-    "purge_session": {
-      "kind": "function",
-      "signature": "(session_id:POSITIONAL_OR_KEYWORD,sessions_dir:POSITIONAL_OR_KEYWORD=None)->PurgeReport"
-    },
-    "purge_workspace": {
-      "kind": "function",
-      "signature": "(ws_id:POSITIONAL_OR_KEYWORD)->PurgeReport"
-    },
-    "read_global_rule_text": {
-      "kind": "function",
-      "signature": "(path:POSITIONAL_OR_KEYWORD)->str"
-    },
-    "read_project_hooks": {
-      "kind": "function",
-      "signature": "(workspace_path:POSITIONAL_OR_KEYWORD)->list[dict[str, Any]]"
-    },
-    "read_skill_source": {
-      "kind": "function",
-      "signature": "(filepath:POSITIONAL_OR_KEYWORD)->str"
-    },
-    "register_backend_adapter": {
-      "kind": "function",
-      "signature": "(adapter:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "remove_workspace": {
-      "kind": "function",
-      "signature": "(workspace_path:POSITIONAL_OR_KEYWORD)->bool"
-    },
-    "resolve_model_info": {
-      "kind": "function",
-      "signature": "(model_name:POSITIONAL_OR_KEYWORD,provider:POSITIONAL_OR_KEYWORD=None)->ModelInfo"
-    },
     "run": {
       "kind": "function",
-      "signature": "(prompt:POSITIONAL_OR_KEYWORD,config:KEYWORD_ONLY=None,system_prompt:KEYWORD_ONLY=None,custom_instructions:KEYWORD_ONLY='',agent_options:VAR_KEYWORD)->str"
-    },
-    "save_config": {
-      "kind": "function",
-      "signature": "(data:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "save_evolution_config": {
-      "kind": "function",
-      "signature": "(cfg:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "session_snapshot_need": {
-      "kind": "function",
-      "signature": "(event:POSITIONAL_OR_KEYWORD)->SnapshotNeed"
-    },
-    "set_browser_session_id": {
-      "kind": "function",
-      "signature": "(sid:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "set_bundled_source_provider": {
-      "kind": "function",
-      "signature": "(provider:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "set_cdp_url": {
-      "kind": "function",
-      "signature": "(url:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "set_custom_commands_provider": {
-      "kind": "function",
-      "signature": "(provider:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "set_engine_requester": {
-      "kind": "function",
-      "signature": "(requester:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "set_persona_provider": {
-      "kind": "function",
-      "signature": "(provider:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "set_profile_provider": {
-      "kind": "function",
-      "signature": "(provider:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "set_search_engine_url": {
-      "kind": "function",
-      "signature": "(url:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "set_secret_codec": {
-      "kind": "function",
-      "signature": "(codec:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "set_store": {
-      "kind": "function",
-      "signature": "(store:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "set_summary_db_provider": {
-      "kind": "function",
-      "signature": "(factory:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "set_workspace_enabled": {
-      "kind": "function",
-      "signature": "(workspace_path:POSITIONAL_OR_KEYWORD,enabled:POSITIONAL_OR_KEYWORD)->bool"
-    },
-    "shared_plugin_registry": {
-      "kind": "function",
-      "signature": "()->Any"
-    },
-    "shared_plugin_registry_raw": {
-      "kind": "function",
-      "signature": "()->Any"
-    },
-    "shared_skill_registry": {
-      "kind": "function",
-      "signature": "()->EncreSkillRegistry"
-    },
-    "skill_spec": {
-      "kind": "function",
-      "signature": "(name:POSITIONAL_OR_KEYWORD,description:POSITIONAL_OR_KEYWORD,body:POSITIONAL_OR_KEYWORD,source:KEYWORD_ONLY='user')->PackageSpec"
+      "signature": "(prompt:POSITIONAL_OR_KEYWORD,config:KEYWORD_ONLY=None,system_prompt:KEYWORD_ONLY=None,custom_instructions:KEYWORD_ONLY='',output_schema:KEYWORD_ONLY=None,agent_options:VAR_KEYWORD)->str"
     },
     "stream": {
       "kind": "function",
-      "signature": "(prompt:POSITIONAL_OR_KEYWORD,config:KEYWORD_ONLY=None,system_prompt:KEYWORD_ONLY=None,custom_instructions:KEYWORD_ONLY='',agent_options:VAR_KEYWORD)->AsyncGenerator[AgentEvent]"
+      "signature": "(prompt:POSITIONAL_OR_KEYWORD,config:KEYWORD_ONLY=None,system_prompt:KEYWORD_ONLY=None,custom_instructions:KEYWORD_ONLY='',output_schema:KEYWORD_ONLY=None,agent_options:VAR_KEYWORD)->AsyncGenerator[AgentEvent]"
     },
     "tool": {
       "kind": "function",
       "signature": "(name:POSITIONAL_OR_KEYWORD=None,description:POSITIONAL_OR_KEYWORD=None,input_schema:POSITIONAL_OR_KEYWORD=None,options:VAR_KEYWORD)->collections.abc.Callable[[collections.abc.Callable[..., typing.Any]], encre.tools.base.EncreTool]"
-    },
-    "uninstall_package": {
-      "kind": "function",
-      "signature": "(registry:POSITIONAL_OR_KEYWORD,plugin_name:POSITIONAL_OR_KEYWORD,root:KEYWORD_ONLY=None)->bool"
-    },
-    "upsert_mode_hook": {
-      "kind": "function",
-      "signature": "(scope:POSITIONAL_OR_KEYWORD,entry:POSITIONAL_OR_KEYWORD)->dict[str, Any] | None"
-    },
-    "upsert_workspace_hook": {
-      "kind": "function",
-      "signature": "(workspace_path:POSITIONAL_OR_KEYWORD,entry:POSITIONAL_OR_KEYWORD)->dict[str, Any] | None"
-    },
-    "validate_chat": {
-      "kind": "function",
-      "signature": "(backend:POSITIONAL_OR_KEYWORD,max_tokens:POSITIONAL_OR_KEYWORD)->None"
-    },
-    "workspace_name": {
-      "kind": "function",
-      "signature": "(path:POSITIONAL_OR_KEYWORD)->str"
-    },
-    "write_package": {
-      "kind": "function",
-      "signature": "(spec:POSITIONAL_OR_KEYWORD,root:POSITIONAL_OR_KEYWORD=None)->Path"
     }
   },
   "version": 1

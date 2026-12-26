@@ -39,6 +39,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from encre.capabilities.fs import copy_tree, move, remove_tree, rename
 from encre.logging_config import get_logger
 from encre.paths import get_data_dir
 from encre.storage.io import read_json, write_json
@@ -136,7 +137,7 @@ class EvolutionWriteGate:
                 target = retired / stale.name
                 if target.exists():
                     target = retired / f"{stale.name}-{uuid.uuid4().hex[:6]}"
-                stale.rename(target)
+                rename(stale, target)
         except Exception:
             logger.warning("[evolution.gate] snapshot pruning failed", exc_info=True)
 
@@ -154,7 +155,7 @@ class EvolutionWriteGate:
             # whole tree would embed the snapshots directory in its own
             # snapshot -- every pass would then duplicate the previous ones and
             # grow without bound.  Snapshots are derived data, never state.
-            shutil.copytree(
+            copy_tree(
                 self._memory_root,
                 dest / "memory",
                 ignore=shutil.ignore_patterns(self._snapshot_root.name),
@@ -198,21 +199,21 @@ class EvolutionWriteGate:
         staging = parent / f".memory-restore-{token}"
         backup = parent / f".memory-backup-{token}"
         try:
-            shutil.copytree(source, staging)
+            copy_tree(source, staging)
         except Exception:
             logger.warning("[evolution.gate] restore failed", exc_info=True)
-            shutil.rmtree(staging, ignore_errors=True)
+            remove_tree(staging, ignore_errors=True)
             return False
         try:
             if self._memory_root.exists():
-                self._memory_root.rename(backup)
-            staging.rename(self._memory_root)
+                rename(self._memory_root, backup)
+            rename(staging, self._memory_root)
         except Exception:
             logger.warning("[evolution.gate] restore failed", exc_info=True)
             if not self._memory_root.exists() and backup.exists():
                 with contextlib.suppress(Exception):
-                    backup.rename(self._memory_root)
-            shutil.rmtree(staging, ignore_errors=True)
+                    rename(backup, self._memory_root)
+            remove_tree(staging, ignore_errors=True)
             return False
         # The restored tree is a snapshot copy: the snapshots directory was
         # excluded when it was captured, so carry the pre-restore snapshot
@@ -224,7 +225,7 @@ class EvolutionWriteGate:
                 dst_pre = self._memory_root / rel / pre_id
                 if src_pre.is_dir():
                     dst_pre.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copytree(src_pre, dst_pre)
+                    copy_tree(src_pre, dst_pre)
         # The replaced live tree is memory: preserve it as a snapshot instead
         # of deleting it.  Nothing in the memory layer is ever removed outright.
         with contextlib.suppress(Exception):
@@ -233,7 +234,7 @@ class EvolutionWriteGate:
             )
             live_dir = self._snapshot_root / live_id
             live_dir.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(backup), str(live_dir / "memory"))
+            move(str(backup), str(live_dir / "memory"))
             write_json(
                 str(live_dir / "manifest.json"),
                 {
@@ -245,7 +246,7 @@ class EvolutionWriteGate:
             )
             self._prune_snapshots()
         if backup.exists():
-            shutil.move(str(backup), str(self._snapshot_root / f"retired-{uuid.uuid4().hex[:8]}"))
+            move(str(backup), str(self._snapshot_root / f"retired-{uuid.uuid4().hex[:8]}"))
         reload = getattr(self._layers, "reload", None)
         if callable(reload):
             with contextlib.suppress(Exception):

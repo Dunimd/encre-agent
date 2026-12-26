@@ -31,14 +31,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
+from encre.capabilities.fs import read_bytes, remove, write_bytes, write_text
+from encre.capabilities.net import request_sync
 from encre.logging_config import get_logger
 
 logger = get_logger(__name__)
 
-try:
-    import httpx
-except Exception:  # pragma: no cover - httpx is optional at import time
-    httpx = None
 
 # This module implements the knowledge library: a hierarchical tree of
 # spaces, folders and typed content leaves (rich text docs, sheets, web
@@ -172,12 +170,11 @@ def crawl_url_to_text(name: str, url: str) -> str:
 
     Returns a Markdown-ish concatenation of each page's stripped text.
     """
-    if httpx is None:
-        raise RuntimeError("httpx is required for URL clips. Install with: pip install httpx")
     parsed = urlparse(url)
     domain = parsed.netloc
-    resp = httpx.get(url, follow_redirects=True, timeout=30)
-    resp.raise_for_status()
+    resp = request_sync("GET", url, timeout=30.0, max_bytes=10 * 1024 * 1024)
+    if resp.status >= 400:
+        raise RuntimeError(f"URL fetch failed: HTTP {resp.status}")
     html = resp.text
     links = _extract_same_domain_links(html, url, domain)
     lines: list[str] = []
@@ -195,8 +192,9 @@ def crawl_url_to_text(name: str, url: str) -> str:
             continue
         visited.add(link)
         try:
-            sub = httpx.get(link, follow_redirects=True, timeout=15)
-            sub.raise_for_status()
+            sub = request_sync("GET", link, timeout=15.0, max_bytes=10 * 1024 * 1024)
+            if sub.status >= 400:
+                raise RuntimeError(f"URL fetch failed: HTTP {sub.status}")
             lines.append("")
             lines.append(f"## {link}")
             lines.append(_strip_html(sub.text))
@@ -291,7 +289,8 @@ class EncreLibraryManager:
         """Persist the tree manifest to ``library.json``."""
         self._ensure_dirs()
         data = {"nodes": [n.to_dict() for n in self._nodes.values()]}
-        self._manifest_path.write_text(
+        write_text(
+            self._manifest_path,
             json.dumps(data, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
@@ -355,7 +354,7 @@ class EncreLibraryManager:
             content_path = f"{node_id}.html"
             self._ensure_dirs()
             body = "<p></p>"
-            (self._files_dir / content_path).write_text(body, encoding="utf-8")
+            write_text(self._files_dir / content_path, body, encoding="utf-8")
             node = LibraryNode(
                 id=node_id, parent_id=parent_id, type=node_type, name=name,
                 order=self._next_order(parent_id), created_at=time.time(),
@@ -366,7 +365,7 @@ class EncreLibraryManager:
             content_path = f"{node_id}.json"
             self._ensure_dirs()
             grid = json.dumps({"rows": [["", "", ""] for _ in range(3)]}, ensure_ascii=False)
-            (self._files_dir / content_path).write_text(grid, encoding="utf-8")
+            write_text(self._files_dir / content_path, grid, encoding="utf-8")
             node = LibraryNode(
                 id=node_id, parent_id=parent_id, type=node_type, name=name,
                 order=self._next_order(parent_id), created_at=time.time(),
@@ -398,7 +397,7 @@ class EncreLibraryManager:
         size = src.stat().st_size
         content_path = f"{node_id}{ext}"
         try:
-            (self._files_dir / content_path).write_bytes(src.read_bytes())
+            write_bytes(self._files_dir / content_path, read_bytes(src))
         except Exception:
             content_path = ""
         node = LibraryNode(
@@ -434,7 +433,7 @@ class EncreLibraryManager:
             return None
         content_path = f"{node_id}.txt"
         self._ensure_dirs()
-        (self._files_dir / content_path).write_text(text, encoding="utf-8")
+        write_text(self._files_dir / content_path, text, encoding="utf-8")
         node.content_path = content_path
         node.status = "ready"
         node.size = len(text.encode("utf-8"))
@@ -489,7 +488,7 @@ class EncreLibraryManager:
                 cf = self._files_dir / n.content_path
                 if cf.exists():
                     try:
-                        cf.unlink()
+                        remove(cf)
                     except Exception:
                         logger.debug("exception suppressed", exc_info=True)
             del self._nodes[cur]
@@ -532,7 +531,7 @@ class EncreLibraryManager:
         if not node.content_path:
             raise ValueError("Node has no stored content file")
         self._ensure_dirs()
-        (self._files_dir / node.content_path).write_text(content, encoding="utf-8")
+        write_text(self._files_dir / node.content_path, content, encoding="utf-8")
         node.size = len(content.encode("utf-8"))
         if node.status != "ready":
             node.status = "ready"

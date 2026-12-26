@@ -32,13 +32,11 @@ output-length truncation behaviour and per-target failure isolation, using
 in-memory adapter doubles so no real platform is contacted.
 """
 
-import asyncio
 
 import pytest
 
-from encre.gateway.platforms.base import BasePlatformAdapter, SendResult
-from encre.gateway.delivery import (
-    MAX_PLATFORM_OUTPUT,
+from encre_agent.gateway.platforms.base import BasePlatformAdapter, SendResult
+from encre_agent.gateway.delivery import (
     DeliveryRouter,
     DeliveryTarget,
 )
@@ -314,7 +312,7 @@ async def test_deliver_over_cap_truncates_saves_audit_and_appends_note(tmp_path)
     assert len(sent_content) < len(content)
     # The complete output was persisted for audit (encrypted at rest and read
     # back through the transparent secure_io helper).
-    from encre.secure_io import read_text
+    from encre_agent.secure_io import read_text
     saved = read_text(results[0].saved_path)
     assert saved == content
 

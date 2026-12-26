@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
@@ -25,7 +24,7 @@ from __future__ import annotations
 
 """DAG workflow executor -- the single TaskTree execution engine.
 
-Runs :class:`TaskTree` nodes (from ``encre.swarm.planner``) in dependency
+Runs :class:`TaskTree` nodes (from ``encre.dag.model``) in dependency
 order.  Independent nodes execute concurrently via :func:`asyncio.gather`
 (optionally bounded by a concurrency semaphore) and failures propagate
 downstream: any node whose dependency failed or was skipped is itself
@@ -36,7 +35,7 @@ Optional hooks integrate the multi-agent collaboration channel:
 - ``blackboard``: a shared :class:`~encre.swarm.blackboard.EncreBlackboard`;
   the executor publishes the goal and each completed node's result, and
   exposes the instance to node runners via ``context["blackboard"]``.
-- ``context["mailboxes"]``: a per-node :class:`~encre.swarm.mailbox.EncreMailbox`
+- ``context["mailboxes"]``: a per-node :class:`~encre.dag.mailbox.EncreMailbox`
   registry created for every run, so sub-agent runners can send/receive
   point-to-point messages between nodes.
 - ``reviewer_gate``: an async-or-sync ``(node, result) -> bool`` callback;
@@ -57,14 +56,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from encre.dag.mailbox import EncreMailbox
+from encre.dag.model import TaskNode, TaskTree
 from encre.execution import (
     ExecutionConflict,
     ExecutionStatus,
     LostExecutionOwnership,
     get_execution_kernel,
 )
-from encre.swarm.mailbox import EncreMailbox
-from encre.swarm.planner import TaskNode, TaskTree
 
 logger = logging.getLogger("encre.dag.executor")
 

@@ -300,7 +300,7 @@ def test_commit_blob_is_bounded(tmp_path, monkeypatch):
     """Large touched files and long transcripts must not blow up commit writes."""
     import encre.rollback as rollback_mod
 
-    monkeypatch.setattr(rollback_mod, "_BASE", tmp_path / "rollback")
+    monkeypatch.setattr(rollback_mod, "_resolve_base", lambda: tmp_path / "rollback")
     sess = _new_session()
     git = EncreRollbackGit()
     big = tmp_path / "big.bin"
@@ -315,3 +315,23 @@ def test_commit_blob_is_bounded(tmp_path, monkeypatch):
     assert blob["state_bounded"] is True
     assert len(blob["state"]["messages"]) <= 200
     assert len(json.dumps(blob)) < 20 * 1024 * 1024
+
+
+def test_rollback_root_follows_env_and_set_data_root_dynamically(tmp_path, monkeypatch):
+    """Even after module import, rollback paths follow data-root redirects."""
+    import encre.rollback as rollback_mod
+    from encre.paths import set_data_root
+
+    set_data_root(None)
+    try:
+        monkeypatch.setenv("ENCRE_DATA_DIR", str(tmp_path / "env_data"))
+        expected_env = (tmp_path / "env_data" / "rollback").resolve()
+        assert rollback_mod._base().resolve() == expected_env
+        assert rollback_mod._session_dir("s1").resolve() == expected_env / "s1"
+
+        set_data_root(tmp_path / "injected")
+        expected_inj = (tmp_path / "injected" / "rollback").resolve()
+        assert rollback_mod._base().resolve() == expected_inj
+        assert rollback_mod._index_file().resolve() == expected_inj / "index.json"
+    finally:
+        set_data_root(None)

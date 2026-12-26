@@ -90,8 +90,6 @@ logger = logging.getLogger(__name__)
 WEIXIN_COPY_LINE_WIDTH = 120
 
 import aiohttp
-import qrcode
-import qrcode.image.svg
 
 # Optional dependency flag: ``aiohttp`` carries every network call in this
 # module. It is probed at import time so that
@@ -109,6 +107,7 @@ CRYPTO_AVAILABLE = True
 from encre.pluginapi import Platform, PlatformConfig
 from encre.pluginapi.fs import makedirs, read_bytes, remove, temp_file
 from encre.pluginapi.gateway import MessageDeduplicator
+from encre_agent.gateway.platforms.connector_common import BasePlatformConnector, pack_markdown_blocks
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageEvent,
@@ -1682,23 +1681,11 @@ def _pack_markdown_blocks_for_weixin(content: str, max_length: int) -> List[str]
     if len(content) <= max_length:
         return [content]
 
-    packed: List[str] = []
-    current = ""
-    for block in _split_markdown_blocks(content):
-        candidate = block if not current else f"{current}\n\n{block}"
-        if len(candidate) <= max_length:
-            current = candidate
-            continue
-        if current:
-            packed.append(current)
-            current = ""
-        if len(block) <= max_length:
-            current = block
-            continue
-        packed.extend(BasePlatformAdapter.truncate_message(block, max_length))
-    if current:
-        packed.append(current)
-    return packed
+    return pack_markdown_blocks(
+        _split_markdown_blocks(content),
+        max_length,
+        split_oversized=lambda block: BasePlatformAdapter.truncate_message(block, max_length),
+    )
 
 
 def _split_text_for_weixin_delivery(
@@ -2067,7 +2054,7 @@ async def qr_login(
         return None
 
 
-class WeixinAdapter(BasePlatformAdapter):
+class WeixinAdapter(BasePlatformConnector, BasePlatformAdapter):
     """Native Encre adapter for Weixin personal accounts over the iLink API.
 
     This class is the primary deliverable of the module. It satisfies the
@@ -2210,33 +2197,6 @@ class WeixinAdapter(BasePlatformAdapter):
             if persisted:
                 self._token = str(persisted.get("token") or "").strip()
                 self._base_url = str(persisted.get("base_url") or self._base_url).strip().rstrip("/")
-
-    def _coerce_float_extra(self, key: str, default: float) -> float:
-        """Read a float from ``config.extra``, guarding against bad values.
-
-        The result is fed directly to `asyncio.sleep`, so NaN, infinity
-        and unparseable values are rejected rather than propagated, since they
-        would hang the batch flush or raise deep inside the event loop.
-
-        Args:
-            key: Config key under ``platforms.weixin.extra``.
-            default: Value used when the input is missing or invalid.
-
-        Returns:
-            A finite, non-negative float.
-        """
-        import math
-
-        value = self.config.extra.get(key) if getattr(self.config, "extra", None) else None
-        if value is None:
-            return float(default)
-        try:
-            parsed = float(value)
-        except (TypeError, ValueError):
-            return float(default)
-        if not math.isfinite(parsed) or parsed < 0:
-            return float(default)
-        return parsed
 
     @staticmethod
     def _coerce_list(value: Any) -> List[str]:
@@ -2705,60 +2665,12 @@ class WeixinAdapter(BasePlatformAdapter):
         return os.getenv("WEIXIN_ALLOW_ALL_USERS", "").lower() in {"true", "1", "yes"}
 
     def _is_dm_allowed(self, sender_id: str) -> bool:
-        """Decide whether a peer may converse with the bot at all.
-
-        Used for the strictest interpretation of the DM policy, where even
-        intake is refused outright.
-
-        Args:
-            sender_id: Peer id under consideration.
-
-        Returns:
-            ``True`` when the peer passes the configured DM policy.
-        """
-        if self._dm_policy == "disabled":
-            return False
-        if self._dm_policy == "allowlist":
-            return sender_id in self._allow_from
-        if self._dm_policy == "open":
-            return self._open_dm_opted_in()
-        return False
+        """Decide whether a peer may converse with the bot at all."""
+        return self._dm_policy_allows(sender_id, for_intake=False, strip_principal=False)
 
     def _is_dm_intake_allowed(self, sender_id: str) -> bool:
-        """Decide whether a peer's message should be accepted for processing.
-
-        Intake is intentionally more permissive than `_is_dm_allowed`:
-        under ``pairing`` policy messages are accepted so the pairing handshake
-        can complete, while the base adapter still decides whether to respond.
-
-        Args:
-            sender_id: Peer id under consideration.
-
-        Returns:
-            ``True`` when the peer's message should be processed.
-        """
-        if self._dm_policy == "disabled":
-            return False
-        if self._dm_policy == "allowlist":
-            return sender_id in self._allow_from
-        if self._dm_policy == "pairing":
-            return True
-        if self._dm_policy == "open":
-            return self._open_dm_opted_in()
-        return False
-
-    @property
-    def enforces_own_access_policy(self) -> bool:
-        """Declare that this adapter gates access at intake itself.
-
-        Telling the base adapter that intake is already enforced prevents the
-        runner from applying a second, redundant access check on top of
-        ``dm_policy``/``group_policy``.
-
-        Returns:
-            Always ``True`` for Weixin.
-        """
-        return True
+        """Decide whether a peer's message should be accepted for processing."""
+        return self._dm_policy_allows(sender_id, for_intake=True, strip_principal=False)
 
     # ------------------------------------------------------------------
     # Text debounce batching
@@ -2768,62 +2680,7 @@ class WeixinAdapter(BasePlatformAdapter):
     # so the flush delay widens to give the sender time to keep going.
     _SPLIT_THRESHOLD = 1800  # iLink chunks at ~2048 chars
 
-    def _text_batch_key(self, event: MessageEvent) -> str:
-        """Derive the batching key for one text event.
-
-        The key is the session key, so two users in different sessions never
-        merge into one batch, while rapid messages from the same user inside
-        the same session do.
-
-        Args:
-            event: The event being batched.
-
-        Returns:
-            The session-scoped batch key.
-        """
-        from encre.pluginapi.gateway import build_session_key
-
-        return build_session_key(
-            event.source,
-            group_sessions_per_user=self.config.extra.get("group_sessions_per_user", True),
-            thread_sessions_per_user=self.config.extra.get("thread_sessions_per_user", False),
-        )
-
-    def _enqueue_text_event(self, event: MessageEvent) -> None:
-        """Buffer a text event and reset the flush timer.
-
-        When users forward multiple messages or send rapid-fire texts
-        via WeChat, each arrives as a separate iLink message. This
-        concatenates them and waits for a short quiet period before
-        dispatching the combined message.
-
-        Each arriving chunk cancels the previous flush task, which is what
-        makes the batch a *quiet-period* rather than a fixed-delay timer: the
-        effective delay only starts once the sender stops. Media is merged into
-        the existing event rather than dispatched separately, so a
-        text-plus-image burst reaches the agent as one conversation.
-
-        Args:
-            event: The text event to batch.
-        """
-        key = self._text_batch_key(event)
-        existing = self._pending_text_batches.get(key)
-        chunk_len = len(event.text or "")
-        if existing is None:
-            event._last_chunk_len = chunk_len  # type: ignore[attr-defined]
-            self._pending_text_batches[key] = event
-        else:
-            if event.text:
-                existing.text = f"{existing.text}\n{event.text}" if existing.text else event.text
-            existing._last_chunk_len = chunk_len  # type: ignore[attr-defined]
-            if event.media_urls:
-                existing.media_urls.extend(event.media_urls)
-                existing.media_types.extend(event.media_types)
-
-        prior_task = self._pending_text_batch_tasks.get(key)
-        if prior_task and not prior_task.done():
-            prior_task.cancel()
-        self._pending_text_batch_tasks[key] = asyncio.create_task(self._flush_text_batch(key))
+    text_batch_key_profile = False
 
     async def _flush_text_batch(self, key: str) -> None:
         """Wait for the quiet period, then dispatch the aggregated text.

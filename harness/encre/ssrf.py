@@ -49,7 +49,7 @@ from __future__ import annotations
 import ipaddress
 from typing import ClassVar
 
-from encre import native
+from encre import native_api as native
 
 
 def _compiled_ranges() -> dict:

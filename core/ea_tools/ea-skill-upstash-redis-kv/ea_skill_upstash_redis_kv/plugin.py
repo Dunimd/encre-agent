@@ -30,32 +30,17 @@ use Upstash Redis as a key-value store without an extra install step.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Build and return the upstash-redis-kv skill plugin instance."""
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """EncrePlugin implementation carrying the skill manifest."""
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-upstash-redis-kv."""
 
-    manifest = PluginManifest(
-        name="ea-skill-upstash-redis-kv",
-        display_name="Upstash Redis Kv",
-        icon="assets/icon.svg",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: upstash-redis-kv.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "data"],
-        provides_skills=["upstash-redis-kv"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-upstash-redis-kv'
+    display_name = 'Upstash Redis Kv'
+    category = 'data'

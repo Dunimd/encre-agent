@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import inspect
 import os
 import sys
 import wave
@@ -90,7 +91,7 @@ async def generate_bgm(args: argparse.Namespace) -> dict:
     if args.brightness is not None:
         cfg["brightness"] = args.brightness
     if args.scale:
-        scale_enum = getattr(types.Scale, args.scale, None)
+        scale_enum = inspect.getattr_static(types.Scale, args.scale, None)
         if scale_enum:
             cfg["scale"] = scale_enum
 

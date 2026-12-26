@@ -25,10 +25,10 @@
 
 Fetches a single URL and returns its content as plain text, markdown, or
 raw HTML.  Uses the Exa crawler (with JS rendering) as the primary path and
-an SSRF-guarded httpx client as the fallback.  Moved out of the harness
-builtin set: the native base now only carries the primitives every agent
-needs offline (terminal, file read/write/edit, web search); this tool lives
-in the deferred plugin zone and is discovered via ``manage(discover)``.
+an SSRF-guarded ``pluginapi.web`` HTTP client as the fallback.  Moved out of
+the harness builtin set: the native base now only carries the primitives
+every agent needs offline (terminal, file read/write/edit, web search); this
+tool lives in the deferred plugin zone and is discovered via ``manage(discover)``.
 """
 
 from __future__ import annotations
@@ -36,10 +36,10 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urljoin
 
-import httpx
+from encre.pluginapi.tools import build_tool
 from encre.pluginapi.ui import ui_dict
 from encre.pluginapi.web import EncreSearchManager, EncreSSRFGuard
-from encre.pluginapi.tools import build_tool
+from encre.pluginapi.web import request as _http_request
 from markdownify import markdownify as md
 
 _MAX_BODY = 5 * 1024 * 1024
@@ -49,57 +49,51 @@ _MAX_REDIRECTS = 5
 _ssrf_guard = EncreSSRFGuard()
 
 
-async def _httpx_fetch(url: str, fmt: str, timeout: int) -> str:
+async def _http_fetch(url: str, fmt: str, timeout: int) -> str:
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0), follow_redirects=False) as client:
-            # Manual redirect following: every hop (initial URL and each
-            # redirect target) is re-validated by the SSRF guard before the
-            # request is sent.  httpx's built-in follow_redirects=True would
-            # bypass validation for redirect targets.
-            current_url = url
-            for _ in range(_MAX_REDIRECTS + 1):
-                if not _ssrf_guard.validate_url(current_url):
-                    return f"Error: URL blocked by SSRF guard: {current_url}"
-                resp = await client.send(client.build_request("GET", current_url), stream=True)
-                if not resp.is_redirect:
-                    break
-                next_url = str(urljoin(str(resp.url), resp.headers.get("location", "")))
-                await resp.aclose()
-                current_url = next_url
-            else:
-                return f"Error: Too many redirects fetching {url}"
-            try:
-                resp.raise_for_status()
-                ct = resp.headers.get("content-type", "")
-                is_html = "text/html" in ct or "application/xhtml+xml" in ct
-                size, chunks = 0, []
-                async for chunk in resp.aiter_bytes():
-                    size += len(chunk)
-                    if size > _MAX_BODY:
-                        chunks.append(b"... (truncated)")
-                        break
-                    chunks.append(chunk)
-                text = b"".join(chunks).decode("utf-8", errors="replace")[:50000]
-                if fmt == "html":
-                    return text
-                if is_html:
-                    from bs4 import BeautifulSoup
+        current_url = url
+        for _ in range(_MAX_REDIRECTS + 1):
+            if not _ssrf_guard.validate_url(current_url):
+                return f"Error: URL blocked by SSRF guard: {current_url}"
+            resp = await _http_request(
+                "GET",
+                current_url,
+                timeout=float(timeout),
+                max_bytes=_MAX_BODY + 1,
+                follow_redirects=False,
+            )
+            if resp.status not in (301, 302, 303, 307, 308):
+                break
+            location = resp.headers.get("location", "")
+            if not location:
+                break
+            current_url = urljoin(resp.url, location)
+        else:
+            return f"Error: Too many redirects fetching {url}"
+        if resp.status >= 400:
+            return f"Error HTTP {resp.status}: {url}"
+        ct = resp.headers.get("content-type", "")
+        is_html = "text/html" in ct or "application/xhtml+xml" in ct
+        data = resp.body
+        if len(data) > _MAX_BODY:
+            data = data[:_MAX_BODY] + b"... (truncated)"
+        text = data.decode("utf-8", errors="replace")[:50000]
+        if fmt == "html":
+            return text
+        if is_html:
+            from bs4 import BeautifulSoup
 
-                    soup = BeautifulSoup(text, "lxml")
-                    for tag in soup(["script", "style", "nav", "footer", "header"]):
-                        tag.decompose()
-                    if fmt == "markdown":
-                        return md(str(soup), heading_style="ATX")[:50000]
-                    lines = [ln.strip() for ln in soup.get_text(separator="\n", strip=True).split("\n") if ln.strip()]
-                    return "\n".join(lines[:500])
-                return text
-            finally:
-                await resp.aclose()
-    except httpx.TimeoutException:
-        return f"Error: Request timed out fetching {url}"
-    except httpx.HTTPStatusError as e:
-        return f"Error HTTP {e.response.status_code}: {url}"
+            soup = BeautifulSoup(text, "lxml")
+            for tag in soup(["script", "style", "nav", "footer", "header"]):
+                tag.decompose()
+            if fmt == "markdown":
+                return md(str(soup), heading_style="ATX")[:50000]
+            lines = [ln.strip() for ln in soup.get_text(separator="\n", strip=True).split("\n") if ln.strip()]
+            return "\n".join(lines[:500])
+        return text
     except Exception as e:
+        if "Timeout" in type(e).__name__ or isinstance(e, TimeoutError):
+            return f"Error: Request timed out fetching {url}"
         return f"Error fetching {url}: {e}"
 
 
@@ -113,23 +107,23 @@ async def _web_fetch_execute(**kwargs: Any) -> str:
     if not url:
         return "Error: No URL provided."
     # Tool-entry validation: refuse internal/metadata targets before any
-    # outbound request (crawler or httpx) is made.
+    # outbound request (crawler or HTTP seam) is made.
     if not _ssrf_guard.validate_url(url):
         return f"Error: URL blocked by SSRF guard: {url}"
     if fmt == "html":
-        return await _httpx_fetch(url, "html", timeout)
+        return await _http_fetch(url, "html", timeout)
     manager = EncreSearchManager()
     body = await manager.fetch(url)
     if body:
         return body
-    return await _httpx_fetch(url, fmt, timeout)
+    return await _http_fetch(url, fmt, timeout)
 
 
 web_fetch_tool = build_tool(
     name="web_fetch",
     description=(
         "Fetch a single URL and return its content as text or markdown. "
-        "Uses Exa crawler (JS rendering) with httpx fallback. "
+        "Uses Exa crawler (JS rendering) with HTTP fallback. "
         "Use after web_search finds a URL; use web_fetch for known URLs."
     ),
     input_schema={
@@ -137,7 +131,7 @@ web_fetch_tool = build_tool(
         "properties": {
             "url": {"type": "string", "description": "Absolute URL including scheme (required)."},
             "format": {"type": "string", "enum": ["text", "markdown", "html"], "description": "Output format (default: text)."},
-            "timeout": {"type": "integer", "description": "httpx fallback timeout seconds (default 30)."},
+            "timeout": {"type": "integer", "description": "HTTP fallback timeout seconds (default 30)."},
         },
         "required": ["url"],
     },

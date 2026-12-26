@@ -37,10 +37,10 @@ the plugin market can inspect it (and build its offline index) without
 instantiating the plugin.
 """
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Instantiate the byted-ark-evolve skill plugin.
 
     This is the single public entry point the host plugin loader calls. It is
@@ -54,34 +54,9 @@ def create_plugin() -> EncrePlugin:
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """Concrete plugin type for the *byted-ark-evolve* skill bundle.
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-byted-ark-evolve."""
 
-    The :class:`EncrePlugin` base wires up lifecycle hooks from ``manifest``, so
-    no ``__init__`` override is needed here. Declaring the manifest on the class
-    keeps this plugin self-contained and makes the metadata easy to review in
-    one place.
-    """
-
-    # ``tier="system-default"`` marks the skill as bundled with the core install
-    # and always enabled, so the market UI greys out its uninstall option.
-    # ``provides_skills`` maps the packaged skill directory to the runtime skill
-    # identifier that other components use to address it.
-    manifest = PluginManifest(
-        name="ea-skill-byted-ark-evolve",
-        display_name="Byted Ark Evolve",
-        icon="assets/icon.svg",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: byted-ark-evolve.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "ai"],
-        provides_skills=["byted-ark-evolve"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-byted-ark-evolve'
+    display_name = 'Byted Ark Evolve'
+    category = 'ai'

@@ -23,19 +23,22 @@
 /**
  * Plugin UI bridge.
  *
- * Renders plugin-contributed frontend components (``ui_providers``) into the
- * renderer.  The backend pushes a ``plugin_ui_sync`` event on every WS
- * connection; this module keeps a registry of the providers and mounts each
- * into its ``mount_point`` container.
+ * Renders plugin-contributed frontend components (`ui_providers`) into the
+ * renderer. Each provider runs inside a sandboxed `<iframe>` with an opaque
+ * origin, loaded from the backend's `/plugin-assets/<name>/<path>` route via
+ * the `plugin-asset://` scheme, and locked down by a CSP that forbids every
+ * direct backend/network path:
  *
- * Each provider is rendered inside a sandboxed ``<iframe>`` loaded from the
- * backend's ``/plugin-assets/<name>/<path>`` route, proxied through the
- * Electron main process's ``plugin-asset://`` scheme (the renderer keeps its
- * backend traffic on the encrypted WebSocket) and served by the same HTTP
- * server as the admin endpoints.  For HTML entry points the document is
- * fetched and re-injected via ``srcdoc`` with a ``<base>`` tag so relative
- * JS/CSS resolve back to the plugin asset root; a lightweight ``encre`` bridge
- * is exposed inside the iframe so plugin code can talk to the renderer.
+ *   default-src 'none'; connect-src 'none'; form-action 'none';
+ *   frame-src 'none'; object-src 'none';
+ *   script/style/img/font/media only from 'inline' and plugin-asset:
+ *
+ * Plugin frontend logic (JS/TS) may therefore render and interact, but it
+ * cannot fetch/XHR/WebSocket to backend interfaces, submit forms, navigate, or
+ * reach the host DOM. It talks to the host only through the injected `encre`
+ * bridge, whose messages are attributed to the owning frame and validated, and
+ * whose backend-bound `action` channel is dispatched and permission-checked by
+ * the backend.
  */
 
 import { PluginUiProvider } from "../core/types.js";
@@ -62,7 +65,15 @@ interface MountedProvider {
 const _mounted = new Map<string, MountedProvider>();
 const _frames = new Map<Window, MountedProvider>();
 
-/** Handler for messages posted by plugin iframes via ``window.encre.post``. */
+/** CSP injected into every plugin document: UI logic runs, nothing can reach
+ *  the backend/network/localhost or submit/navigate out of the frame. */
+const PROVIDER_CSP =
+  "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' plugin-asset:; " +
+  "style-src 'unsafe-inline' plugin-asset:; img-src plugin-asset: data:; " +
+  "font-src plugin-asset:; media-src plugin-asset:; connect-src 'none'; " +
+  "form-action 'none'; frame-src 'none'; object-src 'none'; base-uri plugin-asset:";
+
+/** Handler for messages posted by plugin iframes via `window.encre.post`. */
 export type PluginMessageHandler = (
   name: string,
   type: string,
@@ -138,7 +149,7 @@ if (typeof window !== "undefined") {
       const opts = payload.opts && typeof payload.opts === "object"
         ? payload.opts as Record<string, unknown>
         : null;
-      // The iframe bridge mirrors the worker bridge: `mode: "append"` turns
+      // The iframe bridge mirrors the module bridge: `mode: "append"` turns
       // the same call into an additive location at any declared anchor.
       if (opts && opts.mode === "append") {
         replaceDynamicLocation(plugin, {
@@ -213,7 +224,8 @@ function frameFor(provider: PluginUiProvider): HTMLIFrameElement {
   frame.className = "encre-plugin-frame";
   frame.setAttribute("frameborder", "0");
   frame.setAttribute("scrolling", "auto");
-  frame.sandbox = "allow-scripts allow-forms";
+  // allow-scripts only: no forms, popups, top navigation or same-origin access.
+  frame.sandbox = "allow-scripts";
   frame.style.border = "0";
   frame.style.width = "100%";
   frame.style.height = "100%";
@@ -221,10 +233,36 @@ function frameFor(provider: PluginUiProvider): HTMLIFrameElement {
   return frame;
 }
 
+/** Inline bridge script injected into the plugin document. */
+function bridgeScript(provider: PluginUiProvider): string {
+  const providerJson = JSON.stringify(provider).replace(/</g, "\\u003c");
+  return `<script>
+        window.encre = {
+          base: "${PLUGIN_BASE}",
+          provider: ${providerJson},
+          post: (type, payload) => {
+            parent.postMessage({ source: "encre-plugin", name: ${JSON.stringify(provider.name).replace(/</g, "\\u003c")}, type, payload }, "*");
+          }
+        };
+      <\/script>`;
+}
+
+/** Put the CSP + base into the document head before any plugin script runs. */
+function injectHead(html: string, baseHref: string): string {
+  const inject = `<meta http-equiv="Content-Security-Policy" content="${PROVIDER_CSP}"><base href="${baseHref}">`;
+  if (/<head[^>]*>/i.test(html)) {
+    return html.replace(/<head[^>]*>/i, (m: string) => `${m}${inject}`);
+  }
+  if (/<html[^>]*>/i.test(html)) {
+    return html.replace(/<html[^>]*>/i, (m: string) => `${m}<head>${inject}</head>`);
+  }
+  return `<head>${inject}</head>${html}`;
+}
+
 /**
- * Re-inject plugin HTML through ``srcdoc`` with a ``<base>`` element so that
- * relative ``src``/``href`` inside the plugin document resolve against the
- * backend plugin-assets root, then inject the ``encre`` message bridge.
+ * Re-inject plugin HTML through ``srcdoc`` with CSP + ``<base>`` element so
+ * that relative ``src``/``href`` inside the plugin document resolve against
+ * the plugin-assets root, then inject the ``encre`` message bridge.
  */
 async function loadHtmlIntoFrame(frame: HTMLIFrameElement, provider: PluginUiProvider): Promise<void> {
   try {
@@ -234,27 +272,26 @@ async function loadHtmlIntoFrame(frame: HTMLIFrameElement, provider: PluginUiPro
     }
     let html = await res.text();
     const baseDir = provider.assets_url.replace(/[^/]*$/, "");
-    const base = `<base href="${PLUGIN_BASE}${baseDir}">`;
-    html = html.replace(/<head[^>]*>/i, (m: string) => `${m}${base}`);
-    if (!/<head/i.test(html)) {
-      html = "<head>" + base + "</head>" + html;
-    }
-    html = html.replace(
-      "</body>",
-      `<script>
-        window.encre = {
-          base: "${PLUGIN_BASE}",
-          provider: ${JSON.stringify(provider)},
-          post: (type, payload) => {
-            parent.postMessage({ source: "encre-plugin", name: ${JSON.stringify(provider.name)}, type, payload }, "*");
-          }
-        };
-      <\/script></body>`,
-    );
-    frame.srcdoc = html;
+    html = injectHead(html, `${PLUGIN_BASE}${baseDir}`);
+    const bridge = bridgeScript(provider);
+    const withBridge = /<\/body>/i.test(html)
+      ? html.replace(/<\/body>/i, `${bridge}</body>`)
+      : `${html}${bridge}`;
+    frame.srcdoc = withBridge;
   } catch (err) {
     frame.srcdoc = `<!doctype html><html><head><style>body{font:12px sans-serif;color:#c33;padding:8px}</style></head><body>Plugin UI failed to load: ${String(err)}</body></html>`;
   }
+}
+
+/** Load a non-HTML entry point (JS/TS bundle) as a module inside the same CSP. */
+function loadModuleIntoFrame(frame: HTMLIFrameElement, provider: PluginUiProvider): void {
+  const baseDir = provider.assets_url.replace(/[^/]*$/, "");
+  const entryUrl = `${PLUGIN_BASE}${provider.assets_url}`;
+  const csp = `<meta http-equiv="Content-Security-Policy" content="${PROVIDER_CSP}">`;
+  const base = `<base href="${PLUGIN_BASE}${baseDir}">`;
+  frame.srcdoc = `<!doctype html><html><head><meta charset="utf-8">${csp}${base}</head><body>`
+    + `${bridgeScript(provider)}`
+    + `<script type="module" src="${entryUrl}"></script></body></html>`;
 }
 
 /** Mount one provider into its mount-point container (idempotent). */
@@ -317,7 +354,7 @@ async function mount(provider: PluginUiProvider): Promise<void> {
     if (/\.html$/i.test(provider.entry_point)) {
       await loadHtmlIntoFrame(frame, provider);
     } else {
-      frame.src = PLUGIN_BASE + provider.assets_url;
+      loadModuleIntoFrame(frame, provider);
     }
   } catch (e) {
     // Keep the host and show its local fault state: a broken plugin must be

@@ -87,9 +87,20 @@ def _resolve_base() -> pathlib.Path:
     return rollback_root()
 
 
-_BASE = _resolve_base()
+def _base() -> pathlib.Path:
+    """Resolve the rollback root dynamically for each operation.
+
+    Never freeze this at import time: hosts and tests may redirect the data
+    root via ``set_data_root`` or ``ENCRE_DATA_DIR`` after import.
+    """
+    return _resolve_base()
+
+
+def _index_file() -> pathlib.Path:
+    return _base() / "index.json"
+
+
 _HASH_LEN = 40  # characters -- like a full git hash
-_INDEX_FILE = _BASE / "index.json"
 
 # Commit blobs must stay bounded: under parallel benchmark runs a single
 # commit could carry tens of MiB of per-file base64 plus the full session
@@ -144,7 +155,7 @@ def _bounded_state(state: dict[str, Any]) -> tuple[dict[str, Any], bool]:
 
 
 def _session_dir(session_id: str) -> pathlib.Path:
-    return _BASE / session_id
+    return _base() / session_id
 
 
 def _read_file_b64(file_path: str) -> str:
@@ -239,13 +250,14 @@ class EncreRollbackGit:
 
     def _load_index(self) -> None:
         try:
-            if get_store().exists(str(_INDEX_FILE)):
-                self._session_index = read_json(_INDEX_FILE, default={}) or {}
+            idx = _index_file()
+            if get_store().exists(str(idx)):
+                self._session_index = read_json(idx, default={}) or {}
         except Exception:
             self._session_index = {}
 
     def _save_index(self) -> None:
-        write_json(_INDEX_FILE, self._session_index)
+        write_json(_index_file(), self._session_index)
 
     # ── object I/O ──────────────────────────────────────────────────────
 
@@ -678,7 +690,7 @@ class EncreRollbackGit:
         """Return session IDs that have rollback history."""
         result: list[str] = []
         try:
-            for entry in _BASE.iterdir():
+            for entry in _base().iterdir():
                 if entry.is_dir() and entry.name != "." and entry.name != "..":
                     h = self._read_head(entry.name)
                     if h:

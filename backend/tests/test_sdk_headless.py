@@ -74,7 +74,7 @@ from encre.events.wire import (
     project_event,
     session_snapshot_need,
 )
-from encre.headless import (
+from encre_agent.headless import (
     ERR_BAD_JSON,
     ERR_BAD_REQUEST,
     ERR_BUSY,
@@ -573,7 +573,7 @@ class _Info:
 
 def _ws_handler() -> tuple[Any, list[tuple[str, dict[str, Any]]]]:
     """A bare handler whose ``_send`` records frames instead of writing."""
-    from encre.transport.ws import EncreWSHandler
+    from encre_agent.transport.ws import EncreWSHandler
 
     handler = EncreWSHandler.__new__(EncreWSHandler)
     sent: list[tuple[str, dict[str, Any]]] = []

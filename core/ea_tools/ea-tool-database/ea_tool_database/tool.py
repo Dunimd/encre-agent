@@ -1224,10 +1224,7 @@ async def _handle_redis(pool, kwargs: dict, timeout: int) -> str:
         return json.dumps({"error": "redis_command is required"})
 
     try:
-        method = getattr(pool, command.lower(), None)
-        if method is None:
-            return json.dumps({"error": f"Unknown Redis command: {command}"})
-        result = await asyncio.wait_for(method(*args), timeout=timeout)
+        result = await asyncio.wait_for(pool.execute_command(command, *args), timeout=timeout)
         return json.dumps({"command": command, "result": _serialize_redis_result(result)}, indent=2, default=str)
     except asyncio.TimeoutError:
         return f"Error: Redis command timed out after {timeout}s"

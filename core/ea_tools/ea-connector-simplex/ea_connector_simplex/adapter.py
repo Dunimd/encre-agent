@@ -87,10 +87,10 @@ from typing import Any, Dict, List, Optional
 # Lazy import: BasePlatformAdapter and friends live in the main repo.
 # Imported at module top because they're stdlib-only inside Encre -- no
 # external dependency that would block the plugin from loading.
-import websockets
 from PIL import Image
 from encre.pluginapi.system import get_env_value, save_env_value
 from encre.pluginapi import Platform, PlatformConfig
+from encre_agent.gateway.platforms.connector_common import BasePlatformConnector
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageEvent,
@@ -183,7 +183,7 @@ def _is_audio_ext(ext: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-class SimplexAdapter(BasePlatformAdapter):
+class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
     """SimpleX Chat adapter backed by the simplex-chat daemon WebSocket API.
 
     Responsibilities:
@@ -731,27 +731,8 @@ class SimplexAdapter(BasePlatformAdapter):
     # Text message batching
     # ------------------------------------------------------------------
 
-    def _text_batch_key(self, event: MessageEvent) -> str:
-        """Session-scoped key for text message batching."""
-        return f"{event.source.platform.value}:{event.source.chat_id}"
-
-    def _enqueue_text_event(self, event: MessageEvent) -> None:
-        """Buffer a text event and reset the flush timer."""
-        key = self._text_batch_key(event)
-        existing = self._pending_text_batches.get(key)
-        if existing is None:
-            self._pending_text_batches[key] = event
-        else:
-            if event.text:
-                existing.text = f"{existing.text}\n{event.text}" if existing.text else event.text
-            if event.media_urls:
-                existing.media_urls.extend(event.media_urls)
-                existing.media_types.extend(event.media_types)
-
-        prior_task = self._pending_text_batch_tasks.get(key)
-        if prior_task and not prior_task.done():
-            prior_task.cancel()
-        self._pending_text_batch_tasks[key] = asyncio.create_task(self._flush_text_batch(key))
+    text_batch_session_key = False
+    text_batch_track_chunk_len = False
 
     async def _flush_text_batch(self, key: str) -> None:
         """Wait for the quiet period then dispatch the aggregated text."""
@@ -954,9 +935,6 @@ class SimplexAdapter(BasePlatformAdapter):
             ``data:`` URI of the inline preview, or ``""`` when conversion is
             unavailable.
         """
-        import subprocess
-        import tempfile
-
         p = Path(file_path)
         png_path = file_path
         thumb_uri = ""
@@ -1344,8 +1322,6 @@ def interactive_setup() -> None:
     print("  1. simplex-chat daemon running (e.g. `simplex-chat -p 5225`).")
     print("  2. Python package `websockets` installed (`pip install websockets`).")
     print()
-
-    from encre.pluginapi.system import get_env_value, save_env_value
 
     def _prompt(var: str, prompt: str, *, secret: bool = False) -> None:
         """Read one env-var value from stdin and persist it.

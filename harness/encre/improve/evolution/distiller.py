@@ -675,14 +675,6 @@ class DreamDistiller:
         pool.sort(key=lambda item: float(getattr(item[0], "created_at", 0.0) or 0.0), reverse=True)
         return pool
 
-    @staticmethod
-    def _jaccard(a: set[str], b: set[str]) -> float:
-        """Token-set Jaccard share (pure set arithmetic)."""
-        union = a | b
-        if not union:
-            return 0.0
-        return len(a & b) / len(union)
-
     def _mine_curations(self, budget: int) -> int:
         """Cluster overlapping/fragmentary nodes; let the model merge them.
 
@@ -699,6 +691,7 @@ class DreamDistiller:
         if len(pool) < 2:
             return 0
         from encre.memdir.judgment import _fingerprint
+        from encre.memdir.semantic import _jaccard_sets
 
         # Inverted token index: a pair can only clear the Jaccard gate when
         # they share at least one token, so candidates come from the index
@@ -731,7 +724,7 @@ class DreamDistiller:
                 # the seed): chaining through a single hub token would pull
                 # unrelated beliefs into one merge cluster.
                 if all(
-                    self._jaccard(other_tokens, member_tokens) >= _CURATE_JACCARD
+                    _jaccard_sets(other_tokens, member_tokens) >= _CURATE_JACCARD
                     for _member, member_tokens, _member_full in cluster
                 ):
                     cluster.append((other_entry, other_tokens, other_full))

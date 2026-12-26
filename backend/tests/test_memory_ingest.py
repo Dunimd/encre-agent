@@ -55,7 +55,7 @@ from encre.memdir.layers import (
 )
 from encre.memdir.recall import RecallEngine
 from encre.memdir.system import EncreMemorySystem
-from encre.secure_io import read_jsonl
+from encre_agent.secure_io import read_jsonl
 
 
 @pytest.fixture

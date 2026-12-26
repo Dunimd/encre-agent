@@ -695,7 +695,7 @@ async def _main() -> None:
     # records ``replay_session`` rebuilds the judge trajectory from -- is lost
     # when the process exits, so the LLM judge sees an empty run and scores
     # every task as "zero tool calls" regardless of what actually happened.
-    from encre.file_store import install_storage
+    from encre_agent.file_store import install_storage
 
     install_storage()
 

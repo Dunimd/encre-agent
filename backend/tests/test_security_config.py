@@ -45,7 +45,6 @@ from encre.logging_config import get_logger, setup_logging
 # pollutes the real production telemetry directory.
 _test_telemetry_dir = tempfile.mkdtemp(prefix="encre_test_telemetry_")
 os.environ["ENCRE_DATA_DIR"] = _test_telemetry_dir
-from encre.ratelimit import EncreRateLimiter, RateLimitResult
 from encre.ssrf import EncreSSRFGuard
 from encre.events.retry import RetryObservation
 from encre.telemetry import EncreTelemetry, ToolCallRecord, TurnRecord
@@ -158,75 +157,6 @@ class TestSSRFGuard:
         self.guard.clear_dns_cache()
         assert self.guard.is_blocked_hostname("8.8.8.8") is False
 
-
-class TestRateLimiter:
-    """Validate EncreRateLimiter construction and per-key rate tracking.
-
-    Covers configuration, production defaults, the RateLimitResult contract
-    for both allowed and denied outcomes, first-request allowance, and
-    independence of rate windows across distinct tool keys.
-    """
-
-    def test_verify_create(self):
-        """Validate that EncreRateLimiter stores the per_minute parameter.
-
-        The constructor must preserve the configured rate limit rather than
-        normalising it away.
-        """
-        rl = EncreRateLimiter(per_minute=60)
-        assert rl.per_minute == 60
-
-    def test_verify_defaults(self):
-        """Validate that EncreRateLimiter uses the documented default limits.
-
-        Default construction must yield the production defaults for the
-        rate-limiting policy.
-        """
-        rl = EncreRateLimiter()
-        assert rl.per_minute == 60
-        assert rl.per_hour == 500
-        assert rl.max_concurrent == 10
-
-    def test_verify_rate_limit_result(self):
-        """Validate that RateLimitResult stores allowed and remaining fields.
-
-        The result object is the contract between the limiter and its caller,
-        so both fields must survive construction unchanged.
-        """
-        rr = RateLimitResult(allowed=True, remaining=5)
-        assert rr.allowed is True
-        assert rr.remaining == 5
-
-    def test_verify_rate_limit_result_denied(self):
-        """Validate that RateLimitResult stores the denied state and retry_after.
-
-        Denied results must communicate when the caller may retry, so the
-        retry_after value must be preserved.
-        """
-        rr = RateLimitResult(allowed=False, remaining=0, retry_after=10.0)
-        assert rr.allowed is False
-        assert rr.retry_after == 10.0
-
-    def test_verify_first_request_allowed(self):
-        """Validate that the first request within the rate window is allowed.
-
-        A single request must never be blocked by the limiter itself, so the
-        check on an unused key returns allowed=True.
-        """
-        rl = EncreRateLimiter(per_minute=999)
-        result = rl.check("tool_a")
-        assert result.allowed is True
-
-    def test_verify_different_keys_independent(self):
-        """Validate that rate limits are tracked independently per key.
-
-        Each key owns its own sliding window, so a request on a different
-        key is unaffected by traffic on the first key.
-        """
-        rl = EncreRateLimiter(per_minute=999)
-        rl.check("tool_a")
-        result = rl.check("tool_b")
-        assert result.allowed is True
 
 
 class TestConfig:

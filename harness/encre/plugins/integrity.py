@@ -65,10 +65,11 @@ def _cache_paths() -> tuple[Path, Path]:
     )
 
 
-#: In-process memos (loaded once, flushed at exit / on write).
+#: In-process memos (loaded once, flushed on write; skipped at interpreter exit).
 _BASELINE_MEM: dict[str, str] | None = None
 _HASH_MEM: dict[str, dict[str, str]] | None = None
 _HASH_DIRTY = False
+_SHUTTING_DOWN = False
 
 
 def _load_json_cache(path: Path) -> dict[str, Any]:
@@ -82,10 +83,18 @@ def _load_json_cache(path: Path) -> dict[str, Any]:
     return {}
 
 
+def _guard_scope_active() -> bool:
+    import sys
+
+    guard = sys.modules.get("encre.sandbox.guard")
+    policy_var = getattr(guard, "_POLICY_VAR", None) if guard is not None else None
+    return bool(policy_var is not None and policy_var.get() is not None)
+
+
 def _flush_hash_cache() -> None:
     """Persist the computed-hash memo through the store when it has new entries."""
     global _HASH_DIRTY
-    if not _HASH_DIRTY or _HASH_MEM is None:
+    if _SHUTTING_DOWN or _guard_scope_active() or not _HASH_DIRTY or _HASH_MEM is None:
         return
     try:
         _baseline_file, hash_file = _cache_paths()
@@ -95,7 +104,13 @@ def _flush_hash_cache() -> None:
         logger.debug("Failed to save integrity hash cache", exc_info=True)
 
 
-atexit.register(_flush_hash_cache)
+def _on_atexit() -> None:
+    """Mark interpreter shutdown so caches never flush during exit."""
+    global _SHUTTING_DOWN
+    _SHUTTING_DOWN = True
+
+
+atexit.register(_on_atexit)
 
 
 def _hash_fingerprint(files: list[tuple[str, Path]]) -> str:

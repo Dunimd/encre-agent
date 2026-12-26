@@ -44,7 +44,7 @@ import time
 
 import pytest
 
-import encre.native as native_backend
+import encre.native_api as native_backend
 from encre.memdir.judgment import MemoryCandidate
 from encre.memdir.layers import (
     LinkRelation,
@@ -53,7 +53,7 @@ from encre.memdir.layers import (
     MemoryType,
 )
 from encre.memdir.recall import EmbeddingBackend, RecallEngine, RecallHit
-from encre.secure_io import read_jsonl
+from encre_agent.secure_io import read_jsonl
 
 # An entry that is never retrieved or referenced, created this far in the past.
 _LONG_AGO = time.time() - 400 * 24 * 3600.0

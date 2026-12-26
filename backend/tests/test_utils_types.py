@@ -306,9 +306,12 @@ class TestPermissionEnums:
         from typing import get_args
         from encre.utils.types import PermissionMode
 
-        modes = {"default", "accept_edits", "bypass", "dont_ask", "goal",
-                 "spec", "auto", "blacklist", "custom"}
+        modes = {"default", "accept_edits", "bypass", "dont_ask",
+                 "auto", "blacklist", "custom"}
         assert set(get_args(PermissionMode)) == modes
+        from encre.modes.run_mode import RunMode
+        assert RunMode.GOAL.value == "goal" and RunMode.SPEC.value == "spec"
+        assert "goal" not in modes and "spec" not in modes
 
     def test_verify_permission_allow_event_has_correct_behavior(self):
         """Validate that PermissionAllow encodes behavior='allow'.

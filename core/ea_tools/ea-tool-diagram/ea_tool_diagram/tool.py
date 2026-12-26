@@ -49,13 +49,14 @@ Two operations are supported:
 import asyncio
 import contextlib
 import os
-import subprocess
 from pathlib import Path
 from typing import Any
 
 from encre.pluginapi.encoding import decode_bytes
 from encre.pluginapi.fs import atomic_write, makedirs, remove_tree, temp_dir, write_text
+from encre.pluginapi.process import PIPE, TimeoutExpired, create_subprocess_exec
 from encre.pluginapi.tools import build_tool
+from encre.pluginapi.web import request_sync
 
 
 async def _diagram_execute(**kwargs: Any) -> str:
@@ -143,7 +144,6 @@ def _mermaid_ink_render(source: str, theme: str, output_path: str) -> None:
     """
     import base64
     import json
-    import urllib.request
 
     # Encode the Mermaid source as a state object, then base64-encode
     # it for URL-safe transport. The state format is the canonical
@@ -156,12 +156,15 @@ def _mermaid_ink_render(source: str, theme: str, output_path: str) -> None:
     kind = "svg" if output_path.lower().endswith(".svg") else "img"
     url = f"https://mermaid.ink/{kind}/{payload}"
 
-    req = urllib.request.Request(
+    resp = request_sync(
+        "GET",
         url,
         headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
+        timeout=30,
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        data = resp.read()
+    if resp.status != 200:
+        raise RuntimeError(f"mermaid.ink returned HTTP {resp.status}")
+    data = resp.body
     if not data:
         raise RuntimeError("mermaid.ink returned an empty response")
     atomic_write(output_path, data)
@@ -209,10 +212,10 @@ async def _handle_mermaid(source: str, output_path: str, theme: str, width: int)
         if width > 0:
             cmd.extend(["-w", str(width)])
 
-        proc = await asyncio.create_subprocess_exec(
+        proc = await create_subprocess_exec(
             *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stdout=PIPE,
+            stderr=PIPE,
         )
         _stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=60)
 
@@ -221,7 +224,7 @@ async def _handle_mermaid(source: str, output_path: str, theme: str, width: int)
         mmdc_err = decode_bytes(stderr)[:300]
     except FileNotFoundError:
         mmdc_err = "mmdc CLI not installed"
-    except subprocess.TimeoutExpired:
+    except TimeoutExpired:
         return "Mermaid rendering timed out (60s). Source was saved."
     except Exception as e:
         mmdc_err = str(e)[:300]
@@ -280,14 +283,14 @@ async def _handle_graphviz(source: str, output_path: str, output_format: str) ->
 
         # The dot CLI reads the graph definition from stdin and writes
         # the rendered output to the file specified by -o.
-        proc = await asyncio.create_subprocess_exec(
+        proc = await create_subprocess_exec(
             "dot",
             "-T" + output_format,
             "-o",
             output_path,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stdin=PIPE,
+            stdout=PIPE,
+            stderr=PIPE,
         )
         stdout, stderr = await asyncio.wait_for(proc.communicate(input=source.encode("utf-8")), timeout=30)
 
@@ -296,7 +299,7 @@ async def _handle_graphviz(source: str, output_path: str, output_format: str) ->
         return f"Graphviz rendering failed: {decode_bytes(stderr)[:1000]}"
     except FileNotFoundError:
         return "Graphviz (dot) not found. Install graphviz (apt install graphviz or brew install graphviz)."
-    except subprocess.TimeoutExpired:
+    except TimeoutExpired:
         return "Graphviz rendering timed out."
     except Exception as e:
         return f"Failed to render Graphviz diagram: {e}"
@@ -330,14 +333,14 @@ async def _handle_plantuml(source: str, output_path: str) -> str:
         # expects a file argument rather than stdin.
         write_text(tmp_file, source)
 
-        proc = await asyncio.create_subprocess_exec(
+        proc = await create_subprocess_exec(
             "plantuml",
             "-tpng",
             tmp_file,
             "-o",
             str(Path(output_path).parent),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stdout=PIPE,
+            stderr=PIPE,
         )
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
 
@@ -346,7 +349,7 @@ async def _handle_plantuml(source: str, output_path: str) -> str:
         return f"PlantUML rendering failed: {decode_bytes(stderr)[:1000]}"
     except FileNotFoundError:
         return "PlantUML not found. Install from https://plantuml.com or use 'save_source' action."
-    except subprocess.TimeoutExpired:
+    except TimeoutExpired:
         return "PlantUML rendering timed out."
     except Exception as e:
         return f"Failed to render PlantUML diagram: {e}"

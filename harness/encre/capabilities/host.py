@@ -34,7 +34,7 @@ and a raw ``ctypes`` call for the ANSI code page) live here once.
 * :func:`system_ansi_codepage` -- the code page that ``cmd.exe`` and
   locale-driven child processes actually write in.  ``locale`` lies about it
   on Windows, so the kernel32 query is the only reliable source; it is the
-  single implementation behind :mod:`encre.tools._encoding`.
+  single implementation behind :mod:`encre.capabilities._encoding`.
 
 Hardware *inventory* is deliberately not here: displays, GPUs and input
 devices belong to :mod:`encre.device.context.providers`, which is the one

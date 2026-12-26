@@ -79,8 +79,6 @@ Public API
 """
 
 
-import asyncio
-
 from collections import deque
 
 from datetime import datetime, timezone
@@ -840,7 +838,7 @@ def _on_session_start(**kwargs: Any) -> None:
         return
 
     try:
-        from tools.env_passthrough import register_env_passthrough
+        from encre.pluginapi.runtime import register_env_passthrough
 
         register_env_passthrough(["RAFT_PROFILE"])
 

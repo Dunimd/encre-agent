@@ -40,8 +40,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from encre.config import EncreConfig, ModelConfig
-from encre.model_selection import model_identity, resolve_model_index
-from encre.protocol.handlers.workspace_store import _apply_workspace_config
+from encre_agent.model_selection import model_identity, resolve_model_index
+from encre_agent.protocol.handlers.workspace_store import _apply_workspace_config
 
 
 def _model(model_id: str, backend: str = "openai", base: str = "https://a.example") -> ModelConfig:
@@ -146,7 +146,7 @@ def test_general_session_reloads_on_its_own_model(tmp_path, monkeypatch):
     independent of the connection default the caller passes in.
     """
     monkeypatch.setenv("ENCRE_DATA_DIR", str(tmp_path / "data"))
-    from encre.server.session_manager import SessionManager
+    from encre_agent.server.session_manager import SessionManager
 
     m1, m2, m3 = _model("m1"), _model("m2"), _model("m3")
     cfg = _config(m1, m2, m3)
@@ -193,7 +193,7 @@ def _fake_info(cfg: EncreConfig, sid: str):
 
 
 def _fake_handler(workspace: str, sessions: list, default: EncreConfig):
-    from encre.protocol.handlers.settings import SettingsHandlers
+    from encre_agent.protocol.handlers.settings import SettingsHandlers
 
     manager = SimpleNamespace(
         iter_sessions=lambda: list(sessions),
@@ -212,7 +212,7 @@ def test_general_selection_stays_on_its_own_session():
     In general mode the model choice is per conversation: syncing one session
     must leave the other session and the global default untouched.
     """
-    from encre.protocol.handlers.settings import SettingsHandlers
+    from encre_agent.protocol.handlers.settings import SettingsHandlers
 
     a_cfg = _config(_model("m1"), _model("m2"), _model("m3"))
     b_cfg = _config(_model("m1"), _model("m2"), _model("m3"))
@@ -236,7 +236,7 @@ def test_workspace_selection_moves_every_workspace_session(tmp_path):
     propagates to every other session of the same workspace and is persisted
     to the workspace config, but never becomes the global default.
     """
-    from encre.protocol.handlers.settings import SettingsHandlers
+    from encre_agent.protocol.handlers.settings import SettingsHandlers
 
     folder = _workspace(tmp_path, {})
     a_cfg = _config(_model("m1"), _model("m2"), _model("m3"))
@@ -275,7 +275,7 @@ class _CommandHost:
     """
 
     def __init__(self, manager, info, workspace: str, default: EncreConfig) -> None:
-        from encre.protocol.handlers.settings import SettingsHandlers
+        from encre_agent.protocol.handlers.settings import SettingsHandlers
 
         self._handler = SettingsHandlers.__new__(SettingsHandlers)
         self._handler._manager = manager
@@ -302,7 +302,7 @@ class _CommandHost:
     def set_model(self, index: int) -> None:
         import asyncio
 
-        from encre.server.protocol import ClientSetActiveModel
+        from encre_agent.server.protocol import ClientSetActiveModel
 
         with patch("encre.backend.create_backend", return_value=SimpleNamespace(
             close=lambda: None, context_window_size=lambda: 128000,
@@ -312,7 +312,7 @@ class _CommandHost:
 
 
 def _manager_with(*cfgs: EncreConfig, sessions_dir: str):
-    from encre.server.session_manager import SessionManager
+    from encre_agent.server.session_manager import SessionManager
 
     with patch("encre.loop.create_backend", return_value=SimpleNamespace(
         close=lambda: None, context_window_size=lambda: 128000,

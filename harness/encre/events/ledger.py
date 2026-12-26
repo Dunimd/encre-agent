@@ -90,7 +90,7 @@ logger = get_logger(__name__)
 
 #: The compiled extension is mandatory: the replay scan is the native
 #: implementation (import-time reexport; missing symbols raise on call).
-from encre import native as _native_bridge
+from encre import native_api as _native_bridge
 
 _LEDGER_SCAN = _native_bridge.ledger_scan_events
 
@@ -1054,13 +1054,16 @@ class EventSourcedBus:
         failed_set = set(failed)
         out: list[Any] = []
         for idx, record in enumerate(records):
-            if record is not None:
-                out.append(record)
-            elif idx in failed_set:
-                try:
-                    out.append(json.loads(lines[idx]))
-                except (ValueError, TypeError):
-                    continue
+            # Native scan pre-selects session-matching line indices; re-parse
+            # those lines in Python too because the native float bridge rounds
+            # doubles to 15 significant digits rather than round-trip exact.
+            if record is None and idx not in failed_set:
+                continue
+            try:
+                out.append(json.loads(lines[idx]))
+            except (ValueError, TypeError, IndexError):
+                if record is not None:
+                    out.append(record)
         return out
 
     def project(self, session_id: str) -> dict[str, Any]:

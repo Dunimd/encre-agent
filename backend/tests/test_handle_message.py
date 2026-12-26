@@ -39,8 +39,8 @@ import asyncio
 
 import pytest
 
-from encre.gateway.platforms.base import BasePlatformAdapter, MessageEvent, MessageType, SendResult
-from encre.gateway.session import SessionSource, build_session_key
+from encre_agent.gateway.platforms.base import BasePlatformAdapter, MessageEvent, MessageType, SendResult
+from encre_agent.gateway.session import SessionSource
 
 
 class _StubAdapter(BasePlatformAdapter):

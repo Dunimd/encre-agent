@@ -71,8 +71,11 @@ import html
 import json
 import logging
 import os
-from typing import Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional
 from urllib.parse import quote
+
+if TYPE_CHECKING:
+    import httpx
 
 # httpx is imported lazily: only
 # :meth:`TeamsSummaryWriter._write_summary_via_incoming_webhook` ever
@@ -90,14 +93,14 @@ AIOHTTP_AVAILABLE = True
 
 from microsoft_teams.apps import App, ActivityContext
 from microsoft_teams.common.http.client import ClientOptions
-from microsoft_teams.api import MessageActivity, ConversationReference
+from microsoft_teams.api import MessageActivity, ConversationReference as ConversationReference
 from microsoft_teams.api.activities.typing import TypingActivityInput
 from microsoft_teams.api.activities.invoke.adaptive_card import AdaptiveCardInvokeActivity
 from microsoft_teams.api.models.adaptive_card import (
     AdaptiveCardActionCardResponse,
     AdaptiveCardActionMessageResponse,
 )
-from microsoft_teams.api.models.invoke_response import InvokeResponse, AdaptiveCardInvokeResponse
+from microsoft_teams.api.models.invoke_response import InvokeResponse, AdaptiveCardInvokeResponse as AdaptiveCardInvokeResponse
 from microsoft_teams.apps.http.adapter import (
     HttpMethod,
     HttpRequest,
@@ -111,6 +114,14 @@ TEAMS_SDK_AVAILABLE = True
 from encre.pluginapi import Platform, PlatformConfig
 from encre.pluginapi.fs import read_bytes
 from encre.pluginapi.gateway import MessageDeduplicator
+from encre_agent.gateway.platforms.connector_common import (
+    SMART_DENY_NOTICE,
+    BasePlatformConnector,
+    is_csv_entry_allowed,
+    markdown_code_block,
+    map_approval_action,
+    truncate_text_preview,
+)
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageEvent,
@@ -448,8 +459,8 @@ class TeamsSummaryWriter:
         if self._graph_client is not None:
             return self._graph_client
 
-        from tools.microsoft_graph_auth import MicrosoftGraphTokenProvider
-        from tools.microsoft_graph_client import MicrosoftGraphClient
+        from encre.pluginapi.gateway import MicrosoftGraphTokenProvider
+        from encre.pluginapi.gateway import MicrosoftGraphClient
 
         access_token = str(config.get("access_token") or "").strip()
         if access_token:
@@ -1007,12 +1018,12 @@ def check_teams_requirements() -> bool:
             "TEAMS_SDK_AVAILABLE": True,
         }
 
-    from tools.lazy_deps import ensure_and_bind
+    from encre.pluginapi.runtime import ensure_and_bind
 
     return ensure_and_bind("platform.teams", _import, globals(), prompt=False)
 
 
-class TeamsAdapter(BasePlatformAdapter):
+class TeamsAdapter(BasePlatformConnector, BasePlatformAdapter):
     """Microsoft Teams adapter built on the microsoft-teams-apps SDK.
 
     Owns one aiohttp webhook server for the lifetime of a connection.  The
@@ -1195,8 +1206,8 @@ class TeamsAdapter(BasePlatformAdapter):
         SSRF guard and follows redirects through the shared redirect guard,
         matching the cache_*_from_url helpers in encre.gateway.platforms.base.
         """
-        from tools.url_safety import is_safe_url
-        from encre.pluginapi.gateway import _ssrf_redirect_guard
+        from encre.pluginapi.web import is_safe_url
+        from encre.pluginapi.gateway import ssrf_redirect_guard
 
         if not is_safe_url(url):
             raise ValueError("Blocked unsafe attachment URL (SSRF protection)")
@@ -1206,7 +1217,7 @@ class TeamsAdapter(BasePlatformAdapter):
         async with httpx.AsyncClient(
             timeout=timeout,
             follow_redirects=True,
-            event_hooks={"response": [_ssrf_redirect_guard]},
+            event_hooks={"response": [ssrf_redirect_guard]},
         ) as client:
             response = await client.get(
                 url,
@@ -1424,8 +1435,6 @@ class TeamsAdapter(BasePlatformAdapter):
             An ``InvokeResponse`` carrying an adaptive card or a plain
             message describing what happened.
         """
-        from tools.approval import resolve_gateway_approval, has_blocking_approval
-
         action = ctx.activity.value.action
         data = action.data or {}
         encre_action = data.get("encre_action", "")
@@ -1456,28 +1465,21 @@ class TeamsAdapter(BasePlatformAdapter):
                 )
             from_account = ctx.activity.from_
             clicker_id = getattr(from_account, "aad_object_id", None) or getattr(from_account, "id", "")
-            allowed_ids = {uid.strip() for uid in allowed_csv.split(",") if uid.strip()}
-            if "*" not in allowed_ids and clicker_id not in allowed_ids:
+            if not is_csv_entry_allowed(allowed_csv, clicker_id):
                 logger.warning("[teams] Unauthorized card action by %s —ignoring", clicker_id)
                 return InvokeResponse(
                     status=200,
                     body=AdaptiveCardActionMessageResponse(value="鉀?Not authorized."),
                 )
 
-        choice_map = {
-            "approve_once": "once",
-            "approve_session": "session",
-            "approve_always": "always",
-            "deny": "deny",
-        }
-        choice = choice_map.get(encre_action)
+        choice = map_approval_action(encre_action)
         if not choice:
             return InvokeResponse(
                 status=200,
                 body=AdaptiveCardActionMessageResponse(value="Unknown action."),
             )
 
-        if not has_blocking_approval(session_key):
+        if not self.has_pending_exec_approval(session_key):
             return InvokeResponse(
                 status=200,
                 body=AdaptiveCardActionCardResponse(
@@ -1487,7 +1489,7 @@ class TeamsAdapter(BasePlatformAdapter):
                 ),
             )
 
-        resolve_gateway_approval(session_key, choice)
+        self.resolve_exec_approval(session_key, choice)
 
         label_map = {
             "once": "✅Allowed (once)",
@@ -1500,7 +1502,7 @@ class TeamsAdapter(BasePlatformAdapter):
         body = []
         if cmd:
             body.append(TextBlock(text="⚠️ Command Approval Required", wrap=True, weight="Bolder"))
-            body.append(TextBlock(text=f"```\n{cmd}\n```", wrap=True))
+            body.append(TextBlock(text=markdown_code_block(cmd), wrap=True))
         if desc:
             body.append(TextBlock(text=f"Reason: {desc}", wrap=True, isSubtle=True))
         body.append(TextBlock(text=label_map[choice], wrap=True, weight="Bolder"))
@@ -1542,54 +1544,39 @@ class TeamsAdapter(BasePlatformAdapter):
         if not self._app:
             return SendResult(success=False, error="Teams app not initialized")
 
-        cmd_preview = command[:2000] + "..." if len(command) > 2000 else command
+        cmd_preview = truncate_text_preview(command, 2000)
         # Truncated to the button data payload budget; enough to rebuild
         # the card body after the click round trip.
         btn_data_base = {
             "session_key": session_key,
-            "cmd": command[:200] + "..." if len(command) > 200 else command,
+            "cmd": truncate_text_preview(command, 200),
             "desc": description,
         }
 
-        actions = [
-            ExecuteAction(
-                title="Allow Once",
-                verb="encre_approve",
-                data={**btn_data_base, "encre_action": "approve_once"},
-                style="positive",
-            )
-        ]
-        if not smart_denied:
+        action_specs = {
+            "once": ("Allow Once", "approve_once", "positive"),
+            "session": ("Allow Session", "approve_session", None),
+            "always": ("Always Allow", "approve_always", None),
+            "deny": ("Deny", "deny", "destructive"),
+        }
+        actions = []
+        for key in self.approval_choices(allow_permanent, smart_denied):
+            title, encre_action, style = action_specs[key]
             actions.append(
                 ExecuteAction(
-                    title="Allow Session",
+                    title=title,
                     verb="encre_approve",
-                    data={**btn_data_base, "encre_action": "approve_session"},
+                    data={**btn_data_base, "encre_action": encre_action},
+                    style=style,
                 )
             )
-            if allow_permanent:
-                actions.append(
-                    ExecuteAction(
-                        title="Always Allow",
-                        verb="encre_approve",
-                        data={**btn_data_base, "encre_action": "approve_always"},
-                    )
-                )
-        actions.append(
-            ExecuteAction(
-                title="Deny",
-                verb="encre_approve",
-                data={**btn_data_base, "encre_action": "deny"},
-                style="destructive",
-            )
-        )
         body = [
             TextBlock(text="⚠️ Command Approval Required", wrap=True, weight="Bolder"),
-            TextBlock(text=f"```\n{cmd_preview}\n```", wrap=True),
+            TextBlock(text=markdown_code_block(cmd_preview), wrap=True),
             TextBlock(text=f"Reason: {description}", wrap=True, isSubtle=True),
         ]
         if smart_denied:
-            body.append(TextBlock(text="Smart DENY: owner override applies to this one operation only.", wrap=True))
+            body.append(TextBlock(text=SMART_DENY_NOTICE, wrap=True))
         card = AdaptiveCard().with_version("1.4").with_body(body).with_actions(actions)
 
         try:

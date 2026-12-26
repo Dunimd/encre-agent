@@ -11,8 +11,6 @@ Locks three behaviours of ``improve/evolution/proactive.py``:
 
 from __future__ import annotations
 
-import pytest
-
 from encre.improve.evolution import proactive as proactive_mod
 from encre.improve.evolution.proactive import ProactiveGovernor
 

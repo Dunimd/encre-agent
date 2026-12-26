@@ -31,32 +31,18 @@ install step.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Build and return the newsletter-generation skill plugin instance."""
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """EncrePlugin implementation carrying the skill manifest."""
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-newsletter-generation."""
 
-    manifest = PluginManifest(
-        name="ea-skill-newsletter-generation",
-        display_name="Newsletter Generation",
-        icon="newspaper",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: newsletter-generation.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "writing"],
-        provides_skills=["newsletter-generation"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-newsletter-generation'
+    display_name = 'Newsletter Generation'
+    icon = 'newspaper'
+    category = 'writing'

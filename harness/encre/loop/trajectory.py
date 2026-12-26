@@ -90,7 +90,8 @@ class TrajectoryRecorder:
     def __init__(self, session_key: str) -> None:
         from encre.kernel.services import get_store
 
-        self._key = f"{session_key.rstrip('/\\')}/events.jsonl"
+        prefix = session_key.rstrip("/\\")
+        self._key = f"{prefix}/events.jsonl"
         self._store = get_store()
         self._lock = threading.Lock()
         self._seq = 0

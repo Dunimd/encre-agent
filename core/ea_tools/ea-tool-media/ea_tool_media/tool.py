@@ -47,16 +47,17 @@ from typing import Any
 from encre.pluginapi.encoding import decode_bytes
 from encre.pluginapi.fs import atomic_write, list_dir, makedirs, remove
 from encre.pluginapi.tools import build_tool
+from encre.pluginapi.web import request_sync
 
 
 def _fetch_static_ffbin(name: str) -> str:
-    """Self-heal: fetch a static ffmpeg/ffprobe binary via urllib.
+    """Self-heal: fetch a static ffmpeg/ffprobe binary via the HTTP seam.
 
     Used when the ``static-ffmpeg`` package's own download fails (e.g.
-    its requests certifi chain is rejected by a local proxy). urllib
-    uses the OS trust store, which survives most interception.
-    Binaries are cached under ``~/.cache/encre/ffmpeg_bins`` and
-    reused on later calls.
+    its requests certifi chain is rejected by a local proxy). The
+    ``pluginapi.web`` HTTP seam uses the OS trust store, which survives most
+    interception. Binaries are cached under ``~/.cache/encre/ffmpeg_bins``
+    and reused on later calls.
 
     The download is written to a ``.part`` file and renamed to the
     final path only after a complete transfer so a partial download
@@ -67,7 +68,6 @@ def _fetch_static_ffbin(name: str) -> str:
     """
     import platform
     import sys
-    import urllib.request
     import zipfile
 
     machine = platform.machine().lower()
@@ -86,10 +86,17 @@ def _fetch_static_ffbin(name: str) -> str:
     if not os.path.isfile(target):
         makedirs(cache)
         url = f"https://github.com/zackees/ffmpeg_bins/raw/main/v8.0/{key}.zip"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        resp = request_sync(
+            "GET",
+            url,
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=180,
+            max_bytes=200_000_000,
+        )
+        if resp.status != 200:
+            raise RuntimeError(f"ffmpeg bundle download returned HTTP {resp.status}")
+        zip_bytes = resp.body
         zip_path = os.path.join(cache, key + ".zip")
-        with urllib.request.urlopen(req, timeout=180) as resp:
-            zip_bytes = resp.read()
         atomic_write(zip_path, zip_bytes)
         try:
             with zipfile.ZipFile(zip_path) as zf:
@@ -293,6 +300,22 @@ def _parse_ffprobe_output(text: str) -> dict[str, Any]:
     return info
 
 
+def _parse_fps(rate: Any) -> float:
+    """Compute fps from an ffprobe ``num/den`` string without ``eval``."""
+    text = str(rate).strip()
+    if "/" not in text:
+        try:
+            return float(text)
+        except ValueError:
+            return 0.0
+    try:
+        num, _, den = text.partition("/")
+        denominator = float(den)
+        return float(num) / denominator if denominator else 0.0
+    except ValueError:
+        return 0
+
+
 async def _media_info(file_path: str) -> str:
     """Report metadata about an audio or video file.
 
@@ -369,7 +392,7 @@ async def _media_info(file_path: str) -> str:
             "codec": v.get("codec_name", ""),
             "width": v.get("width", 0),
             "height": v.get("height", 0),
-            "fps": eval(v.get("r_frame_rate", "0/1")) if "/" in v.get("r_frame_rate", "") else 0,
+            "fps": _parse_fps(v.get("r_frame_rate", "0/1")),
             "bitrate_kbps": v.get("bit_rate", ""),
         }
 

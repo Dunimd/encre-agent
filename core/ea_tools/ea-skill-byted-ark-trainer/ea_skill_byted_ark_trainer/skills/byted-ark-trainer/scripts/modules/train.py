@@ -36,6 +36,7 @@ tools file or from the rollout plugin.
 
 import asyncio
 import importlib.util
+import inspect
 import json
 import os
 import sys
@@ -141,14 +142,17 @@ def load_rollout_function(rollout_path: str):
     # Make the file's own directory importable for its local imports
     sys.path.insert(0, str(path.parent))
 
-    # Import the file as a module by its stem
-    module_name = path.stem
-    module = __import__(module_name)
+    # Load the file directly so same-stem modules elsewhere cannot shadow it
+    spec = importlib.util.spec_from_file_location(f"_ark_rollout_{path.stem}", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load rollout module from {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
 
     # Prefer functions carrying a rollout decorator marker
     rollout_functions = []
     for attr_name in dir(module):
-        attr = getattr(module, attr_name)
+        attr = inspect.getattr_static(module, attr_name)
         if callable(attr):
             # Test for the rollout marker attributes directly
             if (
@@ -160,7 +164,7 @@ def load_rollout_function(rollout_path: str):
             # Also accept a wrapper around a decorated function
             elif hasattr(attr, "__wrapped__"):
                 # The wrapped object carries the rollout marker
-                wrapped = getattr(attr, "__wrapped__")
+                wrapped = inspect.getattr_static(attr, "__wrapped__")
                 if (
                     hasattr(wrapped, "_is_rollout")
                     or hasattr(wrapped, "_is_single_rollout")
@@ -209,14 +213,17 @@ def load_grader_function(grader_path: str):
     # Make the file's own directory importable for its local imports
     sys.path.insert(0, str(path.parent))
 
-    # Import the file as a module by its stem
-    module_name = path.stem
-    module = __import__(module_name)
+    # Load the file directly so same-stem modules elsewhere cannot shadow it
+    spec = importlib.util.spec_from_file_location(f"_ark_grader_{path.stem}", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load grader module from {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
 
     # Prefer functions carrying a grader decorator marker
     grader_functions = []
     for attr_name in dir(module):
-        attr = getattr(module, attr_name)
+        attr = inspect.getattr_static(module, attr_name)
         if callable(attr):
             # Test for the grader marker attributes directly
             if (
@@ -228,7 +235,7 @@ def load_grader_function(grader_path: str):
             # Also accept a wrapper around a decorated function
             elif hasattr(attr, "__wrapped__"):
                 # The wrapped object carries the grader marker
-                wrapped = getattr(attr, "__wrapped__")
+                wrapped = inspect.getattr_static(attr, "__wrapped__")
                 if (
                     hasattr(wrapped, "_is_grader")
                     or hasattr(wrapped, "_is_single_grader")
@@ -732,7 +739,7 @@ def _load_tools_from_rollout(rollout_path: str) -> Dict[str, Any]:
 
     tools = None
     for attr_name in ("rollout_tools", "tools", "TOOL_DEFINITIONS", "TOOLS"):
-        value = getattr(module, attr_name, None)
+        value = inspect.getattr_static(module, attr_name, None)
         if value:
             tools = value
             break

@@ -667,7 +667,7 @@ class MattermostAdapter(BasePlatformAdapter):
     ) -> SendResult:
         """Download a URL and upload it as a file attachment."""
 
-        from tools.url_safety import is_safe_url
+        from encre.pluginapi.web import is_safe_url
 
         if not is_safe_url(url):
             logger.warning("Mattermost: blocked unsafe URL (SSRF protection)")
@@ -851,7 +851,7 @@ class MattermostAdapter(BasePlatformAdapter):
                         file_data = read_bytes(p)
 
                     else:
-                        from tools.url_safety import is_safe_url
+                        from encre.pluginapi.web import is_safe_url
 
                         if not is_safe_url(image_url):
                             logger.warning("Mattermost: blocked unsafe image URL in batch")

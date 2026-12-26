@@ -1,26 +1,3 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-
-# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
-#
-# This file is part of Encre Agent.
-# The Encre Agent project belongs to the Dunimd Team.
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# You may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-#
-# DISCLAIMER: Users must comply with applicable AI regulations.
-# Non-compliance may result in service termination or legal liability.
-
 """Builtin memory tools -- native surface of the rewritten memory graph.
 
 These tools speak the graph store's own primitives, nothing else:
@@ -53,201 +30,40 @@ inlined into the harness so the memory system prompt's mandated tools are
 always present regardless of plugin state.
 """
 
+
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any
+
+from pathlib import Path  # noqa: F401
+
+
+from typing import Any  # noqa: F401
+
 
 from encre.pluginapi.tools import build_tool
+
+
 from encre.pluginapi.ui import ui_dict
 
-# Memory tools are internal graph plumbing: they must never surface as chat
-# cards.  Declaring it on the tool itself keeps the hide local to the tool,
-# independent of the builtin UI catalog or plugin-ui sync timing.
+
+from ._tool_helpers_part import _get_memory_dir as _get_memory_dir, _resolve_session as _resolve_session, _layer_store as _layer_store, _memory_types as _memory_types, _parse_deadline_ts as _parse_deadline_ts
+from ._tool_helpers_part import _LAYER_STORES as _LAYER_STORES  # noqa: F401
+from ._tool_helpers_part import _RECALL_ENGINES as _RECALL_ENGINES  # noqa: F401
+from ._tool_helpers_part import _recall_engine as _recall_engine  # noqa: F401
+from ._tool_helpers_part import _link_relations as _link_relations  # noqa: F401
+from ._tool_helpers_part import _resolve_entry as _resolve_entry  # noqa: F401
+from ._tool_helpers_part import _apply_entry_update as _apply_entry_update  # noqa: F401
+from ._tool_helpers_part import _entry_label as _entry_label  # noqa: F401
+from ._tool_helpers_part import _evidence_line as _evidence_line  # noqa: F401
+from ._tool_helpers_part import _entry_standing as _entry_standing  # noqa: F401
+
+from ._tool_exec_a_part import _memory_read_execute as _memory_read_execute, _memory_update_execute as _memory_update_execute, _memory_search_execute as _memory_search_execute
+
+from ._tool_exec_b_part import _memory_link_execute as _memory_link_execute, _memory_status_execute as _memory_status_execute, _memory_profile_execute as _memory_profile_execute, _memory_fade_execute as _memory_fade_execute, _memory_merge_execute as _memory_merge_execute
+from ._tool_exec_b_part import _ref_list as _ref_list  # noqa: F401
+
+
 _MEMORY_UI = ui_dict(icon="database", label="Memory", hidden=True).as_dict()
-
-
-def _get_memory_dir() -> str:
-    """Get the human-editable memory directory (ingestion target)."""
-    from encre.pluginapi.memory import get_data_dir
-
-    return str(get_data_dir() / "memory")
-
-
-def _resolve_session() -> Any:
-    """Resolve the active loop's session (``None`` when headless)."""
-    try:
-        from encre.pluginapi.runtime import _resolve_loop
-    except ImportError:
-        return None
-    loop = _resolve_loop()
-    if loop is None:
-        return None
-    return getattr(loop, "session", None)
-
-
-# Process-level fallback singletons, used only when no loop (and therefore no
-# session-bound store) is active.  Keyed by memory directory.
-_LAYER_STORES: dict[str, Any] = {}
-_RECALL_ENGINES: dict[str, Any] = {}
-
-
-def _layer_store(mem_dir: str):
-    """Return the active session's ``MemoryLayerStore`` (fallback: singleton).
-
-    The session-bound store is the one the loop's curator evolves and the
-    significance judge feeds -- using anything else would fork the memory
-    graph, so it always wins when present.
-    """
-    store = getattr(_resolve_session(), "memory_layers", None)
-    if store is not None:
-        return store
-    store = _LAYER_STORES.get(mem_dir)
-    if store is None:
-        try:
-            from encre.pluginapi.memory import get_shared_evolution_engine
-
-            store = get_shared_evolution_engine().memory_layers
-            if mem_dir:
-                store.ingest_memory_dir(mem_dir)
-        except Exception:
-            from encre.pluginapi.memory import MemoryLayerStore
-
-            store = MemoryLayerStore()
-            store.ingest_memory_dir(mem_dir)
-        _LAYER_STORES[mem_dir] = store
-    return store
-
-
-def _recall_engine(mem_dir: str):
-    """Return the active session's ``RecallEngine`` (fallback: singleton)."""
-    engine = getattr(_resolve_session(), "recall_engine", None)
-    if engine is not None:
-        return engine
-    engine = _RECALL_ENGINES.get(mem_dir)
-    if engine is None:
-        from encre.pluginapi.memory import RecallEngine
-
-        # record_access=True records a *retrieval* only.  A search proves the
-        # node is relevant to the query, not that it is right: it bumps the
-        # retrieval counter and never promotes a buffered candidate or moves
-        # belief.  Promotion and confidence come from turn outcomes alone.
-        engine = RecallEngine(_layer_store(mem_dir), record_access=True)
-        _RECALL_ENGINES[mem_dir] = engine
-    return engine
-
-
-def _memory_types() -> list[str]:
-    """Canonical graph node types (the working scratchpad is not writable)."""
-    from encre.pluginapi.memory import MemoryType
-
-    return [t.value for t in MemoryType if t.value != "working"]
-
-
-def _link_relations() -> list[str]:
-    """Canonical typed-edge relations."""
-    from encre.pluginapi.memory import LinkRelation
-
-    return [r.value for r in LinkRelation]
-
-
-def _resolve_entry(store: Any, ref: str) -> Any:
-    """Resolve a model-facing reference into a graph node.
-
-    Node ids are the primary handle (every write result echoes one).  Sources
-    of ingested user notes (``md:<filename>`` or the bare filename) resolve
-    as well, since those notes are part of the graph after ingestion.
-    """
-    ref = str(ref or "").strip()
-    if not ref:
-        return None
-    direct = store.get(ref)
-    if direct is None:
-        # Tool-created nodes may still sit in the short-term buffer; the
-        # long-term-only ``get`` never sees them.
-        direct = next((e for e in store.buffer() if e.id == ref), None)
-    if direct is not None:
-        return direct
-    source = ref if ref.startswith("md:") else f"md:{ref}"
-    for pool in (store.long_term(), store.buffer()):
-        for entry in pool:
-            if entry.source == source or entry.source == f"md:{ref}.md":
-                return entry
-    return None
-
-
-def _apply_entry_update(
-    store: Any,
-    entry: Any,
-    *,
-    content: str | None = None,
-    significance: float | None = None,
-    keywords: list[str] | None = None,
-) -> Any:
-    """Update a node, writing md notes through to their file as well.
-
-    Human notes (``source="md:<file>"``) are protected from automatic decay
-    but the model may still consolidate related memories into the unified
-    note via memory_update/memory_merge; the file is rewritten through the
-    secure store and the layer entry is updated with force so the change is
-    both visible in the note and indexed in the graph.
-    """
-    source = str(getattr(entry, "source", "") or "")
-    if source.startswith("md:"):
-        path = str((getattr(entry, "metadata", None) or {}).get("path") or "")
-        if content is not None:
-            if not path:
-                return None
-            from encre.pluginapi.memory import EncreMemorySystem
-
-            memory_dir = str(Path(path).parent)
-            system = EncreMemorySystem(memory_dir)
-            system.update_memory(Path(path).name, content)
-        return store.update_entry(
-            entry.id,
-            content=content,
-            importance=significance,
-            keywords=keywords,
-            force=True,
-        )
-    return store.update_entry(
-        entry.id,
-        content=content,
-        importance=significance,
-        keywords=keywords,
-    )
-
-
-def _entry_label(entry: Any) -> str:
-    """Human-facing label for a graph node (source file when ingested)."""
-    source = str(entry.source or "")
-    if source.startswith("md:"):
-        return source[3:]
-    return entry.id
-
-
-def _evidence_line(entry: Any) -> str:
-    """Render one node's evidence ledger (retrieval vs. outcome)."""
-    decay = getattr(entry, "decay", None)
-    confirmed = int(getattr(decay, "confirmations", 0) or 0)
-    contradicted = int(getattr(decay, "contradictions", 0) or 0)
-    retrieved = int(getattr(decay, "retrieval_hits", 0) or 0)
-    observed = int(getattr(decay, "observations", 0) or 0)
-    return (
-        f"- evidence: confirmed {confirmed} | contradicted {contradicted} | "
-        f"retrieved {retrieved} (relevance only) | observed {observed}"
-    )
-
-
-def _entry_standing(entry: Any, long_term_ids: set[str]) -> str:
-    """One-word lifecycle standing for a node (buffered/live/archived/...)."""
-    if str(getattr(entry, "superseded_by", "") or ""):
-        return "superseded"
-    if bool(getattr(getattr(entry, "decay", None), "archived", False)):
-        return "faded"
-    if str(getattr(entry, "id", "")) not in long_term_ids:
-        return "buffered"
-    return "live"
 
 
 def _new_candidate(
@@ -300,24 +116,6 @@ def _new_candidate(
         session_id=str(getattr(session, "id", "") or ""),
         metadata=metadata,
     )
-
-
-def _parse_deadline_ts(raw: Any) -> float | None:
-    """Parse an ISO 8601 deadline into epoch seconds; ``None`` when invalid.
-
-    Naive datetimes are interpreted in the local timezone; a trailing ``Z``
-    is normalised for pre-3.11 ``datetime.fromisoformat``.
-    """
-    from datetime import datetime
-
-    text = str(raw or "").strip().replace("Z", "+00:00")
-    if not text:
-        return None
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    return parsed.timestamp()
 
 
 async def _memory_create_execute(**kwargs: Any) -> str:
@@ -383,619 +181,6 @@ async def _memory_create_execute(**kwargs: Any) -> str:
         )
     except Exception as e:
         return f"Error creating memory: {e}"
-
-
-async def _memory_read_execute(**kwargs: Any) -> str:
-    """Memory read execute -- read one graph node with its full detail.
-
-    Args:
-        kwargs: Description of the kwargs parameter.
-    """
-    ref = str(kwargs.get("ref", "") or "").strip()
-    if not ref:
-        return "Error: ref is required."
-
-    mem_dir = _get_memory_dir()
-    try:
-        store = _layer_store(mem_dir)
-        entry = _resolve_entry(store, ref)
-        if entry is None:
-            return f"Memory node '{ref}' not found in the graph. Use memory_search to locate it."
-    except Exception as e:
-        return f"Error reading memory: {e}"
-
-    try:
-        detail = store.load_detail(entry)
-    except Exception:
-        detail = ""
-    body = (detail or str(entry.content or "")).strip()
-
-    long_term_ids = {e.id for e in store.long_term()}
-    status = _entry_standing(entry, long_term_ids)
-    if entry.superseded_by:
-        winner = store.get(entry.superseded_by)
-        status = f"superseded by {_entry_label(winner) if winner else entry.superseded_by}"
-    elif status == "faded":
-        reason = str((getattr(entry, "metadata", {}) or {}).get("archived_reason", "") or "")
-        status = f"faded ({reason})" if reason else "faded"
-
-    link_parts: list[str] = []
-    for edge in entry.links:
-        target = store.get(edge.target_id)
-        label = _entry_label(target) if target is not None else edge.target_id
-        link_parts.append(f"{edge.relation} -> {label}")
-
-    lines = [
-        f"Memory node {_entry_label(entry)} ({entry.id})",
-        f"- type: {entry.type} | importance: {float(entry.importance):.2f} | "
-        f"confidence: {float(entry.confidence):.2f} | status: {status}",
-        _evidence_line(entry),
-    ]
-    if link_parts:
-        lines.append(f"- links: {'; '.join(link_parts)}")
-    lines.append("")
-    lines.append(body if body else "(empty node)")
-    return "\n".join(lines)
-
-
-async def _memory_update_execute(**kwargs: Any) -> str:
-    """Memory update execute -- edit a node in place.
-
-    The graph keeps exactly one mutation path:
-    :meth:`MemoryLayerStore.update_entry` rewrites the node (stamping a
-    ``previous_content_hash`` audit trail) so a correction is immediate
-    instead of paying for a fresh candidate and supersede round-trip.
-    Contradiction arbitration stays on ``memory_link(relation="supersedes")``.
-
-    Args:
-        kwargs: ``ref`` plus any of ``content`` / ``significance`` /
-            ``keywords`` / ``commitment_status``.
-    """
-    ref = str(kwargs.get("ref", "") or "").strip()
-    if not ref:
-        return "Error: ref is required."
-
-    mem_dir = _get_memory_dir()
-    try:
-        store = _layer_store(mem_dir)
-        old = _resolve_entry(store, ref)
-        if old is None:
-            return f"Memory node '{ref}' not found in the graph. Use memory_search to locate it."
-
-        # Lifecycle transitions (commitments): a status flip is metadata, not
-        # a content correction -- the node keeps its identity.
-        status_update = str(kwargs.get("commitment_status", "") or "").strip().lower()
-        if status_update:
-            from encre.pluginapi.memory import (
-                COMMITMENT_STATUS_DONE,
-                COMMITMENT_STATUS_EXPIRED,
-                COMMITMENT_STATUS_KEY,
-            )
-
-            if status_update not in (COMMITMENT_STATUS_DONE, COMMITMENT_STATUS_EXPIRED):
-                return "Error: commitment_status must be 'done' or 'expired'."
-            if old.memory_type.value != "commitment":
-                return "Error: commitment_status applies only to commitment nodes."
-            store.update_metadata(old.id, {COMMITMENT_STATUS_KEY: status_update})
-            return f"Commitment '{old.id}' marked {status_update}."
-
-        content = str(kwargs.get("content", "") or "").strip()
-        node_type = str(kwargs.get("type", "") or "").strip().lower()
-        if node_type:
-            if node_type not in _memory_types():
-                return f"Unknown type '{node_type}'. Valid types: {', '.join(_memory_types())}."
-            if node_type != str(old.type):
-                return (
-                    "Error: a node's type cannot change in place; "
-                    "use memory_create for a node of the new type."
-                )
-
-        significance: float | None = None
-        if kwargs.get("significance") is not None:
-            try:
-                significance = float(kwargs.get("significance"))
-            except (TypeError, ValueError):
-                significance = None
-            if significance is not None:
-                significance = max(0.0, min(1.0, significance))
-
-        raw_keywords = kwargs.get("keywords")
-        keywords: list[str] | None = None
-        if isinstance(raw_keywords, str):
-            keywords = [k.strip() for k in raw_keywords.split(",") if k.strip()]
-        elif isinstance(raw_keywords, list | tuple):
-            keywords = [str(k).strip() for k in raw_keywords if str(k).strip()]
-
-        if not content and significance is None and not keywords:
-            return "Error: provide content, significance or keywords to update."
-
-        updated = _apply_entry_update(
-            store,
-            old,
-            content=content or None,
-            significance=significance,
-            keywords=keywords,
-        )
-        if updated is None:
-            return f"Error: node '{old.id}' could not be updated (it may be protected or faded)."
-        rewritten = bool(content) and content != str(old.content)
-        reset = (
-            " -- statement replaced, so the evidence ledger was reset: the new "
-            "wording is provisional until outcomes confirm it"
-            if rewritten
-            else ""
-        )
-        return (
-            f"Node '{updated.id}' updated in place "
-            f"(type: {updated.type}, importance: {float(updated.importance):.2f}, "
-            f"version: {updated.version}){reset}."
-        )
-    except Exception as e:
-        return f"Error updating memory: {e}"
-
-
-async def _memory_search_execute(**kwargs: Any) -> str:
-    """Memory search execute -- spreading-activation recall over the graph.
-
-    Args:
-        kwargs: Description of the kwargs parameter.
-    """
-    query = kwargs.get("query", "")
-    top_k = kwargs.get("top_k", 5)
-    type_filter = str(kwargs.get("type", "") or "").strip().lower()
-    include_faded = bool(kwargs.get("include_faded", False))
-
-    canonical_type = ""
-    if type_filter:
-        if type_filter not in _memory_types():
-            return f"Unknown type '{type_filter}'. Valid types: {', '.join(_memory_types())}."
-        canonical_type = type_filter
-
-    mem_dir = _get_memory_dir()
-    try:
-        from encre.pluginapi.memory import memory_freshness_text
-
-        store = _layer_store(mem_dir)
-        # Re-ingest only on demand: the graph is the index, and re-scanning
-        # every call made a simple lookup pay for a full directory walk.
-        if bool(kwargs.get("refresh", False)):
-            store.ingest_memory_dir(mem_dir)
-        limit = max(1, int(top_k))
-        types = [canonical_type] if canonical_type else None
-        direct = store.search(
-            str(query),
-            top_k=limit,
-            types=types,
-            include_archived=include_faded,
-        )
-        associated = _recall_engine(mem_dir).recall(
-            str(query),
-            top_k=limit,
-            record_access=True,
-            include_archived=include_faded,
-        )
-        hits: list[Any] = []
-        seen: set[str] = set()
-        for hit in list(direct) + list(associated):
-            entry = hit.entry
-            if entry.id in seen:
-                continue
-            if canonical_type and str(entry.type) != canonical_type:
-                continue
-            seen.add(entry.id)
-            hits.append(hit)
-            if len(hits) >= limit:
-                break
-    except Exception as e:
-        return f"Error searching memories: {e}"
-
-    if not hits:
-        return f"No memories found matching '{query}'."
-
-    lines: list[str] = [f"Memory search results for '{query}':", ""]
-    long_term_ids = {e.id for e in _layer_store(mem_dir).long_term()}
-    for i, hit in enumerate(hits, 1):
-        entry = hit.entry
-        freshness = memory_freshness_text(float(entry.created_at) * 1000.0)
-        hops = int(getattr(hit, "hops", 0) or 0)
-        via_links = getattr(hit, "via_links", None) or []
-        spread = f", spread via {len(via_links)} link(s) from a direct match" if hops > 0 else ""
-        standing = _entry_standing(entry, long_term_ids)
-        decay = getattr(entry, "decay", None)
-        contradicted = int(getattr(decay, "contradictions", 0) or 0)
-        confirmed = int(getattr(decay, "confirmations", 0) or 0)
-        evidence = f", confirmed x{confirmed}" if confirmed else ""
-        if contradicted:
-            evidence += f", contradicted x{contradicted}"
-        lines.append(
-            f"{i}. {_entry_label(entry)} [{entry.id}] (type: {entry.type}, "
-            f"score: {hit.score:.2f}, confidence: {float(entry.confidence):.2f}, "
-            f"{standing}{evidence}, {freshness}{spread})"
-        )
-        content = (getattr(hit, "detail_text", "") or entry.content or "").strip()
-        if content:
-            lines.append(f"   {content[:200]}")
-        lines.append("")
-    return "\n".join(lines)
-
-
-async def _memory_link_execute(**kwargs: Any) -> str:
-    """Memory link execute -- wire a typed edge between two graph nodes.
-
-    Args:
-        kwargs: Description of the kwargs parameter.
-    """
-    source = kwargs.get("source", "")
-    target = kwargs.get("target", "")
-    weight = kwargs.get("weight", 1.0)
-
-    from encre.pluginapi.memory import LinkRelation
-
-    raw_relation = str(kwargs.get("relation", "")).strip().lower()
-    try:
-        relation = LinkRelation(raw_relation).value
-    except ValueError:
-        return (
-            f"Unknown relation '{raw_relation}'. Valid relations: {', '.join(_link_relations())}."
-        )
-    try:
-        weight = max(0.0, min(2.0, float(weight)))
-    except (TypeError, ValueError):
-        weight = 1.0
-
-    mem_dir = _get_memory_dir()
-    try:
-        store = _layer_store(mem_dir)
-        src = _resolve_entry(store, source)
-        if src is None:
-            return (
-                f"Source memory '{source}' not found in the graph. Use memory_search to locate it."
-            )
-        tgt = _resolve_entry(store, target)
-        if tgt is None:
-            return (
-                f"Target memory '{target}' not found in the graph. Use memory_search to locate it."
-            )
-
-        # Supersede is arbitration, not a plain edge: the loser is faded by
-        # lineage (kept for audit, hidden from recall) and the winner gains the
-        # supersedes edge, so lineage stays traversable.  The loser also takes
-        # a *contradiction* in its evidence ledger: being replaced is exactly
-        # the outcome that says the old belief was wrong, and leaving the
-        # counter untouched would let a repeatedly-superseded node keep the
-        # clean record its predecessors disproved.
-        if relation == "supersedes":
-            contradicted = store.record_access(tgt.id, kind="contradict") is not None
-            if not store.supersede(tgt.id, src.id):
-                return f"Error: target memory '{target}' could not be superseded."
-            penalty = " (contradiction recorded)" if contradicted else ""
-            return (
-                f"'{_entry_label(tgt)}' was superseded by '{_entry_label(src)}' "
-                f"(faded by lineage, hidden from recall, kept for audit){penalty}."
-            )
-
-        store.link(src.id, tgt.id, relation, weight=weight)
-        return (
-            f"Linked '{_entry_label(src)}' --[{relation}]--> "
-            f"'{_entry_label(tgt)}' (weight: {weight:.2f})."
-        )
-    except Exception as e:
-        return f"Error linking memories: {e}"
-
-
-async def _memory_status_execute(**kwargs: Any) -> str:
-    """Memory status execute -- introspect the memory graph.
-
-    Args:
-        kwargs: Description of the kwargs parameter.
-    """
-    del kwargs  # no parameters; kept for a uniform execute signature
-    mem_dir = _get_memory_dir()
-    try:
-        store = _layer_store(mem_dir)
-        visible = store.visible_entries()
-        buffered = [e for e in store.buffer() if not e.decay.archived]
-        faded = store.archived()
-        all_entries = list(store.long_term()) + list(store.buffer())
-    except Exception as e:
-        return f"Error reading memory status: {e}"
-
-    by_type: dict[str, int] = {}
-    for entry in visible:
-        by_type[str(entry.type)] = by_type.get(str(entry.type), 0) + 1
-    total_links = sum(len(entry.links) for entry in visible)
-    superseded = sum(1 for entry in all_entries if entry.superseded_by)
-    confidences = [float(entry.confidence) for entry in visible if entry.confidence]
-    mean_conf = sum(confidences) / len(confidences) if confidences else 0.0
-    evidence = store.evidence()
-    awaited = sum(
-        1
-        for entry in buffered
-        if int(getattr(getattr(entry, "decay", None), "confirmations", 0) or 0) > 0
-    )
-    rate = float(evidence.get("confirmation_rate", 0.0) or 0.0)
-
-    lines = [
-        "Memory graph status:",
-        f"- Active nodes: {len(visible)} (by type: "
-        + (", ".join(f"{k}={v}" for k, v in sorted(by_type.items())) or "none")
-        + ")",
-        f"- Buffered candidates (not yet promoted): {len(buffered)}"
-        f" ({awaited} with at least one confirmed outcome)",
-        f"- Faded (hidden from recall, preserved on disk): {len(faded)}",
-        f"- Superseded (faded by lineage, audit only): {superseded}",
-        f"- Typed edges: {total_links}; mean confidence: {mean_conf:.2f}",
-    ]
-    lines.append("Outcome evidence (the only signal that moves belief):")
-    lines.append(
-        f"- confirmed {int(evidence.get('confirmations', 0) or 0)} | "
-        f"contradicted {int(evidence.get('contradictions', 0) or 0)} | "
-        f"confirmation rate {rate:.2f}"
-    )
-    lines.append(
-        f"- retrievals {int(evidence.get('retrieval_hits', 0) or 0)} "
-        "(relevance only -- a high retrieval count against a low confirmation "
-        "rate means the graph is being surfaced more than it is being proved)"
-    )
-    return "\n".join(lines)
-
-
-async def _memory_profile_execute(**kwargs: Any) -> str:
-    """Memory profile execute.
-
-    Args:
-        kwargs: Description of the kwargs parameter.
-    """
-    field = kwargs.get("field", "")
-    value = kwargs.get("value")
-    confidence = float(kwargs.get("confidence", 0.7))
-
-    from encre.pluginapi.memory import build_profile_system, get_data_dir
-
-    mem_dir = str(get_data_dir() / "memory")
-    ps = build_profile_system(mem_dir)
-    ps.load()
-
-    if value is not None:
-        if not field:
-            return "Error: field is required when updating."
-        valid_fields = {
-            "expertise_level",
-            "domain",
-            "formality",
-            "detail_preference",
-            "tone",
-            "response_style",
-            "testing_preference",
-            "learning_style",
-            "error_tolerance",
-            "os",
-            "editor",
-            "name",
-            "language_preference",
-            "timezone",
-            "preferred_languages",
-            "preferred_frameworks",
-            "skill_levels",
-            "common_goals",
-        }
-        if field not in valid_fields:
-            return f"Unknown field '{field}'. Valid fields: {', '.join(sorted(valid_fields))}"
-        try:
-            ps.update_field(field, value, confidence=confidence)
-            return f"Profile field '{field}' updated to '{value}' (confidence: {confidence:.2f})."
-        except Exception as e:
-            return f"Error updating profile: {e}"
-
-    # Query mode
-    data = ps.get_data()
-    if field:
-        if field not in data or not data[field]:
-            return f"Profile field '{field}' is not set."
-        conf = data.get("confidence", {}).get(field, 0)
-        val = data[field]
-        if isinstance(val, list):
-            val = ", ".join(val)
-        elif isinstance(val, dict):
-            val = ", ".join(f"{k}: {v}" for k, v in val.items())
-        return f"{field}: {val} (confidence: {conf:.2f})"
-
-    # Full profile dump
-    lines: list[str] = ["## User Profile", ""]
-    sections = {
-        "Basic": ["name", "language_preference", "timezone", "expertise_level", "domain"],
-        "Communication": ["formality", "detail_preference", "tone", "response_style"],
-        "Technical": [
-            "preferred_languages",
-            "preferred_frameworks",
-            "skill_levels",
-            "os",
-            "editor",
-        ],
-        "Behavioral": ["testing_preference", "learning_style", "error_tolerance", "common_goals"],
-    }
-    has_any = False
-    for section_name, fields in sections.items():
-        section_parts: list[str] = []
-        for f in fields:
-            val = data.get(f)
-            if val and val != "" and val != [] and val != {}:
-                conf = data.get("confidence", {}).get(f, 0)
-                display = val
-                if isinstance(val, list):
-                    display = ", ".join(val)
-                elif isinstance(val, dict):
-                    display = ", ".join(f"{k}: {v}" for k, v in val.items())
-                section_parts.append(f"  - {f}: {display} (conf: {conf:.2f})")
-                has_any = True
-        if section_parts:
-            lines.append(f"### {section_name}")
-            lines.extend(section_parts)
-            lines.append("")
-    if not has_any:
-        return "User profile is empty. It builds over time as interactions accumulate."
-    return "\n".join(lines)
-
-
-def _ref_list(raw: Any) -> list[str]:
-    """Normalise a ref argument (string or sequence) into a flat id list."""
-    if isinstance(raw, list | tuple):
-        return [str(item).strip() for item in raw if str(item).strip()]
-    return [part.strip() for part in str(raw or "").split(",") if part.strip()]
-
-
-async def _memory_fade_execute(**kwargs: Any) -> str:
-    """Memory fade execute -- fade nodes out of recall without deleting them.
-
-    Fading is the graph's only retirement primitive: memory is never deleted,
-    only faded.  The record and its lineage stay on disk while the node drops
-    out of active recall and graph views, and ``action="restore"`` brings it
-    back.
-
-    Args:
-        kwargs: ``refs`` (comma separated or list), optional ``action``
-            (``fade`` default, or ``restore``) and ``reason``.
-    """
-    refs = _ref_list(kwargs.get("refs") or kwargs.get("ref"))
-    if not refs:
-        return "Error: refs is required (comma separated or a list)."
-    action = str(kwargs.get("action", "fade") or "fade").strip().lower()
-    if action not in ("fade", "restore"):
-        return "Error: action must be 'fade' or 'restore'."
-    reason = str(kwargs.get("reason", "") or "").strip()
-    try:
-        store = _layer_store(_get_memory_dir())
-        if action == "fade":
-            visible_count = len(store.visible_entries())
-            if len(refs) > 20:
-                return "Error: too many refs for one fade call; fade in smaller batches."
-            if visible_count >= 2 and len(refs) > max(1, int(visible_count * 0.8)):
-                return (
-                    "Error: refusing to fade more than 80% of visible memory in "
-                    "one call; fade selectively or use the memory panel."
-                )
-        lines: list[str] = []
-        done = 0
-        for ref in refs:
-            entry = _resolve_entry(store, ref)
-            if entry is None:
-                lines.append(f"- {ref}: not found")
-                continue
-            if action == "fade":
-                if store.archive_entry(entry.id, reason or "memory_fade"):
-                    done += 1
-                    lines.append(f"- {entry.id}: faded (preserved; restore with action=restore)")
-                else:
-                    lines.append(f"- {entry.id}: protected, not faded")
-            elif store.restore_entry(entry.id, reason or "memory_fade"):
-                done += 1
-                lines.append(f"- {entry.id}: restored")
-            else:
-                lines.append(f"- {entry.id}: restore failed")
-        verb = "faded" if action == "fade" else "restored"
-        return f"{done}/{len(refs)} node(s) {verb}.\n" + "\n".join(lines)
-    except Exception as e:
-        return f"Error fading memory: {e}"
-
-
-async def _memory_merge_execute(**kwargs: Any) -> str:
-    """Memory merge execute -- fold duplicate nodes into one survivor.
-
-    The target keeps its identity; every source is faded by lineage through
-    ``supersede`` (never deleted) so the lineage stays traversable and the
-    merge stays auditable.  When ``content`` is given it replaces the target statement and
-    the evidence ledger resets, because a merged sentence must earn its
-    confidence again instead of inheriting the sources' authority.
-
-    Args:
-        kwargs: ``target`` ref, ``sources`` refs (comma separated or list),
-            optional ``content`` and ``keywords``.
-    """
-    target_ref = str(kwargs.get("target") or kwargs.get("target_ref") or "").strip()
-    source_refs = _ref_list(kwargs.get("sources") or kwargs.get("source_refs"))
-    if not target_ref:
-        return "Error: target is required."
-    if not source_refs:
-        return "Error: sources is required (comma separated or a list)."
-    content = str(kwargs.get("content", "") or "").strip()
-    raw_keywords = kwargs.get("keywords")
-    keywords: list[str] | None = None
-    if isinstance(raw_keywords, str):
-        keywords = [k.strip() for k in raw_keywords.split(",") if k.strip()]
-    elif isinstance(raw_keywords, list | tuple):
-        keywords = [str(k).strip() for k in raw_keywords if str(k).strip()]
-    try:
-        store = _layer_store(_get_memory_dir())
-        target = _resolve_entry(store, target_ref)
-        if target is None:
-            return f"Memory node '{target_ref}' not found. Use memory_search to locate it."
-        rewritten = False
-        if content or keywords:
-            updated = _apply_entry_update(
-                store,
-                target,
-                content=content or None,
-                keywords=keywords or None,
-            )
-            if updated is None:
-                return f"Error: node '{target.id}' could not be updated (protected or faded)."
-            rewritten = bool(content) and content != str(target.content)
-        merged: list[str] = []
-        failed: list[str] = []
-        loader = getattr(store, "load_detail", None)
-
-        def _full_text(entry: Any) -> str:
-            text = str(getattr(entry, "content", "") or "")
-            if callable(loader):
-                try:
-                    loaded = str(loader(entry) or "")
-                except Exception:
-                    loaded = ""
-                if loaded.strip():
-                    text = loaded
-            return text
-
-        merged_text = content or _full_text(target)
-        from encre.pluginapi.memory import _lexicon_tokenize
-
-        target_tokens = set(_lexicon_tokenize(merged_text))
-        for ref in source_refs:
-            source = _resolve_entry(store, ref)
-            if source is None:
-                failed.append(f"{ref}: not found")
-                continue
-            if source.id == target.id:
-                failed.append(f"{source.id}: same as target")
-                continue
-            # Do not retire a source that carries a detail the survivor lacks:
-            # a merge must preserve every fact, not hide the source behind a
-            # lossy summary.  The caller can pass `content` covering all facts.
-            source_tokens = set(_lexicon_tokenize(_full_text(source)))
-            if source_tokens and target_tokens:
-                overlap = len(source_tokens & target_tokens) / len(source_tokens)
-                if overlap < 0.7:
-                    failed.append(
-                        f"{source.id}: carries details not in target; "
-                        "pass content preserving every fact"
-                    )
-                    continue
-            if store.supersede(source.id, target.id):
-                merged.append(source.id)
-            else:
-                failed.append(f"{source.id}: protected or already retired")
-        reset = (
-            " -- merged statement replaced, so the evidence ledger was reset" if rewritten else ""
-        )
-        parts = [
-            f"Merged {len(merged)} node(s) into '{target.id}'{reset}.",
-        ]
-        if merged:
-            parts.append("Folded: " + ", ".join(merged))
-        if failed:
-            parts.append("Skipped: " + "; ".join(failed))
-        return "\n".join(parts)
-    except Exception as e:
-        return f"Error merging memory: {e}"
 
 
 memory_create_tool = build_tool(
@@ -1092,6 +277,7 @@ memory_create_tool = build_tool(
     is_destructive=True,
 )
 
+
 memory_read_tool = build_tool(
     name="memory_read",
     ui=_MEMORY_UI,
@@ -1125,6 +311,7 @@ memory_read_tool = build_tool(
     is_concurrency_safe=lambda _: True,
     is_readonly=True,
 )
+
 
 memory_update_tool = build_tool(
     name="memory_update",
@@ -1204,6 +391,7 @@ memory_update_tool = build_tool(
     is_destructive=True,
 )
 
+
 memory_search_tool = build_tool(
     name="memory_search",
     ui=_MEMORY_UI,
@@ -1282,6 +470,7 @@ memory_search_tool = build_tool(
     is_readonly=True,
 )
 
+
 memory_link_tool = build_tool(
     name="memory_link",
     ui=_MEMORY_UI,
@@ -1348,6 +537,7 @@ memory_link_tool = build_tool(
     is_destructive=True,
 )
 
+
 memory_status_tool = build_tool(
     name="memory_status",
     ui=_MEMORY_UI,
@@ -1378,6 +568,7 @@ memory_status_tool = build_tool(
     is_concurrency_safe=lambda _: True,
     is_readonly=True,
 )
+
 
 memory_profile_tool = build_tool(
     name="memory_profile",
@@ -1433,6 +624,7 @@ memory_profile_tool = build_tool(
     is_readonly=lambda args: args.get("value") is None,
 )
 
+
 memory_fade_tool = build_tool(
     name="memory_fade",
     ui=_MEMORY_UI,
@@ -1477,6 +669,7 @@ memory_fade_tool = build_tool(
     is_concurrency_safe=lambda _: False,
     is_readonly=False,
 )
+
 
 memory_merge_tool = build_tool(
     name="memory_merge",

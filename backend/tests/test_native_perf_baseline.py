@@ -73,7 +73,7 @@ from pathlib import Path
 
 import pytest
 
-from encre import native
+from encre import native_api as native
 from encre.utils.tokens import estimate_tokens
 
 #: Whether native is actually loaded (compiled on this machine, usually True).

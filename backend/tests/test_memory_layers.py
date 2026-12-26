@@ -56,7 +56,7 @@ from encre.memdir.layers import (
     MemoryType,
 )
 from encre.memdir.semantic import WorkingMemory
-from encre.secure_io import is_encrypted
+from encre_agent.secure_io import is_encrypted
 
 #: A one-off, task-irrelevant intermediate output (a directory listing).  The
 #: judge must never turn it into a candidate.

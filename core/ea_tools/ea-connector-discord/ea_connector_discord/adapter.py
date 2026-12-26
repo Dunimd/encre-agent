@@ -79,7 +79,6 @@ so a later install cannot leave them undefined.
 """
 
 import asyncio
-import aiohttp
 import datetime as dt
 import hashlib
 import inspect
@@ -97,8 +96,7 @@ from collections import defaultdict
 from contextlib import suppress
 from typing import Callable, Dict, List, Optional, Any, Tuple
 
-from .voice_mixer import decode_to_pcm, synth_ambient_pcm, VoiceMixer
-from tools import slash_confirm as _slash_confirm_mod
+from encre.pluginapi.gateway import resolve_slash_confirm
 
 _consume_background_task_result = lambda task: None
 
@@ -198,7 +196,6 @@ from encre.pluginapi.fs import makedirs, read_bytes, remove, temp_dir, temp_file
 
 from encre.pluginapi.gateway import MessageDeduplicator, ThreadParticipationTracker, convert_table_to_bullets
 import os as _os
-import json as _json
 
 
 def atomic_json_write(path, data, **kwargs):
@@ -211,6 +208,14 @@ def atomic_json_write(path, data, **kwargs):
 env_float = lambda n, d: float(_os.environ.get(n, d))
 env_int = lambda n, d: int(_os.environ.get(n, d))
 
+from encre_agent.gateway.platforms.connector_common import (
+    BasePlatformConnector,
+    apply_yaml_env_fields,
+    fit_text_budget,
+    markdown_code_block,
+    set_env_value_if_absent,
+    truncate_text_preview,
+)
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageEvent,
@@ -223,8 +228,8 @@ from encre.pluginapi.gateway import (
     cache_audio_from_bytes,
     cache_document_from_bytes,
     SUPPORTED_DOCUMENT_TYPES,
-    _TEXT_INJECT_EXTENSIONS,
-    _prefix_within_utf16_limit,
+    TEXT_INJECT_EXTENSIONS,
+    prefix_within_utf16_limit,
     utf16_len,
     validate_inbound_media_size,
 )
@@ -263,7 +268,7 @@ def _truncate_discord_component_text(text: str, limit: int) -> str:
     (emoji count double), so the length check must use the UTF-16 helper rather
     than a plain code-point slice. Non-positive limits yield ``""``.
     """
-    return _prefix_within_utf16_limit(str(text or ""), max(0, limit))
+    return prefix_within_utf16_limit(str(text or ""), max(0, limit))
 
 
 def _abort_discord_websocket_transport(websocket: Any) -> bool:
@@ -1278,7 +1283,7 @@ def _read_discord_prompt_timeout() -> int:
     return seconds
 
 
-class DiscordAdapter(BasePlatformAdapter):
+class DiscordAdapter(BasePlatformConnector, BasePlatformAdapter):
     """
     Discord bot adapter.
 
@@ -7894,10 +7899,10 @@ class DiscordAdapter(BasePlatformAdapter):
             return False
         # Discord thread names are budgeted in UTF-16 code units (emoji count
         # double) — truncate with the UTF-16 helpers, not code-point slices.
-        from encre.pluginapi.gateway import utf16_len, _prefix_within_utf16_limit
+        from encre.pluginapi.gateway import utf16_len, prefix_within_utf16_limit
 
         if utf16_len(cleaned) > 80:
-            cleaned = _prefix_within_utf16_limit(cleaned, 77).rstrip() + "..."
+            cleaned = prefix_within_utf16_limit(cleaned, 77).rstrip() + "..."
 
         try:
             thread = self._client.get_channel(thread_id_int)
@@ -8091,9 +8096,7 @@ class DiscordAdapter(BasePlatformAdapter):
             # command and reason must be visible in the same content block as
             # the approval buttons.
             reason_budget = 300
-            reason_display = str(description or "dangerous command")
-            if len(reason_display) > reason_budget:
-                reason_display = reason_display[: reason_budget - 15] + "... [truncated]"
+            reason_display = fit_text_budget(str(description or "dangerous command"), reason_budget, "... [truncated]", reserve=15)
 
             prompt_prefix = "⚠️ **Command Approval Required**\n\nDo you want Encre to run this command?\n\n**Requested command:**\n```bash\n"
             if smart_denied:
@@ -8104,20 +8107,16 @@ class DiscordAdapter(BasePlatformAdapter):
             prompt_tail = f"\n```\n**Reason:** {reason_display}"
             truncated_suffix = "\n... [truncated]"
             command_budget = max(0, self.MAX_MESSAGE_LENGTH - len(prompt_prefix) - len(prompt_tail))
-            content_cmd_display = str(command or "")
-            if len(content_cmd_display) > command_budget:
-                content_cmd_display = content_cmd_display[: max(0, command_budget - len(truncated_suffix))] + truncated_suffix
+            content_cmd_display = fit_text_budget(str(command or ""), command_budget, truncated_suffix)
             content = f"{prompt_prefix}{content_cmd_display}{prompt_tail}"
 
             # Preserve the richer embed path and its larger description budget
             # for clients where embeds render correctly.
             max_embed_desc = 4088
-            embed_cmd_display = str(command or "")
-            if len(embed_cmd_display) > max_embed_desc:
-                embed_cmd_display = embed_cmd_display[: max_embed_desc - 3] + "..."
+            embed_cmd_display = truncate_text_preview(str(command or ""), max_embed_desc - 3, threshold=max_embed_desc)
             embed = discord.Embed(
                 title="⚠️ Command Approval Required",
-                description=f"```\n{embed_cmd_display}\n```",
+                description=markdown_code_block(embed_cmd_display),
                 color=discord.Color.orange(),
             )
             embed.add_field(name="Reason", value=reason_display, inline=False)
@@ -8962,7 +8961,7 @@ class DiscordAdapter(BasePlatformAdapter):
                         # extension) are inlined too; everything else relies on
                         # ``gateway/run.py`` to emit a path-pointing context note.
                         MAX_TEXT_INJECT_BYTES = 100 * 1024
-                        _is_text = ext in _TEXT_INJECT_EXTENSIONS or (content_type or "").startswith("text/")
+                        _is_text = ext in TEXT_INJECT_EXTENSIONS or (content_type or "").startswith("text/")
                         if _is_text and len(raw_bytes) <= MAX_TEXT_INJECT_BYTES:
                             try:
                                 text_content = raw_bytes.decode("utf-8")
@@ -9135,50 +9134,6 @@ class DiscordAdapter(BasePlatformAdapter):
     # Text message aggregation (handles Discord client-side splits)
     # ------------------------------------------------------------------
 
-    def _text_batch_key(self, event: MessageEvent) -> str:
-        """Session-scoped key for text message batching.
-
-        Passes ``event.source.profile`` through so routed messages batch
-        under the same namespace the agent run will use (e.g.
-        ``agent:crypto-trader`` instead of ``agent:main``). Without this,
-        the batch key would always land in ``agent:main`` even when the
-        routed profile differs.
-        """
-        from encre.pluginapi.gateway import build_session_key
-
-        return build_session_key(
-            event.source,
-            group_sessions_per_user=self.config.extra.get("group_sessions_per_user", True),
-            thread_sessions_per_user=self.config.extra.get("thread_sessions_per_user", False),
-            profile=event.source.profile,
-        )
-
-    def _enqueue_text_event(self, event: MessageEvent) -> None:
-        """Buffer a text event and reset the flush timer.
-
-        When Discord splits a long user message at 2000 chars, the chunks
-        arrive within a few hundred milliseconds.  This merges them into
-        a single event before dispatching.
-        """
-        key = self._text_batch_key(event)
-        existing = self._pending_text_batches.get(key)
-        chunk_len = len(event.text or "")
-        if existing is None:
-            event._last_chunk_len = chunk_len  # type: ignore[attr-defined]
-            self._pending_text_batches[key] = event
-        else:
-            if event.text:
-                existing.text = f"{existing.text}\n{event.text}" if existing.text else event.text
-            existing._last_chunk_len = chunk_len  # type: ignore[attr-defined]
-            if event.media_urls:
-                existing.media_urls.extend(event.media_urls)
-                existing.media_types.extend(event.media_types)
-
-        prior_task = self._pending_text_batch_tasks.get(key)
-        if prior_task and not prior_task.done():
-            prior_task.cancel()
-        self._pending_text_batch_tasks[key] = asyncio.create_task(self._flush_text_batch(key))
-
     async def _flush_text_batch(self, key: str) -> None:
         """Wait for the quiet period then dispatch the aggregated text.
 
@@ -9335,9 +9290,9 @@ def _resolve_exec_approval_admin_gate(
     if not require_admin:
         return (False, set())
     try:
-        from encre.pluginapi.gateway import _coerce_id_list
+        from encre.pluginapi.gateway import coerce_id_list
 
-        admin_ids = set(_coerce_id_list(extra.get("allow_admin_from")))
+        admin_ids = set(coerce_id_list(extra.get("allow_admin_from")))
     except Exception:
         admin_ids = set()
     return (True, admin_ids)
@@ -9630,9 +9585,7 @@ def _define_discord_view_classes() -> None:
             # Resolve via the module-level primitive.  If the handler
             # returns a follow-up message, post it in the same channel.
             try:
-                from tools import slash_confirm as _slash_confirm_mod
-
-                result_text = await _slash_confirm_mod.resolve(
+                result_text = await resolve_slash_confirm(
                     self.session_key,
                     self.confirm_id,
                     choice,
@@ -10353,7 +10306,7 @@ def _define_discord_view_classes() -> None:
                 if utf16_len(choice) <= budget:
                     label_body = choice
                 else:
-                    truncated = _prefix_within_utf16_limit(
+                    truncated = prefix_within_utf16_limit(
                         choice,
                         max(0, budget - utf16_len(_DISCORD_ELLIPSIS)),
                     ).rstrip()
@@ -11157,12 +11110,14 @@ def _apply_yaml_config(yaml_cfg: dict, discord_cfg: dict) -> dict | None:
     fallback remains for callers that build an adapter without config extras.
     Returns canonical WebSocket liveness settings to seed that extra.
     """
-    if "require_mention" in discord_cfg and not os.getenv("DISCORD_REQUIRE_MENTION"):
-        os.environ["DISCORD_REQUIRE_MENTION"] = str(discord_cfg["require_mention"]).lower()
-    if "thread_require_mention" in discord_cfg and not os.getenv("DISCORD_THREAD_REQUIRE_MENTION"):
-        os.environ["DISCORD_THREAD_REQUIRE_MENTION"] = str(discord_cfg["thread_require_mention"]).lower()
-    if "bots_require_inline_mention" in discord_cfg and not os.getenv("DISCORD_BOTS_REQUIRE_INLINE_MENTION"):
-        os.environ["DISCORD_BOTS_REQUIRE_INLINE_MENTION"] = str(discord_cfg["bots_require_inline_mention"]).lower()
+    apply_yaml_env_fields(
+        discord_cfg,
+        (
+            ("require_mention", "DISCORD_REQUIRE_MENTION", "bool"),
+            ("thread_require_mention", "DISCORD_THREAD_REQUIRE_MENTION", "bool"),
+            ("bots_require_inline_mention", "DISCORD_BOTS_REQUIRE_INLINE_MENTION", "bool"),
+        ),
+    )
     platforms_cfg = yaml_cfg.get("platforms")
     platform_extra_cfg = {}
     if isinstance(platforms_cfg, dict):
@@ -11171,76 +11126,45 @@ def _apply_yaml_config(yaml_cfg: dict, discord_cfg: dict) -> dict | None:
             candidate_extra = discord_platform_cfg.get("extra")
             if isinstance(candidate_extra, dict):
                 platform_extra_cfg = candidate_extra
-    allowed_users_cfg = discord_cfg["allow_from"] if "allow_from" in discord_cfg else platform_extra_cfg.get("allow_from")
-    if allowed_users_cfg is not None and not os.getenv("DISCORD_ALLOWED_USERS"):
-        if isinstance(allowed_users_cfg, list):
-            allowed_users_cfg = ",".join(str(v) for v in allowed_users_cfg)
-        os.environ["DISCORD_ALLOWED_USERS"] = str(allowed_users_cfg)
-    approval_mentions_cfg = (
-        discord_cfg["approval_mentions"] if "approval_mentions" in discord_cfg else platform_extra_cfg.get("approval_mentions")
+    apply_yaml_env_fields(
+        {**platform_extra_cfg, **discord_cfg},
+        (
+            ("allow_from", "DISCORD_ALLOWED_USERS", "csv"),
+            ("approval_mentions", "DISCORD_APPROVAL_MENTIONS", "bool_not_none"),
+        ),
     )
-    if approval_mentions_cfg is not None and not os.getenv("DISCORD_APPROVAL_MENTIONS"):
-        os.environ["DISCORD_APPROVAL_MENTIONS"] = str(approval_mentions_cfg).lower()
-    frc = discord_cfg.get("free_response_channels")
-    if frc is not None and not os.getenv("DISCORD_FREE_RESPONSE_CHANNELS"):
-        if isinstance(frc, list):
-            frc = ",".join(str(v) for v in frc)
-        os.environ["DISCORD_FREE_RESPONSE_CHANNELS"] = str(frc)
-    if "auto_thread" in discord_cfg and not os.getenv("DISCORD_AUTO_THREAD"):
-        os.environ["DISCORD_AUTO_THREAD"] = str(discord_cfg["auto_thread"]).lower()
-    if "reactions" in discord_cfg and not os.getenv("DISCORD_REACTIONS"):
-        os.environ["DISCORD_REACTIONS"] = str(discord_cfg["reactions"]).lower()
+    apply_yaml_env_fields(
+        discord_cfg,
+        (
+            ("free_response_channels", "DISCORD_FREE_RESPONSE_CHANNELS", "csv"),
+            ("auto_thread", "DISCORD_AUTO_THREAD", "bool"),
+            ("reactions", "DISCORD_REACTIONS", "bool"),
+            ("ignored_channels", "DISCORD_IGNORED_CHANNELS", "csv"),
+            ("allowed_channels", "DISCORD_ALLOWED_CHANNELS", "csv"),
+            ("no_thread_channels", "DISCORD_NO_THREAD_CHANNELS", "csv"),
+            ("history_backfill", "DISCORD_HISTORY_BACKFILL", "bool"),
+            ("history_backfill_limit", "DISCORD_HISTORY_BACKFILL_LIMIT", "value"),
+        ),
+    )
     seeded_extra = {}
     backfill_cfg = discord_cfg.get("missed_message_backfill")
     if isinstance(backfill_cfg, dict):
         seeded_extra["missed_message_backfill"] = dict(backfill_cfg)
-    # ignored_channels: channels where bot never responds (even when mentioned)
-    ic = discord_cfg.get("ignored_channels")
-    if ic is not None and not os.getenv("DISCORD_IGNORED_CHANNELS"):
-        if isinstance(ic, list):
-            ic = ",".join(str(v) for v in ic)
-        os.environ["DISCORD_IGNORED_CHANNELS"] = str(ic)
-    # allowed_channels: if set, bot ONLY responds in these channels (whitelist)
-    ac = discord_cfg.get("allowed_channels")
-    if ac is not None and not os.getenv("DISCORD_ALLOWED_CHANNELS"):
-        if isinstance(ac, list):
-            ac = ",".join(str(v) for v in ac)
-        os.environ["DISCORD_ALLOWED_CHANNELS"] = str(ac)
-    # no_thread_channels: channels where bot responds directly without creating thread
-    ntc = discord_cfg.get("no_thread_channels")
-    if ntc is not None and not os.getenv("DISCORD_NO_THREAD_CHANNELS"):
-        if isinstance(ntc, list):
-            ntc = ",".join(str(v) for v in ntc)
-        os.environ["DISCORD_NO_THREAD_CHANNELS"] = str(ntc)
-    # history_backfill: recover missed channel messages for shared sessions
-    # when require_mention is active.  Fetches messages between bot turns
-    # and prepends them to the user message for context.
-    if "history_backfill" in discord_cfg and not os.getenv("DISCORD_HISTORY_BACKFILL"):
-        os.environ["DISCORD_HISTORY_BACKFILL"] = str(discord_cfg["history_backfill"]).lower()
-    hbl = discord_cfg.get("history_backfill_limit")
-    if hbl is not None and not os.getenv("DISCORD_HISTORY_BACKFILL_LIMIT"):
-        os.environ["DISCORD_HISTORY_BACKFILL_LIMIT"] = str(hbl)
-    # allow_mentions: granular control over what the bot can ping.
-    # Safe defaults (no @everyone/roles) are applied in the adapter;
-    # these YAML keys only override when set and let users opt back
-    # into unsafe modes (e.g. roles=true) if they actually want it.
     allow_mentions_cfg = discord_cfg.get("allow_mentions")
     if isinstance(allow_mentions_cfg, dict):
-        for yaml_key, env_key in (
-            ("everyone", "DISCORD_ALLOW_MENTION_EVERYONE"),
-            ("roles", "DISCORD_ALLOW_MENTION_ROLES"),
-            ("users", "DISCORD_ALLOW_MENTION_USERS"),
-            ("replied_user", "DISCORD_ALLOW_MENTION_REPLIED_USER"),
-        ):
-            if yaml_key in allow_mentions_cfg and not os.getenv(env_key):
-                os.environ[env_key] = str(allow_mentions_cfg[yaml_key]).lower()
-    # reply_to_mode: top-level preferred, falls back to extra.reply_to_mode.
-    # YAML 1.1 parses bare 'off' as boolean False — coerce to string "off".
-    _discord_extra = discord_cfg.get("extra") if isinstance(discord_cfg.get("extra"), dict) else {}
-    _discord_rtm = discord_cfg["reply_to_mode"] if "reply_to_mode" in discord_cfg else _discord_extra.get("reply_to_mode")
-    if _discord_rtm is not None and not os.getenv("DISCORD_REPLY_TO_MODE"):
-        _rtm_str = "off" if _discord_rtm is False else str(_discord_rtm).lower()
-        os.environ["DISCORD_REPLY_TO_MODE"] = _rtm_str
+        apply_yaml_env_fields(
+            allow_mentions_cfg,
+            (
+                ("everyone", "DISCORD_ALLOW_MENTION_EVERYONE", "bool"),
+                ("roles", "DISCORD_ALLOW_MENTION_ROLES", "bool"),
+                ("users", "DISCORD_ALLOW_MENTION_USERS", "bool"),
+                ("replied_user", "DISCORD_ALLOW_MENTION_REPLIED_USER", "bool"),
+            ),
+        )
+    apply_yaml_env_fields(
+        discord_cfg,
+        (("reply_to_mode", "DISCORD_REPLY_TO_MODE", "rtm"),),
+    )
     _websocket_extra_cfg = discord_cfg.get("extra")
     if not isinstance(_websocket_extra_cfg, dict):
         _websocket_extra_cfg = {}
@@ -11274,8 +11198,8 @@ def _apply_yaml_config(yaml_cfg: dict, discord_cfg: dict) -> dict | None:
             value = _websocket_liveness_cfg.get(legacy_key)
         if value is not None:
             seeded_extra[primary_key] = value
-            if env_key and not os.getenv(env_key):
-                os.environ[env_key] = str(value)
+            if env_key:
+                set_env_value_if_absent(env_key, value)
     return seeded_extra or None
 
 

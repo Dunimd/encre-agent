@@ -34,15 +34,18 @@ import json
 import time
 from collections.abc import AsyncGenerator
 from typing import Any
-from encre.contracts.decisions import PolicyDecision
 from encre.contracts.evolution import EvolutionSignal, EvolutionSignalKind
+from encre.loop.tool_execution import (
+    gate_tool_call,
+    non_interactive_ask,
+    normalize_tool_result,
+)
 from encre.loop.turn_ctx import TurnContext
-from encre.recovery import RecoveryEngine
-from encre.tools.executor import _is_untrusted_source, _wrap_untrusted_result, validate_tool_args
-from encre.tools.fault import annotate_tool_fault
+from encre.recovery import RecoveryState
+from encre.tools.validation import validate_tool_args
 from encre.tools.runtime import pop_pending_tool_images, reset_current_tool_call_id, reset_progress_emitter, set_current_tool_call_id, set_progress_emitter
-from encre.utils.loop_helpers import _ERROR_CASCADE_TOOLS, _PROGRESS_POLL_INTERVAL, _WRITE_TOOL_NAMES, _apply_result_budget, _args_summary, _ensure_plan_items, _extract_apply_patch_paths, _extract_diff_text, _extract_file_path, _infer_tool_semantics, _is_write_tool_name, _permission_reason, _tool_retry_allowed
-from encre.utils.types import Artifact, PermissionAsk, PermissionDeny, PlanUpdate, create_permission_request, create_tool_call_end, create_tool_call_start, create_tool_progress, create_tool_result
+from encre.utils.loop_helpers import _ERROR_CASCADE_TOOLS, _PROGRESS_POLL_INTERVAL, _WRITE_TOOL_NAMES, _args_summary, _ensure_plan_items, _extract_apply_patch_paths, _extract_diff_text, _extract_file_path, _infer_tool_semantics, _is_write_tool_name
+from encre.utils.types import Artifact, PlanUpdate, create_tool_call_end, create_tool_call_start, create_tool_progress, create_tool_result
 
 logger = get_logger(__name__)
 
@@ -51,33 +54,8 @@ class SecondaryToolsMixin:
     """Secondary tool calls requested by executed tools."""
 
     def _non_interactive_ask(self, permission: Any) -> Any:
-        """Fail an ``ask`` closed on a machine-originated self-run.
-
-        Tool availability is owned by the plugin system: a tool a plugin
-        allows never reaches ``ask``.  When the safety engine still asks, it
-        wants a human decision, and an autonomy self-run has no human to
-        answer -- so the call fails closed instead of hanging the run.  This
-        is not a per-Firmiana allow-list; plugin configuration remains the single
-        source of which tools exist.
-
-        Returns:
-            The original decision, or a ``deny`` for autonomy sessions only.
-        """
-        if getattr(permission, "behavior", "") != "ask":
-            return permission
-        try:
-            origin = str((getattr(self.session, "metadata", None) or {}).get("origin") or "")
-        except Exception:
-            return permission
-        if origin != "autonomy":
-            return permission
-        return PermissionDeny(
-            reason=(
-                "Workflow requires interactive approval, and an autonomy "
-                "self-run has no user to ask. Enable the tool in its plugin "
-                "settings, or run it from a user session."
-            )
-        )
+        """Fail an ``ask`` closed on a machine-originated autonomy self-run."""
+        return non_interactive_ask(self, permission)
 
     async def _phase_secondary_tools(self, t: TurnContext) -> AsyncGenerator[Any]:
         """Merge intra-turn extra content and run secondary tool calls.
@@ -220,17 +198,23 @@ class SecondaryToolsMixin:
                 # Commands (bash/terminal) are never gated; only file writes.
                 _spec_block = False
                 if (
-                    t.slash_command_mode == "spec"
+                    t.run_mode.wire == "spec"
                     and self.spec_engine is not None
                     and tc["name"] in _WRITE_TOOL_NAMES
                     and tc["name"] not in ("bash", "terminal")
                 ):
-                    _current = self.spec_engine.current_spec
-                    t.spec_approved = _current is not None and (
-                        hasattr(_current, "status")
-                        and getattr(_current.status, "value", None) == "approved"
-                    )
-                    _spec_block = not t.spec_approved
+                    # Same gate as primary: .md deliverables stay writable
+                    # pre-approval and an approved standing spec goal also
+                    # opens the gate on resumed sessions.
+                    _md_artifact = tc["name"] in (
+                        "file_write",
+                        "write_file",
+                        "writeFile",
+                        "file_edit",
+                    ) and str(args.get("file_path", "") or "").lower().endswith(".md")
+                    if not _md_artifact:
+                        t.spec_approved = self._mode_mgr.spec_write_allowed(self.spec_engine)
+                        _spec_block = not t.spec_approved
                 if _spec_block:
                     _spec_msg = (
                         "Blocked: Spec mode is active and the specification has not been "
@@ -272,193 +256,16 @@ class SecondaryToolsMixin:
                     }
                 )
 
-            # Permission & hooks for secondary tools
+            # Permission & hooks for secondary tools -- same canonical gate as
+            # primary tools (loop.tool_execution.gate_tool_call).
             if not self._cancelled():
                 for p in extra_prepared:
                     if self._cancelled():
                         break
-                    if not _tool_retry_allowed(p, self._recent_tool_names):
-                        retry_msg = "Blocked repeated high-risk tool retry. " + p.get(
-                            "semantics", {}
-                        ).get("safe_fallback", "Gather more context before retrying.")
-                        yield create_tool_result(
-                            id=p["client_id"], content=retry_msg, is_error=True
-                        )
-                        self.session.add_tool_result(
-                            p["id"], retry_msg, is_error=True, client_id=p["client_id"]
-                        )
-                        t.turn_events += 1
-                        self._emit_tool_call(
-                            tool_name=p["name"],
-                            latency_ms=0,
-                            success=False,
-                            error_message=retry_msg,
-                        )
-                        yield create_tool_call_end(id=p["client_id"])
-                        t.turn_events += 1
-                        p["skip"] = True
-                        p["error"] = retry_msg
-                        continue
-                    # Single authorization entry -- identical to the primary
-                    # tool path: the Rust engine decides, the loop reports.
-                    try:
-                        permission = await self.safety.check_tool_permission(p["name"], p["args"])
-                    except Exception as _perm_exc:
-                        # Degrade to ask: a crashed permission check must
-                        # never translate into silent approval.
-                        logger.error(
-                            "Permission check failed for tool %s: %s", p["name"], _perm_exc
-                        )
-                        permission = PermissionAsk(
-                            reason="Permission check unavailable; confirm to proceed."
-                        )
-                    permission = self._non_interactive_ask(permission)
-                    perm_source = "engine"
-                    perm_matched = str(getattr(permission, "rule", "") or "")
-                    self._emit_permission_decision(
-                        p["name"],
-                        effect=str(permission.behavior),
-                        source=perm_source,
-                        matched_rule=perm_matched,
-                    )
-                    self._state_mgr.record(
-                        "permission_decision",
-                        {
-                            "tool": p["name"],
-                            "source": perm_source,
-                            "effect": str(permission.behavior),
-                            "rule_index": -1,
-                        },
-                    )
-                    if permission.behavior == "deny":
-                        deny_reason = (
-                            getattr(permission, "reason", "")
-                            or _permission_reason(p["name"])
-                            or "Permission denied by policy."
-                        )
-                        yield create_tool_result(
-                            id=p["client_id"], content=deny_reason, is_error=True
-                        )
-                        self.session.add_tool_result(
-                            p["id"], deny_reason, is_error=True, client_id=p["client_id"]
-                        )
-                        t.turn_events += 1
-                        self._emit_tool_call(
-                            tool_name=p["name"],
-                            latency_ms=0,
-                            success=False,
-                            error_message=deny_reason,
-                        )
-                        yield create_tool_call_end(id=p["client_id"])
-                        t.turn_events += 1
-                        p["skip"] = True
-                        p["error"] = deny_reason
-                        continue
-
-                    if permission.behavior == "ask":
-                        permission_reason = getattr(permission, "reason", "") or _permission_reason(
-                            p["name"]
-                        )
-                        await self.hook_system.emit_permission_request(p["name"], permission_reason)
-                        yield create_permission_request(
-                            tool_name=p["name"],
-                            reason=permission_reason,
-                        )
-                        permission_granted = await self._request_permission(p["name"])
-                        await self.hook_system.emit_permission_response(
-                            p["name"], permission_granted
-                        )
-                        if not permission_granted:
-                            err_msg = "Permission denied by user."
-                            yield create_tool_result(
-                                id=p["client_id"], content=err_msg, is_error=True
-                            )
-                            self.session.add_tool_result(
-                                p["id"], err_msg, is_error=True, client_id=p["client_id"]
-                            )
-                            t.turn_events += 1
-                            self._emit_tool_call(
-                                tool_name=p["name"],
-                                latency_ms=0,
-                                success=False,
-                                error_message=err_msg,
-                            )
-                            yield create_tool_call_end(id=p["client_id"])
-                            t.turn_events += 1
-                            p["skip"] = True
-                            p["error"] = err_msg
-                            continue
-
-                    p["policy_decision"] = PolicyDecision.allow(
-                        "tool execution authorized by permission engine",
-                        policy_id="permission.engine",
-                        metadata={"tool": p["name"], "rule": perm_matched, "source": perm_source},
-                    )
-                    pre_hook = await self.hook_system.emit_pre_tool(p["name"], p["args"])
-                    if pre_hook and pre_hook.get("block"):
-                        block_reason = (
-                            pre_hook.get("block_reason") or f"Blocked by hook: {p['name']}"
-                        )
-                        yield create_tool_result(
-                            id=p["client_id"], content=block_reason, is_error=True
-                        )
-                        self.session.add_tool_result(
-                            p["id"], block_reason, is_error=True, client_id=p["client_id"]
-                        )
-                        t.turn_events += 1
-                        self._emit_tool_call(
-                            tool_name=p["name"],
-                            latency_ms=0,
-                            success=False,
-                            error_message=block_reason,
-                        )
-                        yield create_tool_call_end(id=p["client_id"])
-                        t.turn_events += 1
-                        p["skip"] = True
-                        p["error"] = block_reason
-                        continue
-                    if pre_hook and pre_hook.get("modified_input"):
-                        # Partial-override semantics: merge on top of the
-                        # original args (see the primary path above).
-                        p["args"] = {**p["args"], **pre_hook["modified_input"]}
-
-                    # Bash gate for secondary tools (same contract as the
-                    # primary path above).
-                    if p["name"] == "bash" and not p.get("skip"):
-                        _bash_cmd = (
-                            p["args"].get("command", "") if isinstance(p["args"], dict) else ""
-                        )
-                        _pre_bash = await self.hook_system.emit_pre_bash(_bash_cmd)
-                        if _pre_bash and _pre_bash.get("block"):
-                            _bash_reason = _pre_bash.get("block_reason") or "Blocked by hook: bash"
-                            yield create_tool_progress(
-                                id=p["client_id"], tool_name=p["name"], status="blocked"
-                            )
-                            yield create_tool_result(
-                                id=p["client_id"], content=_bash_reason, is_error=True
-                            )
-                            self.session.add_tool_result(
-                                p["id"], _bash_reason, is_error=True, client_id=p["client_id"]
-                            )
-                            t.turn_events += 1
-                            self._emit_tool_call(
-                                tool_name=p["name"],
-                                latency_ms=0,
-                                success=False,
-                                error_message=_bash_reason,
-                            )
-                            yield create_tool_call_end(id=p["client_id"])
-                            t.turn_events += 1
-                            p["skip"] = True
-                            p["error"] = _bash_reason
-                            continue
-                        _bash_mi = (_pre_bash or {}).get("modified_input") or {}
-                        if (
-                            isinstance(p["args"], dict)
-                            and isinstance(_bash_mi.get("command"), str)
-                            and _bash_mi["command"]
-                        ):
-                            p["args"]["command"] = _bash_mi["command"]
+                    gate = await gate_tool_call(self, p, t=t, interactive=True)
+                    for _gev in gate.events:
+                        yield _gev
+                    t.turn_events += len(gate.events)
 
             # Execute secondary tools sequentially
             #
@@ -509,7 +316,7 @@ class SecondaryToolsMixin:
                 # Goal completion can also arrive in the intra-turn extra
                 # batch; end the mode here instead of executing the stub.
                 if p["name"] == "goal_complete":
-                    if t.slash_command_mode != "goal":
+                    if t.run_mode.wire != "goal":
                         _gc2 = (
                             "Error: goal_complete is only available in goal mode. "
                             "In spec mode the review decides when implementation may proceed."
@@ -611,41 +418,32 @@ class SecondaryToolsMixin:
                         exec_task.cancel()
                         with contextlib.suppress(asyncio.CancelledError):
                             await exec_task
-                        result = "Tool stopped by user."
-                        tool_error = True
+                        norm_state: RecoveryState = RecoveryState(
+                            tool_name=p["name"], tool_args=dict(p["args"])
+                        )
+                        norm_state.succeeded = False
+                        norm_state.final_result = "Tool stopped by user."
+                        norm_state.raw_result = "Tool stopped by user."
                     else:
                         execution = exec_task.result()
-                        state = execution.state
-                        if state.succeeded:
-                            result = state.final_result
-                            result = self.safety.validate_tool_output(p["name"], result)
-                            if state.recovery_history:
-                                _recovery_correction = RecoveryEngine.infer_correction(state)
-                        else:
-                            result = state.final_result
-                            tool_error = True
-                    extra = await self.hook_system.emit_post_tool(p["name"], p["args"], result)
-                    if extra:
-                        result = result + "\n" + extra
+                        norm_state = execution.state
+                    tool_latency = (time.time() - tool_start) * 1000
+                    outcome = await normalize_tool_result(
+                        self, p, norm_state, latency_ms=tool_latency
+                    )
+                    result = outcome.result
+                    tool_error = outcome.is_error
+                    _recovery_correction = outcome.correction
                     await self._collect_tool_skill(p["name"])
                     await self._collect_doc_skills(p["args"])
                 except Exception as exc:
-                    result = f"Tool execution crashed: {type(exc).__name__}: {exc}"
+                    err_state = RecoveryState(tool_name=p["name"], tool_args=dict(p["args"]))
+                    err_state.succeeded = False
+                    err_state.final_result = f"Tool execution crashed: {type(exc).__name__}: {exc}"
+                    err_state.raw_result = err_state.final_result
+                    outcome = await normalize_tool_result(self, p, err_state)
+                    result = outcome.result
                     tool_error = True
-                result = _apply_result_budget(
-                    result,
-                    p["tool"],
-                    session_id=self.session.id or "",
-                    tool_name=p.get("name", ""),
-                )
-                # Plugin faults grow a model-facing tail: the full error stays
-                # verbatim, plus the identities and the manage() recovery path.
-                if tool_error:
-                    result = annotate_tool_fault(result, tool_name=p.get("name", ""), is_error=True)
-                # Prompt-injection defense: wrap untrusted-source results
-                # (web, MCP family, plugins, ...) in delimiters on the live path.
-                if not tool_error and _is_untrusted_source(p["name"]):
-                    result = _wrap_untrusted_result(p["name"], result)
                 if pending_images and "attached" not in result[-200:]:
                     result = result + "\n[screenshot attached]"
                 yield create_tool_result(id=p["client_id"], content=result, is_error=tool_error)

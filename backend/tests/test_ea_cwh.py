@@ -41,6 +41,9 @@ import pytest
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _MODULE_PATH = _REPO_ROOT / "ea-cwh" / "ea_cwh" / "__init__.py"
 
+if not _MODULE_PATH.is_file():
+    pytest.skip("sibling repository ea-cwh is not present", allow_module_level=True)
+
 
 def _load_ea_cwh():
     """Load the ea_cwh module straight from its source file.

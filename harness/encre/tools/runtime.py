@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
@@ -44,44 +43,11 @@ import asyncio
 import contextvars
 from typing import Any
 
-# ---------------------------------------------------------------------------
-# Active loop (manage, agent, ...)
-# ---------------------------------------------------------------------------
-
-_current_loop: contextvars.ContextVar[Any] = contextvars.ContextVar(
-    "encre_current_loop",
-    default=None,
-)
-_parent_loop: Any = None
-
-
-def set_parent_loop(loop: Any) -> None:
-    """Set the fallback parent loop reference for tool resolution."""
-    global _parent_loop
-    _parent_loop = loop
-
-
-def set_active_loop(loop: Any) -> contextvars.Token:
-    """Bind *loop* as the active loop for this turn; returns a reset token."""
-    return _current_loop.set(loop)
-
-
-def reset_active_loop(token: contextvars.Token) -> None:
-    """Restore the active loop to its previous value using *token*."""
-    _current_loop.reset(token)
-
-
-def _resolve_loop() -> Any:
-    """Resolve the loop, preferring the per-turn active loop over the parent."""
-    ctx_loop = _current_loop.get()
-    if ctx_loop is not None:
-        return ctx_loop
-    return _parent_loop
-
-
-def resolve_loop() -> Any:
-    """Public SDK alias for loop resolution used by plugin tool modules."""
-    return _resolve_loop()
+from encre.capabilities._loop_context import _resolve_loop as _resolve_loop
+from encre.capabilities._loop_context import reset_active_loop as reset_active_loop
+from encre.capabilities._loop_context import resolve_loop as resolve_loop
+from encre.capabilities._loop_context import set_active_loop as set_active_loop
+from encre.capabilities._loop_context import set_parent_loop as set_parent_loop
 
 
 def get_loop_cancel_event() -> Any:

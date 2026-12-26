@@ -46,7 +46,7 @@ from encre.backends.registry import (
     resolve_model_info,
 )
 from encre.backends.retry import DEFAULT_RETRY_CONFIG, RetryConfig
-from encre.provider_catalog import install_providers
+from encre_agent.provider_catalog import install_providers
 
 @pytest.fixture(scope="module", autouse=True)
 def _installed_providers():
@@ -469,20 +469,21 @@ class TestRetryConfig:
     """Engineered to validate RetryConfig default values and custom construction.
 
     This test class exercises the retry configuration record across 5 scenarios to ensure
-    the default budget (8 retries, 2s base delay, 120s max delay, standard 429/502/503/504
-    status codes) is correct, that zero retries disables the retry mechanism, and that the
-    default exception set includes httpx.TimeoutException and httpx.ConnectError.
+    the default budget (3 retries per SPEC C.3, 2s base delay, 120s max delay, standard
+    429/502/503/504 status codes) is correct, that zero retries disables the retry mechanism,
+    and that the default exception set includes httpx.TimeoutException and httpx.ConnectError.
     """
 
     def test_verify_default_config_values(self):
         """Validate that RetryConfig() carries the expected default budget and status codes.
 
-        The test asserts max_retries=8, base_delay=2.0, max_delay=120.0, and that the four
-        standard transient HTTP status codes (429, 502, 503, 504) are included in the retry
-        set, matching the system-wide retry policy.
+        SPEC C.3 unifies transport and recovery retry budgets (DEFAULT_REQUEST_MAX_RETRIES=3),
+        eliminating the old multiplicative 8-retry transport loop. The test asserts
+        max_retries=3, base_delay=2.0, max_delay=120.0, and that the four standard transient
+        HTTP status codes (429, 502, 503, 504) are included in the retry set.
         """
         rc = RetryConfig()
-        assert rc.max_retries == 8, "Default max_retries must be 8."
+        assert rc.max_retries == 3, "Default max_retries must be 3 (SPEC C.3)."
         assert rc.base_delay == 2.0, "Default base_delay must be 2.0 seconds."
         assert rc.max_delay == 120.0, "Default max_delay must be 120.0 seconds."
         assert 429 in rc.retryable_status_codes, "429 (Too Many Requests) must be retryable."

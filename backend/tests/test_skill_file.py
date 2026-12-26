@@ -37,13 +37,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from encre.protocol.handlers.skills import (
+from encre_agent.protocol.handlers.skills import (
     _MAX_SKILL_FILE_BYTES,
     SkillsHandlers,
     _list_skill_files,
     _read_skill_file,
 )
-from encre.server.protocol import ClientGetSkillDetail, ClientGetSkillFile
+from encre_agent.server.protocol import ClientGetSkillDetail, ClientGetSkillFile
 
 
 class _Frames:

@@ -65,7 +65,7 @@ DEFAULT_AGGREGATE_TOOL_BUDGET_PER_TURN = 500_000
 
 def _native_module():
     """Return the native bridge module (imported lazily to keep startup light)."""
-    from encre import native as _native
+    from encre import native_api as _native
 
     return _native
 

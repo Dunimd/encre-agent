@@ -78,7 +78,7 @@ from encre.backends.registry import (
     resolve_model_info,
 )
 from encre.backends.router import RouterBackend
-from encre.provider_catalog import PROFILES, install_providers
+from encre_agent.provider_catalog import PROFILES, install_providers
 from encre.utils.types import BackendFinish, BackendText
 
 _API_KEY = "sk-adapter-test"

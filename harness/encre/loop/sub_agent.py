@@ -246,7 +246,7 @@ class SubAgentRunner:
         if self._tool_registry is None:
             return
         try:
-            from encre.swarm.dialogue import ensure_orchestrator_tools, get_directory
+            from encre.delegation.orchestration import ensure_orchestrator_tools, get_directory
         except Exception:
             logger.warning("[sub_agent] dialogue module unavailable", exc_info=True)
             return
@@ -293,7 +293,7 @@ class SubAgentRunner:
 
                 workspace = str(
                     (getattr(self._session, "metadata", None) or {}).get("workspace")
-                    or os.getcwd()
+                    or await asyncio.to_thread(os.getcwd)
                 )
                 use_git = bool(
                     getattr(self._config, "worktree_isolation", False)
@@ -450,7 +450,7 @@ class SubAgentRunner:
         # Permission subset (S3.4): a sub-agent may never be granted more
         # privilege than its parent.  The ranking (bypass > auto >
         # custom/default) lives in the Rust engine so both sides agree.
-        from encre import native as _native
+        from encre import native_api as _native
         from encre.config import EncreConfig
         from encre.tools.registry import ToolRegistry
         from encre.tools.runtime import MAX_SUB_AGENT_DEPTH
@@ -498,7 +498,7 @@ class SubAgentRunner:
                 sub_config.apply_active_model()
                 break
         tool_registry = ToolRegistry()
-        from encre.swarm.dialogue import ORCHESTRATOR_TOOL_NAMES
+        from encre.delegation.orchestration import ORCHESTRATOR_TOOL_NAMES
 
         for _tool in self._tool_registry.list_tools().values():
             # Moderation tools belong to the MAIN agent only; sub-agents
@@ -608,7 +608,7 @@ class SubAgentRunner:
         _peer_entry = None
         _peer_domain = None
         try:
-            from encre.swarm.dialogue import (
+            from encre.delegation.orchestration import (
                 build_peer_tools,
                 get_directory,
                 render_notice_block,
@@ -616,7 +616,7 @@ class SubAgentRunner:
             )
 
             _md = getattr(self._session, "metadata", None) or {}
-            _ws = str(_md.get("workspace", "") or "") or os.getcwd()
+            _ws = str(_md.get("workspace", "") or "") or await asyncio.to_thread(os.getcwd)
             _peer_domain = get_directory().get_domain(
                 workspace=_ws,
                 session_id=str(self._session.id or ""),

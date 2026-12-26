@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
@@ -23,470 +22,217 @@
 
 from __future__ import annotations
 
-"""End-to-end tests of the full message round trip: adapter -> gateway client -> server -> EventRouter -> back.
+"""End-to-end round trips: adapter -> GatewayClient -> WsBridgeServer -> EventRouter -> back.
 
-Simulates a QQ/Telegram-style flow: an adapter submits a message over the WS
-bridge, the server resolves (or creates) a session and calls EventRouter with a
-fake agent that yields canned events, and the streamed response flows back to
-the adapter. These tests exist to catch the "message processed but never sent
-back" class of bug, and are skipped until the WS bridge protocol is aligned.
+A stub remote adapter submits a message over the real WebSocket bridge, the server
+resolves a session through ``runner.resolve_session`` and runs ``EventRouter`` with a
+canned agent, and the streamed deltas travel back to the adapter.  These tests guard
+against the "message processed but never sent back" failure class.
 """
 
 import asyncio
-import logging
-import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-# These e2e tests require full WS bridge protocol integration and are skipped
-# until the ws_bridge client/server streaming protocol is fully aligned.
-pytestmark = pytest.mark.skip(reason="WS bridge e2e requires protocol alignment")
-
-from encre.gateway.platforms.base import BasePlatformAdapter, MessageEvent, SendResult
-from encre.gateway.session import SessionSource
 from encre.config import EncreConfig
-from encre.gateway.ws_bridge.client import GatewayClient
-from encre.gateway.ws_bridge.server import WsBridgeServer
-from encre.gateway.session import SessionStore
-from encre.server.session_manager import SessionManager
 from encre.utils.types import Finish, TextDelta
-
-
-# ---- Stub adapter that records sends ----
+from encre_agent.gateway.platforms.base import MessageEvent, SendResult
+from encre_agent.gateway.session import SessionSource, SessionStore
+from encre_agent.gateway.ws_bridge.client import GatewayClient
+from encre_agent.gateway.ws_bridge.server import WsBridgeServer
+from encre_agent.protocol.session_router import EventRouter
+from encre_agent.server.session_manager import SessionManager
 
 
 class _StubAdapter:
-    """Adapter stub that talks to a WsBridgeServer through a GatewayClient.
-
-    Stands in for a remote adapter connected over WebSocket and records every
-    response it receives in self.sent so assertions can inspect what was sent.
-    """
+    """Remote adapter double using a real GatewayClient and recording replies."""
 
     name = "test"
 
-    def __init__(self, gateway_url="ws://127.0.0.1:18799/gateway"):
-        """Create the outbound client and per-adapter state.
-
-        Args:
-            gateway_url: The WebSocket URL of the gateway bridge endpoint.
-        """
-        self._client = GatewayClient(gateway_url)
+    def __init__(self, gateway_url: str) -> None:
+        self._client = GatewayClient(self.name, gateway_url)
         self.sent: list[tuple[str, str]] = []
-        self._message_handler = None
+        self._message_handler: Any = None
 
-    def set_message_handler(self, handler):
-        """Register an optional handler that intercepts incoming MessageEvents.
-
-        Args:
-            handler: A callable receiving each incoming MessageEvent.
-        """
+    def set_message_handler(self, handler: Any) -> None:
         self._message_handler = handler
 
-    async def send(self, chat_id, content, *, reply_to=None, metadata=None):
-        """Record the outbound message and report success.
-
-        Args:
-            chat_id: The destination chat id.
-            content: The message content.
-            reply_to: Optional reply target; ignored.
-            metadata: Optional send metadata; ignored.
-
-        Returns:
-            SendResult: A success result with a fixed message id.
-        """
+    async def send(self, chat_id: str, content: str, *, reply_to: str | None = None, metadata: Any = None) -> SendResult:
         self.sent.append((chat_id, content))
         return SendResult(success=True, message_id="m1")
 
-    async def connect(self, *, is_reconnect=False) -> bool:
-        """Open the WebSocket connection to the gateway.
-
-        Args:
-            is_reconnect: Whether this is a reconnection attempt; ignored.
-
-        Returns:
-            bool: Always True after a successful connection.
-        """
-        await self._client.connect()
-        return True
-
     async def disconnect(self) -> None:
-        """Close the WebSocket connection to the gateway."""
         await self._client.disconnect()
 
-    async def process_with_stream(self, text, chat_id, session_id=None, *, source=None):
-        """Submit the text over the bridge and accumulate streamed responses.
-
-        Concatenates every text delta and, if anything was produced, records the
-        assembled response as a sent message for chat_id.
-
-        Args:
-            text: The message text to submit.
-            chat_id: The destination chat id.
-            session_id: Optional session id to route the message to.
-            source: Optional SessionSource describing the originating platform.
-        """
+    async def process_with_stream(
+        self,
+        text: str,
+        chat_id: str,
+        session_id: str | None = None,
+        *,
+        source: SessionSource | None = None,
+    ) -> None:
         response_text = ""
-        async for event in self._client.submit_stream(text, source=source.to_dict() if source else None):
-            if hasattr(event, 'text'):
+        async for event in self._client.submit_stream(
+            text,
+            session_id=session_id,
+            source=source.to_dict() if source else None,
+        ):
+            if isinstance(event, TextDelta) and event.text:
                 response_text += event.text
+            elif isinstance(event, Finish) and event.error:
+                raise AssertionError(f"stream finished with error: {event.error}")
         if response_text:
             self.sent.append((chat_id, response_text))
 
-    async def handle_message(self, event):
-        """Dispatch an incoming event to the handler, or fall back to streaming.
-
-        If a custom handler is registered it is invoked; otherwise the adapter
-        derives a chat id from the event source and streams the message itself.
-
-        Args:
-            event: The incoming MessageEvent to process.
-        """
+    async def handle_message(self, event: MessageEvent) -> None:
         source = event.source
         chat_id = source.chat_id if source else ""
-        if self._message_handler:
+        if self._message_handler is not None:
             await self._message_handler(event)
         else:
             await self.process_with_stream(event.text, chat_id, source=source)
 
 
-# ---- Fake agent that yields canned events ----
-
-
 class _FakeAgent:
-    """Minimal agent double covering everything EventRouter reads from EncreAgent.
+    """Canned streaming agent reusing the real session, telemetry and loop handles."""
 
-    Provides the session, telemetry, and loop attributes plus run()/add_message()
-    so the router can be exercised without contacting a real LLM.
-    """
-
-    def __init__(self, response_text: str = "Hello from agent"):
-        """Store the canned response text that run() will stream back.
-
-        Args:
-            response_text: The text run() yields before the finish event.
-        """
+    def __init__(self, response_text: str, real_agent: Any) -> None:
         self._text = response_text
-
-    class _FakeSession:
-        """Stand-in session exposing the metadata dict the router mutates."""
-
-        metadata = {"channel": "test"}
-
-    session = _FakeSession()
-    telemetry = type("obj", (object,), {"session_id": "test"})()
-    loop = type("obj", (object,), {"cancel": lambda: None})()
+        self.session = real_agent.session
+        self.telemetry = real_agent.telemetry
+        self.loop = real_agent.loop
 
     def add_message(self, role: str, content: str) -> None:
-        """Accept a conversation turn and discard it, since no history is kept.
+        return None
 
-        Args:
-            role: The message role; unused by the double.
-            content: The message content; unused by the double.
-        """
-        pass
-
-    async def run(self, *, prompt, system_prompt=None, custom_instructions=None):
-        """Yield a single TextDelta followed by a Finish event.
-
-        Args:
-            prompt: The user prompt; ignored by the double.
-            system_prompt: Optional system prompt; ignored by the double.
-            custom_instructions: Optional custom instructions; ignored by the double.
-
-        Yields:
-            TextDelta: The canned response text.
-            Finish: A 'done' finish event.
-        """
+    async def run(self, *, prompt: str, system_prompt: str | None = None, custom_instructions: str | None = None):
         yield TextDelta(text=self._text)
         yield Finish(reason="done")
 
 
-# ---- End-to-end tests ----
-
-
-@pytest.mark.asyncio
-async def test_verify_legacy_path_no_source_returns_response():
-    """The no-source path must still deliver the agent's response.
-
-    Submits a message with no source object (the QQ-style flow) and asserts
-    the adapter records at least one sent message containing the canned reply,
-    so a message with no origin cannot silently drop its response.
-
-    Raises:
-        AssertionError: If no response is recorded for the no-source message.
-    """
-    import os
-
-    # Fixed port; the three e2e tests use distinct ports to avoid conflicts.
-    port = 18799
-
-    # 1. Build the server-side routing stack.
-    sm = SessionManager()
+def _build_engine(tmp_path: Path, response_text: str) -> tuple[Any, SessionStore, SessionManager]:
+    workspace = tmp_path / "ws"
+    workspace.mkdir(parents=True, exist_ok=True)
     config = EncreConfig()
-    from encre.protocol.session_router import EventRouter
+    config.workspace = str(workspace)
 
+    sm = SessionManager(sessions_dir=str(tmp_path / "sessions"))
     router = EventRouter(sm, config)
-    store = SessionStore(db_path=Path("/tmp/encre_test_routing.db"))
-
-    # Replace adapter session creation so every session carries the fake agent.
-    original_create = sm.create_session
-
-    def fake_create(*a, **kw):
-        """Create a real session, then swap in the fake agent.
-
-        Returns:
-            SessionInfo: The session with its agent replaced by the double.
-        """
-        info = original_create(*a, **kw)
-        info.agent = _FakeAgent("Hello from agent")
-        return info
-
-    sm.create_session = fake_create
-
-    class _Engine:
-        """Runner stub exposing only what WsBridgeServer needs on this path."""
-
-        _router = router
-        _session_store = store
-
-        async def ensure_adapter_session(self, name):
-            """Allocate a session for the adapter and return its id.
-
-            Args:
-                name: The adapter name; unused by the stub.
-
-            Returns:
-                str: The newly allocated session id.
-            """
-            info = sm.create_session(config=config)
-            return info.session_id
-
-    engine = _Engine()
-
-    # 2. Start the gateway server.
-    gw = WsBridgeServer(runner=engine, host="127.0.0.1", port=port)
-    await gw.start()
-
-    # 3. Create the adapter and connect its client.
-    adapter = _StubAdapter(gateway_url=f"ws://127.0.0.1:{port}/gateway")
-    await adapter._client.connect()
-    await asyncio.sleep(0.5)  # let the handshake complete
-
-    # 4. Simulate the QQ-style call: no source argument at all.
-    await adapter.process_with_stream("hello", "chat-1", session_id=None)
-
-    # 5. Confirm the response came back through the bridge.
-    assert len(adapter.sent) >= 1, f"Expected response sent, got {adapter.sent}"
-    chat_id, text = adapter.sent[0]
-    assert chat_id == "chat-1"
-    assert "Hello from agent" in text
-
-    # Cleanup.
-    await adapter.disconnect()
-    await gw.stop()
-    store.close()
-
-
-@pytest.mark.asyncio
-async def test_verify_handle_message_no_handler_fallback_returns_response():
-    """handle_message must fall back to streaming when no handler is registered.
-
-    Without a custom _message_handler the adapter builds a source from the
-    incoming event and streams it, so the adapter must still record a response
-    for chat-2.
-
-    Raises:
-        AssertionError: If the fallback path records no response for chat-2.
-    """
-    import os
-    from pathlib import Path
-
-    port = 18798
-    sm = SessionManager()
-    config = EncreConfig()
-    from encre.protocol.session_router import EventRouter
-
-    router = EventRouter(sm, config)
-    store = SessionStore(db_path=Path("/tmp/encre_test_routing2.db"))
+    store = SessionStore(db_path=tmp_path / "routing.db")
 
     original_create = sm.create_session
 
-    def fake_create(*a, **kw):
-        """Create a real session, then swap in the fake agent.
-
-        Returns:
-            SessionInfo: The session with its agent replaced by the double.
-        """
-        info = original_create(*a, **kw)
-        info.agent = _FakeAgent("Response from handle_message")
+    def fake_create(*args: Any, **kwargs: Any):
+        info = original_create(*args, **kwargs)
+        info.agent = _FakeAgent(response_text, info.agent)
         return info
 
-    sm.create_session = fake_create
+    sm.create_session = fake_create  # type: ignore[method-assign]
 
     class _Engine:
-        """Runner stub that resolves sessions through the session store."""
-
         _router = router
         _session_store = store
+        _instances: dict[str, Any] = {}
 
-        async def resolve_session(self, conn, source):
-            """Look up or create a session for the given source.
-
-            Args:
-                conn: The bridge connection; unused by the stub.
-                source: The SessionSource describing the origin.
-
-            Returns:
-                str: The session id for the source.
-            """
-            def _create():
-                """Allocate the session and stamp its metadata with the source.
-
-                Returns:
-                    str: The newly allocated session id.
-                """
+        async def resolve_session(self, channel_name: str, source: SessionSource) -> str:
+            def _create() -> str:
                 info = sm.create_session(config=config)
                 info.metadata["source"] = source.to_dict()
                 info.metadata["channel"] = source.platform
-                try:
-                    info.agent.session.metadata["channel"] = source.platform
-                except Exception:
-                    pass
+                info.agent.session.metadata["channel"] = source.platform
                 return info.session_id
 
             return store.get_or_create(source, _create)
 
-    engine = _Engine()
+    return _Engine(), store, sm
 
-    gw = WsBridgeServer(runner=engine, host="127.0.0.1", port=port)
+
+async def _start_bridge(tmp_path: Path, response_text: str) -> tuple[WsBridgeServer, _StubAdapter, SessionStore, SessionManager]:
+    engine, store, sm = _build_engine(tmp_path, response_text)
+    gw = WsBridgeServer(runner=engine, host="127.0.0.1", port=0)
     await gw.start()
-
-    adapter = _StubAdapter(gateway_url=f"ws://127.0.0.1:{port}/gateway")
+    port = gw._server.sockets[0].getsockname()[1]
+    adapter = _StubAdapter(f"ws://127.0.0.1:{port}/gateway")
     await adapter._client.connect()
-    await asyncio.sleep(0.5)
+    assert adapter._client.is_connected
+    return gw, adapter, store, sm
 
-    # No _message_handler set, so handle_message uses the fallback path with source.
-    event = MessageEvent(
-        text="hello from handle_message",
-        source=SessionSource(platform="test", chat_id="chat-2", chat_type="dm", user_id="u1"),
-    )
-    await adapter.handle_message(event)
 
-    assert len(adapter.sent) >= 1, f"Expected response sent, got {adapter.sent}"
-    chat_id, text = adapter.sent[0]
-    assert chat_id == "chat-2"
-    assert "Response from handle_message" in text
-
+async def _stop_bridge(gw: WsBridgeServer, adapter: _StubAdapter, store: SessionStore, sm: SessionManager) -> None:
     await adapter.disconnect()
     await gw.stop()
     store.close()
+    await sm.shutdown()
 
 
 @pytest.mark.asyncio
-async def test_verify_handle_message_with_handler_returns_response():
-    """A registered handler must be invoked and must still produce a response.
+async def test_verify_legacy_path_no_source_returns_response(tmp_path: Path) -> None:
+    """Source-less submissions fall back to a per-adapter persisted session and reply."""
+    gw, adapter, store, sm = await _start_bridge(tmp_path, "Hello from agent")
+    try:
+        await asyncio.wait_for(
+            adapter.process_with_stream("hello", "chat-1", session_id=None),
+            timeout=20,
+        )
+        assert len(adapter.sent) >= 1, f"Expected response sent, got {adapter.sent}"
+        chat_id, text = adapter.sent[0]
+        assert chat_id == "chat-1"
+        assert "Hello from agent" in text
+    finally:
+        await _stop_bridge(gw, adapter, store, sm)
 
-    Registers a handler that delegates to process_with_stream, then asserts the
-    handler ran and that the canned reply was recorded for chat-3, covering the
-    normal adapter-driven path with custom pre/post processing.
 
-    Raises:
-        AssertionError: If the handler is not invoked or no response is recorded.
-    """
-    port = 18797
-    sm = SessionManager()
-    config = EncreConfig()
-    from encre.protocol.session_router import EventRouter
+@pytest.mark.asyncio
+async def test_verify_handle_message_no_handler_fallback_returns_response(tmp_path: Path) -> None:
+    """Without a custom handler, handle_message streams by the event's source."""
+    gw, adapter, store, sm = await _start_bridge(tmp_path, "Response from handle_message")
+    try:
+        event = MessageEvent(
+            text="hello from handle_message",
+            source=SessionSource(platform="test", chat_id="chat-2", chat_type="dm", user_id="u1"),
+        )
+        await asyncio.wait_for(adapter.handle_message(event), timeout=20)
 
-    router = EventRouter(sm, config)
-    store = SessionStore(db_path=Path("/tmp/encre_test_routing3.db"))
+        assert len(adapter.sent) >= 1, f"Expected response sent, got {adapter.sent}"
+        chat_id, text = adapter.sent[0]
+        assert chat_id == "chat-2"
+        assert "Response from handle_message" in text
+    finally:
+        await _stop_bridge(gw, adapter, store, sm)
 
-    original_create = sm.create_session
 
-    def fake_create(*a, **kw):
-        """Create a real session, then swap in the fake agent.
+@pytest.mark.asyncio
+async def test_verify_handle_message_with_handler_returns_response(tmp_path: Path) -> None:
+    """A registered handler runs and still produces a reply for its chat id."""
+    gw, adapter, store, sm = await _start_bridge(tmp_path, "Handler response")
+    try:
+        handler_called = False
 
-        Returns:
-            SessionInfo: The session with its agent replaced by the double.
-        """
-        info = original_create(*a, **kw)
-        info.agent = _FakeAgent("Handler response")
-        return info
+        async def handler(event: MessageEvent) -> None:
+            nonlocal handler_called
+            handler_called = True
+            source = event.source
+            await adapter.process_with_stream(
+                event.text,
+                source.chat_id if source else "",
+                source=source,
+            )
 
-    sm.create_session = fake_create
+        adapter.set_message_handler(handler)
+        event = MessageEvent(
+            text="hello with handler",
+            source=SessionSource(platform="test", chat_id="chat-3", chat_type="dm", user_id="u1"),
+        )
+        await asyncio.wait_for(adapter.handle_message(event), timeout=20)
 
-    class _Engine:
-        """Runner stub that resolves sessions through the session store."""
+        assert handler_called, "handler was not called"
+        assert len(adapter.sent) >= 1, f"Expected response sent, got {adapter.sent}"
+        chat_id, text = adapter.sent[0]
+        assert chat_id == "chat-3"
+        assert "Handler response" in text
+    finally:
+        await _stop_bridge(gw, adapter, store, sm)
 
-        _router = router
-        _session_store = store
-
-        async def resolve_session(self, conn, source):
-            """Look up or create a session for the given source.
-
-            Args:
-                conn: The bridge connection; unused by the stub.
-                source: The SessionSource describing the origin.
-
-            Returns:
-                str: The session id for the source.
-            """
-            def _create():
-                """Allocate the session and stamp its metadata with the source.
-
-                Returns:
-                    str: The newly allocated session id.
-                """
-                info = sm.create_session(config=config)
-                info.metadata["source"] = source.to_dict()
-                info.metadata["channel"] = source.platform
-                try:
-                    info.agent.session.metadata["channel"] = source.platform
-                except Exception:
-                    pass
-                return info.session_id
-
-            return store.get_or_create(source, _create)
-
-    engine = _Engine()
-
-    gw = WsBridgeServer(runner=engine, host="127.0.0.1", port=port)
-    await gw.start()
-
-    adapter = _StubAdapter(gateway_url=f"ws://127.0.0.1:{port}/gateway")
-    await adapter._client.connect()
-    await asyncio.sleep(0.5)
-
-    # Install a handler that runs the normal streaming flow.
-    handler_called = False
-
-    async def handler(event):
-        """Flag the handler call and delegate to the adapter's streaming path.
-
-        Args:
-            event: The MessageEvent to forward.
-        """
-        nonlocal handler_called
-        handler_called = True
-        # Delegate to process_with_stream (the normal adapter-driven path).
-        source = event.source
-        await adapter.process_with_stream(event.text, source.chat_id if source else "", source=event.source)
-
-    adapter.set_message_handler(handler)
-
-    event = MessageEvent(
-        text="hello with handler",
-        source=SessionSource(platform="test", chat_id="chat-3", chat_type="dm", user_id="u1"),
-    )
-    await adapter.handle_message(event)
-
-    assert handler_called, "handler was not called"
-    assert len(adapter.sent) >= 1, f"Expected response sent, got {adapter.sent}"
-    chat_id, text = adapter.sent[0]
-    assert chat_id == "chat-3"
-    assert "Handler response" in text
-
-    await adapter.disconnect()
-    await gw.stop()
-    store.close()

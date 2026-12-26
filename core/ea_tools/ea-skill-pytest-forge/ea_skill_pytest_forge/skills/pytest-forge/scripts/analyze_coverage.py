@@ -45,19 +45,18 @@ Design principles:
 from __future__ import annotations
 
 import ast
-import json
 import os
 import sys
 import argparse
-import subprocess
 import datetime
+import importlib.util
 import traceback
 
 # Load the generate_tests module (the pytest generator).
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 GEN_PATH = os.path.join(SCRIPT_DIR, "generate_tests.py")
-_spec = __import__("importlib.util").util.spec_from_file_location("utg_generate", GEN_PATH)
-gen = __import__("importlib.util").util.module_from_spec(_spec)
+_spec = importlib.util.spec_from_file_location("utg_generate", GEN_PATH)
+gen = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gen)
 
 SPECIAL_DUNDERS = {"__str__", "__len__", "__repr__", "__eq__", "__getitem__"}
@@ -171,7 +170,7 @@ def coverage_run(src_abs, tests_path, out_dir):
         except ImportError:
             cov.stop()
             return None
-        rc = pytest.main([tests_path, "-q", "-p", "no:cacheprovider"])
+        pytest.main([tests_path, "-q", "-p", "no:cacheprovider"])
         cov.stop()
         data = cov.get_data()
         # normcase normalization (Windows is case-insensitive)
@@ -465,7 +464,7 @@ def main():
             gap_targets = build_gap_targets(units, tree, gap_quals)
             gen.build_test_file(gap_targets, src_path, gap_test_path)
             gap_test_rel = os.path.basename(gap_test_path)
-        except Exception as e:
+        except Exception:
             print("[WARN] 缺口骨架生成异常: %s" % traceback.format_exc(), file=sys.stderr)
             gap_test_rel = None
 

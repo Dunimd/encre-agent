@@ -188,7 +188,7 @@ async def _run_one_sub_agent(
         parent_loop = EncreLoop(config, session)
 
     # Build cache context from parent if not provided
-    if cache_context is None and getattr(parent_loop, "_sys_prompt_cache", None):
+    if cache_context is None and hasattr(parent_loop, "_sys_prompt_cache") and parent_loop._sys_prompt_cache:
         cache_context = CacheContext.from_parent_context(
             parent_loop._sys_prompt_cache,
             parent_session_id=parent_loop.session.id or "",
@@ -527,7 +527,7 @@ async def _agent_execute(**kwargs: Any) -> Any:
 
         session_id = str(uuid.uuid4())
         cache_ctx = None
-        if parent_loop is not None and getattr(parent_loop, "_sys_prompt_cache", None):
+        if parent_loop is not None and hasattr(parent_loop, "_sys_prompt_cache") and parent_loop._sys_prompt_cache:
             cache_ctx = CacheContext.from_parent_context(
                 parent_loop._sys_prompt_cache,
                 parent_session_id=parent_loop.session.id or "",

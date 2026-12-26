@@ -48,10 +48,10 @@ skill name in the shared skill registry.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Instantiate and return the canvas-design plugin.
 
     This is the factory the plugin loader imports and calls. It returns
@@ -72,84 +72,10 @@ def create_plugin() -> EncrePlugin:
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """Concrete :class:`EncrePlugin` for the canvas-design skill.
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-canvas-design."""
 
-    This class is a data-only carrier: it holds the plugin's
-    :attr:`manifest` and inherits the loader-facing interface from
-    :class:`EncrePlugin`. Subclassing is the extension point the loader
-    uses to attach behaviour later (for example, lifecycle hooks such
-    as :meth:`on_enable`, :meth:`on_disable`, or :meth:`on_install`);
-    the current implementation does not override any of those because
-    the skill registers itself through the shared skill registry at
-    import time rather than through per-plugin hooks.
-
-    Attributes:
-        manifest: The plugin's metadata descriptor. See each field on
-            :class:`PluginManifest` for the semantic of each entry.
-            The important ones for the loader are ``name`` (unique
-            plugin identifier), ``provides_skills`` (skill names to
-            register), ``source`` (bundled vs. installed), and
-            ``tier`` (system-default vs. user vs. system).
-    """
-
-    manifest = PluginManifest(
-        # Unique plugin identifier. Must match the PyPI distribution
-        # name (``ea-skill-canvas-design``) so the market index can
-        # correlate an installed plugin with its catalog entry.
-        name="ea-skill-canvas-design",
-        display_name="Canvas Design",
-        # Lucide icon name used by the desktop plugin marketplace UI.
-        icon="pen-tool",
-        # SemVer version of the plugin. Bumped on every published
-        # release; the desktop UI uses this to sort and filter.
-        version="0.5.1",
-        # Short description shown in the marketplace listing. Kept to
-        # one sentence so it fits in the marketplace card.
-        description="EA (Encre Agent) system-default skill: canvas-design.",
-        # Author of the plugin. Uses the standard "Name <email>" format
-        # so it round-trips with PyPI's author metadata.
-        author="Dunimd Team <dunimd@outlook.com>",
-        # SPDX license identifier. Must match the license file shipped
-        # with the plugin distribution; CI validates this.
-        license="Apache-2.0",
-        # Project homepage. Displayed in the marketplace detail view;
-        # also used by the desktop UI's "open on GitHub" affordance.
-        homepage="https://github.com/mf2023/Encre",
-        # Whether this plugin is bundled with Encre Agent itself
-        # (``PluginSource.BUNDLED``) or was downloaded from the market
-        # (``PluginSource.INSTALLED``). Bundled plugins are shipped
-        # inside the Encre Agent wheel; installed plugins live in the
-        # user's data directory.
-        source=PluginSource.BUNDLED,
-        # Human-readable tier label for the marketplace UI.
-        # "system-default" means it is part of the base Encre Agent
-        # distribution and cannot be uninstalled without restoring
-        # defaults; "user" would be a downloaded plugin.
-        tier="system-default",
-        # Other plugins this one depends on. Empty for this plugin
-        # because canvas-design is self-contained.
-        dependencies=[],
-        # Minimum Encre Agent engine version required. The loader
-        # refuses to load a plugin whose engine constraint is not
-        # satisfied by the running Encre Agent version.
-        engines={"encre": ">=0.5"},
-        # Free-form tags used for marketplace filtering and search.
-        tags=["system-default", "skill", "media"],
-        # Skill names this plugin registers with the shared skill
-        # registry. Each name must resolve to a real skill module
-        # somewhere on the search path; the loader validates this at
-        # install time and refuses to load the plugin if any listed
-        # skill cannot be found.
-        provides_skills=["canvas-design"],
-        # Events that should trigger automatic activation of this
-        # plugin. Empty here because the skill is always loaded as
-        # part of the bundled set — it does not need to react to
-        # external events.
-        activation_events=[],
-        # Permissions the plugin requests at runtime. Empty because
-        # canvas-design only reads files that the user has explicitly
-        # pointed the agent at; it does not need extra filesystem,
-        # network, or system access.
-        permissions=[],
-    )
+    name = 'ea-skill-canvas-design'
+    display_name = 'Canvas Design'
+    icon = 'pen-tool'
+    category = 'media'

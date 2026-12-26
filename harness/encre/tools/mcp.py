@@ -21,19 +21,17 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-from __future__ import annotations
-
 """MCP (Model Context Protocol) client implementation.
 
 Implements the standard JSON-RPC 2.0 based MCP protocol with support for:
 - Two transport modes: stdio (subprocess) and HTTP (streamable HTTP with SSE)
-- Full MCP lifecycle: initialize -> initialized -> tools/list -> tools/call
-- Tool schema discovery and caching
-- MCP resources (resources/list, resources/read)
-- MCP prompts (prompts/list, prompts/get)
-- Proper JSON-RPC 2.0 error codes
+- Modern client capabilities (roots, elicitation, optional sampling)
+- Bearer / OAuth2 client_credentials auth with 401 refresh-and-retry-once
+- Server->client requests (elicitation/create, roots/list, sampling/createMessage)
+- MCP resources (resources/list, resources/read) and prompts (prompts/list, prompts/get)
 """
 
+from __future__ import annotations
 
 import logging
 from typing import Any
@@ -41,14 +39,38 @@ from typing import Any
 from encre.tools._mcp_transport import (
     CLIENT_NAME,
     CLIENT_VERSION,
-    HttpTransport,  # noqa: F401  (re-exported for mcp_manager)
     MCPError,
     MCPProtocolError,
     MCPTransport,
-    MCPTransportError,  # noqa: F401  (re-exported for mcp_manager)
-    StdioTransport,  # noqa: F401  (re-exported for mcp_manager)
-    _strip_surrounding_quotes,  # noqa: F401  (re-exported for callers)
+    MCPTransportError,
+    _strip_surrounding_quotes,
 )
+from encre.tools.mcp_http import MCPStreamableHTTPTransport
+from encre.tools.mcp_reverse import MCPReverseRequestHandlers, handle_server_request
+from encre.tools.mcp_stdio import MCPStdioTransport
+
+__all__ = [
+    "CLIENT_NAME",
+    "CLIENT_VERSION",
+    "INTERNAL_ERROR",
+    "INVALID_PARAMS",
+    "INVALID_REQUEST",
+    "JSONRPC_ERROR_MESSAGES",
+    "JSONRPC_VERSION",
+    "MCP_PROTOCOL_VERSION",
+    "METHOD_NOT_FOUND",
+    "PARSE_ERROR",
+    "SERVER_NOT_INITIALIZED",
+    "HttpTransport",
+    "MCPClient",
+    "MCPError",
+    "MCPProtocolError",
+    "MCPTransport",
+    "MCPTransportError",
+    "StdioTransport",
+    "_strip_surrounding_quotes",
+    "handle_server_request",
+]
 
 logger = logging.getLogger("encre.tools.mcp")
 
@@ -57,7 +79,7 @@ logger = logging.getLogger("encre.tools.mcp")
 # ──────────────────────────────────────────────────────────────────────
 
 JSONRPC_VERSION = "2.0"
-MCP_PROTOCOL_VERSION = "2024-11-05"
+MCP_PROTOCOL_VERSION = "2025-06-18"
 
 # Standard JSON-RPC 2.0 error codes
 PARSE_ERROR = -32700
@@ -134,37 +156,55 @@ def _extract_error(msg: dict[str, Any]) -> tuple[int, str]:
     return code, message
 
 
-# ──────────────────────────────────────────────────────────────────────
-# Transport layer
-# ──────────────────────────────────────────────────────────────────────
+# Modern transports re-exported under their canonical public names.  Callers
+# importing ``HttpTransport`` / ``StdioTransport`` from ``encre.tools.mcp`` (and
+# ``mcp_manager``) get session headers, SSE, OAuth/bearer and reverse-request
+# support, while ``_mcp_transport`` keeps the raw base implementations.
+HttpTransport = MCPStreamableHTTPTransport
+StdioTransport = MCPStdioTransport
 
 
-
-
-class MCPClient:
+class MCPClient(MCPReverseRequestHandlers):
     """Low-level MCP client implementing the JSON-RPC 2.0 protocol.
 
     Handles:
     - Session lifecycle (initialize -> initialized)
-    - Tool discovery (tools/list)
-    - Tool execution (tools/call)
+    - Legal client capabilities (roots, optional elicitation and sampling)
+    - Tool discovery (tools/list) and execution (tools/call)
     - Resource access (resources/list, resources/read)
     - Prompt access (prompts/list, prompts/get)
+    - Server->client requests (elicitation/create, roots/list, sampling/createMessage)
     - Error propagation with proper JSON-RPC codes
 
     Typical usage::
 
         transport = StdioTransport("npx -y @anthropic/mcp-server-filesystem /tmp")
-        async with MCPClient(transport) as client:
+        async with MCPClient(transport, roots=["/tmp"]) as client:
             tools = await client.list_tools()
             result = await client.call_tool("read_file", {"path": "/tmp/foo.txt"})
     """
 
-    def __init__(self, transport: MCPTransport) -> None:
-        """Initialize the MCP client with a transport layer.
+    def __init__(
+        self,
+        transport: MCPTransport,
+        *,
+        on_elicitation: Any = None,
+        on_roots_list: Any = None,
+        on_sampling: Any = None,
+        roots: Any = None,
+        protocol_version: str | None = None,
+        auth: Any = None,
+    ) -> None:
+        """Initialize the MCP client with a transport layer and optional callbacks.
 
         Args:
             transport: The transport implementation (stdio or HTTP).
+            on_elicitation: Optional sync/async callback for ``elicitation/create``.
+            on_roots_list: Optional sync/async callback for ``roots/list``.
+            on_sampling: Optional sync/async callback for ``sampling/createMessage``.
+            roots: Optional configured roots (path string, dict with ``root`` or list).
+            protocol_version: MCP protocol version to request on initialize.
+            auth: Optional auth config forwarded to HTTP transports (bearer/OAuth2).
         """
         self._transport = transport
         self._initialized = False
@@ -172,10 +212,25 @@ class MCPClient:
         self._server_capabilities: dict[str, Any] = {}
         self._tools_cache: dict[str, dict[str, Any]] | None = None
         self._tools_list: list[dict[str, Any]] | None = None
+        self._protocol_version = protocol_version or MCP_PROTOCOL_VERSION
+        self._negotiated_protocol_version: str | None = None
 
-    # ------------------------------------------------------------------
-    # Async context manager
-    # ------------------------------------------------------------------
+        t_is_modern = isinstance(transport, MCPReverseRequestHandlers)
+        self.configure_handlers(
+            on_elicitation=on_elicitation if on_elicitation is not None or not t_is_modern else transport._on_elicitation,
+            on_roots_list=on_roots_list if on_roots_list is not None or not t_is_modern else transport._on_roots_list,
+            on_sampling=on_sampling if on_sampling is not None or not t_is_modern else transport._on_sampling,
+            roots=roots if roots is not None or not t_is_modern else transport._roots,
+        )
+        if hasattr(transport, "configure_handlers"):
+            transport.configure_handlers(
+                on_elicitation=self._on_elicitation,
+                on_roots_list=self._on_roots_list,
+                on_sampling=self._on_sampling,
+                roots=self._roots,
+            )
+        if auth is not None and hasattr(transport, "set_auth"):
+            transport.set_auth(auth)
 
     async def __aenter__(self) -> MCPClient:
         """Enter async context: initialize the MCP connection."""
@@ -186,47 +241,45 @@ class MCPClient:
         """Exit async context: close the MCP connection."""
         await self.close()
 
-    # ------------------------------------------------------------------
-    # Lifecycle
-    # ------------------------------------------------------------------
-
     async def initialize(self) -> dict[str, Any]:
         """Perform the MCP initialize handshake.
 
         1. Connect the transport.
-        2. Send ``initialize`` request.
-        3. Send ``notifications/initialized`` notification.
-
-        Returns:
-            The ``initialize`` response result dict containing server info
-            and capabilities.
+        2. Send ``initialize`` request with legal *client* capabilities.
+        3. Record negotiated protocol version and send ``notifications/initialized``.
         """
         if self._initialized:
             return self._server_info
 
-        # Connect transport
         await self._transport.connect()
 
-        # Send initialize request
+        capabilities: dict[str, Any] = {"roots": {"listChanged": True}}
+        if self._on_elicitation is not None:
+            capabilities["elicitation"] = {"form": {}, "url": {}}
+        if self._on_sampling is not None:
+            capabilities["sampling"] = {}
+
         init_params = {
-            "protocolVersion": MCP_PROTOCOL_VERSION,
-            "capabilities": {
-                "tools": {},
-                "resources": {},
-                "prompts": {},
-            },
+            "protocolVersion": self._protocol_version,
+            "capabilities": capabilities,
             "clientInfo": {
                 "name": CLIENT_NAME,
                 "version": CLIENT_VERSION,
             },
         }
 
-        logger.info("Sending MCP initialize request (protocol=%s)", MCP_PROTOCOL_VERSION)
+        logger.info("Sending MCP initialize request (protocol=%s)", self._protocol_version)
         response = await self._send_request("initialize", init_params)
 
         result = response.get("result", {})
         self._server_info = result
         self._server_capabilities = result.get("capabilities", {})
+        negotiated = str(result.get("protocolVersion") or self._protocol_version)
+        self._negotiated_protocol_version = negotiated
+        if hasattr(self._transport, "set_protocol_version"):
+            self._transport.set_protocol_version(negotiated)
+        elif hasattr(self._transport, "_protocol_version"):
+            self._transport._protocol_version = negotiated
         self._initialized = True
 
         logger.info(
@@ -236,9 +289,7 @@ class MCPClient:
             list(self._server_capabilities.keys()),
         )
 
-        # Send initialized notification
         await self._send_notification("notifications/initialized")
-
         return result
 
     async def close(self) -> None:
@@ -249,29 +300,14 @@ class MCPClient:
         self._tools_cache = None
         self._tools_list = None
 
-    # ------------------------------------------------------------------
-    # Tool operations
-    # ------------------------------------------------------------------
-
     async def list_tools(self) -> list[dict[str, Any]]:
-        """Discover available tools from the MCP server.
-
-        Calls ``tools/list`` and caches the result.  Subsequent calls
-        return the cached value.  Use ``invalidate_cache()`` to force
-        a re-fetch.
-
-        Returns:
-            A list of tool schema dicts, each with ``name``, ``description``,
-            and ``inputSchema`` keys.
-        """
+        """Discover available tools from the MCP server (cached after first call)."""
         self._ensure_initialized()
-
         if self._tools_list is not None:
             return self._tools_list
 
         response = await self._send_request("tools/list")
         tools: list[dict[str, Any]] = response.get("result", {}).get("tools", [])
-
         self._tools_list = tools
         self._tools_cache = {t["name"]: t for t in tools}
         logger.info("Discovered %d tools from MCP server", len(tools))
@@ -284,109 +320,53 @@ class MCPClient:
         return self._tools_cache.get(name) if self._tools_cache else None
 
     async def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-        """Call a tool on the MCP server.
-
-        Args:
-            name: The tool name.
-            arguments: Tool arguments dict.
-
-        Returns:
-            The tool result content as a list of content item dicts.
-            Each item has a ``type`` key (``"text"``, ``"image"``, ``"resource"``)
-            and corresponding content fields.
-        """
+        """Call a tool on the MCP server and return its content list."""
         self._ensure_initialized()
-
         params: dict[str, Any] = {"name": name}
         if arguments is not None:
             params["arguments"] = arguments
 
         logger.debug("Calling MCP tool: %s", name)
         response = await self._send_request("tools/call", params)
-
         result = response.get("result", {})
         content: list[dict[str, Any]] = result.get("content", [])
-
-        # Check for isError flag
         if result.get("isError"):
-            text_parts = [
-                item.get("text", "")
-                for item in content
-                if item.get("type") == "text"
-            ]
+            text_parts = [item.get("text", "") for item in content if item.get("type") == "text"]
             error_text = "\n".join(text_parts)
             raise MCPError(f"MCP tool '{name}' returned an error: {error_text}")
-
         return content
 
     def invalidate_cache(self) -> None:
-        """Clear cached tool schemas so the next ``list_tools()`` call
-        re-fetches from the server."""
+        """Clear cached tool schemas so the next ``list_tools()`` call re-fetches."""
         self._tools_cache = None
         self._tools_list = None
 
-    # ------------------------------------------------------------------
-    # Resource operations
-    # ------------------------------------------------------------------
-
     async def list_resources(self) -> list[dict[str, Any]]:
-        """List available resources from the MCP server.
-
-        Returns:
-            A list of resource descriptors.
-        """
+        """List available resources from the MCP server."""
         self._ensure_initialized()
         response = await self._send_request("resources/list")
         return response.get("result", {}).get("resources", [])
 
     async def read_resource(self, uri: str) -> dict[str, Any]:
-        """Read a resource from the MCP server.
-
-        Args:
-            uri: The resource URI to read.
-
-        Returns:
-            The resource content dict.
-        """
+        """Read a resource from the MCP server."""
         self._ensure_initialized()
         response = await self._send_request("resources/read", {"uri": uri})
         return response.get("result", {})
 
-    # ------------------------------------------------------------------
-    # Prompt operations
-    # ------------------------------------------------------------------
-
     async def list_prompts(self) -> list[dict[str, Any]]:
-        """List available prompts from the MCP server.
-
-        Returns:
-            A list of prompt descriptors.
-        """
+        """List available prompts from the MCP server."""
         self._ensure_initialized()
         response = await self._send_request("prompts/list")
         return response.get("result", {}).get("prompts", [])
 
     async def get_prompt(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Retrieve a prompt from the MCP server.
-
-        Args:
-            name: The prompt name.
-            arguments: Optional arguments for the prompt template.
-
-        Returns:
-            The prompt result dict containing ``messages`` and optional
-            ``description``.
-        """
+        """Retrieve a prompt from the MCP server."""
         self._ensure_initialized()
         params: dict[str, Any] = {"name": name}
         if arguments:
             params["arguments"] = arguments
         response = await self._send_request("prompts/get", params)
         return response.get("result", {})
-
-    # ------------------------------------------------------------------
-    # Generic request helpers
-    # ------------------------------------------------------------------
 
     async def _send_request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """Send a JSON-RPC request and return the parsed response.
@@ -396,17 +376,14 @@ class MCPClient:
         """
         message = _make_request(method, params)
         response = await self._transport.send_message(message)
-
         if _is_error_response(response):
             code, msg = _extract_error(response)
             raise MCPProtocolError(code, msg, response.get("error", {}).get("data"))
-
         return response
 
     async def _send_notification(self, method: str, params: dict[str, Any] | None = None) -> None:
         """Send a JSON-RPC notification."""
-        message = _make_notification(method, params)
-        await self._transport.send_notification(message)
+        await self._transport.send_notification(_make_notification(method, params))
 
     def _ensure_initialized(self) -> None:
         """Raise if the client has not been initialized."""
@@ -414,10 +391,6 @@ class MCPClient:
             raise MCPError(
                 "MCP client not initialized. Call initialize() first or use as async context manager."
             )
-
-    # ------------------------------------------------------------------
-    # Properties
-    # ------------------------------------------------------------------
 
     @property
     def server_info(self) -> dict[str, Any]:
@@ -433,4 +406,3 @@ class MCPClient:
     def is_initialized(self) -> bool:
         """Is initialized."""
         return self._initialized
-

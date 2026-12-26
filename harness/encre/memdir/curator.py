@@ -62,6 +62,7 @@ from typing import Any
 from encre.logging_config import get_logger
 from encre.memdir import judgment as _judgment
 from encre.memdir.judgment import MemoryCandidate, _lexicon_list, _lexicon_tokenize, refresh_lexicon
+from encre.memdir.semantic import _cosine_similarity
 from encre.memdir.layers import LinkRelation, MemoryEntry, MemoryLayerStore, MemoryType
 
 logger = get_logger(__name__)
@@ -72,7 +73,7 @@ logger = get_logger(__name__)
 
 #: The compiled extension is mandatory: every kernel below is the native
 #: implementation (import-time reexport; missing symbols raise on call).
-from encre import native as _native_bridge
+from encre import native_api as _native_bridge
 
 _MEMMATH_TOKEN_COVERAGE = _native_bridge.memmath_token_coverage
 
@@ -278,7 +279,28 @@ class MemoryCurator:
         self._attached.add(id(bus))
         self._bus = bus
         try:
-            bus.subscribe("*", self._on_event)
+            # Only two kinds reach this observer: candidate intake and the
+            # turn-end curation tick.  Subscribe them explicitly through
+            # the unified trigger layer instead of a "*" wildcard.
+            from encre.triggers import (
+                Action,
+                Subscription,
+                TriggerSource,
+                get_shared_registry,
+            )
+
+            registry = get_shared_registry()
+            registry.attach_bus(bus)
+            registry.register(
+                Subscription(
+                    owner="memdir.curator",
+                    source=TriggerSource.EVENT,
+                    kinds=("memory_candidate", CURATE_TRIGGER_EVENT),
+                    action=Action.WAKE_AGENT,
+                    name="memory_curator",
+                ),
+                lambda event: self._on_event(event),
+            )
         except Exception:
             logger.warning("[memdir.curator] failed to subscribe to bus", exc_info=True)
 
@@ -646,18 +668,6 @@ class MemoryCurator:
             vecs.append((entry, weights, norm))
         return doc_tokens, idf, vecs
 
-    @staticmethod
-    def _cosine(wa: dict[str, float], na: float, wb: dict[str, float], nb: float) -> float:
-        """IDF-weighted cosine between two prepared vectors."""
-        if na <= 0.0 or nb <= 0.0:
-            return 0.0
-        dot = 0.0
-        for t, w in wa.items():
-            w2 = wb.get(t)
-            if w2 is not None:
-                dot += w * w2
-        return dot / (na * nb)
-
     def _wire_co_occurrence(self, session_nodes: list[MemoryEntry]) -> int:
         """Link the session's nodes pairwise with ``co_occurs`` edges.
 
@@ -677,7 +687,7 @@ class MemoryCurator:
         wired = 0
         for i, (source, wa, na) in enumerate(vecs):
             for target, wb, nb in vecs[i + 1 :]:
-                if self._cosine(wa, na, wb, nb) < _CO_OCCURS_MIN_COSINE:
+                if _cosine_similarity(wa, wb) < _CO_OCCURS_MIN_COSINE:
                     continue
                 try:
                     result = self._store.link(
@@ -722,7 +732,7 @@ class MemoryCurator:
             for b, wb, nb in vecs[i + 1 :]:
                 if nb <= 0.0 or b.id in a_linked or a.id in {lk.target_id for lk in b.links}:
                     continue
-                if self._cosine(wa, na, wb, nb) < _RELATED_MIN_COSINE:
+                if _cosine_similarity(wa, wb) < _RELATED_MIN_COSINE:
                     continue
                 try:
                     result = self._store.link(
@@ -771,7 +781,7 @@ class MemoryCurator:
                 if neighbour is None:
                     continue
                 wb, nb = neighbour
-                if self._cosine(weights, norm, wb, nb) < _CO_OCCURS_MIN_COSINE:
+                if _cosine_similarity(weights, wb) < _CO_OCCURS_MIN_COSINE:
                     weak.append(edge.target_id)
             for target_id in weak:
                 try:

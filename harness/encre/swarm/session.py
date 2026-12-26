@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
@@ -37,6 +36,7 @@ from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+from encre.dag.executor import DagExecutor, NodeResult
 from encre.logging_config import get_logger
 from encre.swarm.blackboard import EncreBlackboard
 from encre.swarm.planner import EncreTaskPlanner, TaskNode, TaskTree
@@ -207,10 +207,6 @@ class EncreSwarmSession:
         total = max(1, len(task_tree.nodes))
         finished = 0
 
-        # Imported lazily: ``encre.dag.executor`` imports ``encre.swarm``
-        # submodules at module level, so a top-level import here would form
-        # a dag <-> swarm circular import at package init.
-        from encre.dag.executor import DagExecutor, NodeResult
 
         def _make_event(node_result: NodeResult) -> SwarmEvent:
             nonlocal finished

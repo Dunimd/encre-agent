@@ -23,9 +23,10 @@
 The harness owns no data root and persists nothing by default: the store
 registered here keeps everything in process memory, so a bare embedding
 leaves no files behind.  A host replaces it once at startup through
-:func:`encre.kernel.services.set_store`.
+:func:`encre.kernel.services.set_store` or :func:`install_storage`.
 """
 
+from encre.storage.file_store import CryptoSecretCodec, FileStore, install_storage
 from encre.storage.memory import MemoryStore
 
-__all__ = ["MemoryStore"]
+__all__ = ["CryptoSecretCodec", "FileStore", "MemoryStore", "install_storage"]

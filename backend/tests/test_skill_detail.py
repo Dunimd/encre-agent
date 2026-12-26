@@ -34,8 +34,8 @@ does not know comes back as an error frame rather than a silent drop.
 from types import SimpleNamespace
 
 import pytest
-from encre.protocol.handlers.skills import SkillsHandlers
-from encre.server.protocol import ClientGetSkillDetail
+from encre_agent.protocol.handlers.skills import SkillsHandlers
+from encre_agent.server.protocol import ClientGetSkillDetail
 
 
 class _Frames:

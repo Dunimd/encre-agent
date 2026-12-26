@@ -36,6 +36,10 @@ from encre.plugins.guard import absorb
 from encre.plugins.manifest import DeclarativePlugin as _DeclarativePlugin
 from encre.plugins.types import PluginSource
 
+from encre.logging_config import get_logger
+
+logger = get_logger(__name__)
+
 _ENTRY_POINT_GROUP = "encre.plugins"
 _EA_ENTRY_POINT_GROUP = "ea.plugins"
 
@@ -90,8 +94,8 @@ def _resolve_harness_version() -> str:
         version = str(data.get("project", {}).get("version", "")).strip()
         if version:
             return version
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("registry version probe skipped: %s", exc)
     try:
         return importlib.metadata.version("encre-harness")
     except Exception:

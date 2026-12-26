@@ -33,12 +33,12 @@ import contextlib
 import json
 from collections.abc import AsyncGenerator
 from typing import Any
-from encre.contracts.decisions import PolicyDecision
 from encre.loop.state import LoopState as LoopRunState
+from encre.loop.tool_execution import gate_tool_call
 from encre.loop.turn_ctx import TurnContext
-from encre.tools.executor import _is_untrusted_source, _wrap_untrusted_result, validate_tool_args
-from encre.utils.loop_helpers import _WRITE_TOOL_NAMES, _apply_result_budget, _args_summary, _ensure_plan_items, _extract_diff_text, _extract_file_path, _extract_ref_summary, _infer_tool_semantics, _is_reference_tool, _permission_reason, _tool_retry_allowed
-from encre.utils.types import Artifact, PermissionAsk, PlanUpdate, Reference, create_permission_request, create_question_request, create_system_message, create_tool_call_end, create_tool_call_start, create_tool_progress, create_tool_result
+from encre.tools.validation import _is_untrusted_source, _wrap_untrusted_result, validate_tool_args
+from encre.utils.loop_helpers import _WRITE_TOOL_NAMES, _apply_result_budget, _args_summary, _ensure_plan_items, _extract_diff_text, _extract_file_path, _extract_ref_summary, _infer_tool_semantics, _is_reference_tool
+from encre.utils.types import Artifact, PlanUpdate, Reference, create_question_request, create_system_message, create_tool_call_end, create_tool_call_start, create_tool_progress, create_tool_result
 
 logger = get_logger(__name__)
 
@@ -72,7 +72,7 @@ class PrepareToolsMixin:
         # In spec mode, block write tools until the spec is approved.
         # Read-only tools (file_read, grep, glob, etc.) are allowed.
         t.spec_approved = True
-        if t.slash_command_mode == "spec" and self.spec_engine is not None:
+        if t.run_mode.wire == "spec" and self.spec_engine is not None:
             _current = self.spec_engine.current_spec
             t.spec_approved = _current is not None and (
                 hasattr(_current, "status")
@@ -239,7 +239,7 @@ class PrepareToolsMixin:
             # allowed so the model can still gather context.
             _spec_block = False
             if (
-                t.slash_command_mode == "spec"
+                t.run_mode.wire == "spec"
                 and self.spec_engine is not None
                 and tc["name"] in _WRITE_TOOL_NAMES
                 and tc["name"] not in ("bash", "terminal")
@@ -376,190 +376,18 @@ class PrepareToolsMixin:
                 break
             if p.get("skip") or p.get("pre_executed"):
                 continue
-            if not _tool_retry_allowed(p, self._recent_tool_names):
-                retry_msg = "Blocked repeated high-risk tool retry. " + p.get("semantics", {}).get(
-                    "safe_fallback", "Gather more context before retrying."
-                )
-                yield create_tool_progress(id=p["client_id"], tool_name=p["name"], status="blocked")
-                yield create_tool_result(id=p["client_id"], content=retry_msg, is_error=True)
-                self.session.add_tool_result(
-                    p["id"], retry_msg, is_error=True, client_id=p["client_id"]
-                )
-                t.turn_events += 1
-                self._emit_tool_call(
-                    tool_name=p["name"],
-                    latency_ms=0,
-                    success=False,
-                    error_message=retry_msg,
-                )
-                yield create_tool_call_end(id=p["client_id"])
-                t.turn_events += 1
-                p["skip"] = True
-                p["error"] = retry_msg
+            # Single authorization + hook gate shared with secondary tools and
+            # streaming pre-execution (loop.tool_execution.gate_tool_call).
+            gate = await gate_tool_call(self, p, t=t, interactive=True)
+            for _gev in gate.events:
+                yield _gev
+            t.turn_events += len(gate.events)
+            if not gate.ok:
                 continue
-            # Single authorization entry: the Rust permission engine owns
-            # every layer (structured rules, immune paths, dangerous-command
-            # blacklist, learned policies, tool danger level), so the loop only
-            # asks for a decision and reports the outcome.  No Python rule
-            # engine runs before it any more -- a pre-check could previously
-            # allow a call the engine would have refused.
-            try:
-                permission = await self.safety.check_tool_permission(p["name"], p["args"])
-            except Exception as _perm_exc:
-                # Degrade to ask: a crashed permission check must never
-                # translate into silent approval.
-                logger.error("Permission check failed for tool %s: %s", p["name"], _perm_exc)
-                permission = PermissionAsk(
-                    reason="Permission check unavailable; confirm to proceed."
-                )
-            permission = self._non_interactive_ask(permission)
-            perm_source = "engine"
-            perm_matched = str(getattr(permission, "rule", "") or "")
-            # Decision-source audit: telemetry + loop event stream.
-            self._emit_permission_decision(
-                p["name"],
-                effect=str(permission.behavior),
-                source=perm_source,
-                matched_rule=perm_matched,
-            )
-            self._state_mgr.record(
-                "permission_decision",
-                {
-                    "tool": p["name"],
-                    "source": perm_source,
-                    "effect": str(permission.behavior),
-                    "rule_index": -1,
-                },
-            )
-            if permission.behavior == "deny":
-                deny_reason = (
-                    getattr(permission, "reason", "")
-                    or _permission_reason(p["name"])
-                    or "Permission denied by policy."
-                )
-                yield create_tool_progress(id=p["client_id"], tool_name=p["name"], status="denied")
-                yield create_tool_result(id=p["client_id"], content=deny_reason, is_error=True)
-                self.session.add_tool_result(
-                    p["id"], deny_reason, is_error=True, client_id=p["client_id"]
-                )
-                t.turn_events += 1
-                self._emit_tool_call(
-                    tool_name=p["name"],
-                    latency_ms=0,
-                    success=False,
-                    error_message=deny_reason,
-                )
-                yield create_tool_call_end(id=p["client_id"])
-                t.turn_events += 1
-                p["skip"] = True
-                p["error"] = deny_reason
-                continue
-
-            if permission.behavior == "ask":
-                # Prefer the reason supplied by the Rust permission
-                # engine (e.g. "Command matches dangerous pattern:
-                # \brm\s+.*-(?:[a-z]*r[a-z]*f|rf)\b").  Fall back
-                # to a generic message if the engine didn't supply
-                # one.
-                permission_reason = getattr(permission, "reason", "") or _permission_reason(
-                    p["name"]
-                )
-                await self.hook_system.emit_permission_request(p["name"], permission_reason)
-                yield create_permission_request(
-                    tool_name=p["name"],
-                    reason=permission_reason,
-                )
-                permission_granted = await self._request_permission(p["name"])
-                await self.hook_system.emit_permission_response(p["name"], permission_granted)
-                if not permission_granted:
-                    err_msg = "Permission denied by user."
-                    yield create_tool_result(id=p["client_id"], content=err_msg, is_error=True)
-                    self.session.add_tool_result(
-                        p["id"], err_msg, is_error=True, client_id=p["client_id"]
-                    )
-                    t.turn_events += 1
-                    self._emit_tool_call(
-                        tool_name=p["name"],
-                        latency_ms=0,
-                        success=False,
-                        error_message=err_msg,
-                    )
-                    yield create_tool_call_end(id=p["client_id"])
-                    t.turn_events += 1
-                    p["skip"] = True
-                    p["error"] = err_msg
-                    continue
-
-            p["policy_decision"] = PolicyDecision.allow(
-                "tool execution authorized by permission engine",
-                policy_id="permission.engine",
-                metadata={"tool": p["name"], "rule": perm_matched, "source": perm_source},
-            )
-            pre_hook = await self.hook_system.emit_pre_tool(p["name"], p["args"])
-            if pre_hook and pre_hook.get("block"):
-                block_reason = pre_hook.get("block_reason") or f"Blocked by hook: {p['name']}"
-                yield create_tool_progress(id=p["client_id"], tool_name=p["name"], status="blocked")
-                yield create_tool_result(id=p["client_id"], content=block_reason, is_error=True)
-                self.session.add_tool_result(
-                    p["id"], block_reason, is_error=True, client_id=p["client_id"]
-                )
-                t.turn_events += 1
-                self._emit_tool_call(
-                    tool_name=p["name"],
-                    latency_ms=0,
-                    success=False,
-                    error_message=block_reason,
-                )
-                yield create_tool_call_end(id=p["client_id"])
-                t.turn_events += 1
-                p["skip"] = True
-                p["error"] = block_reason
-                continue
-            if pre_hook and pre_hook.get("modified_input"):
-                # Partial-override semantics: merge the handler's keys on
-                # top of the original args -- a handler that only tweaks
-                # one field must not erase the rest of the tool input.
-                p["args"] = {**p["args"], **pre_hook["modified_input"]}
-
-            # Bash gate: a dedicated veto/rewrite point for shell commands.
-            # Plugins may block a raw command outright or rewrite it before
-            # execution -- deeper than generic pre_tool_exec because the
-            # guarded surface is the command STRING, not the arg dict.
-            if p["name"] == "bash" and not p.get("skip"):
-                _bash_cmd = p["args"].get("command", "") if isinstance(p["args"], dict) else ""
-                _pre_bash = await self.hook_system.emit_pre_bash(_bash_cmd)
-                if _pre_bash and _pre_bash.get("block"):
-                    _bash_reason = _pre_bash.get("block_reason") or "Blocked by hook: bash"
-                    yield create_tool_progress(
-                        id=p["client_id"], tool_name=p["name"], status="blocked"
-                    )
-                    yield create_tool_result(id=p["client_id"], content=_bash_reason, is_error=True)
-                    self.session.add_tool_result(
-                        p["id"], _bash_reason, is_error=True, client_id=p["client_id"]
-                    )
-                    t.turn_events += 1
-                    self._emit_tool_call(
-                        tool_name=p["name"],
-                        latency_ms=0,
-                        success=False,
-                        error_message=_bash_reason,
-                    )
-                    yield create_tool_call_end(id=p["client_id"])
-                    t.turn_events += 1
-                    p["skip"] = True
-                    p["error"] = _bash_reason
-                    continue
-                _bash_mi = (_pre_bash or {}).get("modified_input") or {}
-                if (
-                    isinstance(p["args"], dict)
-                    and isinstance(_bash_mi.get("command"), str)
-                    and _bash_mi["command"]
-                ):
-                    p["args"]["command"] = _bash_mi["command"]
 
             # ── goal_complete: the model's explicit end of goal mode ──
             if p["name"] == "goal_complete":
-                if t.slash_command_mode != "goal":
+                if t.run_mode.wire != "goal":
                     _gc_err = (
                         "Error: goal_complete is only available in goal mode. "
                         "In spec mode the review decides when implementation may proceed."
@@ -598,7 +426,7 @@ class PrepareToolsMixin:
 
             # ── submit_review: block until the user decides on a review ──
             if p["name"] == "submit_review":
-                mode_now = t.slash_command_mode
+                mode_now = t.run_mode.wire
                 # Review-first guard: a review card presents work product
                 # (research results + artifact files).  When not a single
                 # other tool call exists in the session, the model is

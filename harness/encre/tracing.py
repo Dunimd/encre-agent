@@ -140,44 +140,58 @@ class _RealTracer:
 
     def __init__(self, service_name: str = "encre", endpoint: str = "") -> None:
         self._tracer: Any = None
+        self._provider: Any = None
+        self._mem_exporter: Any = None
         try:
             if not _OTEL_AVAILABLE:
                 logger.info("[tracing] opentelemetry-api not installed; traces are no-ops")
                 return
-            resource = otel_trace._Resource.create(  # type: ignore[attr-defined]
-                {"service.name": service_name}
+            from opentelemetry.sdk.resources import Resource
+            from opentelemetry.sdk.trace import TracerProvider
+            from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+            from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+                InMemorySpanExporter,
             )
+
+            resource = Resource.create({"service.name": service_name or "encre"})
+            provider = TracerProvider(resource=resource)
+            self._provider = provider
+
+            # Always record local spans in-memory for the desktop UI; when an
+            # OTLP endpoint is configured ALSO attach the official OTLP/HTTP
+            # span exporter through the official OTel BatchSpanProcessor.
+            _mem_exporter = InMemorySpanExporter()
+            provider.add_span_processor(SimpleSpanProcessor(_mem_exporter))
+            self._mem_exporter = _mem_exporter
+
             if endpoint:
-                from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
-                    OTLPSpanExporter,
-                )
-                from opentelemetry.sdk.trace import TracerProvider
-                from opentelemetry.sdk.trace.export import BatchSpanProcessor
+                try:
+                    from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
+                        OTLPSpanExporter,
+                    )
+                    from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
-                provider = TracerProvider(resource=resource)
-                exporter = OTLPSpanExporter(endpoint=endpoint)
-                provider.add_span_processor(BatchSpanProcessor(exporter))
-                otel_trace.set_tracer_provider(provider)
-            else:
-                from opentelemetry.sdk.trace import TracerProvider
-                from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-                from opentelemetry.sdk.trace.export.in_memory import (
-                    InMemorySpanExporter,
-                )
+                    traces_url = endpoint.rstrip("/")
+                    if not traces_url.endswith("/v1/traces"):
+                        traces_url = traces_url + "/v1/traces"
+                    exporter = OTLPSpanExporter(endpoint=traces_url, timeout=10.0)
+                    provider.add_span_processor(BatchSpanProcessor(exporter))
+                except ImportError:
+                    logger.info(
+                        "[tracing] official OTLP exporter extra not installed; "
+                        "spans recorded locally in-memory only"
+                    )
 
-                provider = TracerProvider(resource=resource)
-                # In-memory exporter keeps spans accessible for the desktop UI
-                # telemetry panel without requiring an OTLP collector.
-                _mem_exporter = InMemorySpanExporter()
-                provider.add_span_processor(SimpleSpanProcessor(_mem_exporter))
-                otel_trace.set_tracer_provider(provider)
-                self._mem_exporter = _mem_exporter
+            # Use this provider's tracer directly (never overrides the global
+            # OTel TracerProvider repeatedly across tests/restarts).
+            from encre.contracts.version import HARNESS_VERSION
 
-            self._tracer = otel_trace.get_tracer("encre", "0.1.0")
+            self._tracer = provider.get_tracer("encre", HARNESS_VERSION)
             logger.info("[tracing] OpenTelemetry tracer initialised (service=%s, endpoint=%s)",
-                        service_name, endpoint or "<console>")
+                        service_name, endpoint or "<local>")
         except Exception as exc:
             logger.warning("[tracing] Failed to init OTel tracer: %s", exc)
+            self._tracer = None
 
     def start_span(self, name: str, **kwargs: Any) -> Any:
         t = self._tracer

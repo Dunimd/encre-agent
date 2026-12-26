@@ -420,6 +420,9 @@ export interface SessionReady {
   type: "session_ready";
   session_id: string;
   request_id?: string;
+  /** Wire protocol revision the backend speaks (see encre.events.wire).
+   *  Old backends omit this key; treat absent as legacy v1. */
+  protocol_version?: number;
   messages?: Array<{ role: string; content: string | Array<{ type: string; text: string }>; tool_calls?: any[]; reasoning_content?: string }>;
   plan_items?: PlanItem[];
   artifacts?: ArtifactItem[];

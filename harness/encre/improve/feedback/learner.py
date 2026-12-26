@@ -33,7 +33,6 @@ become stale over time so outdated advice is eventually dropped.
 """
 
 import json
-import re
 import time
 from dataclasses import dataclass, field
 
@@ -145,26 +144,22 @@ class EncreFeedbackLearner:
         """Jaccard similarity of context tokens, with a length bonus."""
         if not a or not b:
             return 0.0
-        a_tokens = set(re.findall(r"[a-zA-Z_]\w*", a.lower()))
-        b_tokens = set(re.findall(r"[a-zA-Z_]\w*", b.lower()))
+        from encre.memdir.judgment import _lexicon_tokenize
+        from encre.memdir.semantic import _jaccard_sets
+
+        a_tokens = set(_lexicon_tokenize(a))
+        b_tokens = set(_lexicon_tokenize(b))
         if not a_tokens or not b_tokens:
             return 0.0
-        intersection = a_tokens & b_tokens
-        union = a_tokens | b_tokens
-        jaccard = len(intersection) / len(union)
+        similarity = _jaccard_sets(a_tokens, b_tokens)
         # For longer context strings, reward an exact long-token match so that
         # a shared distinctive word boosts similarity beyond the base Jaccard.
         # The 8.0 divisor normalises the bonus against token length, and 0.3 is
         # the maximum bonus that can be added to avoid overstating relevance.
         if len(a_tokens) > 5:
-            longest = 0
-            for token_a in a_tokens:
-                for token_b in b_tokens:
-                    if token_a == token_b:
-                        longest = max(longest, len(token_a))
-            length_bonus = min(longest / 8.0, 0.3)
-            jaccard += length_bonus
-        return min(jaccard, 1.0)
+            longest = max((len(t) for t in a_tokens & b_tokens), default=0)
+            similarity += min(longest / 8.0, 0.3)
+        return min(similarity, 1.0)
 
     def get_relevant_feedback(self, tool_name: str, context: str) -> str:
         """Return the most relevant past corrections for this tool/context."""

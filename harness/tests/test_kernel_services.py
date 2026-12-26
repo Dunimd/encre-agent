@@ -25,11 +25,15 @@ from __future__ import annotations
 import pytest
 
 from encre.kernel import services
+from encre.plugins.registry import PluginRegistry
+from encre.skills.registry import EncreSkillRegistry
 
 
 @pytest.fixture(autouse=True)
 def _isolate() -> None:
     services.reset_shared_services()
+    services.set_plugin_registry_factory(PluginRegistry)
+    services.set_skill_registry_factory(EncreSkillRegistry)
     yield
     services.reset_shared_services()
 

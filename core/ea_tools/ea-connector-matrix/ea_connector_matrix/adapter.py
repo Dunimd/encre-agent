@@ -109,11 +109,6 @@ from pathlib import Path
 
 from typing import Any, Dict, Optional, Set
 
-import markdown as _md
-
-from aiohttp_socks import ProxyConnector
-
-
 from mautrix.types import (
     ContentURI,
     EventID,
@@ -130,6 +125,13 @@ from mautrix.types import (
 from encre.pluginapi import Platform, PlatformConfig
 from encre.pluginapi.fs import makedirs, read_bytes, remove, write_exclusive
 
+from encre_agent.gateway.platforms.connector_common import (
+    SMART_DENY_NOTICE,
+    BasePlatformConnector,
+    apply_yaml_env_fields,
+    markdown_code_block,
+    truncate_text_preview,
+)
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageEvent,
@@ -138,7 +140,6 @@ from encre.pluginapi.gateway import (
     SendResult,
     resolve_proxy_url,
     proxy_kwargs_for_aiohttp,
-    _ssrf_redirect_guard,
 )
 
 from encre.pluginapi.gateway import ThreadParticipationTracker
@@ -1105,33 +1106,29 @@ def _handle_generated_matrix_recovery_key(mxid: str, recovery_key: str) -> None:
             mxid,
         )
 
-    def _sanitize_matrix_html(html: str) -> str:
-        """Sanitize untrusted HTML down to the subset Matrix clients render.
 
-        Runs *html* through :class:`_MatrixHtmlSanitizer` and returns the rebuilt
-        document. If the sanitizer itself raises -- which happens on markup that
-        :class:`html.parser.HTMLParser` refuses to walk -- the input is HTML-
-        escaped wholesale, so a broken payload degrades to visible literal text
-        rather than reaching the room as executable markup.
+def _sanitize_matrix_html(html: str) -> str:
+    """Sanitize untrusted HTML down to the subset Matrix clients render.
 
-        Args:
-            html: Raw HTML, typically the ``formatted_body`` of an inbound
-                ``m.room.message`` produced by a third-party client.
+    Runs *html* through :class:`_MatrixHtmlSanitizer` and returns the rebuilt
+    document. If the sanitizer itself raises -- which happens on markup that
+    :class:`html.parser.HTMLParser` refuses to walk -- the input is HTML-
+    escaped wholesale, so a broken payload degrades to visible literal text
+    rather than reaching the room as executable markup.
 
-        Returns:
-            Allowlisted HTML, or an escaped plain-text string when sanitizing
-            fails outright.
-        """
+    Args:
+        html: Raw HTML, typically the ``formatted_body`` of an inbound
+            ``m.room.message`` produced by a third-party client.
 
-        sanitizer = _MatrixHtmlSanitizer()
-
+    Returns:
+        Allowlisted HTML, or an escaped plain-text string when sanitizing
+        fails outright.
+    """
+    sanitizer = _MatrixHtmlSanitizer()
     try:
         sanitizer.feed(html or "")
-
         sanitizer.close()
-
         return sanitizer.get_html()
-
     except Exception:
         return _html_escape(html or "")
 
@@ -1236,7 +1233,7 @@ def check_matrix_requirements() -> bool:
     # before checking the bare package.
 
     try:
-        from tools.lazy_deps import feature_missing, ensure_and_bind
+        from encre.pluginapi.runtime import feature_missing, ensure_and_bind
 
         missing = feature_missing("platform.matrix")
 
@@ -1407,7 +1404,7 @@ class _CryptoStateStore:
         return list(self._joined_rooms)
 
 
-class MatrixAdapter(BasePlatformAdapter):
+class MatrixAdapter(BasePlatformConnector, BasePlatformAdapter):
     """Gateway adapter for Matrix, working against any homeserver."""
 
     supports_code_blocks = True  # Matrix renders fenced code blocks (HTML/markdown)
@@ -2800,7 +2797,7 @@ class MatrixAdapter(BasePlatformAdapter):
             A :class:`SendResult` for the uploaded message.
         """
 
-        from tools.url_safety import is_safe_url
+        from encre.pluginapi.web import is_safe_url
 
         if not is_safe_url(image_url):
             logger.warning("Matrix: blocked unsafe image URL (SSRF protection)")
@@ -2851,7 +2848,7 @@ class MatrixAdapter(BasePlatformAdapter):
                 an image, or it exceeds the size cap.
         """
 
-        from tools.url_safety import is_safe_url
+        from encre.pluginapi.web import is_safe_url
 
         if not is_safe_url(url):
             raise ValueError("blocked unsafe media URL")
@@ -3213,12 +3210,12 @@ class MatrixAdapter(BasePlatformAdapter):
 
         requester_user_id = str((metadata or {}).get("requester_user_id") or "") or None
 
-        cmd_preview = command[:2000] + "..." if len(command) > 2000 else command
+        cmd_preview = truncate_text_preview(command, 2000)
 
         scope_choices = ""
 
         if smart_denied:
-            scope_choices = "Smart DENY: owner override applies to this one operation only.\n"
+            scope_choices = f"{SMART_DENY_NOTICE}\n"
 
         else:
             scope_choices = "Reply `!approve session` to approve this pattern for the session, "
@@ -3228,7 +3225,7 @@ class MatrixAdapter(BasePlatformAdapter):
 
         text = (
             "⚠️**Dangerous command requires approval**\n"
-            f"```\n{cmd_preview}\n```\n"
+            f"{markdown_code_block(cmd_preview)}\n"
             f"Reason: {description}\n\n"
             f"{scope_choices}Reply `!approve` to execute once, or `!deny` to cancel.\n\n"
             "You can also click the reaction to approve:\n"
@@ -3258,7 +3255,7 @@ class MatrixAdapter(BasePlatformAdapter):
 
         self._approval_prompt_by_session[session_key] = result.message_id
 
-        reactions = ("\u2705", "\u274c") if smart_denied or not allow_permanent else ("\u2705", "\U0001f501", "\u274c")
+        reactions = ("\u2705", "\U0001f501", "\u274c") if "always" in self.approval_choices(allow_permanent, smart_denied) else ("\u2705", "\u274c")
 
         for emoji in reactions:
             try:
@@ -5110,9 +5107,7 @@ class MatrixAdapter(BasePlatformAdapter):
                     return
 
                 try:
-                    from tools.approval import resolve_gateway_approval
-
-                    count = resolve_gateway_approval(prompt.session_key, choice)
+                    count = self.resolve_exec_approval(prompt.session_key, choice)
 
                     if count:
                         prompt.resolved = True
@@ -5460,64 +5455,6 @@ class MatrixAdapter(BasePlatformAdapter):
     # Text aggregation (handles Matrix client-side message splits)
 
     # ------------------------------------------------------------------
-
-    def _text_batch_key(self, event: MessageEvent) -> str:
-        """Return the session-scoped key used to group text messages for batching.
-
-        Args:
-            event: Message to key.
-
-        Returns:
-            A session key string shared by all messages in the same conversation.
-        """
-
-        from encre.pluginapi.gateway import build_session_key
-
-        return build_session_key(
-            event.source,
-            group_sessions_per_user=self.config.extra.get("group_sessions_per_user", True),
-            thread_sessions_per_user=self.config.extra.get("thread_sessions_per_user", False),
-            profile=event.source.profile,
-        )
-
-    def _enqueue_text_event(self, event: MessageEvent) -> None:
-        """Buffer a text event and restart its flush timer.
-
-        Chunks for the same session key are concatenated; a new chunk cancels the
-        pending flush so the quiet period is measured from the latest arrival.
-
-        Args:
-            event: Message to buffer.
-        """
-
-        key = self._text_batch_key(event)
-
-        existing = self._pending_text_batches.get(key)
-
-        chunk_len = len(event.text or "")
-
-        if existing is None:
-            event._last_chunk_len = chunk_len  # type: ignore[attr-defined]
-
-            self._pending_text_batches[key] = event
-
-        else:
-            if event.text:
-                existing.text = f"{existing.text}\n{event.text}" if existing.text else event.text
-
-            existing._last_chunk_len = chunk_len  # type: ignore[attr-defined]
-
-            if event.media_urls:
-                existing.media_urls.extend(event.media_urls)
-
-                existing.media_types.extend(event.media_types)
-
-        prior_task = self._pending_text_batch_tasks.get(key)
-
-        if prior_task and not prior_task.done():
-            prior_task.cancel()
-
-        self._pending_text_batch_tasks[key] = asyncio.create_task(self._flush_text_batch(key))
 
     async def _flush_text_batch(self, key: str) -> None:
         """Wait out the quiet period and then dispatch the aggregated text.
@@ -6752,21 +6689,26 @@ class MatrixAdapter(BasePlatformAdapter):
 
         text = _pre_sanitize_matrix_markdown(text)
 
-        md = _md.Markdown(
-            extensions=["fenced_code", "tables", "nl2br", "sane_lists"],
-        )
+        try:
+            import markdown as _md
 
-        if "html_block" in md.preprocessors:
-            md.preprocessors.deregister("html_block")
+            md = _md.Markdown(
+                extensions=["fenced_code", "tables", "nl2br", "sane_lists"],
+            )
 
-        html = md.convert(text)
+            if "html_block" in md.preprocessors:
+                md.preprocessors.deregister("html_block")
 
-        md.reset()
+            html = md.convert(text)
 
-        if html.count("<p>") == 1:
-            html = html.replace("<p>", "").replace("</p>", "")
+            md.reset()
 
-        return _sanitize_matrix_html(html)
+            if html.count("<p>") == 1:
+                html = html.replace("<p>", "").replace("</p>", "")
+
+            return _sanitize_matrix_html(html)
+        except ImportError:
+            pass
 
         return _sanitize_matrix_html(self._markdown_to_html_fallback(text))
 
@@ -7072,13 +7014,15 @@ async def _standalone_send(
 
         payload = {"msgtype": "m.text", "body": message}
 
-        html = _md.markdown(message, extensions=["fenced_code", "tables"])
+        try:
+            import markdown as _md
 
-        html = re.sub(r"<h[1-6]>(.*?)</h[1-6]>", r"<strong>\1</strong>", html)
-
-        payload["format"] = "org.matrix.custom.html"
-
-        payload["formatted_body"] = html
+            html = _md.markdown(message, extensions=["fenced_code", "tables"])
+            html = re.sub(r"<h[1-6]>(.*?)</h[1-6]>", r"<strong>\1</strong>", html)
+            payload["format"] = "org.matrix.custom.html"
+            payload["formatted_body"] = html
+        except ImportError:
+            pass
 
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
             async with session.put(url, headers=headers, json=payload) as resp:
@@ -7101,10 +7045,6 @@ def interactive_setup() -> None:
     Lazy-imports the CLI helpers so the adapter module stays importable without
     them.
     """
-
-    import shutil
-
-    import sys as _sys
 
     from encre.pluginapi.system import get_env_value, save_env_value
 
@@ -7175,7 +7115,7 @@ def interactive_setup() -> None:
 
         matrix_pkg = "mautrix[encryption]" if want_e2ee else "mautrix"
 
-        from tools.lazy_deps import ensure as _lazy_ensure, feature_missing
+        from encre.pluginapi.runtime import ensure as _lazy_ensure, feature_missing
 
         _missing_before = feature_missing("platform.matrix")
 
@@ -7233,56 +7173,21 @@ def _apply_yaml_config(yaml_cfg: dict, matrix_cfg: dict) -> dict | None:
         Always ``None``.
     """
 
-    if "require_mention" in matrix_cfg and not os.getenv("MATRIX_REQUIRE_MENTION"):
-        os.environ["MATRIX_REQUIRE_MENTION"] = str(matrix_cfg["require_mention"]).lower()
-
-    au = matrix_cfg.get("allowed_users")
-
-    if au is not None and not os.getenv("MATRIX_ALLOWED_USERS"):
-        if isinstance(au, list):
-            au = ",".join(str(v) for v in au)
-
-        os.environ["MATRIX_ALLOWED_USERS"] = str(au)
-
-    frc = matrix_cfg.get("free_response_rooms")
-
-    if frc is not None and not os.getenv("MATRIX_FREE_RESPONSE_ROOMS"):
-        if isinstance(frc, list):
-            frc = ",".join(str(v) for v in frc)
-
-        os.environ["MATRIX_FREE_RESPONSE_ROOMS"] = str(frc)
-
-    ar = matrix_cfg.get("allowed_rooms")
-
-    if ar is not None and not os.getenv("MATRIX_ALLOWED_ROOMS"):
-        if isinstance(ar, list):
-            ar = ",".join(str(v) for v in ar)
-
-        os.environ["MATRIX_ALLOWED_ROOMS"] = str(ar)
-
-    ignore_patterns = matrix_cfg.get("ignore_user_patterns")
-
-    if ignore_patterns is not None and not os.getenv("MATRIX_IGNORE_USER_PATTERNS"):
-        if isinstance(ignore_patterns, list):
-            ignore_patterns = ",".join(str(v) for v in ignore_patterns)
-
-        os.environ["MATRIX_IGNORE_USER_PATTERNS"] = str(ignore_patterns)
-
-    if "process_notices" in matrix_cfg and not os.getenv("MATRIX_PROCESS_NOTICES"):
-        os.environ["MATRIX_PROCESS_NOTICES"] = str(matrix_cfg["process_notices"]).lower()
-
-    if "session_scope" in matrix_cfg and not os.getenv("MATRIX_SESSION_SCOPE"):
-        os.environ["MATRIX_SESSION_SCOPE"] = str(matrix_cfg["session_scope"]).lower()
-
-    if "auto_thread" in matrix_cfg and not os.getenv("MATRIX_AUTO_THREAD"):
-        os.environ["MATRIX_AUTO_THREAD"] = str(matrix_cfg["auto_thread"]).lower()
-
-    if "dm_mention_threads" in matrix_cfg and not os.getenv("MATRIX_DM_MENTION_THREADS"):
-        os.environ["MATRIX_DM_MENTION_THREADS"] = str(matrix_cfg["dm_mention_threads"]).lower()
-
-    if "max_message_length" in matrix_cfg and not os.getenv("MATRIX_MAX_MESSAGE_LENGTH"):
-        os.environ["MATRIX_MAX_MESSAGE_LENGTH"] = str(matrix_cfg["max_message_length"])
-
+    apply_yaml_env_fields(
+        matrix_cfg,
+        (
+            ("require_mention", "MATRIX_REQUIRE_MENTION", "bool"),
+            ("allowed_users", "MATRIX_ALLOWED_USERS", "csv"),
+            ("free_response_rooms", "MATRIX_FREE_RESPONSE_ROOMS", "csv"),
+            ("allowed_rooms", "MATRIX_ALLOWED_ROOMS", "csv"),
+            ("ignore_user_patterns", "MATRIX_IGNORE_USER_PATTERNS", "csv"),
+            ("process_notices", "MATRIX_PROCESS_NOTICES", "bool"),
+            ("session_scope", "MATRIX_SESSION_SCOPE", "bool"),
+            ("auto_thread", "MATRIX_AUTO_THREAD", "bool"),
+            ("dm_mention_threads", "MATRIX_DM_MENTION_THREADS", "bool"),
+            ("max_message_length", "MATRIX_MAX_MESSAGE_LENGTH", "str"),
+        ),
+    )
     return None
 
 

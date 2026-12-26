@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
@@ -52,8 +51,8 @@ from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from encre.delegation.orchestration import EncreSwarmSession
     from encre.goal import EncreGoalLoop
-    from encre.swarm.session import EncreSwarmSession
 
 from encre.config import EncreConfig
 from encre.contracts.evolution import EvolutionSignal, EvolutionSignalKind
@@ -66,8 +65,7 @@ from encre.improve.feedback.learner import EncreFeedbackLearner
 # (``encre.kernel.services``) so the loop never has to import this surface
 # module.  The historical private names are kept as aliases for callers that
 # still import them from ``encre.agent``.
-from encre.kernel.services import create_persona
-from encre.kernel.services import ensure_plugins_discovered
+from encre.kernel.services import create_persona, ensure_plugins_discovered
 from encre.kernel.services import (
     shared_plugin_registry as _get_shared_plugin_registry,
 )
@@ -471,6 +469,8 @@ class EncreAgent:
         prompt: str,
         system_prompt: str | None = None,
         custom_instructions: str = "",
+        *,
+        output_schema: dict | type | None = None,
     ) -> AsyncGenerator[AgentEvent]:
         """Execute one user turn and yield the resulting agent events.
 
@@ -506,6 +506,7 @@ class EncreAgent:
             custom_instructions=custom_instructions,
             slash_command_mode=self.config.slash_command_mode,
             slash_commands=slash_commands,
+            output_schema=output_schema,
         ):
             if isinstance(event, ToolCallStart):
                 tool_names.append(event.name)
@@ -871,7 +872,7 @@ class EncreAgent:
         # Third-party plugin tools execute foreign code — their output is
         # untrusted and always goes through <untrusted_tool_result>.  Built-in
         # plugins ship inside the harness, so they keep the trusted path.
-        from encre.tools.executor import set_plugin_tool_names
+        from encre.tools.validation import set_plugin_tool_names
 
         builtin_tool_names = {
             tool_name
@@ -1294,7 +1295,41 @@ class EncreAgent:
         resolves the pending future; this method is the bridge between the
         UI (which renders the approval dialog) and the loop's await point.
         """
-        self.loop.resolve_permission(decision, remember)
+        self.resolve_permission(decision, remember)
+
+    def resolve_permission(
+        self,
+        decision: bool | None = None,
+        remember: bool = False,
+        *,
+        rule: str = "",
+        approve: bool | None = None,
+    ) -> None:
+        """Resolve a pending permission prompt (``True``/``approve=True`` = allow)."""
+        if decision is None and approve is None:
+            raise TypeError("resolve_permission requires a decision (or approve=)")
+        effective = approve if decision is None else decision
+        try:
+            self.loop.resolve_permission(bool(effective), remember, rule=rule)
+        except TypeError:
+            self.loop.resolve_permission(bool(effective), remember)
+
+    async def resume_approval(
+        self,
+        run_state_or_session_id: Any = None,
+        decisions: dict[str, bool] | None = None,
+        *,
+        approve: bool | None = None,
+        remember: bool = False,
+    ):
+        """Resume a suspended approval in-process or from a persisted ``RunState``."""
+        async for event in self.loop.resume_approval(
+            run_state_or_session_id,
+            decisions,
+            approve=approve,
+            remember=remember,
+        ):
+            yield event
 
     def goal(
         self,
@@ -1348,7 +1383,7 @@ class EncreAgent:
         skills.  ``enable_reviewer`` gates each worker's output through a
         critic sub-agent before merging back to the blackboard.
         """
-        from encre.swarm.session import EncreSwarmSession
+        from encre.delegation.orchestration import EncreSwarmSession
 
         return EncreSwarmSession(
             self,
@@ -1365,6 +1400,7 @@ async def stream(
     config: EncreConfig | None = None,
     system_prompt: str | None = None,
     custom_instructions: str = "",
+    output_schema: dict | type | None = None,
     **agent_options: Any,
 ) -> AsyncGenerator[AgentEvent]:
     """Run one turn on a fresh agent and yield its event stream.
@@ -1379,6 +1415,7 @@ async def stream(
         prompt,
         system_prompt=system_prompt,
         custom_instructions=custom_instructions,
+        output_schema=output_schema,
     ):
         yield event
 
@@ -1389,6 +1426,7 @@ async def run(
     config: EncreConfig | None = None,
     system_prompt: str | None = None,
     custom_instructions: str = "",
+    output_schema: dict | type | None = None,
     **agent_options: Any,
 ) -> str:
     """Run one turn on a fresh agent and return the concatenated text.
@@ -1402,6 +1440,7 @@ async def run(
         config=config,
         system_prompt=system_prompt,
         custom_instructions=custom_instructions,
+        output_schema=output_schema,
         **agent_options,
     ):
         if isinstance(event, TextDelta):

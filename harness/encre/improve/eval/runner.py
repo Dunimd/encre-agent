@@ -48,11 +48,13 @@ Usage::
     print(f"Passed: {result.passed}, Score: {result.score}")
 """
 
+import asyncio
 import json
 import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 
 from encre.agent import EncreAgent
 from encre.capabilities.process import run_oneshot
@@ -222,8 +224,9 @@ class EvalRunner:
             if not os.path.isfile(full):
                 return False, f"missing file: {rel_path}"
             try:
-                with open(full, encoding="utf-8", errors="replace") as f:
-                    content = f.read()
+                content = await asyncio.to_thread(
+                    Path(full).read_text, encoding="utf-8", errors="replace"
+                )
             except Exception as e:
                 return False, f"unreadable file: {rel_path} ({e})"
             if needle and needle not in content:

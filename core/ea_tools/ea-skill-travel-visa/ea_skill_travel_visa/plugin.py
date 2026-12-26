@@ -30,32 +30,18 @@ visa requirements without an extra install step.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Build and return the travel-visa skill plugin instance."""
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """EncrePlugin implementation carrying the skill manifest."""
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-travel-visa."""
 
-    manifest = PluginManifest(
-        name="ea-skill-travel-visa",
-        display_name="Travel Visa",
-        icon="stamp",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: travel-visa.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "travel"],
-        provides_skills=["travel-visa"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-travel-visa'
+    display_name = 'Travel Visa'
+    icon = 'stamp'
+    category = 'travel'

@@ -12,7 +12,7 @@
  */
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -57,6 +57,24 @@ await esbuild.build({
   legalComments: "none",
 });
 
+// Standalone validator bundle consumed by `check.mjs` (Node, no DOM access).
+await esbuild.build({
+  entryPoints: [resolve(here, "src/validate.ts")],
+  outfile: resolve(dist, "validate.js"),
+  bundle: true,
+  format: "esm",
+  platform: "neutral",
+  target: ["es2020"],
+  legalComments: "none",
+});
+// Compile-time checker CLI ships next to the bundled SDK.
+copyFileSync(resolve(here, "check.mjs"), resolve(dist, "check.mjs"));
+try {
+  chmodSync(resolve(dist, "check.mjs"), 0o755);
+} catch {
+  // Executable bit is best-effort on Windows filesystems.
+}
+
 // Contract JSON is generated from the same TypeScript contract the renderer
 // compiles against, so the SDK cannot drift from the host's alias/RPC tables.
 const contractCjs = resolve(dist, ".contract.cjs");
@@ -84,7 +102,31 @@ const json = {
 writeFileSync(resolve(dist, "contract.json"), JSON.stringify(json, null, 2) + "\n", "utf8");
 rmSync(contractCjs, { force: true });
 
-const tsc = resolve(root, "desktop/node_modules/typescript/bin/tsc");
+function resolveTsc() {
+  const requireFromHere = createRequire(import.meta.url);
+  const candidates = [
+    process.env.ENCRE_TSC,
+    resolve(root, "desktop/node_modules/typescript/bin/tsc"),
+    resolve(root, "node_modules/typescript/bin/tsc"),
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  try {
+    return requireFromHere.resolve("typescript/bin/tsc");
+  } catch {
+    throw new Error("typescript tsc not found; run `npm install` in desktop/ or set ENCRE_TSC");
+  }
+}
+
+const tsc = resolveTsc();
+for (const entry of readdirSync(dist)) {
+  if (entry === "src" || entry.endsWith(".d.ts")) {
+    rmSync(resolve(dist, entry), { recursive: true, force: true });
+  }
+}
 execFileSync(process.execPath, [tsc, "-p", resolve(here, "tsconfig.json")], { stdio: "inherit" });
 copyFileSync(resolve(here, "README.md"), resolve(dist, "README.md"));
 

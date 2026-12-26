@@ -30,32 +30,18 @@ builds and results without an extra install step.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Build and return the verify skill plugin instance."""
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """EncrePlugin implementation carrying the skill manifest."""
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-verify."""
 
-    manifest = PluginManifest(
-        name="ea-skill-verify",
-        display_name="Verify",
-        icon="badge-check",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: verify.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "dev"],
-        provides_skills=["verify"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-verify'
+    display_name = 'Verify'
+    icon = 'badge-check'
+    category = 'dev'

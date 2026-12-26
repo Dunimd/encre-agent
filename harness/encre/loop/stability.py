@@ -28,7 +28,7 @@ from typing import Any
 
 from encre.errors import WithheldError  # noqa: F401
 from encre.logging_config import get_logger
-from encre.model_gateway import ModelGateway
+from encre.model_gateway import create_model_port
 
 
 
@@ -56,7 +56,7 @@ async def adjudicate_deliberation(
         monologue = monologue[:2000] + "\n[...]\n" + monologue[-2000:]
     try:
         verdict = (
-            await ModelGateway(backend).complete(
+            await create_model_port(backend).complete(
                 messages=[
                     {
                         "role": "user",

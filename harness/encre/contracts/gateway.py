@@ -178,7 +178,7 @@ class GatewayAdapterSpec:
     platform_hint: str = ""
     emoji: str = "🔌"
     plugin_name: str = ""
-    ui: dict = field(default_factory=dict)
+    ui: dict[str, Any] = field(default_factory=dict)
 
 
 __all__ = [

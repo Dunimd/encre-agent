@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
@@ -47,10 +46,10 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
+from encre.capabilities._encoding import decode_bytes
 from encre.capabilities.process import create_subprocess_exec
 from encre.hooks.system import EncreHookSystem
 from encre.hooks.types import HookEventType, HookResult
-from encre.tools._encoding import decode_bytes
 
 logger = logging.getLogger(__name__)
 

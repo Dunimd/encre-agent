@@ -39,7 +39,7 @@ import os
 import platform
 import shutil
 import subprocess
-import tempfile
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -72,23 +72,32 @@ class CDPTransport:
         """Return True while the WebSocket connection is open."""
         return self._connected
 
-    async def connect(self, url: str) -> None:
-        """Connect to a CDP WebSocket endpoint."""
+    async def connect(self, url: str, timeout: float = 10.0) -> None:
+        """Connect to a CDP WebSocket endpoint with a bounded handshake timeout."""
         if self._connected:
             return
-        self._ws = await websockets.connect(url, max_size=2**30)
+        self._ws = await asyncio.wait_for(
+            websockets.connect(
+                url,
+                max_size=2**30,
+                open_timeout=timeout,
+                close_timeout=5,
+            ),
+            timeout=timeout,
+        )
         self._connected = True
         self._reader_task = asyncio.create_task(self._reader())
 
     async def disconnect(self) -> None:
-        """Close the WebSocket connection."""
+        """Close the WebSocket connection (never blocks indefinitely)."""
         if self._reader_task and not self._reader_task.done():
             self._reader_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
-                await self._reader_task
+                await asyncio.wait_for(self._reader_task, timeout=5.0)
             self._reader_task = None
         if self._ws and self._connected:
-            await self._ws.close()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(self._ws.close(), timeout=5.0)
         self._ws = None
         self._connected = False
         for fut in self._pending.values():
@@ -96,7 +105,7 @@ class CDPTransport:
                 fut.cancel()
         self._pending.clear()
 
-    async def send(self, method: str, params: dict[str, Any] | None = None, timeout: float = 60.0) -> dict[str, Any]:
+    async def send(self, method: str, params: dict[str, Any] | None = None, timeout: float = 15.0) -> dict[str, Any]:
         """Send a CDP command and wait for its result.
 
         Returns the ``result`` dict from the response.
@@ -110,12 +119,15 @@ class CDPTransport:
         fut: asyncio.Future = asyncio.get_event_loop().create_future()
         self._pending[msg_id] = fut
         try:
-            await self._ws.send(json.dumps(body))
+            await asyncio.wait_for(self._ws.send(json.dumps(body)), timeout=timeout)
             resp = await asyncio.wait_for(fut, timeout=timeout)
         except TimeoutError:
             self._pending.pop(msg_id, None)
             raise RuntimeError(f"CDP timeout ({method}): no response within {timeout}s")
         except asyncio.CancelledError:
+            self._pending.pop(msg_id, None)
+            raise
+        except Exception:
             self._pending.pop(msg_id, None)
             raise
         if "error" in resp:
@@ -246,7 +258,7 @@ class CDPSession:
         self._target_id = None
         self._attached = False
 
-    async def send(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def send(self, method: str, params: dict[str, Any] | None = None, timeout: float = 15.0) -> dict[str, Any]:
         """Send a CDP command scoped to this session (tab)."""
         if not self._attached:
             raise RuntimeError("No target attached")
@@ -257,7 +269,7 @@ class CDPSession:
         result = await self._transport.send(method, {
             **(params or {}),
             "sessionId": self._session_id,
-        })
+        }, timeout=timeout)
         return result
 
 
@@ -316,7 +328,9 @@ async def _launch_browser(browser_path: str, port: int = 9222, headless: bool = 
 
     Returns the subprocess handle (caller must manage lifetime).
     """
-    user_data_dir = tempfile.mkdtemp(prefix="encre_chrome_")
+    from encre.capabilities.fs import temp_dir
+
+    user_data_dir = temp_dir(prefix="encre_chrome_")
     args = [
         browser_path,
         f"--remote-debugging-port={port}",
@@ -338,23 +352,41 @@ async def _launch_browser(browser_path: str, port: int = 9222, headless: bool = 
     return proc
 
 
-async def _discover_or_launch_browser(port: int = 9222) -> tuple[str, subprocess.Popen | None]:
+def _fetch_cdp_json_sync(url: str, timeout: float) -> Any:
+    """Blocking HTTP GET of a CDP JSON endpoint (run via ``asyncio.to_thread``)."""
+    import urllib.request
+
+    req = urllib.request.Request(url)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode())
+
+
+async def _fetch_cdp_json(url: str, timeout: float = 2.0) -> Any:
+    """Fetch a CDP HTTP JSON endpoint off the event loop with a hard deadline."""
+    return await asyncio.wait_for(
+        asyncio.to_thread(_fetch_cdp_json_sync, url, timeout),
+        timeout=timeout + 1.0,
+    )
+
+
+async def _discover_or_launch_browser(
+    port: int = 9222,
+    headless: bool = True,
+    startup_timeout: float = 20.0,
+) -> tuple[str, subprocess.Popen | None]:
     """Try to connect to an existing debuggable browser, or launch one.
 
     Returns ``(cdp_ws_url, process)`` where *process* is ``None`` if an
-    existing browser was used (caller should not kill it).
+    existing browser was used (caller should not kill it).  Bounded in total
+    wall time by roughly ``startup_timeout`` seconds so callers never hang.
     """
-    import urllib.request
-
     # Try connecting to an already-running instance
     try:
-        req = urllib.request.Request(f"http://localhost:{port}/json/version")
-        with urllib.request.urlopen(req, timeout=2) as resp:
-            data = json.loads(resp.read().decode())
-            ws_url = data.get("webSocketDebuggerUrl")
-            if ws_url:
-                logger.info("Connected to existing browser at %s", ws_url)
-                return ws_url, None
+        data = await _fetch_cdp_json(f"http://localhost:{port}/json/version", timeout=2.0)
+        ws_url = data.get("webSocketDebuggerUrl")
+        if ws_url:
+            logger.info("Connected to existing browser at %s", ws_url)
+            return ws_url, None
     except Exception:
         logger.debug("exception suppressed", exc_info=True)
 
@@ -366,29 +398,38 @@ async def _discover_or_launch_browser(port: int = 9222) -> tuple[str, subprocess
             "Please install Chrome, Edge, or Chromium."
         )
 
-    proc = await _launch_browser(browser_path, port=port)
+    proc = await _launch_browser(browser_path, port=port, headless=headless)
 
-    # Wait for the browser to start responding
-    for _attempt in range(30):
-        await asyncio.sleep(1)
-        try:
-            req = urllib.request.Request(f"http://localhost:{port}/json/version")
-            with urllib.request.urlopen(req, timeout=2) as resp:
-                data = json.loads(resp.read().decode())
+    # Wait for the browser to start responding within a strict deadline.
+    deadline = time.monotonic() + startup_timeout
+    try:
+        while time.monotonic() < deadline:
+            await asyncio.sleep(0.25)
+            try:
+                remaining = max(0.5, deadline - time.monotonic())
+                data = await _fetch_cdp_json(
+                    f"http://localhost:{port}/json/version",
+                    timeout=min(1.5, remaining),
+                )
                 ws_url = data.get("webSocketDebuggerUrl")
                 if ws_url:
                     logger.info("Launched browser at %s", ws_url)
                     return ws_url, proc
-        except Exception:
-            continue
+            except Exception:
+                continue
+    except BaseException:
+        with contextlib.suppress(Exception):
+            proc.kill()
+        raise
 
-    proc.kill()
+    with contextlib.suppress(Exception):
+        proc.kill()
     raise RuntimeError("Browser started but did not respond in time")
 
 
 async def _ensure_page_target(transport: CDPTransport) -> dict[str, Any]:
     """Find or create a page target. Returns ``{targetId, ...}``."""
-    result = await transport.send("Target.getTargets")
+    result = await transport.send("Target.getTargets", timeout=10.0)
     targets = result.get("targetInfos", [])
 
     # Find first page target (not service worker, etc.)
@@ -399,17 +440,13 @@ async def _ensure_page_target(transport: CDPTransport) -> dict[str, Any]:
     # Create a new blank tab
     result = await transport.send("Target.createTarget", {
         "url": "about:blank",
-    })
+    }, timeout=10.0)
     return result
 
 
 async def _get_page_websocket_url(port: int, target_id: str) -> str:
     """Get the page-level WebSocket URL for a specific target."""
-    import urllib.request
-
-    req = urllib.request.Request(f"http://localhost:{port}/json")
-    with urllib.request.urlopen(req, timeout=5) as resp:
-        targets = json.loads(resp.read().decode())
+    targets = await _fetch_cdp_json(f"http://localhost:{port}/json", timeout=5.0)
 
     for t in targets:
         if t.get("id") == target_id:

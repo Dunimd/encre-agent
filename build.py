@@ -58,16 +58,18 @@ import subprocess
 import sys
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 NATIVE = ROOT / "native"
 DESKTOP = ROOT / "desktop"
-# The Python package "encre" spans two source trees: the pure library lives in
-# harness/encre and the server layer (server/gateway/channels/protocol) in
-# core/encre.  PyInstaller needs both on its module search path.
+# Two independent distributions with two separate regular top-level packages:
+#   harness/encre     -> distribution encre-harness, import package encre
+#   core/encre_agent  -> distribution encre-agent,   import package encre_agent
+# They never share or merge a single package directory.
 HARNESS_PKG = ROOT / "harness" / "encre"
-CORE_PKG = ROOT / "core" / "encre"
+AGENT_PKG = ROOT / "core" / "encre_agent"
 SERVER_DIST = ROOT / "build" / "server"  # PyInstaller output directory
 CLI_SRC = ROOT / "cli"  # encre-plugin source package
 CLI_DIST = ROOT / "build" / "cli"  # PyInstaller output directory
@@ -132,8 +134,8 @@ LOCALE_ALIASES: dict[str, str] = {
 
 ALL_REGISTRY_LOCALES = ["zh", "en", "zh-Hant", "ja", "ko", "de", "es", "pt", "tr", "ar", "he"]
 
-# harness/ and core/ declare requires-python = ">=3.14"; ea-cwh/cli need >=3.11.
-MIN_PYTHON = (3, 14)
+# harness/ and core/ declare requires-python = ">=3.11" (aligned repo floor).
+MIN_PYTHON = (3, 11)
 
 # Last-resort package index, used when the user's configured mirror is blocked.
 DEFAULT_INDEX = "https://pypi.org/simple/"
@@ -503,7 +505,7 @@ def _candidate_pythons() -> list[str]:
     override = os.environ.get("ENCRE_PYTHON")
     if override:
         out.append(override)
-    for name in ("python3.14", "python", "python3"):
+    for name in ("python3.14", "python3.13", "python3.12", "python3.11", "python", "python3"):
         found = shutil.which(name)
         if found:
             out.append(found)
@@ -524,11 +526,9 @@ def _candidate_pythons() -> list[str]:
 def ensure_build_python() -> None:
     """Re-exec the build with a Python interpreter new enough for this repo.
 
-    ``harness``/``core`` declare ``requires-python = ">=3.14"``.  On a Linux
-    box whose only interpreter is the distribution Python (3.10/3.11/3.12) the
-    editable installs fail inside the resolver, with no mention of the version
-    floor -- and nothing later in the pipeline would work either, since the
-    same interpreter is handed to PyInstaller.
+    ``harness``/``core`` declare ``requires-python = ">=3.11"``.  On a Linux
+    box whose only interpreter is the distribution Python (3.10) the editable
+    installs fail inside the resolver, with no mention of the version floor.
 
     Preference order: ``ENCRE_PYTHON``, then any newer interpreter already on
     the box (PATH, /usr/local/bin, pyenv).  If none exists, print how to get
@@ -547,14 +547,12 @@ def ensure_build_python() -> None:
     needed = ".".join(map(str, MIN_PYTHON))
     print(f"\n  [!!] build aborted: {sys.executable} is Python {cur[0]}.{cur[1]}, "
           f"but Encre Agent requires Python {needed}+")
-    print("      harness/core declare requires-python >= 3.14, so pip cannot "
-          "install them,")
-    print("      and the same interpreter would later be bundled by PyInstaller.")
-    print("      Install Python 3.14+ and point build.py at it:")
-    print("          ENCRE_PYTHON=/path/to/python3.14 python3 build.py")
-    print("      (or just run it directly, e.g. `python3.14 build.py`)")
-    print("      To obtain one: `uv python install 3.14` (see `uv python find 3.14`)")
-    print("      or `pyenv install 3.14`.  build.py also probes uv/pyenv/")
+    print("      harness/core declare requires-python >= 3.11, so pip cannot "
+          "install them.")
+    print("      Install Python 3.11+ and point build.py at it:")
+    print(f"          ENCRE_PYTHON=/path/to/python{needed} python3 build.py")
+    print(f"      To obtain one: `uv python install {needed}` (see `uv python find {needed}`)")
+    print(f"      or `pyenv install {needed}`.  build.py also probes uv/pyenv/")
     print("      /usr/local/bin for a suitable interpreter on its own.")
     sys.exit(1)
 
@@ -617,7 +615,9 @@ def build_wheels():
 
     Produces ``dist/wheels/encre_harness-*.whl`` and
     ``dist/wheels/encre_agent-*.whl`` so the base and the product can be
-    pip-installed independently.
+    pip-installed independently.  Each wheel is checked to contain only its
+    own top-level import package (``encre`` or ``encre_agent``) and never a
+    stray top-level ``tools`` package or ``toolsets.py`` module.
     """
     print("\n=== Building Python library wheels (encre-harness -> encre-agent) ===")
     wheels = ROOT / "dist" / "wheels"
@@ -629,12 +629,47 @@ def build_wheels():
     for proj, dist in (("harness", "encre-harness"), ("core", "encre-agent")):
         print(f"  [build] {dist}")
         run(f'"{sys.executable}" -m build --wheel --outdir "{wheels}" "{ROOT / proj}"', cwd=neutral)
+    built = []
     for prefix, dist in (("encre_harness-", "encre-harness"), ("encre_agent-", "encre-agent")):
         matches = sorted(wheels.glob(prefix + "*.whl"))
         if not matches:
             print(f"  !!! {dist} wheel was not produced in {wheels}")
             sys.exit(1)
         print(f"  >>> {matches[-1].name}")
+        built.append(matches[-1])
+    _verify_library_wheel(built[0], "encre-harness", "encre")
+    _verify_library_wheel(built[1], "encre-agent", "encre_agent")
+
+
+def _verify_library_wheel(wheel_path: Path, dist_name: str, top_pkg: str) -> None:
+    """Fail unless ``wheel_path`` ships exactly one top-level package ``top_pkg``."""
+    with zipfile.ZipFile(wheel_path) as zf:
+        names = zf.namelist()
+        meta_paths = [n for n in names if n.endswith(".dist-info/METADATA")]
+        if len(meta_paths) != 1:
+            raise SystemExit(f"  [!!] {wheel_path.name}: expected one METADATA, got {meta_paths}")
+        metadata = zf.read(meta_paths[0]).decode("utf-8")
+    found_dist = None
+    requirements: list[str] = []
+    for line in metadata.splitlines():
+        if line.startswith("Name:"):
+            found_dist = line.split(":", 1)[1].strip()
+        elif line.startswith("Requires-Dist:"):
+            requirements.append(line.split(":", 1)[1].strip())
+    if found_dist != dist_name:
+        raise SystemExit(f"  [!!] {wheel_path.name}: METADATA Name is {found_dist!r}, expected {dist_name!r}")
+    for name in names:
+        if ".dist-info/" in name or ".data/" in name:
+            continue
+        first = name.split("/", 1)[0]
+        if first != top_pkg or name in ("toolsets.py",):
+            raise SystemExit(
+                f"  [!!] {wheel_path.name}: unexpected top-level entry {name!r} "
+                f"(only {top_pkg}/ is allowed)")
+    if top_pkg == "encre_agent" and not any(r.startswith("encre-harness==") for r in requirements):
+        raise SystemExit(f"  [!!] {wheel_path.name}: missing pinned encre-harness== requirement")
+    if top_pkg == "encre" and any(r.lower().startswith("encre-agent") for r in requirements):
+        raise SystemExit(f"  [!!] {wheel_path.name}: harness wheel must not depend on encre-agent")
 
 
 def _resolve_locales(cli_input: str) -> list[str]:
@@ -810,19 +845,9 @@ def build_native(env: dict[str, str]) -> None:
             import time
             time.sleep(1)
     print(f"  [OK] native extension deployed: {src.name} -> harness/encre/_native{EXT}")
-
-    # The `encre` package is a namespace split across harness/encre and
-    # core/encre, and `_native` is the one module name both trees can carry.
-    # Which copy wins depends on ordering: at runtime core/encre sorts first in
-    # ``encre.__path__``, while the staged bundle copies harness first and core
-    # second -- so a leftover binary in core/encre silently replaces the freshly
-    # built one in production too. It belongs to the harness distribution
-    # (only ``encre.native``, which lives in harness, imports it), so strip any
-    # copy from the core tree rather than let a stale artifact shadow the build.
-    for stale in CORE_PKG.glob("_native*"):
-        if stale.suffix in exts:
-            stale.unlink()
-            print(f"  [OK] removed stale native copy from core tree: {stale}")
+    # ``_native`` belongs solely to ``encre`` (encre-harness).  The product is
+    # a separate top-level package (``encre_agent``), so no core path can
+    # shadow ``encre._native`` at runtime.
 
 
 def require_build_secret() -> None:
@@ -876,7 +901,7 @@ def build(locale_list: list[str] | None = None, publish_vendor: bool = False) ->
     """
     require_build_secret()
     env = os.environ.copy()
-    # The project floor is Python 3.14 (see pyproject requires-python), so the
+    # The project floor is Python 3.11 (see pyproject requires-python), so the
     # abi3 forward-compatibility escape hatch is always on for the Rust build.
     env["PYO3_USE_ABI3_FORWARD_COMPATIBILITY"] = "1"
 
@@ -911,7 +936,7 @@ def build(locale_list: list[str] | None = None, publish_vendor: bool = False) ->
     # then the product wheel that depends on it.
     build_wheels()
 
-    # 4. Bundle encre.server.app into a standalone executable with all dependencies.
+    # 4. Bundle encre_agent.server.app into a standalone executable with all dependencies.
     build_server()
 
     # 4b. Compile the standalone encre-plugin CLI executable for this OS.
@@ -1040,27 +1065,33 @@ def build_server():
         shutil.rmtree(SERVER_DIST)
     SERVER_DIST.mkdir(parents=True, exist_ok=True)
 
-    # Ship the complete encre source tree (harness/ + core/) as raw data.
-    # The encre package is a pkgutil namespace split across two trees:
-    # harness/encre (library) and core/encre (server/gateway/channels/spec/...).
-    # PyInstaller's static modulegraph cannot follow pkgutil.extend_path across
-    # the trees, and enumerating every module as a --hidden-import blows past
-    # the Windows command-line length limit.  Instead we stage one merged tree
-    # on disk and let the runtime extend_path in encre/__init__.py resolve
-    # every module (and ship the data files: prompts/, skills/, dangerous
-    # commands, _native.pyd) from <bundle>/encre/ at startup.  __pycache__ and
-    # egg-info are stripped from the staged copy.
-    encre_stage = ROOT / "build" / "encre_stage"
-    if encre_stage.exists():
-        shutil.rmtree(encre_stage)
-    for src in (ROOT / "harness" / "encre", ROOT / "core" / "encre"):
-        if src.is_dir():
-            shutil.copytree(src, encre_stage, dirs_exist_ok=True,
-                            ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"))
-    datas = [(str(encre_stage), "encre")]
+    # Ship both source packages as separate raw trees at their own top-level
+    # names: harness/encre -> <bundle>/encre and core/encre_agent ->
+    # <bundle>/encre_agent.  They are independent regular packages, not a
+    # merged namespace.  String-based lazy imports (encre.pluginapi,
+    # importlib-based dynamic loading) are invisible to PyInstaller's static
+    # modulegraph and enumerating every module as --hidden-import blows past
+    # the Windows command-line length limit, so both trees are materialized on
+    # disk alongside their data files (prompts/, skills/, _native.pyd) and
+    # resolved from <bundle>/_internal/ at runtime.  __pycache__ and egg-info
+    # are stripped from the staged copies.
+    datas = []
+    for src, stage_name, dest_name in (
+        (HARNESS_PKG, "encre_stage", "encre"),
+        (AGENT_PKG, "encre_agent_stage", "encre_agent"),
+    ):
+        if not src.is_dir():
+            print(f"  [!!] ERROR: expected package source tree not found: {src}")
+            sys.exit(1)
+        stage_dir = ROOT / "build" / stage_name
+        if stage_dir.exists():
+            shutil.rmtree(stage_dir)
+        shutil.copytree(src, stage_dir,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"))
+        datas.append((str(stage_dir), dest_name))
 
     # Ship the entire EA packages tree as raw data.  At runtime (frozen) the
-    # product registers this bundle location (encre.bundled_plugins), and the
+    # product registers this bundle location (encre_agent.bundled_plugins), and the
     # harness deploys the packages into the unique install dir under the data
     # root before scanning only that dir (encre.plugins.ea_scan): it reads each
     # package's pyproject.toml, imports its plugin module from the deployed
@@ -1084,10 +1115,10 @@ def build_server():
     for src, dst in datas:
         data_args.extend(["--add-data", f"{src}{sep}{dst}"])
 
-    # No encre.* hidden imports are needed: the entire merged source tree is
-    # shipped as raw data and loaded from disk at runtime (see datas above),
-    # so PyInstaller only needs the third-party modules that belong in the
-    # PYZ.  Everything encre.* resolves from <bundle>/encre/ via extend_path.
+    # No encre.*/encre_agent.* hidden imports are needed: both package source
+    # trees ship as raw data and resolve from <bundle>/_internal/encre/ and
+    # <bundle>/_internal/encre_agent/ at runtime (see datas above), so
+    # PyInstaller only needs the third-party modules that belong in the PYZ.
     hidden_imports = [
         "tiktoken_ext",
         "tiktoken_ext.openai_public",
@@ -1116,8 +1147,8 @@ def build_server():
     for mod in excludes:
         exclude_args.extend(["--exclude-module", mod])
 
-    # Module search path: PyInstaller must see BOTH source trees so the
-    # pkgutil-extended "encre" package resolves harness and core subpackages.
+    # Module search path: PyInstaller must see BOTH source roots so the two
+    # regular packages "encre" (harness/) and "encre_agent" (core/) resolve.
     # EA packages need no --paths/--hidden-import: they ship as raw source
     # data and the runtime scanner inserts their dirs into sys.path itself.
     # ea-cwh may be absent (fresh CI checkout): its PyPI package installed by
@@ -1141,7 +1172,7 @@ def build_server():
         *exclude_args,
         *path_args,
         "--contents-directory", "_internal",
-        str(CORE_PKG / "server" / "app.py"),
+        str(AGENT_PKG / "server" / "app.py"),
     ]
     run(" ".join(cmd_parts))
 
@@ -1154,15 +1185,21 @@ def build_server():
         print(f"  [!!] ERROR: Expected output not found at {output_exe}")
         sys.exit(1)
 
-    # Hard-verify the Rust extension made it into the bundle: the staged
-    # encre/ tree ships as raw data, so a missing file here would only
-    # surface at runtime as an ImportError.  Fail the build instead.
-    bundled_native = SERVER_DIST / "encre-server" / "_internal" / "encre" / f"_native{EXT}"
-    if not bundled_native.exists():
-        print(f"  [!!] ERROR: native extension missing from the server bundle: "
-              f"{bundled_native} -- aborting so the app can never ship native-less.")
-        sys.exit(1)
-    print(f"  [OK] native extension present in server bundle: {bundled_native}")
+    # Hard-verify both staged packages and the Rust extension made it into the
+    # bundle at their own top-level names: raw-data trees only fail at runtime
+    # with ImportError when a file is missing, so fail the build here instead.
+    internal_dir = SERVER_DIST / "encre-server" / "_internal"
+    for required in (
+        internal_dir / "encre" / "__init__.py",
+        internal_dir / "encre_agent" / "__init__.py",
+        internal_dir / "encre_agent" / "server" / "app.py",
+        internal_dir / "encre" / f"_native{EXT}",
+    ):
+        if not required.exists():
+            print(f"  [!!] ERROR: expected file missing from the server bundle: "
+                  f"{required} -- aborting.")
+            sys.exit(1)
+    print(f"  [OK] both packages and native extension present in server bundle: {internal_dir}")
 
 
 def build_plugin_sdk():

@@ -58,7 +58,7 @@ from unittest.mock import MagicMock
 import pytest
 from encre.loop.phases.end_of_turn import PhaseEndOfTurnMixin
 from encre.safety.policy import EncreSafetyPolicyReflow, PolicyEntry
-from encre.secure_io import read_bytes, read_json, write_bytes
+from encre_agent.secure_io import read_bytes, read_json, write_bytes
 
 POLICY_NAME = "learned_policies.json"
 

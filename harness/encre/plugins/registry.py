@@ -27,7 +27,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from encre.kernel.services import get_store
+from encre.kernel.services import (
+    get_store,
+    set_plugin_registry_factory,
+    shared_plugin_registry,
+    shared_plugin_registry_raw,
+)
 from encre.logging_config import get_logger
 from encre.plugins._deps import (
     _dependency_satisfied,  # noqa: F401  (re-exported for `from encre.plugins.registry import ...`)
@@ -183,7 +188,7 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
             try:
                 self._change_listeners.remove(listener)
             except ValueError:
-                pass
+                logger.debug("plugin change listener was already removed")
 
     def _notify_plugins_changed(self) -> None:
         """Notify listeners that the plugin set changed.
@@ -628,7 +633,9 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
 
             # Plugin state is a cross-process contract (workers read the same
             # path directly), so it stays a plain file, not a store document.
-            state_path(name).unlink(missing_ok=True)
+            from encre.capabilities.fs import remove
+
+            remove(state_path(name))
         except OSError as exc:
             logger.warning("Could not remove plugin state for '%s': %s", name, exc)
 
@@ -724,5 +731,20 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
         self._pending.clear()
         self._transports.clear()
         self._invalidate_cache()
+
+
+def get_shared_plugin_registry_raw() -> PluginRegistry:
+    """Return the shared plugin registry without triggering discovery."""
+    return shared_plugin_registry_raw()
+
+
+def get_shared_plugin_registry() -> PluginRegistry:
+    """Return the shared plugin registry, running discovery exactly once."""
+    return shared_plugin_registry()
+
+
+# Self-register the default constructor with the kernel service locator so
+# the kernel itself never needs to import the plugins layer.
+set_plugin_registry_factory(PluginRegistry)
 
 

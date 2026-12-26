@@ -26,9 +26,10 @@ from __future__ import annotations
 """REST client tool.
 
 Issues an HTTP request against an arbitrary REST or GraphQL endpoint
-using ``httpx`` and returns the status code, headers, and parsed body.
-The tool is the model-facing equivalent of ``curl``: any endpoint the
-user can reach from the shell can be reached from here.
+using ``pluginapi.web.request`` and returns the status code, headers,
+and parsed body. The tool is the model-facing equivalent of ``curl``:
+any public endpoint the user can reach can be reached from here (with
+SSRF and egress policy checks applied to every redirect hop).
 
 Design notes
 ------------
@@ -58,17 +59,17 @@ UIs can prompt for confirmation. This mirrors the semantics of
 import json
 from typing import Any
 
-import httpx
-
 from encre.pluginapi.tools import build_tool
+from encre.pluginapi.web import EgressDenied
+from encre.pluginapi.web import request as _http_request
 
 
 async def _rest_client_execute(**kwargs: Any) -> str:
     """Issue an HTTP request and return a JSON or plain-text result.
 
-    The function is ``async`` because ``httpx.AsyncClient`` is the
-    canonical way to make non-blocking HTTP calls from within an
-    asyncio event loop. A fresh ``AsyncClient`` is created per call
+    The function is ``async`` and delegates to ``pluginapi.web.request``
+    (non-blocking ``httpx`` inside the capability seam, with SSRF and
+    egress checks per hop). A fresh ``AsyncClient`` is created per call
     (rather than a module-level singleton) so a hung connection on
     one call cannot affect subsequent calls; the trade-off is a
     small per-call handshake cost that is negligible compared to
@@ -93,38 +94,34 @@ async def _rest_client_execute(**kwargs: Any) -> str:
     timeout = kwargs.get("timeout", 30)
 
     try:
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(float(timeout)),
-            follow_redirects=True,
-        ) as client:
-            resp = await client.request(
-                method=method,
-                url=url,
-                headers={k: str(v) for k, v in headers.items()},
-                content=body if body else None,
-            )
+        resp = await _http_request(
+            method,
+            url,
+            headers={k: str(v) for k, v in headers.items()},
+            content=body if body else None,
+            timeout=float(timeout),
+            max_bytes=4 * 1024 * 1024,
+        )
+        status = resp.status
+        content_type = resp.headers.get("content-type", "")
+        response_body = resp.text
 
-            status = resp.status_code
-            content_type = resp.headers.get("content-type", "")
-            response_body = resp.text
+        if len(response_body) > 50000:
+            response_body = response_body[:50000] + "\n... (truncated to 50K chars)"
 
-            if len(response_body) > 50000:
-                response_body = response_body[:50000] + "\n... (truncated to 50K chars)"
+        if "application/json" in content_type or response_body.strip().startswith(("{", "[")):
+            try:
+                parsed = json.loads(response_body)
+                return json.dumps({"status": status, "headers": dict(resp.headers), "body": parsed}, indent=2, default=str)
+            except (json.JSONDecodeError, ValueError):
+                pass
 
-            if "application/json" in content_type or response_body.strip().startswith(("{", "[")):
-                try:
-                    parsed = json.loads(response_body)
-                    return json.dumps({"status": status, "headers": dict(resp.headers), "body": parsed}, indent=2, default=str)
-                except (json.JSONDecodeError, ValueError):
-                    pass
-
-            return f"HTTP {status}\n{response_body}"
-
-    except httpx.TimeoutException:
-        return f"Error: Request timed out after {timeout}s for {url}"
-    except httpx.InvalidURL:
-        return f"Error: Invalid URL: {url}"
+        return f"HTTP {status}\n{response_body}"
+    except EgressDenied as e:
+        return f"Error: Invalid or blocked URL ({e}): {url}"
     except Exception as e:
+        if "Timeout" in type(e).__name__ or isinstance(e, TimeoutError):
+            return f"Error: Request timed out after {timeout}s for {url}"
         return f"Error making {method} request to {url}: {e}"
 
 

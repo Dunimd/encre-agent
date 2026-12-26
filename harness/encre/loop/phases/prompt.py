@@ -256,8 +256,11 @@ class PhasePromptMixin(PromptBuildMixin):
                     # keep them off the event loop so the turn's first token is
                     # not delayed.
                     await asyncio.to_thread(store.ingest_sessions, None, exclude=current_session)
+                    from encre.contracts.ports import MemoryPort
+
+                    memory_port: MemoryPort = store
                     hits = await asyncio.to_thread(
-                        store.search,
+                        memory_port.search,
                         query,
                         top_k=3,
                         min_score=0.05,

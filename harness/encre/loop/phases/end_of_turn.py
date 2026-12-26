@@ -148,9 +148,10 @@ def _make_memory_verifier(backend: Any):
                 len(candidates),
             )
             return []
-        from encre.model_gateway import ModelGateway
+        from encre.contracts.ports import ModelPort
+        from encre.model_gateway import create_model_port
 
-        gateway = ModelGateway(scorer)
+        gateway: ModelPort = create_model_port(scorer)
         out: list[Any] = []
         for candidate in candidates:
             try:
@@ -160,11 +161,11 @@ def _make_memory_verifier(backend: Any):
                 ]
                 full_text = await gateway.complete(messages, max_tokens=16)
                 score = _parse_memory_score(full_text)
-            except Exception:
+            except Exception as _score_exc:
                 logger.warning(
-                    "[end_of_turn] memory score call failed; dropping candidate content={!r}",
+                    "[end_of_turn] memory score call failed (%s); dropping candidate content=%r",
+                    type(_score_exc).__name__,
                     str(candidate.content or "")[:80],
-                    exc_info=True,
                 )
                 score = 0.0
             if score >= _MEMORY_SCORE_KEEP_THRESHOLD:
@@ -705,7 +706,7 @@ class PhaseEndOfTurnMixin:
                 self._arbitration_drains.add(task)
                 task.add_done_callback(self._arbitration_drains.discard)
             except RuntimeError:
-                pass
+                logger.debug("arbitration drain task not scheduled (loop closing)")
 
     def _dispatch_safety_reflow(self) -> None:
         """Compile newly learned corrections into permission policies.

@@ -53,12 +53,10 @@ Key invariants under test:
 """
 
 import asyncio
-import tempfile
-from pathlib import Path
 
 import pytest
 
-from encre.gateway.platforms.base import (
+from encre_agent.gateway.platforms.base import (
     SEND_ERROR_KINDS,
     BasePlatformAdapter,
     MessageEvent,
@@ -66,8 +64,8 @@ from encre.gateway.platforms.base import (
     SendResult,
     classify_send_error,
 )
-from encre.gateway.ws_bridge.protocol import GatewayMessage, GatewayOp
-from encre.gateway.session import (
+from encre_agent.gateway.ws_bridge.protocol import GatewayMessage, GatewayOp
+from encre_agent.gateway.session import (
     SessionSource,
     SessionStore,
     build_session_key,
@@ -523,7 +521,7 @@ def test_verify_get_chat_info_default_impl():
     and "type" with reasonable values, so platforms that do not override chat
     info resolution still get a usable fallback.
     """
-    from encre.gateway.config import Platform, PlatformConfig
+    from encre_agent.gateway.config import Platform, PlatformConfig
     a = _StubAdapter(config=PlatformConfig(enabled=True), platform=Platform.TELEGRAM)
     info = asyncio.run(a.get_chat_info("123"))
     assert info == {"name": "123", "type": "dm"}

@@ -76,6 +76,10 @@ from encre.utils.types import (
     BackendToolCallDelta,
 )
 
+from encre.logging_config import get_logger
+
+logger = get_logger(__name__)
+
 __all__ = [
     "MODEL_EVENT_KINDS",
     "ModelBudget",
@@ -241,10 +245,12 @@ class ModelCapabilities:
 
 
 def _backend_flag(backend: Any, method_name: str) -> bool | None:
-    """Ask *backend* for an optional boolean capability flag."""
+    """Ask *backend* for an optional boolean capability flag (method or bool attr)."""
     if backend is None:
         return None
     method = getattr(backend, method_name, None)
+    if isinstance(method, bool):
+        return method
     if not callable(method):
         return None
     try:
@@ -317,8 +323,9 @@ def negotiate_capabilities(
         reasoning = bool(_backend_flag(backend, "supports_thinking") is True)
     if not reasoning:
         reasons.setdefault("reasoning", "model/backend does not declare reasoning output")
+    # Structured output is orthogonal to tool calling (SPEC H.1): a model that
+    # cannot call tools may still natively emit schema-constrained JSON.
     if not plan.use_tools:
-        structured = False
         parallel = False
     elif structured is None:
         structured = False
@@ -593,8 +600,8 @@ class ModelRecorder:
         if self.sink is not None:
             try:
                 self.sink(record.to_dict())
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("model gateway record sink raised: %s", exc)
         return record
 
     @property
@@ -610,6 +617,18 @@ class ModelRecorder:
     def reset(self) -> None:
         """Clear the retained records."""
         self._entries.clear()
+
+
+def create_model_port(backend: Any, **kwargs: Any) -> Any:
+    """Create a ``ModelPort`` over ``backend`` without exposing the concrete class.
+
+    Kept at module level for non-loop helpers; loop phases use
+    ``loop._get_model_port`` (typed ``ModelPort``) instead.
+    """
+    from encre.contracts.ports import ModelPort
+
+    port: ModelPort = ModelGateway(backend, **kwargs)
+    return port
 
 
 class ModelGateway:
@@ -644,6 +663,26 @@ class ModelGateway:
             or str(getattr(backend, "model", "") or "")
             or str(getattr(config, "model", "") or "")
         )
+        self.timeout_seconds: float | None = None
+        self._rf_kw_supported: bool | None = None
+
+    def _chat_accepts_response_format(self) -> bool:
+        cached = self._rf_kw_supported
+        if cached is not None:
+            return cached
+        import inspect
+
+        ok = False
+        try:
+            sig = inspect.signature(self.backend.chat)
+            params = sig.parameters
+            ok = "response_format" in params or any(
+                p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+        except (TypeError, ValueError):
+            ok = False
+        self._rf_kw_supported = ok
+        return ok
 
     def plan(self) -> CapabilityPlan:
         """Compute the current adaptive degradation plan."""
@@ -713,6 +752,7 @@ class ModelGateway:
         stream: bool = True,
         enable_caching: bool = False,
         cache_edits_state: Any = None,
+        output_schema: dict | type | None = None,
     ) -> AsyncIterator[BackendEvent]:
         """Stream canonical backend events through the gateway.
 
@@ -723,6 +763,36 @@ class ModelGateway:
         """
         if self.budget is not None:
             self.budget.begin_request()
+        chat_extra: dict[str, Any] = {}
+        outgoing_messages = messages
+        if output_schema is not None:
+            from encre.backends.structured import (
+                build_response_format,
+                normalize_output_schema,
+                schema_name,
+                schema_system_instruction,
+            )
+
+            schema_dict = normalize_output_schema(output_schema)
+            plan = self.plan()
+            caps = self.capabilities(plan)
+            use_native_json_schema = False
+            if self._chat_accepts_response_format() and caps.structured_output:
+                model_l = str(
+                    getattr(self.backend, "model", "") or self.model_name or ""
+                ).lower()
+                js_supported = not model_l.startswith("gpt-3.5")
+                chat_extra["response_format"] = build_response_format(
+                    schema_dict,
+                    name=schema_name(output_schema),
+                    json_schema_supported=js_supported,
+                )
+                use_native_json_schema = js_supported
+            if not use_native_json_schema:
+                outgoing_messages = [
+                    {"role": "system", "content": schema_system_instruction(schema_dict)},
+                    *list(messages),
+                ]
         params = {
             "tools": tools or [],
             "tool_choice": tool_choice,
@@ -731,7 +801,7 @@ class ModelGateway:
             "stream": stream,
             "enable_caching": enable_caching,
         }
-        request_fp = fingerprint_request(messages, tools, params)
+        request_fp = fingerprint_request(outgoing_messages, tools, params)
         started = time.perf_counter()
         digest = hashlib.sha256()
         event_count = 0
@@ -758,9 +828,28 @@ class ModelGateway:
                 error_code=code,
             )
 
+        from encre.backends.retry import (
+            CURRENT_ATTEMPT_BUDGET,
+            RETRY_BUDGET_SINK,
+            RequestAttemptBudget,
+        )
+
+        prev_cab = CURRENT_ATTEMPT_BUDGET.get()
+        if prev_cab is None:
+            # Single attempt/deadline counter shared by transport retries and
+            # any outer RecoveryEngine retries (draws from the turn's
+            # RetryBudget when one is active; bounded locally otherwise).
+            # Restored via ``.set(prev)`` (never ``Token.reset``) because async
+            # generator ``aclose`` may run in a different Context.
+            CURRENT_ATTEMPT_BUDGET.set(
+                RequestAttemptBudget(
+                    RETRY_BUDGET_SINK.get(),
+                    timeout_seconds=self.timeout_seconds,
+                )
+            )
         try:
             async for event in self.backend.chat(
-                messages=messages,
+                messages=outgoing_messages,
                 tools=tools,
                 tool_choice=tool_choice,
                 temperature=temperature,
@@ -768,6 +857,7 @@ class ModelGateway:
                 stream=stream,
                 enable_caching=enable_caching,
                 cache_edits_state=cache_edits_state,
+                **chat_extra,
             ):
                 digest.update(_event_digest_bytes(event))
                 event_count += 1
@@ -787,6 +877,8 @@ class ModelGateway:
         else:
             _finalize(error_code)
         finally:
+            if prev_cab is None:
+                CURRENT_ATTEMPT_BUDGET.set(None)
             # Consumer-side early exit (``complete`` on finish, or ``aclose``)
             # closes the generator with GeneratorExit without entering ``else``.
             if not recorded:
@@ -798,6 +890,7 @@ class ModelGateway:
         *,
         max_tokens: int | None = None,
         system: str | None = None,
+        output_schema: dict | type | None = None,
     ) -> str:
         """Collect the assistant text of one non-streaming call."""
         msgs = list(messages)
@@ -808,6 +901,7 @@ class ModelGateway:
             messages=msgs,
             max_tokens=max_tokens or 4096,
             stream=False,
+            output_schema=output_schema,
         ):
             if isinstance(event, BackendText):
                 parts.append(event.text)

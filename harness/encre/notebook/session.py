@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
@@ -41,8 +40,8 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from encre.capabilities._encoding import decode_bytes
 from encre.capabilities.process import PIPE, create_popen
-from encre.tools._encoding import decode_bytes
 
 logger = logging.getLogger("encre.notebook")
 

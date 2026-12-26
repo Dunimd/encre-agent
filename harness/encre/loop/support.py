@@ -38,13 +38,11 @@ from collections.abc import AsyncGenerator, Iterable
 from typing import Any
 
 from encre.backends.retry import RETRY_BUDGET_SINK, RETRY_NOTICE_SINK
-from encre.capability_gateway import CapabilityDescriptor, CapabilityGateway
 from encre.compact.engine import extract_user_requirements
-from encre.contracts.decisions import PolicyDecision
 from encre.contracts.events import new_envelope
 from encre.events.retry import RetryObservation
 from encre.logging_config import get_logger
-from encre.utils.loop_helpers import _PROMPT_CACHE_TTL_SECONDS
+from encre.utils.loop_helpers import _PROMPT_CACHE_TTL_SECONDS, _WRITE_TOOL_NAMES
 from encre.utils.types import BackendError, BackendEvent
 
 logger = get_logger(__name__)
@@ -495,7 +493,7 @@ class LoopSupportMixin:
                 # re-injected into the system prompt on every turn, so the main
                 # agent stays anchored to the agreed design instead of drifting.
                 try:
-                    from encre.contract import is_contract_role, save_architecture_contract
+                    from encre.modes.architecture_contract import is_contract_role, save_architecture_contract
 
                     if is_contract_role(delegate):
                         ws = getattr(self.config, "workspace", "") or ""
@@ -819,9 +817,14 @@ class LoopSupportMixin:
         ends, so a compaction or a background probe issued later in the same
         task can never leak a notice into a turn that is no longer running.
         """
+        from encre.backends.retry import CURRENT_ATTEMPT_BUDGET, RequestAttemptBudget
+
         notices: asyncio.Queue[Any] = asyncio.Queue()
         token = RETRY_NOTICE_SINK.set(lambda ev: notices.put_nowait(_retry_event_to_notice(ev)))
         budget_token = RETRY_BUDGET_SINK.set(self.recovery_engine.budget)
+        prev_cab = CURRENT_ATTEMPT_BUDGET.get()
+        if prev_cab is None:
+            CURRENT_ATTEMPT_BUDGET.set(RequestAttemptBudget(self.recovery_engine.budget))
         try:
             async for item in self._chat_with_timeout(gen, timeout=timeout, notices=notices):
                 if isinstance(item, RetryObservation):
@@ -831,9 +834,9 @@ class LoopSupportMixin:
             # A cancelled turn may close this generator from a different
             # asyncio Context (``async_generator_athrow`` runs in its own
             # task).  ``ContextVar.reset`` rejects a token created in another
-            # context; the sink is per-call state, so a failed reset only
-            # means the cancelled task's context is discarded -- never let it
-            # mask the real cancellation.
+            # context; ``.set(prev)`` never raises across Contexts.
+            if prev_cab is None:
+                CURRENT_ATTEMPT_BUDGET.set(None)
             with contextlib.suppress(ValueError):
                 RETRY_NOTICE_SINK.reset(token)
             with contextlib.suppress(ValueError):
@@ -1056,114 +1059,90 @@ class LoopSupportMixin:
                 self._streaming_tool_clients.discard(client_id)
                 return
 
-            permission = await self.safety.check_tool_permission(tool_name, args)
-            if permission.behavior != "allow":
-                logger.debug(
-                    "[pre_execute] skipping %s for %s -- permission=%s",
-                    tool_name,
-                    client_id,
-                    permission.behavior,
-                )
-                self._streaming_tool_clients.discard(client_id)
-                return
+            from encre.loop.tool_execution import gate_tool_call, normalize_tool_result
 
-            # Streaming pre-execution applies to any tool with auto-approve
-            # permission -- not just read-only ones.  Write tools that are
-            # already allowed (bypass/auto mode) can start executing during
-            # streaming just like read-only tools, and their results are
-            # consumed in the post-streaming phase.  Tools that need user
-            # approval (ask mode) are excluded by the permission check above.
-
-            # Hook arbitration parity with the post-streaming execution path:
-            # pre_tool_exec may block or partially rewrite args, and bash gets
-            # its dedicated command-string veto/rewrite gate.  Without this the
-            # streaming fast path would silently bypass plugin arbitration.
-            pre_hook = await self.hook_system.emit_pre_tool(tool_name, args)
-            if pre_hook and pre_hook.get("block"):
-                block_reason = pre_hook.get("block_reason") or f"Blocked by hook: {tool_name}"
-                self._streaming_tool_results[client_id] = {
-                    "result": block_reason,
-                    "is_error": True,
-                    "latency_ms": 0.0,
-                    "recovery_history": [],
-                    "tool": tool,
-                }
-                return
-            _mi = (pre_hook or {}).get("modified_input")
-            if isinstance(args, dict) and isinstance(_mi, dict):
-                # Partial-override semantics: merge the handler's keys on top
-                # of the original args instead of replacing them wholesale.
-                args = {**args, **_mi}
-            if tool_name == "bash":
-                _bash_cmd = args.get("command", "") if isinstance(args, dict) else ""
-                _pre_bash = await self.hook_system.emit_pre_bash(_bash_cmd)
-                if _pre_bash and _pre_bash.get("block"):
-                    _bash_reason = _pre_bash.get("block_reason") or "Blocked by hook: bash"
+            # Same canonical gate as post-stream primary/secondary prepare:
+            # permission (interactive=False never prompts; non-allow defers to
+            # the post-stream path), pre_tool hook and bash gate.
+            p: dict[str, Any] = {
+                "id": str(client_id or ""),
+                "client_id": str(client_id or ""),
+                "name": tool_name,
+                "args": args,
+                "tool": tool,
+                "skip": False,
+            }
+            _mode = self._mode_mgr.run_mode.wire
+            if (
+                _mode == "spec"
+                and self.spec_engine is not None
+                and tool_name in _WRITE_TOOL_NAMES
+                and tool_name not in ("bash", "terminal")
+            ):
+                _md_artifact = tool_name in (
+                    "file_write",
+                    "write_file",
+                    "writeFile",
+                    "file_edit",
+                ) and str(args.get("file_path", "") or "").lower().endswith(".md")
+                if not _md_artifact and not self._mode_mgr.spec_write_allowed(self.spec_engine):
                     self._streaming_tool_results[client_id] = {
-                        "result": _bash_reason,
+                        "result": (
+                            "Blocked: Spec mode is active and the specification has not been "
+                            "approved yet. Write tools are disabled. Present the specification "
+                            "for user review first."
+                        ),
                         "is_error": True,
                         "latency_ms": 0.0,
                         "recovery_history": [],
                         "tool": tool,
                     }
                     return
-                _bash_mi = (_pre_bash or {}).get("modified_input") or {}
-                if (
-                    isinstance(args, dict)
-                    and isinstance(_bash_mi.get("command"), str)
-                    and _bash_mi["command"]
-                ):
-                    args = {**args, "command": _bash_mi["command"]}
 
-            # Idempotency journal parity: the post-streaming path journals
-            # every write tool under a content-addressed key; the streaming
-            # fast path must do the same or crash-resume replay silently
-            # misses writes that already landed on disk.
+            gate = await gate_tool_call(
+                self, p, t=None, interactive=False, check_retry_guard=False
+            )
+            if gate.deferred or not (gate.ok or gate.block_result):
+                logger.debug(
+                    "[pre_execute] skipping %s for %s -- deferred to normal gate",
+                    tool_name,
+                    client_id,
+                )
+                self._streaming_tool_clients.discard(client_id)
+                return
+            if gate.block_result:
+                self._streaming_tool_results[client_id] = {
+                    "result": gate.error,
+                    "is_error": True,
+                    "latency_ms": 0.0,
+                    "recovery_history": [],
+                    "tool": tool,
+                }
+                return
+
+            # Execution via the exact same _run_capability -> CapabilityGateway
+            # pipeline (same call_id/idem_key, ledger, timeout, fence checks).
+            args = p["args"]
             _turn_key = f"{getattr(self.session, 'id', '') or ''}|{getattr(self.session, 'active_branch_id', '') or ''}|{self.session.turn_count}"
-
-            gateway = CapabilityGateway(self.recovery_engine, idempotency=self._idempotency)
-            descriptor = CapabilityDescriptor.from_tool(
-                tool,
-                name=tool_name,
-                args=args,
-                timeout_seconds=float(getattr(self.config, "tool_timeout_seconds", 300.0) or 0.0),
+            execution = await self._run_capability(p, turn_key=_turn_key)
+            _outcome = await normalize_tool_result(
+                self,
+                p,
+                execution.state,
+                latency_ms=execution.latency_ms,
+                apply_budget=False,
+                apply_wrap=False,
+                apply_fault=False,
             )
-            execution = await gateway.execute(
-                descriptor,
-                args,
-                lambda a: tool.execute(**a),
-                decision=PolicyDecision.allow(
-                    "streaming pre-execution authorized by permission engine",
-                    policy_id="permission.engine",
-                    metadata={"tool": tool_name},
-                ),
-                idempotency=self._idempotency,
-                idem_key=self._idem_key_for(tool_name, args),
-                turn_key=_turn_key,
-            )
-            state = execution.state
-            result = state.final_result
-            sub_agent_messages = None
-            sub_agent_references: list[dict[str, Any]] = []
-            if isinstance(result, dict):
-                sub_agent_messages = result.get("messages")
-                sub_agent_references = result.get("references", [])
-                result = str(result.get("content", ""))
-            result = self.safety.validate_tool_output(tool_name, result)
-
-            # Post-tool hook parity: handlers may inject extra context.
-            extra = await self.hook_system.emit_post_tool(tool_name, args, result)
-            if extra:
-                result = result + "\n" + extra
 
             self._streaming_tool_results[client_id] = {
-                "result": result,
-                "is_error": not state.succeeded,
-                "latency_ms": execution.latency_ms,
-                "recovery_history": list(state.recovery_history),
+                "result": _outcome.result,
+                "is_error": _outcome.is_error,
+                "latency_ms": _outcome.latency_ms,
+                "recovery_history": _outcome.recovery_history,
                 "tool": tool,
-                "sub_agent_messages": sub_agent_messages,
-                "sub_agent_references": sub_agent_references,
+                "sub_agent_messages": _outcome.messages,
+                "sub_agent_references": _outcome.references,
             }
         except Exception as exc:
             logger.warning(

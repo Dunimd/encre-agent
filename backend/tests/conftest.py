@@ -42,7 +42,7 @@ from pathlib import Path
 
 import pytest
 from encre.config import EncreConfig
-from encre.file_store import install_storage
+from encre_agent.file_store import install_storage
 from encre.kernel.services import set_store
 from encre.plugins.registry import PluginRegistry
 from encre.tools.registry import ToolRegistry

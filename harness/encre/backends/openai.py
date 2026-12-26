@@ -40,6 +40,10 @@ from typing import Any
 from encre.backends.openai_sse import OPENAI_PROTOCOL_RESPONSES, OpenAISSEBackend
 from encre.backends.retry import DEFAULT_RETRY_CONFIG
 
+from encre.logging_config import get_logger
+
+logger = get_logger(__name__)
+
 
 class OpenAIBackend(OpenAISSEBackend):
     """OpenAI backend for the Responses / Chat Completions protocol.
@@ -117,6 +121,6 @@ class OpenAIBackend(OpenAISSEBackend):
             info = resolve_model_info(self.model, provider="openai")
             if info is not None and getattr(info, "context_window", 0):
                 return int(info.context_window)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("context_window lookup failed for openai backend: %s", exc)
         return super().context_window_size()

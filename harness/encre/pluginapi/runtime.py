@@ -1,125 +1,77 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
+"""Event-loop and workspace context SDK facade.
 
-# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
-#
-# This file is part of Encre Agent.
-# The Encre Agent project belongs to the Dunimd Team.
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# You may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-#
-# DISCLAIMER: Users must comply with applicable AI regulations.
-# Non-compliance may result in service termination or legal liability.
+Host-global loop/workspace context writers (``set_active_loop``,
+``reset_active_loop``, ``set_parent_loop``, ``set_workspace``, ``reset_workspace``)
+are not exported to plugins: host code mutates those contexts directly via
+``encre.tools.runtime`` and plugins read the current workspace through
+``get_workspace``/``current_workspace``.
 
-"""Tool runtime facade for plugins.
-
-Single re-export surface over :mod:`encre.tools.runtime`.  Plugin tool
-modules must import loop/session/scheduler/browser state through this
-facade instead of the internal runtime module directly.
+``ensure``/``ensure_and_bind``/``feature_missing``/``register_env_passthrough``
+are optional product bridges to ``encre_agent.host_tools`` (connector dependency
+install and env-passthrough registration); in a harness-only installation they
+raise a clear ``ImportError`` naming the missing product package.
 """
 
-from __future__ import annotations
+from encre.pluginapi._resolver import install_facade
 
-from encre.tools.runtime import (
-    BROWSER_DEFAULT_KEY,
-    MAX_SUB_AGENT_DEPTH,
-    _current_workspace,
-    _get_progress_emitter,
-    _get_workspace,
-    _resolve_loop,
-    browser_cdp_ws_urls,
-    browser_sessions,
-    clear_bash_abort_event,
-    clear_cdp_url,
-    configure_browser_engine_requester,
-    get_bash_abort_event,
-    get_browser_search_engine_url,
-    get_browser_session,
-    get_browser_session_id,
-    get_cdp_url,
-    get_current_tool_call_id,
-    get_engine_requester,
-    get_loop_cancel_event,
-    get_lsp_manager,
-    get_progress_emitter,
-    get_scheduler,
-    get_search_manager,
-    get_session_id,
-    pop_pending_tool_images,
-    reset_active_loop,
-    reset_current_tool_call_id,
-    reset_progress_emitter,
-    reset_workspace,
-    resolve_loop,
-    set_active_loop,
-    set_bash_abort_event,
-    set_browser_session_id,
-    set_cdp_url,
-    set_current_tool_call_id,
-    set_engine_requester,
-    set_lsp_manager,
-    set_parent_loop,
-    set_pending_tool_images,
-    set_progress_emitter,
-    set_scheduler,
-    set_search_engine_url,
-    set_search_manager,
-    set_workspace,
-)
+_EXPORTS = {
+    'BROWSER_DEFAULT_KEY': 'encre.tools.runtime',
+    'MAX_SUB_AGENT_DEPTH': 'encre.tools.runtime',
+    'browser_cdp_ws_urls': 'encre.tools.runtime',
+    'browser_search_engine_url': 'encre.tools.runtime',
+    'browser_session_id': 'encre.tools.runtime',
+    'browser_sessions': 'encre.tools.runtime',
+    'clear_bash_abort_event': 'encre.tools.runtime',
+    'clear_cdp_url': 'encre.tools.runtime',
+    'current_workspace': ('encre.pluginapi.runtime', 'current_workspace'),
+    'configure_browser_engine_requester': 'encre.tools.runtime',
+    'get_bash_abort_event': 'encre.tools.runtime',
+    'get_browser_search_engine_url': 'encre.tools.runtime',
+    'get_browser_session': 'encre.tools.runtime',
+    'get_browser_session_id': 'encre.tools.runtime',
+    'get_cdp_url': 'encre.tools.runtime',
+    'get_current_tool_call_id': 'encre.tools.runtime',
+    'get_engine_requester': 'encre.tools.runtime',
+    'get_loop_cancel_event': 'encre.tools.runtime',
+    'get_lsp_manager': 'encre.tools.runtime',
+    'get_progress_emitter': 'encre.tools.base',
+    'get_scheduler': 'encre.tools.runtime',
+    'get_search_manager': 'encre.tools.runtime',
+    'get_session_id': 'encre.tools.runtime',
+    'get_workspace': ('encre.pluginapi.runtime', 'get_workspace'),
+    'pop_pending_tool_images': 'encre.tools.runtime',
+    'reset_current_tool_call_id': 'encre.tools.runtime',
+    'reset_progress_emitter': 'encre.tools.runtime',
+    'resolve_loop': 'encre.tools.runtime',
+    'set_bash_abort_event': 'encre.tools.runtime',
+    'set_browser_session_id': 'encre.tools.runtime',
+    'set_cdp_url': 'encre.tools.runtime',
+    'set_current_tool_call_id': 'encre.tools.runtime',
+    'set_engine_requester': 'encre.tools.runtime',
+    'set_lsp_manager': 'encre.tools.runtime',
+    'set_pending_tool_images': 'encre.tools.runtime',
+    'set_progress_emitter': 'encre.tools.runtime',
+    'set_scheduler': 'encre.tools.runtime',
+    'set_search_engine_url': 'encre.tools.runtime',
+    'set_search_manager': 'encre.tools.runtime',
+    'ensure': ('encre_agent.host_tools.lazy_deps', 'ensure'),
+    'ensure_and_bind': ('encre_agent.host_tools.lazy_deps', 'ensure_and_bind'),
+    'feature_missing': ('encre_agent.host_tools.lazy_deps', 'feature_missing'),
+    'register_env_passthrough': ('encre_agent.host_tools.env_passthrough', 'register_env_passthrough'),
+}
+__all__ = sorted(_EXPORTS)
 
-__all__ = [
-    "BROWSER_DEFAULT_KEY",
-    "MAX_SUB_AGENT_DEPTH",
-    "_current_workspace",
-    "_get_progress_emitter",
-    "_get_workspace",
-    "_resolve_loop",
-    "browser_cdp_ws_urls",
-    "browser_sessions",
-    "clear_bash_abort_event",
-    "clear_cdp_url",
-    "configure_browser_engine_requester",
-    "get_bash_abort_event",
-    "get_browser_search_engine_url",
-    "get_browser_session",
-    "get_browser_session_id",
-    "get_cdp_url",
-    "get_current_tool_call_id",
-    "get_engine_requester",
-    "get_loop_cancel_event",
-    "get_lsp_manager",
-    "get_progress_emitter",
-    "get_scheduler",
-    "get_search_manager",
-    "get_session_id",
-    "pop_pending_tool_images",
-    "reset_active_loop",
-    "reset_current_tool_call_id",
-    "reset_progress_emitter",
-    "reset_workspace",
-    "resolve_loop",
-    "set_active_loop",
-    "set_bash_abort_event",
-    "set_browser_session_id",
-    "set_cdp_url",
-    "set_current_tool_call_id",
-    "set_engine_requester",
-    "set_lsp_manager",
-    "set_parent_loop",
-    "set_pending_tool_images",
-    "set_progress_emitter",
-    "set_scheduler",
-    "set_search_engine_url",
-    "set_search_manager",
-    "set_workspace",
-]
+
+def get_workspace() -> str | None:
+    """Return the current sandbox workspace path, if one is set."""
+    import importlib
+
+    return importlib.import_module("encre.tools.runtime")._get_workspace()
+
+
+def current_workspace() -> str | None:
+    """Return the current sandbox workspace path (read-only public accessor)."""
+    return get_workspace()
+
+
+install_facade(globals(), _EXPORTS, __all__)

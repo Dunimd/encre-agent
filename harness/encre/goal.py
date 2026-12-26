@@ -25,12 +25,11 @@ from __future__ import annotations
 
 """Evaluator-driven goal policy for Encre.
 
-:class:`EncreGoalRunner` is deliberately a policy/controller, not an execution
-runtime. It renders the goal prompt, asks a (typically cheaper) evaluator model
-whether the stated criteria were met, and feeds the verdict into the next
-attempt. It never builds an :class:`~encre.loop.EncreLoop` or an
-:class:`~encre.session.EncreSession`; every attempt runs through an injected
-:class:`GoalTurnExecutor`.
+:class:`EncreGoalLoop` is the single goal policy loop.  It renders the goal
+prompt, asks a (typically cheaper) evaluator model whether the stated criteria
+were met, and feeds the verdict into the next attempt.  It never builds an
+:class:`~encre.loop.EncreLoop` or an :class:`~encre.session.EncreSession`;
+every attempt runs through an injected :class:`GoalTurnExecutor`.
 
 The default executor, :class:`DelegationGoalExecutor`, submits a
 :class:`~encre.contracts.delegation.DelegationRequest` to the single
@@ -40,8 +39,8 @@ goal attempt is recovered, fenced and cancelled like every other delegated
 unit of work. The executor only folds the child's event stream into the text
 and verification evidence the evaluator judges.
 
-:class:`EncreGoalLoop` is the agent-facing wrapper: it enforces the input
-guards and resolves the agent's delegation engine at execution time.
+Constructed with an agent, it also exposes the agent-facing :meth:`execute`
+wrapper that validates inputs and resolves the agent's delegation engine.
 """
 
 import json
@@ -196,37 +195,38 @@ class DelegationGoalExecutor:
         return GoalTurn(output=text, evidence=evidence, error=error)
 
 
-class EncreGoalRunner:
-    """Policy/controller for evaluator-driven goal execution.
+class EncreGoalLoop:
+    """Single goal entry point: evaluator policy loop and agent-facing wrapper.
 
-    Runs a goal with progress evaluation:
-    1. An injected turn executor works on the goal.
-    2. After each attempt, an evaluator model checks if the goal is met.
-    3. If not met, feedback is injected and the agent tries again.
-    4. If met -> success. If max attempts -> failure.
-
-    Execution itself is not this class's responsibility: it never constructs a
-    loop or session. Callers wire a :class:`GoalTurnExecutor`; the default
-    wiring in :class:`EncreGoalLoop` uses :class:`DelegationGoalExecutor`.
+    When constructed with ``config=...`` (or an ``EncreConfig`` positionally),
+    callers drive it with :meth:`run` and an explicit ``GoalTurnExecutor``.
+    When constructed with an agent (``EncreGoalLoop(agent)``), :meth:`execute`
+    resolves the agent loop's ``DelegationEngine`` as the turn executor.
+    Neither path builds an ``EncreLoop`` or ``EncreSession`` of its own.
     """
 
-    # Prompt for the evaluator model
     EVALUATOR_SYSTEM_PROMPT = _loader.load("goal_evaluator", category="goal")
 
     def __init__(
         self,
-        config: EncreConfig,
+        agent: Any = None,
+        description: str = "",
+        success_criteria: str = "",
+        max_attempts: int = 20,
+        timeout_seconds: int = 3600,
         executor: Any = None,
+        *,
+        config: EncreConfig | None = None,
     ) -> None:
-        """Create a goal policy/controller.
-
-        Args:
-            config: Configuration used to build the evaluator backend.
-            executor: Optional turn executor used by :meth:`run`. It must
-                expose ``async run_turn(prompt, *, mode) -> GoalTurn``.
-        """
+        if config is None:
+            config = getattr(agent, "config", agent)
+        self.agent = agent if hasattr(agent, "config") else None
         self.config = config
         self.executor = executor
+        self._description = description
+        self._success_criteria = success_criteria
+        self._max_attempts = max_attempts
+        self._timeout_seconds = timeout_seconds
 
     def _make_evaluator_backend(self, goal: GoalDefinition) -> BaseBackend:
         """Build the backend used for goal evaluation.
@@ -482,37 +482,10 @@ class EncreGoalRunner:
             logger.error(f"Evaluator request failed: {e}", exc_info=True)
             return {"met": False, "confidence": 0.0, "reasoning": f"Evaluator error: {e}", "feedback": "Continue."}
 
-
-class EncreGoalLoop:
-    """Agent-facing goal wrapper that supplies the delegation executor.
-
-    Usage:
-        agent = EncreAgent(config)
-        goal_loop = EncreGoalLoop(agent)
-        result = await goal_loop.execute(
-            description="Implement user authentication",
-            success_criteria="Login endpoint works with JWT tokens, tests pass",
-        )
-
-    The wrapper owns no execution machinery. It validates inputs and resolves
-    the agent loop's single delegation engine at ``execute()`` time, so
-    construction stays a pure description step.
-    """
-
-    def __init__(
-        self,
-        agent: Any,
-        description: str = "",
-        success_criteria: str = "",
-        max_attempts: int = 20,
-        timeout_seconds: int = 3600,
-    ) -> None:
-        self.agent = agent
-        self._description = description
-        self._success_criteria = success_criteria
-        self._max_attempts = max_attempts
-        self._timeout_seconds = timeout_seconds
-        self.runner = EncreGoalRunner(agent.config)
+    @property
+    def runner(self) -> "EncreGoalLoop":
+        """Return this single policy loop (no separate runner object)."""
+        return self
 
     def _delegation_engine(self) -> Any:
         """Return the agent loop's delegation engine, the only execution entry."""
@@ -547,7 +520,7 @@ class EncreGoalLoop:
             evaluator_model=evaluator_model,
             evaluator_provider=evaluator_provider,
         )
-        return await self.runner.run(
+        return await self.run(
             goal,
             on_attempt=on_progress,
             mode=getattr(self.agent, "mode", None),

@@ -75,7 +75,7 @@ class _StubHandler:
     """Minimal stand-in exposing what ``_apply_mode`` touches on ``self``."""
 
     def __init__(self) -> None:
-        from encre.protocol.handlers.base import HandlerBase
+        from encre_agent.protocol.handlers.base import HandlerBase
         self._apply_mode = HandlerBase._apply_mode.__get__(self)
         self._dismiss_pending_review = HandlerBase._dismiss_pending_review.__get__(self)
         self.frames: list[tuple[str, dict]] = []

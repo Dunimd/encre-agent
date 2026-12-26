@@ -44,6 +44,10 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+from encre.logging_config import get_logger
+
+logger = get_logger(__name__)
+
 
 class ErrorCode(str, Enum):
     """Unified, exhaustive error taxonomy spanning all platform layers.
@@ -438,8 +442,8 @@ def classify_exception(exc: BaseException) -> ErrorCode:
     if isinstance(explicit, str):
         try:
             return ErrorCode(explicit)
-        except ValueError:
-            pass
+        except ValueError as exc:
+            logger.debug("explicit error code not an ErrorCode enum: %s", exc)
     response = getattr(exc, "response", None)
     status = getattr(response, "status_code", None)
     if isinstance(status, int):

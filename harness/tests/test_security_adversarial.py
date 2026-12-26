@@ -24,7 +24,7 @@ import textwrap
 
 import pytest
 
-from encre import native
+from encre import native_api as native
 from encre.config import EncreConfig
 from encre.safety.engine import DangerLevel, EncreSafetyEngine, analyze_bash_command
 from encre.ssrf import EncreSSRFGuard

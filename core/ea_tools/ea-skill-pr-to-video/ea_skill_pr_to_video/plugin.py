@@ -30,32 +30,17 @@ press release into a short video without an extra install step.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Build and return the pr-to-video skill plugin instance."""
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """EncrePlugin implementation carrying the skill manifest."""
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-pr-to-video."""
 
-    manifest = PluginManifest(
-        name="ea-skill-pr-to-video",
-        display_name="Pr To Video",
-        icon="assets/icon.svg",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: pr-to-video.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "media"],
-        provides_skills=["pr-to-video"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-pr-to-video'
+    display_name = 'Pr To Video'
+    category = 'media'

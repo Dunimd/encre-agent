@@ -47,7 +47,7 @@
  */
 
 import { compileSlotTemplate } from "./ui_slots.js";
-import { compilePluginHtml, escapePluginAttr } from "./plugin_html.js";
+import { compilePluginHtml, escapePluginAttr, sanitizePluginCss } from "./plugin_html.js";
 import { guardHtml } from "./ui_boundary.js";
 import type { PluginLocationKind, PluginLocationPosition } from "../plugin_sdk/contract.js";
 
@@ -119,7 +119,7 @@ function makeEntry(plugin: string, input: PluginLocationInput, id: string, ancho
     kind: (input.kind || "inline") as PluginLocationKind,
     order: Number.isFinite(Number(input.order)) ? Number(input.order) : 0,
     position: (input.position || "append") as PluginLocationPosition,
-    style: typeof input.style === "string" ? input.style : "",
+    style: typeof input.style === "string" ? sanitizePluginCss(input.style) : "",
     className: typeof input.className === "string" ? input.className : "",
     template: typeof input.template === "string" ? input.template : "",
     render: input.render,

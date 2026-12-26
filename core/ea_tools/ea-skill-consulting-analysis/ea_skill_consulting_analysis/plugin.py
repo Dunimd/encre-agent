@@ -31,10 +31,10 @@ workstreams and synthesis steps.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Build and return the plugin instance.
 
     This is the entry point the plugin loader calls to instantiate the skill.
@@ -47,30 +47,10 @@ def create_plugin() -> EncrePlugin:
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """Plugin descriptor for the consulting-analysis skill.
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-consulting-analysis."""
 
-    The manifest declares the plugin identity (name, display name, version)
-    plus the metadata the loader uses for dependency resolution, capability
-    matching and skill discovery. The manifest is intentionally declarative:
-    no logic is attached here so the descriptor stays trivially inspectable.
-    """
-
-    manifest = PluginManifest(
-        name="ea-skill-consulting-analysis",
-        display_name="Consulting Analysis",
-        icon="briefcase",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: consulting-analysis.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "research"],
-        provides_skills=["consulting-analysis"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-consulting-analysis'
+    display_name = 'Consulting Analysis'
+    icon = 'briefcase'
+    category = 'research'

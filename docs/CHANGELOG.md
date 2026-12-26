@@ -1,0 +1,8 @@
+## Unreleased — Flagship convergence public-surface migration notes
+
+- **Package ownership (`A.1`/`A.2`):** top-level `encre` is owned exclusively by `encre-harness` (`harness/encre`); `pkgutil.extend_path` is removed. Product modules live in top-level `encre_agent` (`encre-agent` distribution, `core/encre_agent`).
+- **`encre.__all__` convergence (`B.4`):** `encre.__all__` is reduced from 214 entries to ~80 curated public names (ports, entry points, events, errors, goal/spec/HITL types including `RunState`, `PolicyDecision`, `RunMode`) and recorded in `harness/tools/api_snapshot.json`. `get_logger` and `cfg_get` are removed from top-level `encre` (`from encre.logging_config import get_logger` and `from encre.config import cfg_get` directly). Legacy `from encre import <PublicType>` aliases still resolve via `_LAZY_IMPORTS`, but new code should prefer the defining submodules.
+- **Native kernel seam (`I.4`):** harness internal code imports native symbols from `encre.native_api` (sole loader and re-exporter of the Rust kernel ABI). `encre.native` remains as a deprecated compatibility forwarder without emitting runtime warnings.
+- **Goal policy unification (`E.1`):** `EncreGoalRunner` is merged into the single `EncreGoalLoop` class (the `.runner` property returns `self`); unused `encre.ratelimit` and `encre.policy_suggestions` modules are removed (rate limiting lives in the kernel/ModelGateway budget and `backends/retry.py`).
+- **Contract artifact module (`B.4`):** `encre.contract` is a lazy alias; canonical module is `encre.modes.architecture_contract` and contract files are persisted via `capabilities.fs.atomic_write`.
+

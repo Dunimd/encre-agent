@@ -25,6 +25,7 @@ from __future__ import annotations
 
 """GPU info provider — platform-specific GPU detection."""
 
+import shutil
 import subprocess
 import sys
 from typing import Any
@@ -50,33 +51,46 @@ class GPUInfoProvider(DeviceProvider):
     def _detect_gpus(self) -> list[dict[str, Any]]:
         gpus: list[dict[str, Any]] = []
 
-        # NVIDIA via nvidia-smi
-        try:
-            out = create_subprocess_run(
-                ["nvidia-smi", "--query-gpu=name,memory.total,driver_version",
-                 "--format=csv,noheader,nounits"],
-                timeout=5, text=True, check=True,
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            ).stdout
-            for line in out.strip().splitlines():
-                parts = [p.strip() for p in line.split(",")]
-                if len(parts) >= 2:
-                    gpus.append({
-                        "name": parts[0],
-                        "memory_mb": parts[1] if len(parts) > 1 else "",
-                        "driver": parts[2] if len(parts) > 2 else "",
-                        "vendor": "nvidia",
-                    })
-        except Exception:
-            logger.debug("exception suppressed", exc_info=True)
+        # NVIDIA via nvidia-smi (only spawn when the binary actually exists)
+        smi = shutil.which("nvidia-smi")
+        if smi:
+            try:
+                out = create_subprocess_run(
+                    [smi, "--query-gpu=name,memory.total,driver_version",
+                     "--format=csv,noheader,nounits"],
+                    timeout=5, text=True, check=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                ).stdout
+                for line in out.strip().splitlines():
+                    parts = [p.strip() for p in line.split(",")]
+                    if len(parts) >= 2:
+                        gpus.append({
+                            "name": parts[0],
+                            "memory_mb": parts[1] if len(parts) > 1 else "",
+                            "driver": parts[2] if len(parts) > 2 else "",
+                            "vendor": "nvidia",
+                        })
+            except Exception:
+                logger.debug("[gpu] nvidia-smi query failed")
 
         if gpus:
             return gpus
 
-        # Windows: WMI via pywin32
+        # Windows: WMI via pywin32 (COM apartments require per-thread init)
         if sys.platform == "win32":
+            pythoncom = None
+            com_initialized = False
+            try:
+                import pythoncom as _pythoncom
+
+                pythoncom = _pythoncom
+                _pythoncom.CoInitialize()
+                com_initialized = True
+            except Exception as exc:
+                logger.debug("[gpu] CoInitialize skipped: %s", exc)
             try:
                 import win32com.client
+
                 wmi = win32com.client.Dispatch("WbemScripting.SWbemLocator")
                 svc = wmi.ConnectServer(".", "root\\cimv2")
                 for gpu in svc.ExecQuery("SELECT Name,AdapterRAM,DriverVersion FROM Win32_VideoController"):
@@ -88,6 +102,12 @@ class GPUInfoProvider(DeviceProvider):
                     })
             except Exception:
                 logger.debug("exception suppressed", exc_info=True)
+            finally:
+                if com_initialized and pythoncom is not None:
+                    try:
+                        pythoncom.CoUninitialize()
+                    except Exception as exc:
+                        logger.debug("[gpu] CoUninitialize failed: %s", exc)
 
             return gpus
 

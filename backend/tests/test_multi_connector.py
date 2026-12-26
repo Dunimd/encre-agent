@@ -51,12 +51,12 @@ import pytest
 
 from encre import config_store
 from encre.config import EncreConfig
-from encre.gateway.config import Platform, PlatformConfig
-from encre.gateway.platform_registry import PlatformEntry, platform_registry
-from encre.gateway.run import GatewayRunner, _export_adapter_env
-from encre.protocol.handlers.base import HandlerBase
-from encre.protocol.session_router import EventRouter
-from encre.server.session_manager import SessionManager
+from encre_agent.gateway.config import Platform, PlatformConfig
+from encre_agent.gateway.platform_registry import PlatformEntry, platform_registry
+from encre_agent.gateway.run import GatewayRunner, _export_adapter_env
+from encre_agent.protocol.handlers.base import HandlerBase
+from encre_agent.protocol.session_router import EventRouter
+from encre_agent.server.session_manager import SessionManager
 
 
 # ---- Shared fixtures and helpers --------------------------------------------

@@ -347,7 +347,7 @@ class TestSpecDataRouting:
             tuple: the handler and the list of ``(msg_type, kwargs)`` frames
                 it sent.
         """
-        from encre.transport.ws import EncreWSHandler
+        from encre_agent.transport.ws import EncreWSHandler
         handler = EncreWSHandler.__new__(EncreWSHandler)
         handler._manager = MagicMock()  # type: ignore[assignment]
         sent: list[tuple[str, dict]] = []
@@ -499,7 +499,7 @@ class TestFixedModeDrives:
     def _ensure(loop, mode: str, prompt: str = "") -> dict | None:
         from types import SimpleNamespace
 
-        from encre.protocol.handlers.base import HandlerBase
+        from encre_agent.protocol.handlers.base import HandlerBase
 
         handler = object.__new__(HandlerBase)
         session = SimpleNamespace(agent=SimpleNamespace(loop=loop, config=loop.config))
@@ -547,7 +547,7 @@ class TestSessionReadyModeBinding:
     def _payload(loop, metadata: dict) -> dict:
         from types import SimpleNamespace
 
-        from encre.protocol.handlers.base import HandlerBase
+        from encre_agent.protocol.handlers.base import HandlerBase
 
         handler = object.__new__(HandlerBase)
         loop.session.metadata.update(metadata)
@@ -599,7 +599,7 @@ class TestPauseDoesNotStopTheSession:
 
         src = (
             Path(__file__).resolve().parents[2]
-            / "core" / "encre" / "protocol" / "handlers" / "permissions.py"
+            / "core" / "encre_agent" / "protocol" / "handlers" / "permissions.py"
         ).read_text(encoding="utf-8")
         start = src.index("async def _h_set_mode_run_state")
         end = src.index("async def _h_set_cdp_url", start)
@@ -630,7 +630,7 @@ def test_unsent_mode_is_discarded_until_a_run_starts():
     """
     from types import SimpleNamespace
 
-    from encre.protocol.handlers.base import HandlerBase
+    from encre_agent.protocol.handlers.base import HandlerBase
 
     loop = _make_loop()
     loop.set_mode("goal")

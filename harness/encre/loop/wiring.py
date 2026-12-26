@@ -49,7 +49,8 @@ from encre.compact.engine import CompactEngine
 from encre.compact.pipeline import CompactionPipeline
 from encre.config import EncreConfig
 from encre.context_compiler import ContextCompiler
-from encre.contracts.ports import EventPort
+from encre.contracts.events import new_envelope
+from encre.contracts.ports import EventPort, MemoryPort, ModelPort, ToolPort
 from encre.delegation import DelegationEngine
 from encre.events import BusEventPort, EventSourcedBus, EventStream
 from encre.execution import get_execution_kernel
@@ -80,6 +81,7 @@ from encre.loop.turn_state.state import LoopTurnState
 from encre.loop.working_set import WorkingSetManager
 from encre.modes.mode_manager import ModeManager
 from encre.modes.mode_profiles import AgentMode, get_mode_profile
+from encre.plugins.registry import get_shared_plugin_registry_raw as _get_shared_plugin_registry_raw
 from encre.prompts.base import EncrePromptTemplate
 from encre.recovery import IdempotencyLedger, RecoveryEngine
 from encre.rollback import EncreRollbackGit
@@ -164,7 +166,7 @@ class _LoopWiringMixin:
         """
         self.config = config
         self.session = session
-        self.tool_registry = tool_registry or ToolRegistry()
+        self.tool_registry: ToolPort = tool_registry or ToolRegistry()
         self.discovery = ToolDiscovery(self.tool_registry)
         self.hook_system = hook_system or EncreHookSystem()
         self.memory_system = memory_system
@@ -572,6 +574,10 @@ class _LoopWiringMixin:
         self.events: EventPort = BusEventPort(self.event_bus, session_id=session_id)
         self.telemetry_subscriber = TelemetrySubscriber(self.telemetry)
         self.telemetry_subscriber.attach(self.event_bus)
+        from encre.telemetry.spans import TelemetrySpanSubscriber
+
+        self.telemetry_span_subscriber = TelemetrySpanSubscriber()
+        self.telemetry_span_subscriber.attach(self.event_bus)
         self.event_bus.on("pre_model_request", self._emit_pre_model_request_hook)
         # ── Plugin activation-event bridge (lazy plugins) ──
         # Plugins declaring ``activation_events`` stay dormant at startup
@@ -625,12 +631,42 @@ class _LoopWiringMixin:
         self._last_reflow_record_count: int = -1
         self._wire_policy_reflow()
 
+        # ── Structured output run state (SPEC H.1) ──
+        self._active_output_schema: dict[str, Any] | None = None
+        self.last_structured_output: Any = None
+        self.structured_text_override: str = ""
+
         # ── Pluggable phase pipeline (P1.1) ──
         # The registry holding every pipeline phase; the runner iterates it
         # instead of a hard-coded call sequence.  Built last so every
         # collaborator the phase adapters reach through the loop exists.
         self.phase_registry: PhaseRegistry | None = None
         self._wire_phase_registry()
+
+    def _get_model_port(
+        self,
+        backend: Any = None,
+        *,
+        model_info: Any = None,
+        model_name: str = "",
+    ) -> ModelPort:
+        """Return the ``ModelPort`` gateway used by model-calling phases.
+
+        Single construction point for the loop's model gateway so phases
+        depend on ``ModelPort`` rather than instantiating ``ModelGateway``
+        themselves.
+        """
+        from encre.model_gateway import ModelGateway
+
+        b = backend if backend is not None else self.backend
+        return ModelGateway(
+            b,
+            model_info=model_info,
+            config=self.config,
+            budget=getattr(self, "_model_budget", None),
+            recorder=getattr(self, "_model_recorder", None),
+            model_name=model_name,
+        )
 
     def _session_store_key(self) -> str:
         """Return the durable directory key owning this loop's sidecars."""
@@ -691,7 +727,7 @@ class _LoopWiringMixin:
 
         The reflow reads the feedback learner's corrections, compiles the ones
         that express a *permission* preference into tightening-only policies,
-        persists them (encrypted, via :mod:`encre.secure_io`) and pushes them
+        persists them (encrypted, via :mod:`encre_agent.secure_io`) and pushes them
         into the Rust permission engine.  Building it here -- after both the
         feedback learner and the event backbone exist -- is what makes the
         learner's corrections take effect as real authorization decisions; the
@@ -756,10 +792,6 @@ class _LoopWiringMixin:
         try:
             # Raw accessor: never trigger plugin discovery from here (in
             # deferred-load mode the lazy pool is simply empty -> no-op).
-            from encre.kernel.services import (
-                shared_plugin_registry_raw as _get_shared_plugin_registry_raw,
-            )
-
             registry = _get_shared_plugin_registry_raw()
             if registry is None:
                 return []
@@ -779,10 +811,6 @@ class _LoopWiringMixin:
         action separately unlocks them for its session through discovery.
         """
         try:
-            from encre.kernel.services import (
-                shared_plugin_registry_raw as _get_shared_plugin_registry_raw,
-            )
-
             registry = _get_shared_plugin_registry_raw()
             if registry is None:
                 return
@@ -1167,7 +1195,8 @@ class _LoopWiringMixin:
                     "run_id": str(getattr(artifact, "run_id", "") or ""),
                 },
             )
-            self.memory_layers.store(entry)
+            memory_port: MemoryPort = self.memory_layers
+            memory_port.store(entry)
         except Exception:
             logger.warning(
                 "[wiring] lesson-node write failed for promoted skill",
@@ -1264,10 +1293,14 @@ class _LoopWiringMixin:
 
         session_id = getattr(self.session, "id", "") or ""
         try:
-            self.event_bus.publish(
-                KIND_CONFIG_RELOADED,
-                session_id=session_id,
-                payload=report.to_payload(),
+            if hasattr(self.events, "set_session_id"):
+                self.events.set_session_id(session_id)
+            self.events.publish(
+                new_envelope(
+                    KIND_CONFIG_RELOADED,
+                    session_id=session_id,
+                    payload=report.to_payload(),
+                )
             )
         except Exception:
             logger.warning("[reload] ledger publish failed", exc_info=True)

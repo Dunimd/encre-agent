@@ -41,41 +41,14 @@ calls made by the ``smtplib`` and ``imaplib`` standard library modules.
 """
 
 import asyncio
-import email
-import imaplib
 import json
-import smtplib
-from email.header import decode_header
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from email.utils import formataddr, parsedate_to_datetime
+from email.utils import formataddr
 from typing import Any
 
+from encre.pluginapi.system import imap_fetch_messages, imap_list_folders, smtp_send_message
 from encre.pluginapi.tools import build_tool
-
-
-def _decode_mime(s: str | None) -> str:
-    """Decode a MIME-encoded email header string into readable text.
-
-    Email headers (Subject, From, etc.) may be encoded in RFC 2047
-    format with non-ASCII characters. This function decodes them back
-    to plain text, falling back to UTF-8 when the charset is not
-    specified.
-
-    Args:
-        s: The MIME-encoded header string, or ``None``.
-
-    Returns:
-        The decoded string, or an empty string if the input is
-        ``None`` or empty.
-    """
-    if not s:
-        return ""
-    parts = decode_header(s)
-    return "".join(
-        part.decode(charset or "utf-8", errors="replace") if isinstance(part, bytes) else part
-        for part, charset in parts
-    )
 
 
 async def _email_execute(**kwargs: Any) -> str:
@@ -171,11 +144,10 @@ async def _email_execute(**kwargs: Any) -> str:
                 A success message or an error description.
             """
             try:
-                with smtplib.SMTP(host, port, timeout=30) as server:
-                    if use_tls:
-                        server.starttls()
-                    server.login(username, password)
-                    server.sendmail(username, recipients, msg.as_string())
+                smtp_send_message(
+                    host, port, username, password, recipients, msg.as_string(),
+                    use_tls=use_tls, timeout=30,
+                )
                 return "Email sent successfully"
             except Exception as e:
                 return f"Failed to send email: {e}"
@@ -211,45 +183,12 @@ async def _email_execute(**kwargs: Any) -> str:
                 error message.
             """
             try:
-                conn = imaplib.IMAP4_SSL(host, timeout=30)
-                conn.login(username, password)
-                conn.select(folder, readonly=not mark_seen)
-                _, data = conn.search(None, "ALL")
-                if not data or not data[0]:
-                    conn.logout()
+                results = imap_fetch_messages(
+                    host, username, password, folder, max_emails, mark_seen,
+                    criteria="ALL", include_body=True, timeout=30,
+                )
+                if results is None:
                     return "No emails found"
-                # Take only the most recent N messages from the
-                # message ID list.
-                msg_ids = data[0].split()[-max_emails:]
-                results = []
-                for mid in reversed(msg_ids):
-                    _, msg_data = conn.fetch(mid, "(RFC822)")
-                    if not msg_data or msg_data[0] is None:
-                        continue
-                    raw_email = msg_data[0][1]
-                    em = email.message_from_bytes(raw_email)
-                    subject = _decode_mime(em["Subject"])
-                    sender = _decode_mime(em["From"])
-                    date = str(parsedate_to_datetime(em["Date"]) if em["Date"] else "")
-                    body_text = ""
-                    if em.is_multipart():
-                        for part in em.walk():
-                            if part.get_content_type() == "text/plain":
-                                payload = part.get_payload(decode=True)
-                                if payload:
-                                    body_text = payload.decode("utf-8", errors="replace")[:2000]
-                                    break
-                    else:
-                        payload = em.get_payload(decode=True)
-                        if payload:
-                            body_text = payload.decode("utf-8", errors="replace")[:2000]
-                    results.append({
-                        "subject": subject,
-                        "from": sender,
-                        "date": date,
-                        "body_preview": body_text[:500],
-                    })
-                conn.logout()
                 return json.dumps(results, ensure_ascii=False, indent=2)
             except Exception as e:
                 return f"Failed to read emails: {e}"
@@ -283,27 +222,12 @@ async def _email_execute(**kwargs: Any) -> str:
                 error message.
             """
             try:
-                conn = imaplib.IMAP4_SSL(host, timeout=30)
-                conn.login(username, password)
-                conn.select(folder, readonly=True)
-                _, data = conn.search(None, criteria)
-                if not data or not data[0]:
-                    conn.logout()
+                results = imap_fetch_messages(
+                    host, username, password, folder, max_results, False,
+                    criteria=criteria, include_body=False, timeout=30,
+                )
+                if results is None:
                     return "No emails matching criteria"
-                msg_ids = data[0].split()[-max_results:]
-                results = []
-                for mid in reversed(msg_ids):
-                    _, msg_data = conn.fetch(mid, "(RFC822)")
-                    if not msg_data or msg_data[0] is None:
-                        continue
-                    raw_email = msg_data[0][1]
-                    em = email.message_from_bytes(raw_email)
-                    results.append({
-                        "subject": _decode_mime(em["Subject"]),
-                        "from": _decode_mime(em["From"]),
-                        "date": str(parsedate_to_datetime(em["Date"]) if em["Date"] else ""),
-                    })
-                conn.logout()
                 return json.dumps(results, ensure_ascii=False, indent=2)
             except Exception as e:
                 return f"Failed to search emails: {e}"
@@ -324,28 +248,14 @@ async def _email_execute(**kwargs: Any) -> str:
             """List IMAP folders in a thread executor.
 
             Connects to the IMAP server via SSL, logs in, and
-            retrieves the list of available folders. The IMAP LIST
-            command returns a quoted string for each folder path; this
-            function parses out the folder name portion.
+            retrieves the list of available folders.
 
             Returns:
                 A JSON string containing the folder names, or an
                 error message.
             """
             try:
-                conn = imaplib.IMAP4_SSL(host, timeout=30)
-                conn.login(username, password)
-                _, folders = conn.list()
-                conn.logout()
-                names = []
-                for folder_data in (folders or []):
-                    # IMAP LIST returns entries like:
-                    #  * LIST (\HasNoChildren) "/" "INBOX"
-                    # We extract the quoted folder name after the
-                    # delimiter.
-                    parts = folder_data.decode().split(' "/" ')
-                    if len(parts) == 2:
-                        names.append(parts[1].strip('"'))
+                names = imap_list_folders(host, username, password, timeout=30)
                 return json.dumps(names, ensure_ascii=False, indent=2)
             except Exception as e:
                 return f"Failed to list folders: {e}"

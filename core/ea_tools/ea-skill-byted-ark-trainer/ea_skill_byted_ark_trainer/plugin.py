@@ -36,10 +36,10 @@ implementation detail: callers must obtain instances through
 ``create_plugin()`` rather than constructing the class themselves.
 """
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """
     Construct the plugin instance handed to the Encre Agent plugin loader.
 
@@ -53,34 +53,9 @@ def create_plugin() -> EncrePlugin:
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """
-    Internal plugin implementation for the ``ea-skill-byted-ark-trainer`` skill.
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-byted-ark-trainer."""
 
-    Extends `EncrePlugin` and declares a `PluginManifest` as a class attribute.
-    The manifest records the skill's identity, version, engine constraints,
-    and the ``byted-ark-trainer`` skill it ships, which is what the loader
-    uses to wire the skill into a running gateway.
-
-    The leading underscore signals that the class should not be subclassed or
-    instantiated outside of ``create_plugin()``.
-    """
-
-    manifest = PluginManifest(
-        name="ea-skill-byted-ark-trainer",
-        display_name="Byted Ark Trainer",
-        icon="assets/icon.svg",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: byted-ark-trainer.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "ai"],
-        provides_skills=["byted-ark-trainer"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-byted-ark-trainer'
+    display_name = 'Byted Ark Trainer'
+    category = 'ai'

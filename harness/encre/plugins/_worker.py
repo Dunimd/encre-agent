@@ -53,6 +53,10 @@ import traceback
 from pathlib import Path
 from typing import Any
 
+from encre.logging_config import get_logger
+
+logger = get_logger(__name__)
+
 
 def _log_stderr(msg: str) -> None:
     sys.stderr.write(f"[ea-worker] {msg}\n")
@@ -117,8 +121,8 @@ def _encre_paths() -> list[str]:
             text = str(entry or "")
             if text and os.path.isdir(text):
                 found.append(text)
-    except Exception:  # noqa: BLE001 - never fail the worker over this
-        pass
+    except Exception as exc:  # noqa: BLE001 - never fail the worker over this
+        logger.debug("worker initial sys.path scan skipped entry: %s", exc)
     for entry in (os.environ.get("PYTHONPATH") or "").split(os.pathsep):
         if entry and os.path.isdir(entry):
             found.append(entry)
@@ -136,6 +140,12 @@ def _static_read_roots() -> list[str]:
     import sysconfig
 
     here = os.path.dirname(os.path.abspath(__file__))
+    try:
+        import encre as _encre
+
+        encre_pkg_dirs = [str(p) for p in getattr(_encre, "__path__", []) if str(p) and os.path.isdir(str(p))]
+    except ImportError:
+        encre_pkg_dirs = []
     interpreter: list[str] = []
     for value in (
         sys.prefix,
@@ -148,6 +158,7 @@ def _static_read_roots() -> list[str]:
         # ``harness/``; both halves must stay readable for ``import
         # encre.pluginapi`` to resolve inside the worker.
         os.path.dirname(here),
+        *encre_pkg_dirs,
     ):
         if value:
             interpreter.append(value)
@@ -195,7 +206,9 @@ def _install_resource_audit() -> None:
 
     import socket as _socket
 
-    from encre import native as _native
+    from encre import native_api as _native
+    from encre.plugins import _worker_io_policy as _io_policy
+    from encre.sandbox import guard as _guard
 
     static_roots = tuple(os.path.normcase(p).rstrip("\\/") + os.sep for p in _static_read_roots())
 
@@ -212,27 +225,27 @@ def _install_resource_audit() -> None:
             )
 
     def _check_file(path: str, write: bool) -> None:
-        absolute = os.path.abspath(path)
-        if not write and os.path.normcase(absolute).startswith(static_roots):
-            return
-        # The engine compares globs literally, so hand it the real casing: a
-        # lowercased path would miss a grant such as ``D:\Notes\**``.
-        _enforce("file_write" if write else "file_read", absolute)
+        _io_policy.check_file(
+            path,
+            write,
+            static_roots=static_roots,
+            enforce=_enforce,
+            guard=_guard,
+        )
 
     def _is_socket(obj: Any) -> bool:
         return isinstance(obj, _socket.socket)
 
-    def _hook(event: str, args: tuple) -> None:
-        if event == "open":
-            path, mode = args[0], args[1]
-            if isinstance(path, (str, bytes)) and isinstance(mode, str):
-                _check_file(os.fsdecode(path), any(c in mode for c in "wax+"))
-        elif event == "os.open":
-            path, flags = args[0], args[1]
-            if isinstance(path, (str, bytes)) and isinstance(flags, int):
-                write_flags = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND
-                _check_file(os.fsdecode(path), bool(flags & write_flags))
-        elif event in ("socket.connect", "socket.bind"):
+    def _hook_body(event: str, args: tuple) -> None:
+        if _io_policy.handle_worker_event(
+            event,
+            args,
+            check_file=_check_file,
+            enforce=_enforce,
+            guard=_guard,
+        ):
+            return
+        if event in ("socket.connect", "socket.bind"):
             sock, address = args[0], args[1]
             if not _is_socket(sock) or sock.family not in (_socket.AF_INET, _socket.AF_INET6):
                 return
@@ -240,33 +253,46 @@ def _install_resource_audit() -> None:
                 return
             endpoint = f"{address[0]}:{address[1]}"
             _enforce("network" if event == "socket.connect" else "network_listen", endpoint)
-        elif event == "subprocess.Popen":
-            # Audit args are ``(executable, args, cwd, env)``.  ``executable``
-            # is ``None`` unless the caller passed ``executable=`` explicitly
-            # (it is for ``subprocess.run([...])``), so the real program name
-            # comes from the argv sequence, which may be a list or a raw
-            # command string.
-            program = args[0]
-            if program is None and len(args) > 1:
-                argv = args[1]
-                if isinstance(argv, (list, tuple)) and argv:
-                    program = argv[0]
-                elif isinstance(argv, (str, bytes)):
-                    text = os.fsdecode(argv).strip()
-                    program = text.split()[0] if text else None
-            if isinstance(program, (str, bytes)):
-                _enforce("process_spawn", os.fsdecode(program))
-        elif event in ("os.exec", "os.posix_spawn", "os.spawn"):
-            program = args[0]
-            if isinstance(program, (str, bytes)):
-                _enforce("process_spawn", os.fsdecode(program))
-        elif event == "os.system":
-            command = str(args[0]).strip()
-            tokens = command.split()
-            if tokens:
-                _enforce("process_spawn", tokens[0])
+
+    def _hook(event: str, args: tuple) -> None:
+        if not _io_policy.hook_enter():
+            return
+        try:
+            _hook_body(event, args)
+        finally:
+            _io_policy.hook_exit()
 
     sys.addaudithook(_hook)
+
+
+def _effective_engine_grants(grants: dict[str, Any]) -> dict[str, Any]:
+    """Augment engine file grants with pkg (read) and private data dir (read/write)."""
+    from encre.capabilities.fs import is_safe_plugin_write_root
+
+    merged = dict(grants or {})
+    pkg_dir = os.environ.get("ENCRE_PLUGIN_PKG_DIR", "").strip() or os.getcwd()
+    plugin_name = _ACTIVE_PLUGIN or os.environ.get("ENCRE_PLUGIN_NAME", "").strip()
+    data_dir = os.environ.get("ENCRE_PLUGIN_DATA_DIR", "").strip()
+    if not data_dir and plugin_name:
+        from encre.plugins.state import plugin_data_dir
+
+        data_dir = str(plugin_data_dir(plugin_name))
+    read_extra = [d for d in (pkg_dir, data_dir) if d]
+    write_extra = [d for d in (data_dir,) if d]
+    for key in ("file_read", "file_write"):
+        values = [str(v) for v in (merged.get(key) or []) if str(v).strip()]
+        if key == "file_write":
+            values = [
+                v for v in values
+                if is_safe_plugin_write_root(v.split("*", 1)[0].rstrip("/\\") or v, own_data_dir=data_dir)
+                or v.split("*", 1)[0].rstrip("/\\") == data_dir
+            ]
+        for directory in (read_extra if key == "file_read" else write_extra):
+            for entry in (directory, f"{directory}/**"):
+                if entry not in values:
+                    values.append(entry)
+        merged[key] = values
+    return merged
 
 
 def _deploy_startup_grants() -> None:
@@ -278,35 +304,156 @@ def _deploy_startup_grants() -> None:
     """
     global _ACTIVE_PLUGIN
     name = os.environ.get("ENCRE_PLUGIN_NAME", "").strip()
-    if not name:
-        return
-    _ACTIVE_PLUGIN = name
+    if name:
+        _ACTIVE_PLUGIN = name
+    raw = os.environ.get("ENCRE_PLUGIN_RESOURCES", "")
+    grants: dict[str, Any] = {}
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                grants = parsed
+        except (TypeError, ValueError) as exc:
+            _log_stderr(f"invalid ENCRE_PLUGIN_RESOURCES at startup: {exc}")
+    effective = _effective_engine_grants(grants)
+    if name:
+        from encre import native_api as _native
+
+        _native.permission_set_plugin_resources(
+            name, json.dumps(effective, ensure_ascii=False)
+        )
+        _install_resource_audit()
+
+
+def _guard_policy_kwargs() -> dict[str, Any]:
+    """Build ``guard.use_policy`` kwargs for this worker's plugin from env/grants."""
+    from types import SimpleNamespace
+
+    from encre.plugins._transport_part import guard_policy_kwargs_for
+
+    plugin_name = _ACTIVE_PLUGIN or os.environ.get("ENCRE_PLUGIN_NAME", "").strip()
+    pkg_dir = os.environ.get("ENCRE_PLUGIN_PKG_DIR", "").strip() or os.getcwd()
+    grants_raw: Any = {}
     raw = os.environ.get("ENCRE_PLUGIN_RESOURCES", "")
     if raw:
-        if not isinstance(raw, str):
-            raw = json.dumps(raw, ensure_ascii=False)
-        from encre import native as _native
+        try:
+            grants_raw = json.loads(raw)
+        except (TypeError, ValueError) as exc:
+            _log_stderr(f"invalid ENCRE_PLUGIN_RESOURCES ignored: {exc}")
+            grants_raw = {}
+    if not isinstance(grants_raw, dict):
+        grants_raw = {}
+    state_dir = os.environ.get("ENCRE_PLUGIN_DATA_DIR", "").strip()
+    if not state_dir and plugin_name:
+        from encre.plugins.state import plugin_data_dir
 
-        _native.permission_set_plugin_resources(name, raw)
-    _install_resource_audit()
+        state_dir = str(plugin_data_dir(plugin_name))
+    merged_resources = dict(grants_raw)
+    write_list = list(merged_resources.get("file_write") or [])
+    if state_dir and state_dir not in write_list:
+        write_list.append(state_dir)
+    merged_resources["file_write"] = write_list
+    pseudo_manifest = SimpleNamespace(
+        name=plugin_name,
+        pkg_dir=pkg_dir,
+        permissions=[],
+        resources=merged_resources,
+    )
+    kwargs = guard_policy_kwargs_for(pseudo_manifest, plugin_name)
+    if state_dir and state_dir not in kwargs["writable_roots"]:
+        kwargs["writable_roots"] = [state_dir, *kwargs["writable_roots"]]
+    return kwargs
+
+
+@contextlib.contextmanager
+def _plugin_guard_scope():
+    from encre.sandbox import guard
+
+    with guard.use_policy(**_guard_policy_kwargs()):
+        yield
+
+
+def _resolve_plugin_module(module_path: str, module_file: str, pkg_root: Path) -> Any:
+    import importlib
+    import importlib.util
+
+    pkg_str = str(pkg_root)
+    if pkg_str not in sys.path:
+        sys.path.insert(0, pkg_str)
+    elif sys.path[0] != pkg_str:
+        sys.path.remove(pkg_str)
+        sys.path.insert(0, pkg_str)
+    if module_path and all(part.isidentifier() for part in module_path.split(".")):
+        return importlib.import_module(module_path)
+    if not module_file:
+        raise RuntimeError(f"cannot import module {module_path!r} without module_file")
+    candidate = (pkg_root / module_file).resolve()
+    if candidate != pkg_root and pkg_root not in candidate.parents:
+        raise RuntimeError(f"module_file escapes package directory: {module_file!r}")
+    if not candidate.is_file():
+        raise RuntimeError(f"plugin module file not found: {candidate}")
+    if candidate.name == "__init__.py":
+        pkg_name = candidate.parent.name
+        if not pkg_name.isidentifier():
+            pkg_name = "encre_worker_plugin_pkg"
+        parent_dir = str(candidate.parent.parent)
+        if parent_dir not in sys.path:
+            sys.path.insert(0, parent_dir)
+        spec = importlib.util.spec_from_file_location(
+            pkg_name, str(candidate), submodule_search_locations=[str(candidate.parent)]
+        )
+    else:
+        rel_parts = list(candidate.relative_to(pkg_root).parts)
+        rel_parts[-1] = Path(rel_parts[-1]).stem
+        if all(part.isidentifier() for part in rel_parts):
+            return importlib.import_module(".".join(rel_parts))
+        spec = importlib.util.spec_from_file_location("encre_worker_plugin", str(candidate))
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot build module spec for {candidate}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _instantiate_from_module(module: Any, attr: str) -> Any:
+    from encre.plugins.types import EncrePlugin
+
+    if attr:
+        explicit = getattr(module, attr, None)
+        if explicit is not None:
+            return explicit() if callable(explicit) else explicit
+        _log_stderr(f"declared factory attribute {attr!r} missing; trying plugin auto-discovery")
+    factory = getattr(module, "create_plugin", None)
+    if callable(factory):
+        return factory()
+    for name in dir(module):
+        value = getattr(module, name)
+        if isinstance(value, type) and issubclass(value, EncrePlugin) and value is not EncrePlugin:
+            return value()
+    for name in dir(module):
+        value = getattr(module, name)
+        if isinstance(value, EncrePlugin):
+            return value
+    raise RuntimeError("module defines no create_plugin(), EncrePlugin subclass, or instance")
 
 
 def _load_plugin() -> Any:
+    """Import and instantiate the plugin inside the worker guard scope."""
     target = os.environ.get("ENCRE_PLUGIN_FACTORY", "")
-    if not target:
+    if not target and not os.environ.get("ENCRE_PLUGIN_MODULE_FILE", ""):
         raise RuntimeError("ENCRE_PLUGIN_FACTORY env var not set")
     module_path, _, attr = target.partition(":")
-    # Defence in depth: the factory target is a dotted import path, never a
-    # filesystem path or a package-relative trick — reject anything that
-    # importlib would resolve outside normal module naming.
-    if not module_path or not all(part.isidentifier() for part in module_path.split(".")):
+    if module_path and not all(part.isidentifier() for part in module_path.split(".")):
         raise RuntimeError(f"invalid ENCRE_PLUGIN_FACTORY target: {target!r}")
-    import importlib
-    module = importlib.import_module(module_path)
-    factory = getattr(module, attr) if attr else module
-    if callable(factory):
-        return factory()
-    return factory
+    pkg_root = Path(os.environ.get("ENCRE_PLUGIN_PKG_DIR", "") or os.getcwd()).resolve()
+    module_file = os.environ.get("ENCRE_PLUGIN_MODULE_FILE", "").strip()
+    with _plugin_guard_scope():
+        module = _resolve_plugin_module(module_path, module_file, pkg_root)
+        plugin = _instantiate_from_module(module, attr)
+        if getattr(plugin, "manifest", None) is not None and not getattr(plugin.manifest, "pkg_dir", ""):
+            plugin.manifest.pkg_dir = str(pkg_root)
+        return plugin
 
 
 def _serialise_tool(tool: Any) -> dict[str, Any]:
@@ -458,35 +605,42 @@ async def _handle_method(
     if method == "activate":
         global _ACTIVE_PLUGIN
         plugin_name = str(params.get("plugin", "") or "")
+        if plugin_name:
+            _ACTIVE_PLUGIN = plugin_name
         # Deploy the manifest resource grants into this process's own
         # permission-engine instance BEFORE the plugin can run any code, so
         # the controlled ``resources`` API arbitrates identically to a
         # local plugin.  Fail-closed: an unusable native core aborts
         # activation.
         grants = params.get("resources")
-        if plugin_name and isinstance(grants, dict):
-            from encre import native as _native
-
-            _native.permission_set_plugin_resources(
-                plugin_name,
-                grants if isinstance(grants, str) else json.dumps(grants, ensure_ascii=False),
-            )
         if plugin_name:
-            _ACTIVE_PLUGIN = plugin_name
+            from encre import native_api as _native
+
+            effective_grants = _effective_engine_grants(grants if isinstance(grants, dict) else {})
+            _native.permission_set_plugin_resources(
+                plugin_name, json.dumps(effective_grants, ensure_ascii=False)
+            )
         _install_resource_audit()
         context = _build_worker_context(plugin_name)
-        plugin.on_activate(context)
+        with _plugin_guard_scope():
+            cb_result = plugin.on_activate(context)
+            if inspect.isawaitable(cb_result):
+                await cb_result
         state["context"] = context
         state["activated"] = True
         return {"ok": True, "unsupported": list(context._unsupported)}
 
     if method == "deactivate":
-        plugin.on_deactivate()
+        with _plugin_guard_scope():
+            cb_result = plugin.on_deactivate()
+            if inspect.isawaitable(cb_result):
+                await cb_result
         state["activated"] = False
         return True
 
     if method == "get_tools":
-        tools = list(plugin.get_tools())
+        with _plugin_guard_scope():
+            tools = list(plugin.get_tools())
         context = state.get("context")
         if context is not None:
             known = {getattr(t, "name", None) for t in tools}
@@ -496,50 +650,57 @@ async def _handle_method(
         return [_serialise_tool(t) for t in tools]
 
     if method == "get_skills":
-        return [_serialise_skill(s) for s in plugin.get_skills()]
+        with _plugin_guard_scope():
+            skills = list(plugin.get_skills())
+        return [_serialise_skill(s) for s in skills]
 
     if method == "get_hooks":
-        return [_serialise_hook(et, h) for et, h in plugin.get_hooks()]
+        with _plugin_guard_scope():
+            hooks = list(plugin.get_hooks())
+        return [_serialise_hook(et, h) for et, h in hooks]
 
     if method == "get_skill_prompt":
         name = params.get("name", "")
         args = params.get("args")
         ctx = params.get("context") or {}
-        for skill in plugin.get_skills():
-            if getattr(skill, "name", None) == name:
-                fn = getattr(skill, "get_prompt_for_command", None)
-                if not callable(fn):
-                    raise RuntimeError(f"Skill '{name}' has no prompt renderer")
-                result = fn(args, ctx)
-                if inspect.isawaitable(result):
-                    result = await result
-                return result
+        with _plugin_guard_scope():
+            for skill in plugin.get_skills():
+                if getattr(skill, "name", None) == name:
+                    fn = getattr(skill, "get_prompt_for_command", None)
+                    if not callable(fn):
+                        raise RuntimeError(f"Skill '{name}' has no prompt renderer")
+                    result = fn(args, ctx)
+                    if inspect.isawaitable(result):
+                        result = await result
+                    return result
         raise RuntimeError(f"Skill '{name}' not found in subprocess plugin")
 
     if method == "execute_hook":
         event_type = params.get("event_type", "")
         args = params.get("args", [])
         kwargs = params.get("kwargs", {})
-        for et, handler in plugin.get_hooks():
-            if et == event_type:
-                result = handler(*args, **kwargs)
-                if inspect.isawaitable(result):
-                    result = await result
-                return result
+        with _plugin_guard_scope():
+            for et, handler in plugin.get_hooks():
+                if et == event_type:
+                    result = handler(*args, **kwargs)
+                    if inspect.isawaitable(result):
+                        result = await result
+                    return result
         raise RuntimeError(f"Hook '{event_type}' not found in subprocess plugin")
 
     if method == "execute_tool":
         name = params.get("name", "")
         args = params.get("args", {})
-        for tool in plugin.get_tools():
-            if getattr(tool, "name", None) == name:
-                result = tool.execute(**args)
-                # Tool ``execute`` callables are async; drive the coroutine
-                # to completion, otherwise the awaiting object itself gets
-                # serialised as a "<coroutine object ...>" string.
-                if inspect.isawaitable(result):
-                    result = await result
-                return result
+        with _plugin_guard_scope():
+            for tool in plugin.get_tools():
+                if getattr(tool, "name", None) == name:
+                    result = tool.execute(**args)
+                    # Tool ``execute`` callables are async; drive the coroutine
+                    # to completion, otherwise the awaiting object itself gets
+                    # serialised as a "<coroutine object ...>" string.
+                    if inspect.isawaitable(result):
+                        result = await result
+                    return result
         raise RuntimeError(f"Tool '{name}' not found in subprocess plugin")
 
     raise RuntimeError(f"Unknown method: {method}")
@@ -591,7 +752,8 @@ async def main() -> None:
 
     if state.get("activated"):
         with contextlib.suppress(Exception):
-            plugin.on_deactivate()
+            with _plugin_guard_scope():
+                plugin.on_deactivate()
 
 
 if __name__ == "__main__":

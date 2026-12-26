@@ -26,7 +26,7 @@
  *
  * A plugin ships its files inside its package directory and the backend
  * serves them at `/plugin-assets/<plugin>/<relpath>` (see
- * `encre.server.app.EncreServer._serve_plugin_asset`). The renderer
+ * `encre_agent.server.app.EncreServer._serve_plugin_asset`). The renderer
  * reaches them through the `plugin-asset://` scheme, handled in the main
  * process, so it never opens a plaintext HTTP channel to Python itself.  Every surface
  * that names a plugin — the market card, the fault card, a plugin-contributed

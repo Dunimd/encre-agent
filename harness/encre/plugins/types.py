@@ -264,13 +264,27 @@ class PluginManifest:
     #: positional construction order of every existing field is unchanged.
     hidden: bool = False
 
+    #: Require an OS-level sandbox (AppContainer / Landlock / macOS sandbox)
+    #: for process-transport workers.  ``allow_unisolated`` alone never
+    #: overrides ``require_isolation=True``.
+    require_isolation: bool = True
+    #: Explicit opt-in to an unconfined subprocess when native isolation is
+    #: unavailable.  Only takes effect together with ``require_isolation=False``.
+    allow_unisolated: bool = False
+    #: Optional package-relative Python entry file (e.g. ``"plugin.py"``) so a
+    #: process worker can load code from a directory whose name is not a valid
+    #: Python identifier (such as ``ea-tool-foo``).
+    module_file: str = ""
+
     def resources_payload(self) -> str:
         """Compile the ``resources`` grants into the engine payload (JSON).
 
         Single source of truth shared by the parent-process engine push and
-        the subprocess transport: the plugin's own package directory and its
-        ``context.data_dir`` are implicitly granted for read and write,
-        everything else is fail-closed from ``[tool.ea.resources]``.
+        the subprocess transport: package sources and ``context.data_dir``
+        are readable, but only the plugin's private ``plugin_data`` directory
+        is implicitly writable (never its code directory or host control
+        directories).  Declared ``file_write`` patterns are filtered through
+        the shared safe-root floor.
         """
         grants = self.resources if isinstance(self.resources, dict) else {}
 
@@ -281,26 +295,40 @@ class PluginManifest:
             return [str(item) for item in raw if str(item).strip()]
 
         file_read = _strings("file_read")
-        file_write = _strings("file_write")
+        file_write: list[str] = []
         pkg_dir = str(getattr(self, "pkg_dir", "") or "")
         if pkg_dir:
             # The bare directory covers ``open(pkg_dir)``; ``/**`` is what
             # actually covers the files inside it, because the engine compares
             # globs literally instead of treating a directory as a prefix.
             file_read.extend([pkg_dir, f"{pkg_dir}/**"])
-            file_write.extend([pkg_dir, f"{pkg_dir}/**"])
         # ``context.data_dir`` is documented as the place a plugin keeps its own
-        # files, so it is implicitly granted the same way the package is;
-        # without this every plugin that follows the SDK would be denied.
+        # files, so it is implicitly granted read and write; it lives outside
+        # ``<data>/plugins`` in its own ``plugin_data/<safe>`` directory.
         try:
-            from encre.paths import get_data_dir
+            from encre.plugins.state import plugin_data_dir
 
-            own_dir = str(get_data_dir("plugins", self.name))
+            own_dir = str(plugin_data_dir(self.name))
         except Exception:  # noqa: BLE001 - never break payload compilation
             own_dir = ""
         if own_dir:
             file_read.extend([own_dir, f"{own_dir}/**"])
             file_write.extend([own_dir, f"{own_dir}/**"])
+        try:
+            from encre.capabilities.fs import is_safe_plugin_write_root
+            from encre.plugins._transport_part import _write_root_from_pattern
+
+            for pattern in _strings("file_write"):
+                text = pattern.strip()
+                if text in ("*", "**") or text.startswith("**"):
+                    continue
+                root = _write_root_from_pattern(text)
+                if root and is_safe_plugin_write_root(root, own_data_dir=own_dir):
+                    file_write.append(pattern)
+                elif not root and "/" not in text and "\\" not in text and not text.startswith("."):
+                    file_write.append(pattern)
+        except Exception:  # noqa: BLE001 - fail closed: keep only own_dir grants
+            file_write = [entry for entry in file_write if own_dir and entry.startswith(own_dir)]
         return json.dumps(
             {
                 "network": _strings("network"),
@@ -403,6 +431,9 @@ class PluginManifest:
             "danger_levels": self.danger_levels,
             "resources": self.resources,
             "ui_permissions": self.ui_permissions,
+            "require_isolation": self.require_isolation,
+            "allow_unisolated": self.allow_unisolated,
+            "module_file": self.module_file,
         }
 
     @classmethod

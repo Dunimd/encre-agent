@@ -45,10 +45,10 @@ the shared skill registry.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Instantiate and return the byted-voice-to-text plugin.
 
     This is the factory the plugin loader imports and calls. It returns a
@@ -63,42 +63,9 @@ def create_plugin() -> EncrePlugin:
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """Concrete :class:`EncrePlugin` for the byted-voice-to-text skill.
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-byted-voice-to-text."""
 
-    This class is a data-only carrier: it holds the plugin's
-    :attr:`manifest` and inherits the loader-facing interface from
-    :class:`EncrePlugin`. Subclassing is the extension point the loader
-    uses to attach lifecycle behaviour later; the current implementation
-    does not override any hooks because the skill registers itself through
-    the shared skill registry at import time.
-
-    Attributes:
-        manifest: The plugin's metadata descriptor. The important fields
-            for the loader are ``name`` (unique plugin identifier),
-            ``provides_skills`` (skill names to register), ``source``
-            (bundled vs. installed), and ``tier`` (system-default vs.
-            user vs. system).
-    """
-
-    manifest = PluginManifest(
-        # Unique plugin identifier. Must match the PyPI distribution name
-        # so the market index can correlate an installed plugin with its
-        # catalog entry.
-        name="ea-skill-byted-voice-to-text",
-        display_name="Byted Voice To Text",
-        icon="assets/icon.svg",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: byted-voice-to-text.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "media"],
-        provides_skills=["byted-voice-to-text"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-byted-voice-to-text'
+    display_name = 'Byted Voice To Text'
+    category = 'media'

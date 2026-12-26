@@ -45,8 +45,6 @@ from encre.contracts.gateway import (
     PlatformConfig,
 )
 from encre.contracts.ports import (
-    ClockPort,
-    ContextPort,
     EventPort,
     EvolutionPort,
     EvolutionStrategy,
@@ -72,8 +70,6 @@ __all__ = [
     "HARNESS_VERSION",
     "PLUGIN_API_VERSION",
     "TOOL_SPEC_VERSION",
-    "ClockPort",
-    "ContextPort",
     "DecisionKind",
     "EventEnvelope",
     "EventPort",

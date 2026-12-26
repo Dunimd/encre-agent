@@ -119,7 +119,7 @@ Harness 不从运行时本体或桌面导入任何东西。依赖方向只有一
 
 `encre/contracts/` 冻结循环可以依赖的东西。结构化类型，不要求继承：
 
-`ModelPort`、`ToolPort`、`ContextPort`、`DelegationPort`、`MemoryPort`、`EventPort`、`PolicyPort`、`StorePort`、`ClockPort`、`EvolutionStrategy`、`EvolutionPort`。
+`ModelPort`、`ToolPort`、`DelegationPort`、`MemoryPort`、`EventPort`、`PolicyPort`、`StorePort`、`EvolutionStrategy`、`EvolutionPort`——所有保留端口都有主链真实消费者且签名与绑定实现一致（无人消费的装饰性 `ContextPort` / `ClockPort` 已删除）。
 
 凡是可替换的都是服务，不是构造参数。循环持有 `ServiceRef`，每次使用都重新读取提供者，所以替换立即对所有消费者生效：
 
@@ -251,7 +251,7 @@ python -m pip install -e .
 python -m pip install -e ".[pdf,ocr,desktop]"
 ```
 
-需要 **Python 3.14+**。`native/` 下的 Rust 工作区用 stable Rust 构建；预编译扩展走 `native` extra：
+需要 **Python 3.11+**。`native/` 下的 Rust 工作区用 stable Rust 构建；预编译扩展走 `native` extra：
 
 ```bash
 python -m pip install -e ".[native]"
@@ -310,7 +310,7 @@ python -m ruff check encre/
 
 **问：需要哪个 Python 版本？**
 
-答：**Python 3.14+**。独立仓库 `Encre-Agent-Plugins` 中的插件包可以支持 Python 3.11+，但 Harness 跟随主应用的运行时要求。
+答：**Python 3.11+**。Harness、产品层 `encre-agent` 与独立插件包的最低 Python 版本统一为 3.11。
 
 **问：用它必须装 Rust 吗？**
 

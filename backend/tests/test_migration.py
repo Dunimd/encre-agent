@@ -38,7 +38,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from encre.crypto import decrypt, encrypt, encrypt_raw, ensure_keyfile
+from encre_agent.crypto import decrypt, encrypt, encrypt_raw, ensure_keyfile
 
 
 @pytest.fixture
@@ -83,7 +83,7 @@ def test_export_all_roundtrip(data_dir: Path, tmp_path: Path) -> None:
     (data_dir / "model" / "config.toml").write_text(encrypt('{"model": "gpt"}'), encoding="utf-8")
 
     zip_path = Path(str(tmp_path / "backup.zip"))
-    from encre.migration import export_all
+    from encre_agent.migration import export_all
 
     out = export_all(zip_path)
     assert out == zip_path and zip_path.exists()
@@ -112,7 +112,7 @@ def test_export_all_roundtrip(data_dir: Path, tmp_path: Path) -> None:
     monkeypatch_fresh = pytest.MonkeyPatch()
     monkeypatch_fresh.setenv("ENCRE_DATA_DIR", str(fresh))
 
-    from encre.migration import import_all
+    from encre_agent.migration import import_all
 
     result = import_all(zip_path)
     assert result["files"] == 4
@@ -129,7 +129,7 @@ def test_export_all_roundtrip(data_dir: Path, tmp_path: Path) -> None:
     # Raw payloads are re-encrypted too; the bytes on disk differ from the
     # original but still decrypt back to them.
     assert (fresh / "browser_key").read_bytes() != raw_secret
-    from encre.crypto import decrypt_raw
+    from encre_agent.crypto import decrypt_raw
 
     assert decrypt_raw((fresh / "browser_key").read_bytes()) == raw_secret
     # Plaintext files are copied verbatim without re-encryption.
@@ -149,7 +149,7 @@ def test_import_all_rejects_invalid_zip(data_dir: Path, tmp_path: Path) -> None:
     ensure_keyfile()
     (data_dir / "a.json").write_text(encrypt('{"v": "x"}'), encoding="utf-8")
     valid_zip = Path(str(tmp_path / "backup.zip"))
-    from encre.migration import export_all, import_all
+    from encre_agent.migration import export_all, import_all
 
     export_all(valid_zip)
 
@@ -193,7 +193,7 @@ def test_import_all_modes(data_dir: Path, tmp_path: Path) -> None:
     (data_dir / "a.json").write_text(encrypt('{"v": "backup"}'), encoding="utf-8")
     (data_dir / "b.json").write_text("plaintext", encoding="utf-8")
     zip_path = Path(str(tmp_path / "backup.zip"))
-    from encre.migration import export_all, import_all
+    from encre_agent.migration import export_all, import_all
 
     export_all(zip_path)
 

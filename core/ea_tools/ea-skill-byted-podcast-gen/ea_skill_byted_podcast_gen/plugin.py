@@ -30,10 +30,10 @@ bundled byted-podcast-gen skill so the Encre Agent plugin loader can
 discover, tier and gate it correctly.
 """
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Construct the byted-podcast-gen plugin instance.
 
     The plugin system calls this factory once per load and expects a fully
@@ -45,29 +45,9 @@ def create_plugin() -> EncrePlugin:
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """Bundled skill plugin exposing the ``byted-podcast-gen`` skill.
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-byted-podcast-gen."""
 
-    The ``manifest`` class attribute is read by the loader to register
-    skill identifiers, declare tiering (``system-default``) and the engine
-    version floor required before this plugin is activated.
-    """
-
-    manifest = PluginManifest(
-        name="ea-skill-byted-podcast-gen",
-        display_name="Byted Podcast Gen",
-        icon="assets/icon.svg",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: byted-podcast-gen.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "media"],
-        provides_skills=["byted-podcast-gen"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-byted-podcast-gen'
+    display_name = 'Byted Podcast Gen'
+    category = 'media'

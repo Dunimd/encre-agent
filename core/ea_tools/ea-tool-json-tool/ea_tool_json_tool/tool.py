@@ -32,7 +32,6 @@ a small expression language.
 
 import json
 import os
-from pathlib import Path
 from typing import Any
 
 from encre.pluginapi.fs import read_text, write_text

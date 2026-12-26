@@ -232,13 +232,60 @@ def compute_args_hash(args: dict[str, Any]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
+class IdempotencyJournalError(RuntimeError):
+    """Raised when the idempotency journal cannot be read or durably appended.
+
+    Fail-closed by design: guarded side effects must never run when their
+    intent cannot be journaled first.
+    """
+
+
+def make_idem_key(
+    tool_name: str,
+    args: dict[str, Any],
+    *,
+    call_id: str = "",
+    session_id: str = "",
+) -> str:
+    """Build an idempotency key scoped by call identity and argument digest.
+
+    With ``call_id`` the key is ``"<session>|<tool>|<call_id>|<args_hash>"``:
+    retries of the *same* tool call share a key and deduplicate, whereas two
+    distinct tool calls with identical arguments never suppress each other
+    (even across a crash-recovery boundary).
+    """
+    args_hash = compute_args_hash(args)
+    if call_id:
+        return f"{session_id}|{tool_name}|{call_id}|{args_hash}"
+    return f"{session_id}|{tool_name}|{args_hash}" if session_id else f"{tool_name}|{args_hash}"
+
+
+def is_error_result(result: Any) -> bool:
+    """Whether a tool's return value represents a deterministic failure.
+
+    Recognises structured error payloads (``is_error`` flag / exception
+    instances) and the canonical ``"Error: ..."`` tool error prefix.  Plain
+    text that merely starts with the word ``"Error"`` (e.g. a file containing
+    ``"Error handling best practices..."``) is a successful result.
+    """
+    if isinstance(result, BaseException):
+        return True
+    if isinstance(result, dict):
+        return bool(result.get("is_error"))
+    if hasattr(result, "is_error") and not isinstance(result, str):
+        return bool(getattr(result, "is_error"))
+    if isinstance(result, str):
+        return result == "Error" or result.startswith("Error:")
+    return False
+
+
 @dataclass
 class IdempotencyRecord:
     """One journal entry for a guarded tool call.
 
-    ``key`` is content-addressed (``"<tool>|<args_hash>"``) and deliberately
-    excludes the turn: after a crash the turn counter moves, so the key must
-    stay stable across restarts.  ``turn_key`` is recorded for audit only.
+    ``key`` binds session/tool/call-id/args-hash (see :func:`make_idem_key`) so
+    it is stable across restarts for the same tool call, yet distinct for two
+    different calls with identical arguments.  ``turn_key`` is audit metadata.
     """
 
     key: str
@@ -247,10 +294,12 @@ class IdempotencyRecord:
     args_hash: str
     status: str = "unknown"  # "unknown" | "succeeded" | "failed"
     result_summary: str = ""
+    result_payload: str = ""
     ts: float = field(default_factory=time.time)
     capability_id: str = ""
     side_effect: str = ""
     idempotency: str = ""
+    call_id: str = ""
 
 
 class IdempotencyLedger:
@@ -271,7 +320,8 @@ class IdempotencyLedger:
     def __init__(self, session_key: str) -> None:
         from encre.kernel.services import get_store
 
-        self._key = f"{session_key.rstrip('/\\')}/idempotency.jsonl"
+        prefix = session_key.rstrip("/\\")
+        self._key = f"{prefix}/idempotency.jsonl"
         self._store = get_store()
         self._index: dict[str, IdempotencyRecord] = {}
         self._order: deque[str] = deque()
@@ -284,20 +334,32 @@ class IdempotencyLedger:
         return self._key
 
     def _load(self) -> None:
-        """Rebuild the in-memory index from the journal (newest wins)."""
+        """Rebuild the in-memory index from the journal (newest wins).
+
+        Fail-closed: an unreadable journal or a corrupt non-empty record raises
+        :class:`IdempotencyJournalError` instead of silently dropping guard
+        state and risking double side effects after a crash.
+        """
         try:
             raw_lines = self._store.read_lines(self._key)
-        except Exception:
-            logger.warning("IdempotencyLedger read failed: %s", self._key, exc_info=True)
-            return
+        except Exception as exc:
+            raise IdempotencyJournalError(
+                f"IdempotencyLedger read failed: {self._key}: {exc}"
+            ) from exc
         for raw in raw_lines:
+            if not raw or not raw.strip():
+                continue
             try:
                 data = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                continue
-            key = str(data.get("key", ""))
-            if not key:
-                continue
+                if not isinstance(data, dict):
+                    raise ValueError("journal line is not an object")
+                key = str(data.get("key", ""))
+                if not key:
+                    raise ValueError("journal record missing key")
+            except (UnicodeDecodeError, ValueError, TypeError) as exc:
+                raise IdempotencyJournalError(
+                    f"IdempotencyLedger corrupt journal record in {self._key}: {exc}"
+                ) from exc
             if key not in self._index:
                 self._order.append(key)
             self._index[key] = IdempotencyRecord(
@@ -307,10 +369,12 @@ class IdempotencyLedger:
                 args_hash=str(data.get("args_hash", "")),
                 status=str(data.get("status", "unknown")),
                 result_summary=str(data.get("result_summary", ""))[: self._SUMMARY_LIMIT],
+                result_payload=str(data.get("result_payload", "") or ""),
                 ts=float(data.get("ts", 0.0)),
                 capability_id=str(data.get("capability_id", "")),
                 side_effect=str(data.get("side_effect", "")),
                 idempotency=str(data.get("idempotency", "")),
+                call_id=str(data.get("call_id", "")),
             )
         self._evict_locked()
 
@@ -321,30 +385,30 @@ class IdempotencyLedger:
             self._index.pop(oldest, None)
 
     def _append_locked(self, record: IdempotencyRecord) -> None:
-        """Append one record to the journal (caller holds ``_lock``)."""
+        """Append one record durably (caller holds ``_lock``); raise on failure."""
+        payload = json.dumps(
+            {
+                "key": record.key,
+                "turn_key": record.turn_key,
+                "tool_name": record.tool_name,
+                "args_hash": record.args_hash,
+                "status": record.status,
+                "result_summary": record.result_summary[: self._SUMMARY_LIMIT],
+                "result_payload": record.result_payload,
+                "ts": record.ts,
+                "capability_id": record.capability_id,
+                "side_effect": record.side_effect,
+                "idempotency": record.idempotency,
+                "call_id": record.call_id,
+            },
+            ensure_ascii=False,
+        ).encode("utf-8")
         try:
-            payload = json.dumps(
-                {
-                    "key": record.key,
-                    "turn_key": record.turn_key,
-                    "tool_name": record.tool_name,
-                    "args_hash": record.args_hash,
-                    "status": record.status,
-                    "result_summary": record.result_summary[: self._SUMMARY_LIMIT],
-                    "ts": record.ts,
-                    "capability_id": record.capability_id,
-                    "side_effect": record.side_effect,
-                    "idempotency": record.idempotency,
-                },
-                ensure_ascii=False,
-            ).encode("utf-8")
             self._store.append(self._key, payload)
-        except Exception:
-            logger.warning(
-                "IdempotencyLedger append failed key=%s",
-                record.key,
-                exc_info=True,
-            )
+        except Exception as exc:
+            raise IdempotencyJournalError(
+                f"IdempotencyLedger append failed key={record.key}: {exc}"
+            ) from exc
 
     def lookup(self, key: str) -> IdempotencyRecord | None:
         """Return the latest record for ``key``, or ``None``."""
@@ -365,6 +429,17 @@ class IdempotencyLedger:
                 if k in self._index and self._index[k].status == "unknown"
             ]
 
+    def by_call(self, call_id: str, args_hash: str = "") -> list[IdempotencyRecord]:
+        """Return records matching ``call_id`` (and optionally ``args_hash``)."""
+        with self._lock:
+            return [
+                self._index[k]
+                for k in self._order
+                if k in self._index
+                and self._index[k].call_id == call_id
+                and (not args_hash or self._index[k].args_hash == args_hash)
+            ]
+
     def mark_started(
         self,
         key: str,
@@ -375,8 +450,13 @@ class IdempotencyLedger:
         capability_id: str = "",
         side_effect: str = "",
         idempotency: str = "",
+        call_id: str = "",
     ) -> None:
-        """Journal an in-flight attempt (status ``unknown``)."""
+        """Durably journal an in-flight attempt (status ``unknown``) first.
+
+        The in-memory index is updated *only after* the append succeeds so a
+        failed append never leaves an unpersisted phantom state in memory.
+        """
         record = IdempotencyRecord(
             key=key,
             turn_key=turn_key,
@@ -385,13 +465,16 @@ class IdempotencyLedger:
             capability_id=capability_id,
             side_effect=side_effect,
             idempotency=idempotency,
+            call_id=call_id,
         )
         with self._lock:
+            self._append_locked(record)
             self._index[key] = record
             if key not in self._order:
                 self._order.append(key)
             self._evict_locked()
-            self._append_locked(record)
+
+    _MAX_RESULT_PAYLOAD = 131072
 
     def mark_result(
         self,
@@ -399,8 +482,19 @@ class IdempotencyLedger:
         status: str,
         result_summary: str = "",
         turn_key: str = "",
+        *,
+        raw_result: Any = None,
+        has_raw: bool = False,
     ) -> None:
-        """Journal a terminal status for ``key`` (append-only overwrite)."""
+        """Durably journal a terminal status for ``key`` (append-only)."""
+        payload_json = ""
+        if has_raw:
+            try:
+                encoded = json.dumps(raw_result, ensure_ascii=False)
+            except (TypeError, ValueError, RecursionError):
+                encoded = ""
+            if len(encoded) <= self._MAX_RESULT_PAYLOAD:
+                payload_json = encoded
         with self._lock:
             existing = self._index.get(key)
             record = IdempotencyRecord(
@@ -410,15 +504,17 @@ class IdempotencyLedger:
                 args_hash=existing.args_hash if existing else "",
                 status=status,
                 result_summary=result_summary[: self._SUMMARY_LIMIT],
+                result_payload=payload_json,
                 capability_id=existing.capability_id if existing else "",
                 side_effect=existing.side_effect if existing else "",
                 idempotency=existing.idempotency if existing else "",
+                call_id=existing.call_id if existing else "",
             )
+            self._append_locked(record)
             self._index[key] = record
             if key not in self._order:
                 self._order.append(key)
             self._evict_locked()
-            self._append_locked(record)
 
 
 class RetryBudget:
@@ -565,7 +661,18 @@ class RecoveryEngine:
         self._last_errors.clear()
 
     def _grant_model_retry(self) -> bool:
-        """Spend one ``model`` budget unit for a retry-family decision."""
+        """Spend one ``model`` budget unit for a retry-family decision.
+
+        Draws from the same turn ``RetryBudget`` that transport-level retries
+        spend from (installed via ``RETRY_BUDGET_SINK``), and honours the shared
+        ``RequestAttemptBudget`` deadline when one is active so transport and
+        recovery never multiply retries or overrun a common deadline.
+        """
+        from encre.backends.retry import CURRENT_ATTEMPT_BUDGET
+
+        cab = CURRENT_ATTEMPT_BUDGET.get()
+        if cab is not None and cab.deadline_expired:
+            return False
         return self.budget.try_spend("model")
 
     def can_attempt_recovery(self) -> bool:
@@ -648,6 +755,8 @@ class RecoveryEngine:
 
         # 3. Network retry
         if is_network(code) and self._network_retry_count < NETWORK_RETRY_LIMIT:
+            if not self._grant_model_retry():
+                return _decision(RecoveryAction.RELEASE, "model retry budget exhausted")
             self._network_retry_count += 1
             self._recoveries_this_turn += 1
             delay = min(
@@ -662,6 +771,8 @@ class RecoveryEngine:
 
         # 3.5. Server error retry
         if is_server(code) and self._server_retry_count < SERVER_RETRY_LIMIT:
+            if not self._grant_model_retry():
+                return _decision(RecoveryAction.RELEASE, "model retry budget exhausted")
             self._server_retry_count += 1
             self._recoveries_this_turn += 1
             delay = min(0.5 * (2 ** (self._server_retry_count - 1)), 10.0) + random.uniform(0, 0.25)
@@ -961,23 +1072,37 @@ class RetryableExecutor:
         capability_id: str = "",
         side_effect: str = "",
         idempotency_mode: str = "",
+        call_id: str = "",
     ) -> RecoveryState:
         """Execute a tool with automatic retry/recovery.
 
-        When ``idem_key`` is given together with an ``idempotency`` ledger,
-        the call runs under the idempotency guard:
+        When ``idempotency`` is given, the call runs under a fail-closed guard:
 
-        * attempt 0 consults the ledger first -- a ``succeeded`` record on
-          the same turn replays the prior result instead of re-applying;
-          an ``unknown`` record (crash residue) refuses the call outright;
-        * retries after attempt 0 are only allowed when the previous failure
-          was deterministic-safe (input / tool / permission); uncertain
-          outcomes (timeout, sandbox, unknown) are never auto-retried;
-        * every terminal outcome is journaled, so a crash mid-call stays
-          distinguishable from a completed one.
+        * ``idem_key`` is scoped by ``call_id`` (via :func:`make_idem_key`) so
+          retries of the same call deduplicate while distinct calls never
+          suppress each other;
+        * a ``succeeded`` record for the same key replays the recorded result
+          (including ``raw_result``); an ``unknown`` record for the same
+          ``(call_id, content_hash)`` refuses blind re-run;
+        * journal read/write failures raise :class:`IdempotencyJournalError`
+          before any un-journaled side effect can run.
         """
         state = RecoveryState(tool_name=tool_name, tool_args=dict(tool_args))
         current_args = dict(tool_args)
+        # Explicit idem_key="" means an unguarded (read-only / idempotent)
+        # call that must not touch the journal at all.  When a caller supplies
+        # a non-empty idem_key, bind call_id into its scope so identical args
+        # from a different call_id never collide.
+        if idempotency is not None and idem_key and call_id:
+            key_parts = idem_key.split("|")
+            if call_id not in key_parts:
+                session_scope = key_parts[0] if len(key_parts) >= 3 else ""
+                idem_key = make_idem_key(
+                    tool_name,
+                    current_args,
+                    call_id=call_id,
+                    session_id=session_scope,
+                )
         guarded = idempotency is not None and bool(idem_key)
 
         while state.attempts < RecoveryConfig.MAX_RETRIES + 1:
@@ -985,22 +1110,26 @@ class RetryableExecutor:
                 if state.attempts == 0:
                     prior = idempotency.lookup(idem_key)
                     if prior is not None and prior.status == "succeeded":
-                        if prior.turn_key == turn_key:
-                            state.succeeded = True
-                            state.final_result = (
-                                "[idempotent-replay] duplicate call suppressed; "
-                                f"previous result: {prior.result_summary}"
-                            )
-                            return state
+                        state.succeeded = True
+                        state.final_result = prior.result_summary
+                        if prior.result_payload:
+                            try:
+                                state.raw_result = json.loads(prior.result_payload)
+                            except ValueError:
+                                state.raw_result = prior.result_summary
+                        else:
+                            state.raw_result = prior.result_summary
+                        return state
                     elif prior is not None and prior.status == "unknown":
-                        # Crash residue from an earlier run: the tool may or
-                        # may not have applied -- refuse instead of guessing.
+                        # Same (call_id, content_hash) never reached a terminal
+                        # state: refuse blind re-run instead of guessing.
                         state.succeeded = False
                         state.final_result = (
                             "[idempotency-guard] previous attempt never reached "
                             "a terminal state (crash residue); verify the effect "
                             "externally before re-running"
                         )
+                        state.raw_result = state.final_result
                         return state
                     idempotency.mark_started(
                         idem_key,
@@ -1010,18 +1139,31 @@ class RetryableExecutor:
                         capability_id=capability_id or tool_name,
                         side_effect=side_effect,
                         idempotency=idempotency_mode,
+                        call_id=call_id,
                     )
                 elif state.last_category not in _IDEM_SAFE_CODES:
                     state.succeeded = False
                     state.final_result = (
-                        "[idempotency-guard] previous attempt outcome uncertain "
-                        f"({state.last_category.value}); automatic retry refused "
-                        "to avoid double application"
+                        f"{state.last_error}\n"
+                        "[idempotency-guard] automatic retry refused: previous attempt "
+                        f"outcome uncertain ({state.last_category.value}); refusing to "
+                        "apply side effect twice"
                     )
+                    state.raw_result = state.final_result
+                    idempotency.mark_result(idem_key, "failed", state.final_result, turn_key)
                     return state
             try:
                 result = await execute_fn(current_args)
             except Exception as e:
+                from encre.execution.kernel import LostExecutionOwnership
+
+                if isinstance(e, LostExecutionOwnership):
+                    # Lease/fence loss is a fatal ownership failure, never a
+                    # retryable tool error: abort immediately without running
+                    # another side-effect attempt.
+                    state.succeeded = False
+                    state.final_result = str(e) or "execution ownership lost"
+                    raise
                 error_msg = str(e)
                 state.last_error = error_msg
                 state.last_category = classify_error_code(error_msg)
@@ -1064,28 +1206,50 @@ class RetryableExecutor:
                     return state
 
             else:
-                # A tool-reported ``"Error: ..."`` string is a *deterministic
-                # business failure* (missing file, permission denied, bad
-                # old_str, path guard, ...).  Surface it verbatim as a
-                # terminal failure: no retry, no fallback, no
-                # [Degraded]/[Skipped]/[Aborted] rewriting.  Re-running the
-                # same call cannot change the outcome, and routing these
-                # through the recovery tree previously caused retry storms,
-                # false successes, and file contents that merely *start*
-                # with "Error" being swallowed by the recovery machinery.
-                if isinstance(result, str) and result.startswith("Error"):
+                # ``"Error: ..."`` strings or ``is_error=True`` payloads are
+                # deterministic business failures -- never retried, and never
+                # confused with plain text starting with the word "Error".
+                if is_error_result(result):
+                    if isinstance(result, str):
+                        err_text = result
+                    elif isinstance(result, dict):
+                        err_text = str(
+                            result.get("content")
+                            or result.get("error")
+                            or result.get("message")
+                            or result
+                        )
+                    else:
+                        err_text = str(getattr(result, "content", None) or result)
                     state.succeeded = False
-                    state.final_result = result
+                    state.final_result = err_text
+                    state.raw_result = result
                     if guarded and idempotency is not None:
-                        idempotency.mark_result(idem_key, "failed", result, turn_key)
+                        idempotency.mark_result(
+                            idem_key,
+                            "failed",
+                            err_text,
+                            turn_key,
+                            raw_result=result,
+                            has_raw=True,
+                        )
                     return state
                 state.succeeded = True
                 state.raw_result = result
-                state.final_result = str(result) if result else ""
+                state.final_result = result if isinstance(result, str) else (str(result) if result is not None else "")
                 if guarded and idempotency is not None:
-                    idempotency.mark_result(idem_key, "succeeded", state.final_result, turn_key)
+                    idempotency.mark_result(
+                        idem_key,
+                        "succeeded",
+                        state.final_result,
+                        turn_key,
+                        raw_result=result,
+                        has_raw=True,
+                    )
                 return state
 
         state.succeeded = False
         state.final_result = f"[Exhausted] Max retries exceeded: {state.last_error}"
+        if guarded and idempotency is not None:
+            idempotency.mark_result(idem_key, "failed", state.final_result, turn_key)
         return state

@@ -36,7 +36,7 @@ import concurrent.futures
 import threading
 import time
 
-import encre.market_catalog as mc
+import encre_agent.market_catalog as mc
 
 
 def test_load_catalog_is_memoized_until_invalidated(tmp_path, monkeypatch):

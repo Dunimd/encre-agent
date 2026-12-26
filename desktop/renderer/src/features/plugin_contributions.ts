@@ -54,7 +54,7 @@ import { registerLocation, clearAllLocations } from "../core/plugin_locations.js
 import { escapeAttr as esc } from "../core/text.js";
 import { notifyContributionsChanged } from "../core/plugin_events.js";
 import { reportUiFault } from "../core/ui_boundary.js";
-import { sanitizeThemeCss } from "../core/plugin_html.js";
+import { sanitizePluginCss, sanitizeThemeCss } from "../core/plugin_html.js";
 import type { PluginContributionKind } from "../plugin_sdk/contract.js";
 import { CONTRIBUTION_KIND } from "../plugin_sdk/slots.js";
 import { syncPluginRuntime, stopPluginRuntime, type PluginJsModule } from "../core/plugin_runtime.js";
@@ -162,10 +162,10 @@ export interface PluginOverrideSpec {
 }
 
 /**
- * `kind: "js_module"` spec: real JavaScript executed for the plugin inside a
- * sandboxed Web Worker (see core/plugin_runtime.ts).  The module reaches UI
- * slots, its own root container and the unified action channel only through
- * the injected `Encre` capability API.
+ * `kind: "js_module"` spec: plugin JavaScript/TypeScript executed inside a
+ * sandboxed, CSP-locked frame (see core/plugin_runtime.ts). It has no network
+ * access and reaches the backend only through `Encre.actions.send`, which the
+ * backend validates.
  */
 export interface PluginJsModuleSpec {
   code: string;
@@ -573,7 +573,7 @@ function applySlotOverrides(next: PluginContribution[]): void {
           template: spec.template,
           order: spec.order,
           position: spec.position,
-          style: spec.style,
+          style: typeof spec.style === "string" ? sanitizePluginCss(spec.style) : undefined,
           className: spec.className,
           title: spec.title,
           icon: spec.icon,
@@ -623,8 +623,8 @@ export function syncPluginContributions(list: PluginContribution[]): void {
   } catch {
     clearAllSlotOverrides();
   }
-  // Hand `js_module` contributions to the sandboxed worker runtime; it
-  // rebuilds workers itself when the module set changed.
+  // Hand `js_module` contributions to the sandboxed runtime; it rebuilds
+  // its sandboxes itself when the module set changed.
   try {
     const modules: PluginJsModule[] = [];
     for (const c of next) {

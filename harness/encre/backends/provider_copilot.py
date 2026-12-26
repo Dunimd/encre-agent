@@ -48,6 +48,10 @@ import httpx
 from encre import OpenAISSEBackend
 from encre import create_subprocess_run
 
+from encre.logging_config import get_logger
+
+logger = get_logger(__name__)
+
 # Copilot API tokens from the token exchange are short-lived; refresh this
 # many seconds before their documented expiry.
 _COPILOT_TOKEN_TTL_MARGIN = 300
@@ -128,8 +132,8 @@ class GitHubCopilotBackend(OpenAISSEBackend):
                 )
                 if result.returncode == 0:
                     token = result.stdout.strip()
-            except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-                pass
+            except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+                logger.debug("copilot CLI token probe unavailable: %s", exc)
         return token
 
     @staticmethod
@@ -173,8 +177,8 @@ class GitHubCopilotBackend(OpenAISSEBackend):
                     expires_at = time.time() + 1800
                 _COPILOT_TOKEN_CACHE[token] = (api_token, expires_at)
                 return api_token
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("copilot token refresh skipped: %s", exc)
         return token
 
     def context_window_size(self) -> int:

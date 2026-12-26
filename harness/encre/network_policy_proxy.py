@@ -104,13 +104,13 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     if not data:
                         break
                     dst.sendall(data)
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug("proxy relay socket error: %s", exc)
             finally:
                 try:
                     dst.shutdown(socket.SHUT_WR)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logger.debug("proxy relay shutdown error: %s", exc)
 
         t = threading.Thread(target=relay, args=(self.connection, upstream), daemon=True)
         t.start()

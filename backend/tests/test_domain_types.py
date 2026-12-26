@@ -274,7 +274,7 @@ class TestServerProtocol:
         Raises:
             AssertionError: If the type, prompt, or session id is not preserved.
         """
-        from encre.server.protocol import ClientRun
+        from encre_agent.server.protocol import ClientRun
         msg = ClientRun(prompt="Hello", session_id="s1")
         assert msg.type == "run"
         assert msg.prompt == "Hello"
@@ -286,7 +286,7 @@ class TestServerProtocol:
         Raises:
             AssertionError: If from_dict does not rebuild the message fields.
         """
-        from encre.server.protocol import ClientRun
+        from encre_agent.server.protocol import ClientRun
         msg = ClientRun.from_dict({"prompt": "Hello", "session_id": "s1"})
         assert msg.type == "run"
         assert msg.prompt == "Hello"
@@ -299,7 +299,7 @@ class TestServerProtocol:
         """
         import json
 
-        from encre.server.protocol import parse_client_message
+        from encre_agent.server.protocol import parse_client_message
         raw = json.dumps({"type": "run", "prompt": "Hello", "session_id": "s1"})
         msg = parse_client_message(raw)
         assert msg is not None
@@ -310,7 +310,7 @@ class TestServerProtocol:
         Raises:
             AssertionError: If malformed input raises or returns a non-None value.
         """
-        from encre.server.protocol import parse_client_message
+        from encre_agent.server.protocol import parse_client_message
         msg = parse_client_message("not json")
         assert msg is None
 
@@ -322,7 +322,7 @@ class TestServerProtocol:
         """
         import json
 
-        from encre.server.protocol import parse_client_message
+        from encre_agent.server.protocol import parse_client_message
         raw = json.dumps({"type": "ping"})
         msg = parse_client_message(raw)
         assert msg is not None
@@ -341,8 +341,8 @@ class TestServerProtocol:
         import inspect
         import json
 
-        from encre.crypto import decrypt
-        from encre.server.protocol import encode_server_message
+        from encre_agent.crypto import decrypt
+        from encre_agent.server.protocol import encode_server_message
 
         # The plaintext escape hatch must not be expressible.
         assert "encrypt" not in inspect.signature(encode_server_message).parameters
@@ -375,7 +375,7 @@ class TestSessionManager:
         """
         from encre.agent import EncreAgent
         from encre.config import EncreConfig
-        from encre.server.session_manager import SessionInfo, SessionState
+        from encre_agent.server.session_manager import SessionInfo, SessionState
         agent = EncreAgent(config=EncreConfig(backend_type="openai", api_key="sk-fake"))
         si = SessionInfo(session_id="s1", agent=agent)
         assert si.session_id == "s1"
@@ -388,7 +388,7 @@ class TestSessionManager:
         Raises:
             AssertionError: If a fresh manager reports a non-zero active count.
         """
-        from encre.server.session_manager import SessionManager
+        from encre_agent.server.session_manager import SessionManager
         sm = SessionManager()
         assert sm is not None
         assert sm.active_count == 0
@@ -400,7 +400,7 @@ class TestSessionManager:
             AssertionError: If no id is allocated or the count does not rise.
         """
         from encre.config import EncreConfig
-        from encre.server.session_manager import SessionManager
+        from encre_agent.server.session_manager import SessionManager
         sm = SessionManager()
         info = sm.create_session(EncreConfig(backend_type="openai", api_key="sk-fake"))
         assert info.session_id is not None
@@ -413,7 +413,7 @@ class TestSessionManager:
             AssertionError: If get_session returns a different or missing session.
         """
         from encre.config import EncreConfig
-        from encre.server.session_manager import SessionManager
+        from encre_agent.server.session_manager import SessionManager
         sm = SessionManager()
         info = sm.create_session(EncreConfig(backend_type="openai", api_key="sk-fake"))
         retrieved = sm.get_session(info.session_id)
@@ -427,7 +427,7 @@ class TestSessionManager:
             AssertionError: If list_sessions does not report one entry per session.
         """
         from encre.config import EncreConfig
-        from encre.server.session_manager import SessionManager
+        from encre_agent.server.session_manager import SessionManager
         sm = SessionManager()
         sm.create_session(EncreConfig(backend_type="openai", api_key="sk-fake"))
         sessions = sm.list_sessions()
@@ -442,7 +442,7 @@ class TestSessionManager:
         import asyncio
 
         from encre.config import EncreConfig
-        from encre.server.session_manager import SessionManager
+        from encre_agent.server.session_manager import SessionManager
         sm = SessionManager()
         info = sm.create_session(EncreConfig(backend_type="openai", api_key="sk-fake"))
         asyncio.run(sm.remove_session(info.session_id))
@@ -457,7 +457,7 @@ class TestAgentTypes:
     """Tests for the agent goal-loop and checkpoint model.
 
     Builds GoalDefinition, GoalResult, GoalStatus, GoalEvent, SessionCheckpoint,
-    EncreGoalLoop, and EncreGoalRunner to confirm the high-level orchestration
+    and EncreGoalLoop to confirm the high-level orchestration
     types behave correctly during goal execution, status tracking, and
     checkpoint recording.
     """
@@ -544,15 +544,15 @@ class TestAgentTypes:
         assert loop._description == "test"
 
     def test_verify_goal_runner_instantiation(self):
-        """EncreGoalRunner must construct as a policy/controller without execution subsystems.
+        """EncreGoalLoop must construct as a policy/controller without execution subsystems.
 
         Raises:
             AssertionError: If the runner cannot be constructed.
         """
         from encre.config import EncreConfig
-        from encre.goal import EncreGoalRunner
+        from encre.goal import EncreGoalLoop
         config = EncreConfig(backend_type="openai", api_key="sk-fake")
-        runner = EncreGoalRunner(config=config)
+        runner = EncreGoalLoop(config=config)
         assert runner is not None
         assert runner.config is config
         assert runner.executor is None

@@ -218,6 +218,7 @@ export const EA_UI_IFRAME_RPC_ALLOWLIST = [
   "info-widget.card",
   "widget.render",
 ] as const;
+export type EaUiIframeRpcName = (typeof EA_UI_IFRAME_RPC_ALLOWLIST)[number];
 
 /** Stable slot ids a plugin may override declaratively or dynamically. */
 export const PLUGIN_SLOTS = {

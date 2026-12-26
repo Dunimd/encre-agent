@@ -338,9 +338,9 @@ pip install ./ea-tool-web-fetch
 
 答：工具是执行的 Python，技能是指导的 Markdown。模型需要运行某件事就发工具；需要按流程办事就发技能。很多包两者都提供。
 
-**问：为什么这里是 Python 3.11+，Harness 却是 3.14+？**
+**问：插件和 Harness 分别要求哪个 Python 版本？**
 
-答：插件 wheel 是纯 Python，要在更老的解释器上也能装。Harness 跟随主应用的运行时。插件跑在宿主给的解释器上。
+答：插件 wheel 与 Harness（`encre-harness`）一样都要求 Python 3.11+（`requires-python = ">=3.11"`，CI 覆盖 Python 3.11–3.14），两者的最低解释器版本一致。插件运行在宿主提供的兼容解释器上。
 
 **问：连接器与工具有什么区别？**
 

@@ -549,20 +549,44 @@ def test_reload_re_resolves_thinking_and_drops_the_prompt_cache(data_root):
 
 
 def test_reload_clears_the_rules_cache(data_root):
-    """Rule files are re-read from disk on the next prompt build.
+    """Plugin rules cached on the registry are re-read on the next prompt build.
+
+    ``RulesLoader`` no longer keeps a file-rule ``_cache``: rules are plugin
+    contributions cached in ``PluginRegistry._rule_cache`` and read through
+    ``build_rules_prompt()``.
 
     Args:
         data_root: The isolated data directory.
 
     Raises:
-        AssertionError: If the rules cache is not emptied on reload.
+        AssertionError: If the plugin registry's rule cache is not emptied on reload.
     """
+    from encre.rules.loader import RulesLoader
+
+    class _CachingRuleRegistry:
+        def __init__(self) -> None:
+            self.rules = [{"plugin": "demo", "name": "r1", "content": "before"}]
+            self._rule_cache = None
+
+        def get_all_rules(self):
+            if self._rule_cache is None:
+                self._rule_cache = [dict(r) for r in self.rules]
+            return self._rule_cache
+
+    rule_registry = _CachingRuleRegistry()
     loop = _loop(data_root)
-    loop._rules_loader._cache["global"] = ((1,), [])
+    loader = RulesLoader()
+    loader.set_plugin_registry(rule_registry)
+    loop._rules_loader = loader
+
+    assert "before" in loader.build_rules_prompt()
+    assert rule_registry._rule_cache is not None
+    rule_registry.rules[0]["content"] = "after"
 
     loop.reload(_config())
 
-    assert not loop._rules_loader._cache
+    assert rule_registry._rule_cache is None
+    assert "after" in loader.build_rules_prompt()
 
 
 def test_reload_re_reads_an_edited_skill(data_root, tmp_path):
@@ -769,7 +793,7 @@ def _manager(data_root, config: EncreConfig):
     Returns:
         tuple: The SessionManager and the SessionInfo it created.
     """
-    from encre.server.session_manager import SessionManager
+    from encre_agent.server.session_manager import SessionManager
 
     manager = SessionManager(sessions_dir=str(data_root / "sessions"))
     with patch("encre.loop.create_backend", return_value=_ScriptedBackend()):
@@ -787,7 +811,7 @@ def test_handle_admin_reload_applies_the_stored_config(data_root):
         AssertionError: If the admin reload does not apply the stored config or
         the response body is not shaped as expected.
     """
-    from encre.server.admin import handle_admin
+    from encre_agent.server.admin import handle_admin
 
     manager, info = _manager(data_root, _config(model="before-reload"))
     loop = info.agent.loop
@@ -815,7 +839,7 @@ async def test_handle_admin_reload_skips_a_session_with_a_turn_in_flight(data_ro
     Raises:
         AssertionError: If the busy session is reloaded or not reported as skipped.
     """
-    from encre.server.admin import handle_admin
+    from encre_agent.server.admin import handle_admin
 
     from encre.execution import session_execution_id
 
@@ -849,7 +873,7 @@ def test_handle_admin_reload_rejects_cross_origin(data_root):
     Raises:
         AssertionError: If a cross-origin request is not rejected with 403.
     """
-    from encre.server.admin import handle_admin
+    from encre_agent.server.admin import handle_admin
 
     manager, info = _manager(data_root, _config())
 

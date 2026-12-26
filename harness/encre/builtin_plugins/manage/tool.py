@@ -45,7 +45,7 @@ import re
 import time
 from typing import Any
 
-from encre.pluginapi.runtime import _resolve_loop
+from encre.pluginapi.runtime import resolve_loop
 from encre.pluginapi.system import get_logger
 from encre.pluginapi.tools import build_tool, dumps
 
@@ -64,7 +64,7 @@ async def _manage_execute(**kwargs: Any) -> str:
             "firmiana_speak, firmiana_task"
         )
 
-    loop = _resolve_loop()
+    loop = resolve_loop()
     if loop is None:
         return "Error: manage requires a parent loop reference."
 

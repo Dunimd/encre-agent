@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
@@ -44,9 +43,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from encre.capabilities._encoding import decode_bytes
 from encre.capabilities.process.sandbox import ConfinedProcess, spawn_confined_shell
 from encre.logging_config import get_logger
-from encre.tools._encoding import decode_bytes
 
 logger = get_logger(__name__)
 

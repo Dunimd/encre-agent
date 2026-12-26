@@ -1,126 +1,642 @@
 {
   "version": 1,
-  "generated_at": "2026-12-19T14:27:48",
+  "generated_at": "2026-12-26T02:25:42",
   "tasks": {
     "text-basic": {
       "passed": true,
       "backend_calls": 1,
       "text_len": 17,
-      "elapsed_ms": 256
+      "elapsed_ms": 269
     },
     "text-unicode": {
       "passed": true,
       "backend_calls": 1,
       "text_len": 15,
-      "elapsed_ms": 69
+      "elapsed_ms": 116
     },
     "text-empty-recovery": {
       "passed": true,
       "backend_calls": 2,
       "text_len": 9,
-      "elapsed_ms": 73
+      "elapsed_ms": 118
     },
     "text-long": {
       "passed": true,
       "backend_calls": 1,
       "text_len": 55003,
-      "elapsed_ms": 73
+      "elapsed_ms": 108
     },
     "text-multiline": {
       "passed": true,
       "backend_calls": 1,
       "text_len": 62,
-      "elapsed_ms": 75
+      "elapsed_ms": 120
     },
     "text-no-tools": {
       "passed": true,
       "backend_calls": 1,
       "text_len": 26,
-      "elapsed_ms": 70
+      "elapsed_ms": 133
     },
     "tool-single": {
       "passed": true,
       "backend_calls": 2,
       "text_len": 12,
-      "elapsed_ms": 90
+      "elapsed_ms": 117
     },
     "tool-two-turns": {
       "passed": true,
       "backend_calls": 3,
       "text_len": 11,
-      "elapsed_ms": 97
+      "elapsed_ms": 130
     },
     "tool-parallel": {
       "passed": true,
       "backend_calls": 2,
       "text_len": 13,
-      "elapsed_ms": 76
+      "elapsed_ms": 117
     },
     "tool-unknown": {
       "passed": true,
       "backend_calls": 2,
       "text_len": 18,
-      "elapsed_ms": 81
+      "elapsed_ms": 136
     },
     "tool-raises": {
       "passed": true,
       "backend_calls": 2,
       "text_len": 10,
-      "elapsed_ms": 1128
+      "elapsed_ms": 1045
     },
     "tool-bad-args": {
       "passed": true,
       "backend_calls": 2,
       "text_len": 18,
-      "elapsed_ms": 1295
+      "elapsed_ms": 118
     },
     "tool-big-output": {
       "passed": true,
       "backend_calls": 2,
       "text_len": 19,
-      "elapsed_ms": 102
+      "elapsed_ms": 135
     },
     "recovery-retryable-error": {
       "passed": true,
       "backend_calls": 2,
       "text_len": 11,
-      "elapsed_ms": 86
+      "elapsed_ms": 769
     },
     "recovery-nonretryable-error": {
       "passed": true,
-      "backend_calls": 2,
-      "text_len": 8,
-      "elapsed_ms": 71
+      "backend_calls": 1,
+      "text_len": 0,
+      "elapsed_ms": 111
     },
     "recovery-tool-then-empty": {
       "passed": true,
       "backend_calls": 3,
       "text_len": 11,
-      "elapsed_ms": 91
+      "elapsed_ms": 118
     },
     "recovery-tool-error-then-tool": {
       "passed": true,
       "backend_calls": 3,
       "text_len": 9,
-      "elapsed_ms": 1350
+      "elapsed_ms": 1280
     },
     "compaction-trigger": {
       "passed": true,
       "backend_calls": 5,
       "text_len": 27,
-      "elapsed_ms": 112
+      "elapsed_ms": 183
     },
     "compaction-after-tool": {
       "passed": true,
       "backend_calls": 4,
       "text_len": 19,
-      "elapsed_ms": 185
+      "elapsed_ms": 263
     },
     "compaction-multi-turn": {
       "passed": true,
       "backend_calls": 5,
       "text_len": 15,
-      "elapsed_ms": 164
+      "elapsed_ms": 207
+    },
+    "compaction-overflow-basic": {
+      "passed": true,
+      "backend_calls": 7,
+      "text_len": 46,
+      "elapsed_ms": 130
+    },
+    "compaction-overflow-code-too-long": {
+      "passed": true,
+      "backend_calls": 7,
+      "text_len": 45,
+      "elapsed_ms": 140
+    },
+    "compaction-overflow-nonretryable-flag": {
+      "passed": true,
+      "backend_calls": 7,
+      "text_len": 56,
+      "elapsed_ms": 128
+    },
+    "compaction-overflow-after-tool-context": {
+      "passed": true,
+      "backend_calls": 8,
+      "text_len": 53,
+      "elapsed_ms": 288
+    },
+    "compaction-window-long-prose": {
+      "passed": true,
+      "backend_calls": 5,
+      "text_len": 34,
+      "elapsed_ms": 400
+    },
+    "compaction-parallel-echo-batch": {
+      "passed": true,
+      "backend_calls": 4,
+      "text_len": 30,
+      "elapsed_ms": 486
+    },
+    "compaction-strict-echo-valid": {
+      "passed": true,
+      "backend_calls": 4,
+      "text_len": 32,
+      "elapsed_ms": 430
+    },
+    "concurrency-three-reads-parallel": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 60,
+      "elapsed_ms": 287
+    },
+    "concurrency-mixed-reads-and-serial-ops": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 66,
+      "elapsed_ms": 293
+    },
+    "concurrency-same-path-writes-serial": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 63,
+      "elapsed_ms": 306
+    },
+    "concurrency-distinct-path-writes-parallel": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 69,
+      "elapsed_ms": 345
+    },
+    "concurrency-missing-path-writes-serial": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 66,
+      "elapsed_ms": 271
+    },
+    "concurrency-conditional-concurrency-predicate": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 73,
+      "elapsed_ms": 295
+    },
+    "concurrency-fan-out-semaphore-cap": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 61,
+      "elapsed_ms": 397
+    },
+    "concurrency-multi-turn-parallel-and-serial-pairing": {
+      "passed": true,
+      "backend_calls": 3,
+      "text_len": 78,
+      "elapsed_ms": 337
+    },
+    "concurrency-subagent-context-session-isolation": {
+      "passed": true,
+      "backend_calls": 0,
+      "text_len": 146,
+      "elapsed_ms": 467
+    },
+    "concurrency-subagent-cancellation-isolation": {
+      "passed": true,
+      "backend_calls": 0,
+      "text_len": 143,
+      "elapsed_ms": 365
+    },
+    "hitl-contract-roundtrip-deepcopy-and-fs": {
+      "passed": true,
+      "backend_calls": 1,
+      "text_len": 31,
+      "elapsed_ms": 171
+    },
+    "hitl-contract-schema-version-and-validation-errors": {
+      "passed": true,
+      "backend_calls": 1,
+      "text_len": 36,
+      "elapsed_ms": 334
+    },
+    "hitl-contract-path-traversal-and-key-safety": {
+      "passed": true,
+      "backend_calls": 1,
+      "text_len": 34,
+      "elapsed_ms": 151
+    },
+    "hitl-inprocess-sdk-resume-approve": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 44,
+      "elapsed_ms": 195
+    },
+    "hitl-inprocess-resolve-permission-approve": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 52,
+      "elapsed_ms": 166
+    },
+    "hitl-inprocess-sdk-resume-reject": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 46,
+      "elapsed_ms": 160
+    },
+    "hitl-cross-process-approve-refuse-replay-and-pairing": {
+      "passed": true,
+      "backend_calls": 0,
+      "text_len": 62,
+      "elapsed_ms": 528
+    },
+    "hitl-cross-process-approve-all-decision-override": {
+      "passed": true,
+      "backend_calls": 0,
+      "text_len": 71,
+      "elapsed_ms": 441
+    },
+    "hitl-cross-process-resume-from-runstate-object-replay": {
+      "passed": true,
+      "backend_calls": 0,
+      "text_len": 62,
+      "elapsed_ms": 423
+    },
+    "hitl-cross-process-policy-hard-deny-and-missing-state": {
+      "passed": true,
+      "backend_calls": 0,
+      "text_len": 111,
+      "elapsed_ms": 198
+    },
+    "idempotency-same-turn-identical-args": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 29,
+      "elapsed_ms": 124
+    },
+    "idempotency-two-turns-identical-args": {
+      "passed": true,
+      "backend_calls": 3,
+      "text_len": 21,
+      "elapsed_ms": 138
+    },
+    "idempotency-executor-callid-replay-dedupe": {
+      "passed": true,
+      "backend_calls": 0,
+      "text_len": 94,
+      "elapsed_ms": 27
+    },
+    "idempotency-crash-residue-isolation": {
+      "passed": true,
+      "backend_calls": 0,
+      "text_len": 88,
+      "elapsed_ms": 25
+    },
+    "idempotency-ledger-fail-closed-read-failure": {
+      "passed": true,
+      "backend_calls": 0,
+      "text_len": 51,
+      "elapsed_ms": 32
+    },
+    "idempotency-ledger-fail-closed-corrupt-journal": {
+      "passed": true,
+      "backend_calls": 0,
+      "text_len": 77,
+      "elapsed_ms": 27
+    },
+    "idempotency-ledger-fail-closed-append-failure-blocks-side-effect": {
+      "passed": true,
+      "backend_calls": 0,
+      "text_len": 109,
+      "elapsed_ms": 30
+    },
+    "idempotency-ledger-fail-closed-gateway-missing-ledger-refuses-write": {
+      "passed": true,
+      "backend_calls": 0,
+      "text_len": 63,
+      "elapsed_ms": 26
+    },
+    "idempotency-ledger-fail-closed-uncertain-retry-refused": {
+      "passed": true,
+      "backend_calls": 0,
+      "text_len": 122,
+      "elapsed_ms": 876
+    },
+    "idempotency-ledger-fail-closed-mark-result-failure-fail-closed": {
+      "passed": true,
+      "backend_calls": 0,
+      "text_len": 98,
+      "elapsed_ms": 26
+    },
+    "modes-loop-detection-identical-single-call-halts": {
+      "passed": true,
+      "backend_calls": 8,
+      "text_len": 0,
+      "elapsed_ms": 184
+    },
+    "modes-loop-detection-varied-args-do-not-halt": {
+      "passed": true,
+      "backend_calls": 11,
+      "text_len": 60,
+      "elapsed_ms": 199
+    },
+    "modes-loop-detection-repeated-parallel-pair-halts": {
+      "passed": true,
+      "backend_calls": 8,
+      "text_len": 0,
+      "elapsed_ms": 172
+    },
+    "modes-budget-exhausted-grace-wrapup-once": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 38,
+      "elapsed_ms": 114
+    },
+    "modes-budget-grace-already-used-stops-without-second-grace": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 48,
+      "elapsed_ms": 114
+    },
+    "modes-budget-zero-budget-unlimited-never-exhausts": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 30,
+      "elapsed_ms": 125
+    },
+    "modes-budget-below-threshold-and-checkpoint-roundtrip": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 36,
+      "elapsed_ms": 120
+    },
+    "modes-model-fallback-cooldown-skip-pool-member": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 44,
+      "elapsed_ms": 108
+    },
+    "modes-model-fallback-disabled-pool-member-skipped": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 45,
+      "elapsed_ms": 116
+    },
+    "modes-model-fallback-cooldown-zero-no-cooldown-recorded": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 41,
+      "elapsed_ms": 134
+    },
+    "recovery-timeout-pairing-cancel-parallel-safe-tools": {
+      "passed": true,
+      "backend_calls": 1,
+      "text_len": 0,
+      "elapsed_ms": 190
+    },
+    "recovery-timeout-pairing-cancel-serial-second-of-three": {
+      "passed": true,
+      "backend_calls": 1,
+      "text_len": 0,
+      "elapsed_ms": 172
+    },
+    "recovery-timeout-pairing-external-timeout-then-recover": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 48,
+      "elapsed_ms": 299
+    },
+    "recovery-timeout-pairing-partial-parallel-completion-on-cancel": {
+      "passed": true,
+      "backend_calls": 1,
+      "text_len": 0,
+      "elapsed_ms": 379
+    },
+    "recovery-model-fallback-rate-limit-basic": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 39,
+      "elapsed_ms": 120
+    },
+    "recovery-model-fallback-model-unavailable": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 40,
+      "elapsed_ms": 146
+    },
+    "recovery-model-fallback-two-hop-chain": {
+      "passed": true,
+      "backend_calls": 3,
+      "text_len": 38,
+      "elapsed_ms": 109
+    },
+    "recovery-model-fallback-cycle-order-priority-jump": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 41,
+      "elapsed_ms": 111
+    },
+    "security-scoped-deny-bypass-session-rule": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 28,
+      "elapsed_ms": 118
+    },
+    "security-scoped-deny-bypass-config-rule": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 25,
+      "elapsed_ms": 127
+    },
+    "security-scoped-deny-dont-ask-mode": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 27,
+      "elapsed_ms": 160
+    },
+    "security-scoped-deny-beats-session-allow": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 38,
+      "elapsed_ms": 145
+    },
+    "security-fence-fence_heartbeat_lost": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 34,
+      "elapsed_ms": 125
+    },
+    "security-fence-fence_kernel_revoke": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 33,
+      "elapsed_ms": 165
+    },
+    "security-fence-fence_settled_lease": {
+      "passed": true,
+      "backend_calls": 0,
+      "text_len": 58,
+      "elapsed_ms": 30
+    },
+    "security-fence-fence_expired_superseded": {
+      "passed": true,
+      "backend_calls": 0,
+      "text_len": 76,
+      "elapsed_ms": 27
+    },
+    "security-untrusted-web-fetch-escape": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 33,
+      "elapsed_ms": 124
+    },
+    "security-untrusted-mcp-prefix": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 20,
+      "elapsed_ms": 142
+    },
+    "security-untrusted-plugin-registered": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 21,
+      "elapsed_ms": 118
+    },
+    "security-untrusted-trusted-vs-plugin-prefix": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 27,
+      "elapsed_ms": 117
+    },
+    "structured-valid-first-pass": {
+      "passed": true,
+      "backend_calls": 1,
+      "text_len": 29,
+      "elapsed_ms": 145
+    },
+    "structured-fenced-json": {
+      "passed": true,
+      "backend_calls": 1,
+      "text_len": 43,
+      "elapsed_ms": 112
+    },
+    "structured-prose-wrapped-json": {
+      "passed": true,
+      "backend_calls": 1,
+      "text_len": 83,
+      "elapsed_ms": 108
+    },
+    "structured-correct-nonjson-prose": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 48,
+      "elapsed_ms": 107
+    },
+    "structured-correct-missing-field": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 13,
+      "elapsed_ms": 137
+    },
+    "structured-correct-bool-number-types": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 36,
+      "elapsed_ms": 116
+    },
+    "structured-correct-nested-array-items": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 50,
+      "elapsed_ms": 109
+    },
+    "structured-correct-enum-and-number": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 34,
+      "elapsed_ms": 106
+    },
+    "structured-correct-second-fails-closed": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 30,
+      "elapsed_ms": 105
+    },
+    "structured-correction-backend-error": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 34,
+      "elapsed_ms": 108
+    },
+    "text-markdown-table": {
+      "passed": true,
+      "backend_calls": 1,
+      "text_len": 71,
+      "elapsed_ms": 126
+    },
+    "text-mixed-zh-en-code": {
+      "passed": true,
+      "backend_calls": 1,
+      "text_len": 38,
+      "elapsed_ms": 100
+    },
+    "text-bulleted-summary": {
+      "passed": true,
+      "backend_calls": 1,
+      "text_len": 71,
+      "elapsed_ms": 99
+    },
+    "text-structured-prose-repeat": {
+      "passed": true,
+      "backend_calls": 1,
+      "text_len": 2052,
+      "elapsed_ms": 120
+    },
+    "tool-echo-chain-two-steps": {
+      "passed": true,
+      "backend_calls": 3,
+      "text_len": 19,
+      "elapsed_ms": 136
+    },
+    "tool-stale-edit-anchor-removed": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 27,
+      "elapsed_ms": 168
+    },
+    "tool-stale-edit-ambiguous-anchor": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 30,
+      "elapsed_ms": 188
+    },
+    "tool-stale-edit-multi-hunk-atomic": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 37,
+      "elapsed_ms": 130
+    },
+    "tool-stale-edit-dry-run-proposal": {
+      "passed": true,
+      "backend_calls": 2,
+      "text_len": 42,
+      "elapsed_ms": 150
     }
   }
 }

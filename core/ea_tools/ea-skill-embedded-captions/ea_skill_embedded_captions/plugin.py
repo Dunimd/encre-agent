@@ -35,10 +35,10 @@ activation behaviour that the plugin registry uses for discovery, UI rendering,
 and policy enforcement.
 """
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Return a new instance of the embedded-captions skill plugin.
 
     This factory function is the entry point that the Encre Agent plugin loader
@@ -53,33 +53,9 @@ def create_plugin() -> EncrePlugin:
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """Encre Agent plugin implementation for the embedded-captions skill.
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-embedded-captions."""
 
-    Inherits from :class:`EncrePlugin` and exposes a single ``manifest`` class
-    attribute. The manifest is the primary contract between this plugin and the
-    Encre Agent harness. It declares the skill name, icon, version, description,
-    source tier (system-default), engine version requirements, tags for
-    filtering, the list of skill identifiers provided, activation events (empty
-    because this skill is manually invoked), and permissions (empty because this
-    skill operates on local media files only and requires no system-level
-    permissions).
-    """
-
-    manifest = PluginManifest(
-        name="ea-skill-embedded-captions",
-        icon="captions",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: embedded-captions.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "media"],
-        provides_skills=["embedded-captions"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-embedded-captions'
+    icon = 'captions'
+    category = 'media'

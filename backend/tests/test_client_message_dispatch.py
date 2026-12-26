@@ -39,8 +39,8 @@ import json
 
 import pytest
 
-from encre.server.protocol import parse_client_message
-from encre.transport.ws import EncreWSHandler
+from encre_agent.server.protocol import parse_client_message
+from encre_agent.transport.ws import EncreWSHandler
 
 _DISPATCH = EncreWSHandler._DISPATCH
 

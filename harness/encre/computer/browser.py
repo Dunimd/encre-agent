@@ -54,6 +54,8 @@ from encre.logging_config import get_logger
 logger = get_logger(__name__)
 
 _module_launched_process: Any | None = None
+_CDP_STATE_TIMEOUT_S = 8.0
+_BROWSER_LAUNCH_TIMEOUT_S = 30.0
 
 
 @dataclass
@@ -126,6 +128,7 @@ class EncreBrowserSession(BrowserTabMixin, BrowserInputMixin, BrowserElementMixi
         self._page_targets: list[dict[str, Any]] = []
         self._current_target_index: int = -1
         self._connected: bool = False
+        self._connect_lock = asyncio.Lock()
         self._tasks: set[asyncio.Task[Any]] = set()
         # Last logical pointer position, kept so consecutive gestures form
         # one continuous trajectory instead of a series of teleports.
@@ -143,21 +146,42 @@ class EncreBrowserSession(BrowserTabMixin, BrowserInputMixin, BrowserElementMixi
         """Return True if the session hasn't been used within the idle window."""
         return (time.time() - self._last_used) > max_idle_seconds
 
-    async def _ensure_browser(self) -> None:
-        """Ensure the CDP transport is connected to a browser."""
-        if self._connected and self._transport is not None:
-            return
+    def _is_connected(self) -> bool:
+        """Return True only when an active CDP transport is attached."""
+        return bool(
+            self._connected
+            and self._transport is not None
+            and getattr(self._transport, "connected", True)
+        )
 
+    async def _ensure_browser(self) -> None:
+        """Ensure the CDP transport is connected to a browser (explicit action entry)."""
+        if self._is_connected():
+            return
+        async with self._connect_lock:
+            if self._is_connected():
+                return
+            try:
+                await asyncio.wait_for(
+                    self._ensure_browser_locked(),
+                    timeout=_BROWSER_LAUNCH_TIMEOUT_S,
+                )
+            except BaseException:
+                await self.close()
+                raise
+
+    async def _ensure_browser_locked(self) -> None:
+        """Connect and initialise CDP state; caller holds ``_connect_lock``."""
         global _module_launched_process
 
-        ws_url, proc = await _discover_or_launch_browser(port=self._port)
+        ws_url, proc = await _discover_or_launch_browser(port=self._port, headless=self.headless)
         if proc is not None:
             _module_launched_process = proc
         self._proc = proc
 
         # Connect transport to the browser-level WebSocket
         self._transport = CDPTransport()
-        await self._transport.connect(ws_url)
+        await self._transport.connect(ws_url, timeout=10.0)
 
         self._connected = True
         self._tick()
@@ -170,7 +194,7 @@ class EncreBrowserSession(BrowserTabMixin, BrowserInputMixin, BrowserElementMixi
             # Reconnect transport to the page-level WS for simpler commands
             await self._transport.disconnect()
             self._transport = CDPTransport()
-            await self._transport.connect(page_ws)
+            await self._transport.connect(page_ws, timeout=10.0)
 
             self._page_ws_url = page_ws
             self._current_target_index = 0
@@ -185,35 +209,44 @@ class EncreBrowserSession(BrowserTabMixin, BrowserInputMixin, BrowserElementMixi
         Skips browser launch and connects directly to the provided URL.
         This is used when the frontend provides a CDP relay for its embedded webview.
         """
-        self._transport = CDPTransport()
-        await self._transport.connect(ws_url)
-        self._connected = True
-        self._page_ws_url = ws_url
-        self._proc = None
-        self._tick()
-        # Don't override viewport for internal webview — it uses its own size
-        await self._enable_domains()
+        async with self._connect_lock:
+            self._transport = CDPTransport()
+            try:
+                await self._transport.connect(ws_url, timeout=10.0)
+            except BaseException:
+                self._transport = None
+                self._connected = False
+                raise
+            self._connected = True
+            self._page_ws_url = ws_url
+            self._proc = None
+            self._tick()
+            # Don't override viewport for internal webview — it uses its own size
+            await self._enable_domains()
 
     async def _enable_domains(self) -> None:
-        """Enable CDP domains needed for various operations."""
+        """Enable CDP domains needed for various operations (bounded timeout)."""
         with contextlib.suppress(Exception):
-            await self._transport.send("Page.enable")
-        with contextlib.suppress(Exception):
-            await self._transport.send("Network.enable")
-        with contextlib.suppress(Exception):
-            await self._transport.send("DOM.enable")
-        with contextlib.suppress(Exception):
-            await self._transport.send("Runtime.enable")
+            await asyncio.wait_for(self._enable_domains_inner(), timeout=20.0)
+
+    async def _enable_domains_inner(self) -> None:
+        if self._transport is None:
+            return
+        for method in ("Page.enable", "Network.enable", "DOM.enable", "Runtime.enable"):
+            with contextlib.suppress(Exception):
+                await self._transport.send(method, timeout=5.0)
         # Force prefers-color-scheme: light so web pages never inherit the
         # app's dark mode and show dark content.
         with contextlib.suppress(Exception):
             await self._transport.send("Emulation.setEmulatedMedia", {
                 "features": [{"name": "prefers-color-scheme", "value": "light"}],
-            })
+            }, timeout=5.0)
         await self._apply_stealth()
 
     async def _apply_stealth(self) -> None:
         """Apply anti-detection measures to avoid being flagged as a bot."""
+        if self._transport is None:
+            return
         # Override User-Agent to look like a real Chrome browser
         with contextlib.suppress(Exception):
             await self._transport.send("Network.setUserAgentOverride", {
@@ -264,13 +297,15 @@ class EncreBrowserSession(BrowserTabMixin, BrowserInputMixin, BrowserElementMixi
 
     async def _apply_viewport(self) -> None:
         """Set the viewport dimensions via CDP."""
+        if self._transport is None:
+            return
         try:
             await self._transport.send("Emulation.setDeviceMetricsOverride", {
                 "width": self.viewport_width,
                 "height": self.viewport_height,
                 "deviceScaleFactor": 1,
                 "mobile": False,
-            })
+            }, timeout=5.0)
         except Exception:
             logger.debug("viewport apply skipped (page may not be ready)")
 
@@ -416,23 +451,31 @@ class EncreBrowserSession(BrowserTabMixin, BrowserInputMixin, BrowserElementMixi
     # ------------------------------------------------------------------
 
     async def get_html(self) -> str:
-        """Return the full page HTML."""
-        await self._ensure_browser()
-        result = await self._transport.send("Runtime.evaluate", {
-            "expression": "document.documentElement.outerHTML",
-            "returnByValue": True,
-        })
-        return result.get("result", {}).get("value", "")
+        """Return the full page HTML (empty string if browser not started)."""
+        if not self._is_connected():
+            return self._state.html or ""
+        try:
+            result = await self._transport.send("Runtime.evaluate", {
+                "expression": "document.documentElement.outerHTML",
+                "returnByValue": True,
+            }, timeout=_CDP_STATE_TIMEOUT_S)
+            return result.get("result", {}).get("value", "") or ""
+        except Exception:
+            return self._state.html or ""
 
     async def get_text(self, selector: str | None = None) -> str:
-        """Return visible text for *selector* or the whole page."""
-        await self._ensure_browser()
+        """Return visible text for *selector* or the whole page (empty if not started)."""
+        if not self._is_connected():
+            return ""
         js = (_build_js_find_element(_build_css_selector(selector)) + ".innerText" if selector else "document.body?.innerText || ''")
-        result = await self._transport.send("Runtime.evaluate", {
-            "expression": js,
-            "returnByValue": True,
-        })
-        return result.get("result", {}).get("value", "")
+        try:
+            result = await self._transport.send("Runtime.evaluate", {
+                "expression": js,
+                "returnByValue": True,
+            }, timeout=_CDP_STATE_TIMEOUT_S)
+            return result.get("result", {}).get("value", "") or ""
+        except Exception:
+            return ""
 
     async def get_all_text(self, max_chars: int = 200_000) -> str:
         """Return visible body text, truncated at *max_chars*."""
@@ -443,29 +486,39 @@ class EncreBrowserSession(BrowserTabMixin, BrowserInputMixin, BrowserElementMixi
         return text
 
     async def get_url(self) -> str:
-        """Return the current page URL."""
+        """Return the current page URL (empty string if browser not started)."""
+        if not self._is_connected():
+            return ""
         try:
             result = await self._transport.send("Runtime.evaluate", {
                 "expression": "window.location.href",
                 "returnByValue": True,
-            })
-            return result.get("result", {}).get("value", "")
+            }, timeout=_CDP_STATE_TIMEOUT_S)
+            return result.get("result", {}).get("value", "") or ""
         except Exception:
             return ""
 
     async def get_title(self) -> str:
-        """Return the current page title."""
+        """Return the current page title (empty string if browser not started)."""
+        if not self._is_connected():
+            return ""
         try:
             result = await self._transport.send("Runtime.evaluate", {
                 "expression": "document.title",
                 "returnByValue": True,
-            })
-            return result.get("result", {}).get("value", "")
+            }, timeout=_CDP_STATE_TIMEOUT_S)
+            return result.get("result", {}).get("value", "") or ""
         except Exception:
             return ""
 
     async def get_state(self) -> BrowserState:
-        """Return current BrowserState (url, title, html, text)."""
+        """Return current BrowserState (url, title, html, text).
+
+        Never implicitly launches a browser: on an unstarted session it
+        returns the cached (initially empty) ``BrowserState`` immediately.
+        """
+        if not self._is_connected():
+            return self._state
         try:
             self._state.url = await self.get_url()
             self._state.title = await self.get_title()
@@ -581,10 +634,14 @@ class EncreBrowserSession(BrowserTabMixin, BrowserInputMixin, BrowserElementMixi
     # ------------------------------------------------------------------
 
     async def save_cookies(self) -> list[dict]:
-        """Get all cookies from the browser."""
-        await self._ensure_browser()
-        result = await self._transport.send("Network.getAllCookies")
-        return result.get("cookies", [])
+        """Get all cookies from the browser (empty list if not started)."""
+        if not self._is_connected():
+            return []
+        try:
+            result = await self._transport.send("Network.getAllCookies", timeout=_CDP_STATE_TIMEOUT_S)
+            return result.get("cookies", []) or []
+        except Exception:
+            return []
 
     async def load_cookies(self, cookies: list[dict]) -> None:
         """Set cookies in the browser."""
@@ -605,9 +662,10 @@ class EncreBrowserSession(BrowserTabMixin, BrowserInputMixin, BrowserElementMixi
                 logger.debug("load_cookies: failed to set cookie %s", c.get("name"))
 
     async def get_local_storage(self) -> dict[str, str]:
-        """Get localStorage entries as a plain dict."""
+        """Get localStorage entries as a plain dict (empty dict if not started)."""
+        if not self._is_connected():
+            return {}
         try:
-            await self._ensure_browser()
             result = await self._transport.send("Runtime.evaluate", {
                 "expression": """JSON.stringify(window.localStorage || {})""",
                 "returnByValue": True,
@@ -875,6 +933,7 @@ class EncreBrowserSession(BrowserTabMixin, BrowserInputMixin, BrowserElementMixi
                 self._proc.kill()
             self._proc = None
             _module_launched_process = None
+        self._state = BrowserState()
 
 
 # ---------------------------------------------------------------------------

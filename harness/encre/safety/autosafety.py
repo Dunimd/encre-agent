@@ -527,7 +527,7 @@ class EncreAutoSafetyClassifier:
         apart.  A ``block`` / ``critical`` verdict is final -- the AI
         classifier can only tighten it, never loosen it.
         """
-        from encre import native
+        from encre import native_api as native
 
         # The dangerous-command table lives in the Rust engine and is only
         # populated when something pushes ``dangerous_commands.txt`` into it.

@@ -44,7 +44,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from encre.protocol.handlers.base import HandlerBase
+from encre_agent.protocol.handlers.base import HandlerBase
 
 
 class _PatchProbe:

@@ -65,7 +65,7 @@ def cmd_create_pod(args):
         'is_selinux_on': 'IsSelinuxOn',
         'image_id': 'ImageId',
     }.items():
-        value = getattr(args, field, None)
+        value = vars(args).get(field)
         if value is not None:
             kwargs[api_field] = value
     if getattr(args, 'start', False):
@@ -176,7 +176,7 @@ def cmd_update_pod(args):
         'ip_white_list': 'IPWhiteList',
         'is_selinux_on': 'IsSelinuxOn',
     }.items():
-        value = getattr(args, field, None)
+        value = vars(args).get(field)
         if value is not None:
             kwargs[api_field] = value
     if getattr(args, 'port_mapping_rule_id_list', None):
@@ -202,7 +202,14 @@ def _simple_pod_command(method_name, pod_id, args):
         pod_id: The target instance ID.
         args: Parsed CLI namespace used to build the request kwargs.
     """
-    cli.print_result(getattr(cli.get_client(), method_name)(pod_id, **cli.request_kwargs(args)))
+    client = cli.get_client()
+    methods = {
+        'power_on_pod': client.power_on_pod,
+        'power_off_pod': client.power_off_pod,
+        'reboot_pod': client.reboot_pod,
+        'reset_pod': client.reset_pod,
+    }
+    cli.print_result(methods[method_name](pod_id, **cli.request_kwargs(args)))
 
 
 def cmd_power_on_pod(args):

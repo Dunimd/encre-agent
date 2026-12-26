@@ -294,7 +294,7 @@ class FailoverAdapter:
 BUILTIN_ADAPTERS: tuple[Any, ...] = (
     # The four wire protocols.  Vendor-specific backends are declared as
     # ProviderProfile data in the product layer and registered at import
-    # time through ``encre.provider_catalog.install_providers()``.
+    # time through ``encre_agent.provider_catalog.install_providers()``.
     SimpleBackendAdapter("openai", OpenAIBackend, protocol="openai-responses"),
     SimpleBackendAdapter("anthropic", AnthropicBackend, protocol="anthropic"),
     SimpleBackendAdapter("google", GoogleBackend, protocol="google"),

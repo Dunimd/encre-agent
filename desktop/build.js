@@ -40,7 +40,7 @@ const desktop = __dirname;
 // Sync the Rust native extension into the Python source tree.
 //
 // `npm start` runs the unpackaged app whose backend is the in-repo Python
-// source (`python -m encre.server.app`); that backend imports the compiled
+// source (`python -m encre_agent.server.app`); that backend imports the compiled
 // Rust extension from harness/encre/_native.<pyd|so>.  Copy the freshest
 // cargo release artifact over BEFORE the frontend build so a dev run can
 // never start with a stale (or missing) native module -- the extension is a

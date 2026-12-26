@@ -95,7 +95,9 @@ def test_prompt_path_uses_recall_not_the_legacy_facade():
     prompt_phase = (_HARNESS / "loop" / "phases" / "prompt_build.py").read_text(
         encoding="utf-8"
     )
-    assert "build_recall_prompt(" in prompt_phase
+    # The phase hands the bound builder method to ``asyncio.to_thread``, so the
+    # call is spelled ``self._ctx_bldr.build_recall_prompt`` (no trailing paren).
+    assert re.search(r"_ctx_bldr\.build_recall_prompt\b", prompt_phase)
     # The dual-track entry point must not appear in the prompt phase.
     assert "build_memory_prompt" not in prompt_phase
 

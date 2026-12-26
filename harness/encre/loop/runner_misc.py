@@ -56,18 +56,27 @@ _MAIN_SESSION_HARD_TURN_CAP = int(os.environ.get("ENCRE_MAX_TURNS_HARD_CAP", "10
 class RunnerMiscMixin:
     """Auxiliary methods for the run loop."""
 
-    async def _heartbeat_execution(self, claim: ExecutionClaim) -> None:
-        """Renew the durable run lease until the execution settles."""
+    async def _heartbeat_execution(self, claim: ExecutionClaim, fence_ctx: Any = None) -> None:
+        """Renew the durable run lease until the execution settles.
+
+        On lease loss, marks the shared ``fence_ctx`` (blocking all further
+        side-effect tool calls immediately) and cancels the active run.
+        """
         interval = max(1.0, float(self.execution_kernel.lease_seconds) / 3.0)
         while True:
             await asyncio.sleep(interval)
             try:
-                await asyncio.to_thread(self.execution_kernel.heartbeat, claim)
-            except LostExecutionOwnership:
+                claim = await asyncio.to_thread(self.execution_kernel.heartbeat, claim)
+                if fence_ctx is not None:
+                    fence_ctx.update_claim(claim)
+            except LostExecutionOwnership as exc:
                 logger.error(
                     "[run] execution fence lost during active run: %s",
                     claim.execution_id,
                 )
+                if fence_ctx is not None:
+                    fence_ctx.mark_lost(str(exc) or "execution fence lost")
+                self._cancel_event.set()
                 return
             except Exception:
                 logger.warning(

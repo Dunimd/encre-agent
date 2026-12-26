@@ -257,7 +257,7 @@ def get_output_model_id(job_id: str) -> str:
         job.refresh()
         # Reach into the SDK's name-mangled private attribute.
         if hasattr(job, "_ModelCustomizationJob__outputs"):
-            outputs = getattr(job, "_ModelCustomizationJob__outputs")
+            outputs = job._ModelCustomizationJob__outputs
             logger.info(f"Outputs found: {outputs}")
             if outputs and len(outputs) > 0:
                 # Walk newest-first so the latest checkpoint wins.
@@ -266,14 +266,15 @@ def get_output_model_id(job_id: str) -> str:
                         return output.CustomModelId
                     # Tolerate alternate attribute names — different
                     # SDK versions have shipped slightly different casing.
-                    for attr in [
-                        "custom_model_id",
-                        "CustomModelID",
-                        "model_id",
-                        "ModelId",
-                    ]:
-                        if hasattr(output, attr) and getattr(output, attr):
-                            return getattr(output, attr)
+                    candidates = (
+                        getattr(output, "custom_model_id", None),
+                        getattr(output, "CustomModelID", None),
+                        getattr(output, "model_id", None),
+                        getattr(output, "ModelId", None),
+                    )
+                    for value in candidates:
+                        if value:
+                            return value
 
     raise ValueError(
         f"Task {job_id} finetune status is {finetune_status}, not Completed or no output model found"

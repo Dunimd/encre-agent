@@ -49,7 +49,7 @@ from threading import Thread
 from typing import Any
 
 from encre import BaseBackend
-from encre import get_logger
+from encre.logging_config import get_logger
 from encre import iter_json_objects
 from encre import BackendEvent
 from encre import create_backend_error, create_backend_finish, create_backend_text, create_backend_tool_call, create_backend_tool_call_delta
@@ -343,8 +343,9 @@ class LocalBackend(BaseBackend):
             finally:
                 loop.call_soon_threadsafe(queue.put_nowait, None)
 
-        feed_thread = Thread(target=_feed_queue)
-        feed_thread.start()
+        # Drain the synchronous streamer in a worker via an asyncio task
+        # instead of spawning a raw Thread just to feed the asyncio queue.
+        feed_task = asyncio.create_task(asyncio.to_thread(_feed_queue))
 
         full_output = ""
         while True:
@@ -354,8 +355,11 @@ class LocalBackend(BaseBackend):
             full_output += text
             yield create_backend_text(text)
 
-        gen_thread.join()
-        feed_thread.join()
+        # Never block the event loop on Thread.join: offload the join to a
+        # worker thread and await the streamer feeder task (both producers
+        # have finished once the sentinel ``None`` has been emitted).
+        await feed_task
+        await asyncio.to_thread(gen_thread.join)
         self._last_full_output = full_output
         yield create_backend_finish("stop")
 

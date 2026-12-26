@@ -50,11 +50,11 @@ the payload without opening a browser. Slack and Discord return a compact
 success/failure string instead because their wire protocol only exposes a
 status code and an optional body on error.
 
-Third-party imports (``plyer``, ``subprocess``, ``ctypes``) are deferred
-into the inner ``_notify`` closure so that installing this plugin on a
-system that has none of them still allows ``import ea_tool_notify.tool``
-to succeed -- failures surface only when the ``desktop`` action is
-actually invoked.
+The optional third-party import (``plyer``) is deferred into the inner
+``_notify`` closure so that installing this plugin on a system without it
+still allows ``import ea_tool_notify.tool`` to succeed -- failures surface
+only when the ``desktop`` action is actually invoked.  Subprocess and HTTP
+calls go through ``encre.pluginapi`` facades.
 """
 
 from __future__ import annotations
@@ -62,11 +62,20 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import urllib.error
-import urllib.request
+from http import HTTPStatus
 from typing import Any
 
+from encre.pluginapi.process import create_subprocess_run
 from encre.pluginapi.tools import build_tool
+from encre.pluginapi.web import request_sync
+
+
+def _reason_phrase(status: int) -> str:
+    """Return the standard HTTP reason phrase for *status* (empty if unknown)."""
+    try:
+        return HTTPStatus(status).phrase
+    except ValueError:
+        return ""
 
 
 async def _notify_execute(**kwargs: Any) -> str:
@@ -130,19 +139,14 @@ async def _notify_execute(**kwargs: Any) -> str:
             the transcript readable.
             """
             try:
-                req = urllib.request.Request(
-                    url,
-                    data=data,
-                    headers=headers,
-                    method=method,
-                )
-                with urllib.request.urlopen(req, timeout=30) as resp:
-                    response_body = resp.read().decode("utf-8", errors="replace")[:2000]
-                    return f"Webhook sent. Status: {resp.status} {resp.reason}\nResponse: {response_body}"
-            except urllib.error.HTTPError as e:
-                # HTTPError carries the response body on ``e.read()``;
-                # read-and-truncate so 4xx/5xx diagnostics still surface.
-                return f"Webhook failed. Status: {e.code} {e.reason}\nBody: {e.read().decode('utf-8', errors='replace')[:1000]}"
+                resp = request_sync(method, url, headers=headers, content=data, timeout=30)
+                phrase = _reason_phrase(resp.status)
+                suffix = f" {phrase}" if phrase else ""
+                if resp.status >= 400:
+                    body_text = resp.body.decode("utf-8", errors="replace")[:1000]
+                    return f"Webhook failed. Status: {resp.status}{suffix}\nBody: {body_text}"
+                response_body = resp.body.decode("utf-8", errors="replace")[:2000]
+                return f"Webhook sent. Status: {resp.status}{suffix}\nResponse: {response_body}"
             except Exception as e:
                 return f"Webhook failed: {e}"
 
@@ -179,18 +183,20 @@ async def _notify_execute(**kwargs: Any) -> str:
             response body.
             """
             try:
-                req = urllib.request.Request(
+                resp = request_sync(
+                    "POST",
                     webhook_url,
-                    data=body.encode("utf-8"),
                     headers=headers,
-                    method="POST",
+                    content=body.encode("utf-8"),
+                    timeout=30,
                 )
-                with urllib.request.urlopen(req, timeout=30) as resp:
-                    if resp.status == 200:
-                        return "Slack notification sent successfully"
-                    return f"Slack webhook returned status {resp.status}"
-            except urllib.error.HTTPError as e:
-                return f"Slack webhook failed: {e.code} {e.reason}"
+                if resp.status == 200:
+                    return "Slack notification sent successfully"
+                phrase = _reason_phrase(resp.status)
+                suffix = f" {phrase}" if phrase else ""
+                if resp.status >= 400:
+                    return f"Slack webhook failed: {resp.status}{suffix}"
+                return f"Slack webhook returned status {resp.status}"
             except Exception as e:
                 return f"Slack webhook failed: {e}"
 
@@ -218,20 +224,22 @@ async def _notify_execute(**kwargs: Any) -> str:
             result terse.
             """
             try:
-                req = urllib.request.Request(
+                resp = request_sync(
+                    "POST",
                     webhook_url,
-                    data=body.encode("utf-8"),
                     headers=headers,
-                    method="POST",
+                    content=body.encode("utf-8"),
+                    timeout=30,
                 )
-                with urllib.request.urlopen(req, timeout=30) as resp:
+                if resp.status < 400:
                     return f"Discord notification sent (status {resp.status})"
-            except urllib.error.HTTPError as e:
                 # Include a truncated response body because Discord's
                 # error JSON often carries a validation error the caller
                 # needs to see.
-                body_text = e.read().decode("utf-8", errors="replace")[:500]
-                return f"Discord webhook failed: {e.code} {e.reason} - {body_text}"
+                phrase = _reason_phrase(resp.status)
+                suffix = f" {phrase}" if phrase else ""
+                body_text = resp.body.decode("utf-8", errors="replace")[:500]
+                return f"Discord webhook failed: {resp.status}{suffix} - {body_text}"
             except Exception as e:
                 return f"Discord webhook failed: {e}"
 
@@ -265,24 +273,32 @@ async def _notify_execute(**kwargs: Any) -> str:
                         notification.notify(title=title, message=message, timeout=5)
                         return f"Desktop notification sent: {title}"
                     except ImportError:
-                        # Last-resort Win32 fallback: a plain MessageBoxW
-                        # is always available on Windows but lacks the
-                        # balloon semantics of a real toast.
-                        import ctypes
-                        ctypes.windll.user32.MessageBoxW(0, message, title, 0x40 | 0x1000)
+                        # Last-resort Windows fallback: run PowerShell's WPF
+                        # MessageBox via an encoded command so message/title
+                        # text cannot break shell quoting.
+                        import base64
+                        msg_lit = "'" + message.replace("'", "''") + "'"
+                        title_lit = "'" + title.replace("'", "''") + "'"
+                        ps_body = (
+                            "Add-Type -AssemblyName PresentationFramework;"
+                            f"[System.Windows.MessageBox]::Show({msg_lit},{title_lit},0,64) | Out-Null"
+                        )
+                        enc = base64.b64encode(ps_body.encode("utf-16-le")).decode("ascii")
+                        create_subprocess_run(
+                            ["powershell", "-NoProfile", "-EncodedCommand", enc],
+                            capture_output=True, timeout=15,
+                        )
                         return f"Desktop notification (MessageBox): {title}"
                 elif os.uname().sysname == "Darwin":
                     # osascript is the canonical macOS notification path
                     # that does not require third-party tooling.
                     subprocess_args = ["osascript", "-e",
                                        f'display notification "{message}" with title "{title}"']
-                    import subprocess
-                    subprocess.run(subprocess_args, capture_output=True, timeout=10)
+                    create_subprocess_run(subprocess_args, capture_output=True, timeout=10)
                     return f"macOS notification sent: {title}"
                 else:
                     try:
-                        import subprocess
-                        subprocess.run(
+                        create_subprocess_run(
                             ["notify-send", title, message],
                             capture_output=True, timeout=10,
                         )

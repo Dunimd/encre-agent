@@ -24,9 +24,12 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+import time
 from typing import Any
 
 from encre.logging_config import get_logger
+from encre.modes.run_mode import RunMode
 from encre.modes.goal import (
     ActiveGoal,
     GoalItem,
@@ -40,12 +43,29 @@ from encre.utils.types import GoalModeChanged, create_goal_mode_changed
 logger = get_logger(__name__)
 
 
-class ModeManager:
-    """Goal/spec mode, permission, and question state for EncreLoop.
+#: Approval modes that belong to the ``PermissionMode`` axis (never ``RunMode``).
+PERMISSION_AXIS_MODES: tuple[str, ...] = (
+    "default",
+    "accept_edits",
+    "bypass",
+    "dont_ask",
+    "auto",
+    "blacklist",
+    "custom",
+)
 
-    Owns the mode string and its derived flags, the standing goal an
-    approved review installs, permission request/response, and user
-    question resolution.  Composed into :class:`EncreLoop` via delegation.
+
+class ModeManager:
+    """Run-mode axis, permission prompt state, and question state for EncreLoop.
+
+    Single source of truth for :class:`~encre.modes.run_mode.RunMode` is
+    ``_run_mode``, mutated exclusively by :meth:`set_run_mode`.
+    ``slash_command_mode`` on this manager and on ``StateManager`` is a
+    read-only derived view of ``run_mode.wire``.  ``config.slash_command_mode``
+    and ``session.metadata["slash_command_mode"]`` are one-way compatibility
+    projections for external UI/persistence readers, never read back as mode
+    truth by the loop.  Approval policy (``config.permission_mode``) is a
+    separate axis and is never mutated by ``set_run_mode``.
     """
 
     _VALID_MODES: tuple[str, ...] = ("", "goal", "spec")
@@ -61,11 +81,18 @@ class ModeManager:
         self._state_mgr = state_mgr
         self._safety = safety
         self._cancel_event = cancel_event
+        self._run_mode: RunMode = RunMode.parse(
+            getattr(config, "slash_command_mode", "")
+        )
+        bind_mode_source = getattr(self._state_mgr, "bind_run_mode_source", None)
+        if callable(bind_mode_source):
+            bind_mode_source(self)
 
         # ── Permission state ───────────────────────────────────────
         self._permission_event: asyncio.Event | None = None
         self._permission_decision: bool = False
         self._pending_tool_name: str = ""
+        self._pending_permission_context: dict[str, Any] = {}
 
         # ── Question state ─────────────────────────────────────────
         self._question_event: asyncio.Event | None = None
@@ -82,19 +109,46 @@ class ModeManager:
 
     # ── Permission API ────────────────────────────────────────────────
 
-    async def request_permission(self, tool_name: str) -> bool:
+    async def request_permission(
+        self,
+        tool_name: str,
+        *,
+        args: dict[str, Any] | None = None,
+        tool_call_id: str = "",
+        reason: str = "",
+        rule: str = "",
+    ) -> bool:
         """Encapsulated setup + wait + teardown for a permission request.
 
-        Sets ``_pending_tool_name``, creates the event, waits for the
-        user's decision, then cleans up the event.  Returns ``True``
-        when the user allows the tool.
+        Stores full request context (args / tool_call_id / reason / rule) for
+        RunState persistence and UI inspection, always cleaning up the pending
+        event in ``finally`` (even on cancellation so ``permission_pending``
+        never sticks True).
         """
         self._pending_tool_name = tool_name
+        self._pending_permission_context = {
+            "tool_name": tool_name,
+            "tool_call_id": str(tool_call_id or ""),
+            "args": dict(args or {}),
+            "reason": str(reason or ""),
+            "rule": str(rule or ""),
+            "requested_at": time.time(),
+        }
         self._permission_event = asyncio.Event()
         self._permission_decision = False
-        result = await self.wait_for_permission_decision(tool_name)
-        self._permission_event = None
-        return result
+        try:
+            return await self.wait_for_permission_decision(tool_name)
+        finally:
+            self._permission_event = None
+            self._pending_tool_name = ""
+            self._pending_permission_context = {}
+
+    @property
+    def pending_permission(self) -> dict[str, Any] | None:
+        """Snapshot of the currently pending permission request (or ``None``)."""
+        if self._permission_event is None:
+            return None
+        return dict(self._pending_permission_context)
 
     async def wait_for_permission_decision(self, tool_name: str) -> bool:
         """Wait for a permission decision or cancel signal.
@@ -136,20 +190,49 @@ class ModeManager:
             await _drain([permission_waiter, cancel_waiter])
             raise
 
-    def resolve_permission(self, decision: bool, remember: bool = False) -> None:
+    def resolve_permission(
+        self,
+        decision: bool,
+        remember: bool = False,
+        *,
+        rule: str = "",
+    ) -> None:
         """Called by the agent owner to approve or deny a pending permission request.
 
-        ``remember=True`` (always-allow this session) persists the verdict
-        into the session policy table; a one-off allow is not recorded.
+        ``remember=True`` persists the verdict using the scoped rule (e.g.
+        ``Bash(npm test:*)``) when supplied, else a rule matching this pending
+        request, else the bare tool name.  One-off decisions are not recorded.
         """
+        pending_rule = (
+            rule
+            or str(self._pending_permission_context.get("rule") or "")
+            or (self._pending_tool_name if self._pending_tool_name else "")
+        )
+        pending_args = self._pending_permission_context.get("args")
         self._permission_decision = decision
         if remember and self._pending_tool_name and self._safety is not None:
             try:
-                self._safety.record_permission_decision(
-                    self._pending_tool_name, decision
-                )
-            except Exception as _e:
-                logger.debug("record_permission_decision failed: {_e}")
+                record = self._safety.record_permission_decision
+                params = inspect.signature(record).parameters
+                if "rule" in params or any(
+                    p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+                ):
+                    kwargs: dict[str, Any] = {
+                        "rule": pending_rule,
+                        "args": pending_args if isinstance(pending_args, dict) else None,
+                    }
+                    if "session_id" in params:
+                        kwargs["session_id"] = str(
+                            getattr(
+                                getattr(self._state_mgr, "_session", None), "id", ""
+                            )
+                            or ""
+                        )
+                    record(self._pending_tool_name, decision, **kwargs)
+                else:
+                    record(self._pending_tool_name, decision)
+            except Exception as exc:
+                logger.debug("record_permission_decision failed: %s", exc)
         if self._permission_event is not None:
             self._permission_event.set()
 
@@ -166,8 +249,18 @@ class ModeManager:
     # ── Mode API ─────────────────────────────────────────────────────
 
     @property
+    def run_mode(self) -> RunMode:
+        """Canonical run mode (single source of truth)."""
+        return self._run_mode
+
+    @property
+    def slash_command_mode(self) -> str:
+        """Read-only compatibility view of ``run_mode`` (``""`` for normal)."""
+        return self._run_mode.wire
+
+    @property
     def goal_mode_active(self) -> bool:
-        return getattr(self._config, "slash_command_mode", "") == "goal"
+        return self._run_mode is RunMode.GOAL
 
     @property
     def permission_pending(self) -> bool:
@@ -175,31 +268,52 @@ class ModeManager:
         return self._permission_event is not None
 
     def set_mode(self, mode: str) -> None:
-        mode = mode if mode in self._VALID_MODES else ""
-        prev = getattr(self._config, "slash_command_mode", "")
-        if mode != prev:
+        """Compatibility alias for :meth:`set_run_mode` (single transition path)."""
+        self.set_run_mode(mode)
+
+    def set_run_mode(self, mode: RunMode | str) -> None:
+        """Transition the run-mode axis and sync compatibility projections.
+
+        Never touches ``config.permission_mode`` (approval axis is orthogonal).
+        ``_run_mode`` is the only mutable runtime state; the string slots below
+        are one-way external projections, never read back as mode truth.
+        """
+        rm = RunMode.parse(mode)
+        wire = rm.wire
+        prev = self._run_mode.wire
+        self._run_mode = rm
+        if wire != prev:
             goal = self.active_goal
-            # Leaving a mode by hand ends its objective, and switching between
-            # the two modes ends the previous one.  Restoring the same mode
-            # (session reopen) never reaches this branch, so a persisted goal
-            # survives a reload instead of being dropped by its own restore.
-            if goal is not None and (mode == "" or goal.kind != mode):
-                self.abandon_goal(reason=f"mode -> {mode or 'normal'}")
-            # The drive belongs to the mode session the same way the goal
-            # does: an exit or a switch ends it; a same-mode restore (session
-            # reopen) keeps it.
+            if goal is not None and (wire == "" or goal.kind != wire):
+                self.abandon_goal(reason=f"mode -> {wire or 'normal'}")
             self._state_mgr.slash_command_drive = None
-            # A genuine mode transition always starts in "running": a stale
-            # paused flag from the previous mode must not leave the freshly
-            # activated drive dead on arrival.  Same-mode echoes (drive
-            # updates, session reopen) keep the user's pause decision.
             self._state_mgr.mode_run_paused = False
-        self._config.slash_command_mode = mode
-        self._state_mgr.slash_command_mode = mode
-        self._state_mgr.goal_mode_active = (mode == "goal")
-        # Every mode transition re-arms the release flag; the run start
-        # derives it from the standing goal.
+        self._config.slash_command_mode = wire
+        updater = getattr(self._state_mgr, "update", None)
+        if callable(updater):
+            updater(slash_command_mode=wire)
+        else:
+            session = getattr(self._state_mgr, "_session", None)
+            metadata = getattr(session, "metadata", None)
+            if isinstance(metadata, dict):
+                metadata["slash_command_mode"] = wire
+        self._state_mgr.goal_mode_active = (rm is RunMode.GOAL)
         self._state_mgr.mode_gate_released = False
+
+    def set_permission_mode(self, mode: str) -> None:
+        """Single-dispatch setter keeping permission and run axes orthogonal.
+
+        ``goal`` / ``spec`` / ``normal`` / ``automation`` are run-axis values and
+        are forwarded to :meth:`set_run_mode`; approval-axis strings update
+        ``config.permission_mode``.  Raises ``ValueError`` for unknown values.
+        """
+        raw = str(mode or "").strip().lower()
+        if raw in ("goal", "spec", "normal", "automation"):
+            self.set_run_mode(raw)
+            return
+        if raw not in PERMISSION_AXIS_MODES:
+            raise ValueError(f"unknown permission mode: {mode!r}")
+        self._config.permission_mode = raw
 
     def enter_goal_mode(self, reason: str = "") -> GoalModeChanged:
         self.set_mode("goal")

@@ -845,7 +845,7 @@ class CompactEngine:
         # contract supersedes it the stale copy must not survive -- otherwise
         # the model anchors on outdated architecture after compacting.
         try:
-            from encre.contract import scrub_contract_mentions
+            from encre.modes.architecture_contract import scrub_contract_mentions
             scrubbed = scrub_contract_mentions(summary)
             if scrubbed and scrubbed != summary:
                 logger.info("[compact] scrubbed stale contract block from summary (chars %d->%d)",

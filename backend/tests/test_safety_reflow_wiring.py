@@ -67,7 +67,7 @@ from encre.safety.policy import EncreSafetyPolicyReflow
 from encre.session import EncreSession
 
 try:
-    from encre import native as _native
+    from encre import native_api as _native
 except Exception:  # pragma: no cover - native build absent
     _native = None
 

@@ -71,25 +71,6 @@ def conn(db_path):
 
 
 def fmt_date(dt_str):
-    """Render a DB timestamp as a compact ``M/D`` day label.
-
-    Args:
-        dt_str: ISO timestamp as stored in the database, or empty.
-
-    Returns:
-        ``'M/D'`` when the timestamp parses; the raw string's date prefix (or
-        the raw string itself) when parsing fails. Empty input yields "".
-    """
-    if not dt_str:
-        return ""
-    try:
-        dt = datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
-        return f"{dt.month}/{dt.day}"
-    except Exception:
-        return dt_str[:10] if len(dt_str) >= 10 else dt_str
-
-
-def fmt_date(dt_str):
     """Render a DB timestamp as a ``M/D HH:MM`` label."""
     if not dt_str:
         return ""

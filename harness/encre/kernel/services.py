@@ -40,7 +40,8 @@ Design rules
 from __future__ import annotations
 
 import threading
-from typing import Any
+from collections.abc import Callable
+from typing import Any, Protocol
 
 __all__ = [
     "create_persona",
@@ -51,8 +52,10 @@ __all__ = [
     "protect_secret",
     "reset_shared_services",
     "set_persona_provider",
+    "set_plugin_registry_factory",
     "set_profile_provider",
     "set_secret_codec",
+    "set_skill_registry_factory",
     "set_store",
     "set_summary_db_provider",
     "shared_plugin_registry",
@@ -66,12 +69,50 @@ _PLUGIN_DISCOVERY_LOCK = threading.Lock()
 _PLUGINS_DISCOVERED = False
 _SHARED_PLUGIN_REGISTRY: Any | None = None
 _SHARED_SKILL_REGISTRY: Any | None = None
+_PLUGIN_REGISTRY_FACTORY: Callable[[], Any] | None = None
+_SKILL_REGISTRY_FACTORY: Callable[[], Any] | None = None
 _PERSONA_PROVIDER: Any | None = None
 _PROFILE_PROVIDER: Any | None = None
 _STORE: Any | None = None
-_SECRET_CODEC: Any | None = None
+
+
+class SecretCodec(Protocol):
+    """Structural contract for per-field secret protection codecs."""
+
+    def protect(self, value: str) -> str:
+        """Return the protected representation of ``value``."""
+        ...
+
+    def unprotect(self, value: str) -> str:
+        """Recover the plaintext of a protected ``value``."""
+        ...
+
+
+_SECRET_CODEC: SecretCodec | None = None
 _SUMMARY_DB_PROVIDER: Any | None = None
 _GATEWAY_HOOK_PROVIDER: Any | None = None
+
+
+def set_skill_registry_factory(factory: Callable[[], Any] | None) -> None:
+    """Register (or clear) the factory building the default skill registry.
+
+    :mod:`encre.skills.registry` self-registers the default factory on import;
+    embedders and tests may override or clear it.  Factories survive
+    :func:`reset_shared_services` (which clears only cached instances).
+    """
+    global _SKILL_REGISTRY_FACTORY
+    with _LOCK:
+        _SKILL_REGISTRY_FACTORY = factory
+
+
+def set_plugin_registry_factory(factory: Callable[[], Any] | None) -> None:
+    """Register (or clear) the factory building the default plugin registry.
+
+    :mod:`encre.plugins.registry` self-registers the default factory on import.
+    """
+    global _PLUGIN_REGISTRY_FACTORY
+    with _LOCK:
+        _PLUGIN_REGISTRY_FACTORY = factory
 
 
 def shared_skill_registry_raw() -> Any:
@@ -79,25 +120,35 @@ def shared_skill_registry_raw() -> Any:
 
     The populated variant lives in :func:`encre.agent._get_shared_skill_registry`
     because registering built-in skills is an agent-surface concern; the kernel
-    only needs the stable object identity.
+    only needs the stable object identity.  The registry itself is built by the
+    factory registered via :func:`set_skill_registry_factory`.
     """
     global _SHARED_SKILL_REGISTRY
     with _LOCK:
         if _SHARED_SKILL_REGISTRY is None:
-            from encre.skills.registry import EncreSkillRegistry
-
-            _SHARED_SKILL_REGISTRY = EncreSkillRegistry()
+            if _SKILL_REGISTRY_FACTORY is None:
+                raise RuntimeError(
+                    "skill registry is not available: no skill registry factory registered"
+                )
+            _SHARED_SKILL_REGISTRY = _SKILL_REGISTRY_FACTORY()
         return _SHARED_SKILL_REGISTRY
 
 
 def shared_plugin_registry_raw() -> Any:
-    """Return the shared plugin registry without triggering discovery."""
+    """Return the shared plugin registry without triggering discovery.
+
+    The registry itself is built by the factory registered via
+    :func:`set_plugin_registry_factory` (self-registered by
+    :mod:`encre.plugins.registry` on import).
+    """
     global _SHARED_PLUGIN_REGISTRY
     with _LOCK:
         if _SHARED_PLUGIN_REGISTRY is None:
-            from encre.plugins.registry import PluginRegistry
-
-            _SHARED_PLUGIN_REGISTRY = PluginRegistry()
+            if _PLUGIN_REGISTRY_FACTORY is None:
+                raise RuntimeError(
+                    "plugin registry is not available: no plugin registry factory registered"
+                )
+            _SHARED_PLUGIN_REGISTRY = _PLUGIN_REGISTRY_FACTORY()
         return _SHARED_PLUGIN_REGISTRY
 
 
@@ -182,7 +233,7 @@ def get_store() -> Any:
         return _STORE
 
 
-def set_secret_codec(codec: Any | None) -> None:
+def set_secret_codec(codec: SecretCodec | None) -> None:
     """Install the host codec used for individual secret values.
 
     Whole files are already encrypted by the store, but a few values (provider

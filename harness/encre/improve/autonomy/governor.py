@@ -65,6 +65,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from encre.capabilities.fs import write_text
 from encre.improve.autonomy.bus import (
     FIRMIANA_SESSION_ID,
     emit_firmiana_report,
@@ -152,8 +153,8 @@ class AutonomyGovernor:
             task.cancel()
             try:
                 await task
-            except (asyncio.CancelledError, Exception):
-                pass
+            except (asyncio.CancelledError, Exception) as exc:
+                logger.debug("[autonomy.governor] background task ended: %s", exc)
 
     def status(self) -> dict[str, Any]:
         """A tiny liveness record for the manage tool and the desktop card."""
@@ -371,26 +372,30 @@ class AutonomyGovernor:
     def _load_runs(self) -> None:
         """Load the persisted work log; a missing file is simply empty."""
         try:
-            data = json.loads(self._runs_path().read_text(encoding="utf-8"))
+            path = self._runs_path()
+            if not path.is_file():
+                return
+            data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, list):
                 for item in data[-_MAX_RUN_LOG:]:
                     if isinstance(item, dict):
                         self._runs.append(item)
-        except Exception:
-            logger.debug("[autonomy.governor] work log load skipped", exc_info=True)
+        except FileNotFoundError:
+            # Concurrent first write or cleaned-up scratch dir: normal empty state.
+            return
+        except (OSError, ValueError):
+            logger.debug("[autonomy.governor] work log load skipped (unreadable content)")
 
     def _record_run(self, **record: Any) -> None:
         """Append one self-run record and persist the bounded log."""
         self._runs.append({"at": time.time(), **record})
         try:
             path = self._runs_path()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(
+            write_text(
+                path,
                 json.dumps(list(self._runs), ensure_ascii=False),
                 encoding="utf-8",
             )
-            tmp.replace(path)
         except Exception:
             logger.debug("[autonomy.governor] work log persist failed", exc_info=True)
 
@@ -438,7 +443,7 @@ class AutonomyGovernor:
                 await asyncio.wait_for(stop_event.wait(), timeout=proactive.tick_seconds)
                 return
             except TimeoutError:
-                pass
+                continue
             except asyncio.CancelledError:
                 raise
             try:
@@ -669,14 +674,14 @@ class AutonomyGovernor:
 
     def _any_turn_in_flight(self) -> bool:
         """True while ANY live loop runs a user turn (the governor yields)."""
-        from encre.loop.state import LoopState
-
+        # Loop lifecycle states are string-valued; compare against the terminal
+        # non-busy values directly instead of importing loop concrete classes.
         for loop in self._live_loops():
             try:
                 state_machine = getattr(loop, "state_manager", None)
                 state_machine = getattr(state_machine, "loop_state", None)
                 state = getattr(state_machine, "state", None)
-                if state is not None and state not in (LoopState.IDLE, LoopState.STOPPED):
+                if state is not None and state not in ("idle", "stopped"):
                     return True
             except Exception:
                 logger.debug("exception suppressed", exc_info=True)

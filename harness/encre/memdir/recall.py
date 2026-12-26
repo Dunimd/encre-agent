@@ -72,7 +72,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-from encre import native as native_backend
+from encre import native_api as native_backend
 from encre.logging_config import get_logger
 from encre.memdir.layers import LinkRelation, MemoryEntry, MemoryLayerStore, MemoryType
 

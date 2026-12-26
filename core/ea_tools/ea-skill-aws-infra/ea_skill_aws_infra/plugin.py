@@ -34,29 +34,17 @@ provider of the ``aws-infra`` skill surface.
 plugin instance without exposing the internal ``_SkillPlugin`` class.
 """
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
+    """Build and return the skill plugin instance."""
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    manifest = PluginManifest(
-        name="ea-skill-aws-infra",
-        display_name="AWS Infra",
-        icon="assets/icon.svg",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: aws-infra.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "cloud"],
-        provides_skills=["aws-infra"],
-        activation_events=[],
-        permissions=[],
-    )
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-aws-infra."""
+
+    name = 'ea-skill-aws-infra'
+    display_name = 'AWS Infra'
+    category = 'cloud'

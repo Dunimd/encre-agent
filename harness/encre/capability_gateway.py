@@ -59,7 +59,11 @@ from encre.recovery.engine import (
     RetryableExecutor,
     compute_args_hash,
 )
-from encre.tools.executor import validate_tool_args
+from encre.tools.validation import validate_tool_args
+
+from encre.logging_config import get_logger
+
+logger = get_logger(__name__)
 
 __all__ = [
     "CapabilityAdmission",
@@ -460,6 +464,7 @@ class CapabilityGateway:
         timeout_seconds: float = 0.0,
         on_retry: Callable[[Any, int], None] | None = None,
         on_effect: Callable[[EffectIntent, EffectObservation], None] | None = None,
+        call_id: str = "",
     ) -> CapabilityExecution:
         """Admit and execute one capability through the canonical retry guard."""
         started = time.time()
@@ -477,6 +482,18 @@ class CapabilityGateway:
             )
 
         ledger = idempotency if idempotency is not None else self.idempotency
+        from encre.recovery import make_idem_key
+
+        # Only side-effecting capabilities touch the idempotency journal.
+        # Read-only / pure capabilities keep idem_key="" and pass ledger=None
+        # to the retry executor so their retries are never blocked by a write
+        # ledger entry (and never perform journal I/O).
+        if descriptor.requires_effect_intent:
+            if call_id and (not idem_key or call_id not in idem_key.split("|")):
+                idem_key = make_idem_key(descriptor.id, tool_args, call_id=call_id)
+        else:
+            ledger = None
+            idem_key = ""
         intent = self._effect_intent(descriptor, tool_args, idem_key, turn_key)
         if intent is not None:
             if ledger is None:
@@ -485,6 +502,7 @@ class CapabilityGateway:
                     "Error: capability requires an effect journal, but no idempotency "
                     "ledger is bound for this session"
                 )
+                state.raw_result = state.final_result
                 return CapabilityExecution(
                     state=state,
                     descriptor=descriptor,
@@ -501,12 +519,22 @@ class CapabilityGateway:
                     latency_ms=(time.time() - started) * 1000,
                 )
             if not intent.intent_id:
-                intent.intent_id = f"{descriptor.id}|{compute_args_hash(tool_args)}"
+                intent.intent_id = make_idem_key(descriptor.id, tool_args, call_id=call_id)
             idem_key = intent.intent_id
 
         timeout = float(timeout_seconds or descriptor.timeout_seconds or 0.0)
 
+        from encre.execution.scope import assert_side_effect_fence
+
+        # ExecutionKernel lease fence: non-readonly side effects may only run
+        # while this process still holds the live execution lease (never a
+        # stale / superseded / expired fence).  Raises LostExecutionOwnership.
+        if descriptor.requires_effect_intent:
+            await assert_side_effect_fence()
+
         async def _run(args: dict[str, Any]) -> Any:
+            if descriptor.requires_effect_intent:
+                await assert_side_effect_fence()
             call = execute_fn(args)
             if timeout > 0:
                 return await asyncio.wait_for(call, timeout=timeout)
@@ -524,6 +552,7 @@ class CapabilityGateway:
             capability_id=descriptor.id,
             side_effect=descriptor.side_effect.value,
             idempotency_mode=descriptor.idempotency.value,
+            call_id=call_id,
         )
         observation: EffectObservation | None = None
         if intent is not None:
@@ -531,8 +560,8 @@ class CapabilityGateway:
             if on_effect is not None:
                 try:
                     on_effect(intent, observation)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("effect observer callback failed: %s", exc)
         return CapabilityExecution(
             state=state,
             descriptor=descriptor,

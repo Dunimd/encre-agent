@@ -58,7 +58,6 @@ change statistics -- no Python code implements a line-alignment algorithm.
 import json
 import os
 from html import escape as _html_escape
-from pathlib import Path
 from typing import Any
 
 from encre.pluginapi import native_glob as _native

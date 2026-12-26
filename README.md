@@ -78,7 +78,7 @@ Four layers, each replaceable on its own:
 |:------|:------|:------|
 | **Encre Agent Core** | Rust | Async engine: file I/O, search, diff, token counting, permission verdicts, sandboxed shell, LSP framing |
 | **Encre Agent Harness** | Python | The agent itself: turn loop, backends, tools, skills, memory, delegation, plugin API |
-| **Encre Agent** | Python | The runtime itself: WS/HTTP server, IM adapters, settings, market catalog. Runs as `python -m encre.server.app --port 7110` |
+| **Encre Agent** | Python | The runtime itself: WS/HTTP server, IM adapters, settings, market catalog. Runs as `python -m encre_agent.server.app --port 7110` |
 | **Encre Agent Desktop** | Electron + TypeScript | Chat UI, Monaco editor, terminal, settings, tray |
 
 The dependency arrow only points down: desktop → runtime → harness → native engine. `desktop/` holds no agent logic; `harness/` holds no UI or IM code.
@@ -251,7 +251,7 @@ cd desktop && npm start
 
 ### Requirements
 
-**Python 3.14+**, **Rust 1.65+** and **Node 20** for a full source build. The desktop talks to the gateway at `ws://127.0.0.1:7110/ws`; start the gateway on its own with `python -m encre.server.app --port 7110`.
+**Python 3.11+**, **Rust 1.65+** and **Node 20** for a full source build. The desktop talks to the gateway at `ws://127.0.0.1:7110/ws`; start the gateway on its own with `python -m encre_agent.server.app --port 7110`.
 
 ### Basic Usage
 

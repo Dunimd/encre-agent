@@ -71,23 +71,71 @@ import time
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from typing import Any
-
 from encre.logging_config import get_logger
+from encre import native_api as _native_bridge
 
-logger = get_logger(__name__)
+from ._judgment_common import (
+    DEFAULT_WEIGHTS as DEFAULT_WEIGHTS,
+    REPLAY_SIGNIFICANCE_LO as REPLAY_SIGNIFICANCE_LO,
+    SIGNALS as SIGNALS,
+    _CJK_RUN_RE as _CJK_RUN_RE,
+    _CORRECTION_FLAGS as _CORRECTION_FLAGS,
+    _CORRECTION_PATTERNS as _CORRECTION_PATTERNS,
+    _DECISION_FLAGS as _DECISION_FLAGS,
+    _DECISION_KINDS as _DECISION_KINDS,
+    _DECISION_PATTERNS as _DECISION_PATTERNS,
+    _DECISION_WEAK_PATTERNS as _DECISION_WEAK_PATTERNS,
+    _EMPHASIS_FLAGS as _EMPHASIS_FLAGS,
+    _EMPHASIS_PATTERNS as _EMPHASIS_PATTERNS,
+    _ERROR_FLAGS as _ERROR_FLAGS,
+    _INNER_EVENT_FIELDS as _INNER_EVENT_FIELDS,
+    _LEXICON_MAX_GRAM as _LEXICON_MAX_GRAM,
+    _LEXICON_MIN_FREQ as _LEXICON_MIN_FREQ,
+    _LEXICON_MIN_INDEPENDENCE as _LEXICON_MIN_INDEPENDENCE,
+    _LEXICON_MIN_PMI as _LEXICON_MIN_PMI,
+    _LEXICON_STAT_GRAM as _LEXICON_STAT_GRAM,
+    _MAX_CANDIDATE_CHARS as _MAX_CANDIDATE_CHARS,
+    _MAX_MESSAGE_MEMORY as _MAX_MESSAGE_MEMORY,
+    _MEMMATH_DF_ADD as _MEMMATH_DF_ADD,
+    _MEMMATH_DF_REMOVE as _MEMMATH_DF_REMOVE,
+    _MEMMATH_INFO_DENSITY as _MEMMATH_INFO_DENSITY,
+    _MEMMATH_TOKENIZE as _MEMMATH_TOKENIZE,
+    _MIN_CONTENT_CHARS as _MIN_CONTENT_CHARS,
+    _SURPRISE_PATTERNS as _SURPRISE_PATTERNS,
+    _USER_KINDS as _USER_KINDS,
+    logger as logger,
+)
 
-# ----------------------------------------------------------------------
-# Native memmath kernels (Encre Agent Core, via the _native extension)
-# ----------------------------------------------------------------------
+from ._judgment_part1 import (
+    Experience as Experience,
+    MemoryCandidate as MemoryCandidate,
+    _SignificanceJudge_Part1 as _SignificanceJudge_Part1,
+    _canonical_content as _canonical_content,
+    _df_prune as _df_prune,
+    _df_update as _df_update,
+    _fingerprint as _fingerprint,
+)
 
-#: The compiled extension is mandatory: every kernel below is the native
-#: implementation (import-time reexport; missing symbols raise on call).
-from encre import native as _native_bridge
+from . import _judgment_part1 as _judgment_part1
 
-_MEMMATH_TOKENIZE = _native_bridge.memmath_tokenize
-_MEMMATH_DF_ADD = _native_bridge.memmath_df_add
-_MEMMATH_DF_REMOVE = _native_bridge.memmath_df_remove
-_MEMMATH_INFO_DENSITY = _native_bridge.memmath_info_density
+from ._judgment_part2 import (
+    _SignificanceJudge_Part2 as _SignificanceJudge_Part2,
+    _extract_content as _extract_content,
+    _matches as _matches,
+    _unwrap_event_payload as _unwrap_event_payload,
+    looks_like_correction as looks_like_correction,
+)
+
+_fingerprint.__module__ = 'encre.memdir.judgment'
+_canonical_content.__module__ = 'encre.memdir.judgment'
+_df_update.__module__ = 'encre.memdir.judgment'
+_df_prune.__module__ = 'encre.memdir.judgment'
+Experience.__module__ = 'encre.memdir.judgment'
+MemoryCandidate.__module__ = 'encre.memdir.judgment'
+_extract_content.__module__ = 'encre.memdir.judgment'
+_unwrap_event_payload.__module__ = 'encre.memdir.judgment'
+_matches.__module__ = 'encre.memdir.judgment'
+looks_like_correction.__module__ = 'encre.memdir.judgment'
 
 __all__ = [
     "REPLAY_SIGNIFICANCE_LO",
@@ -96,242 +144,6 @@ __all__ = [
     "SignificanceJudge",
     "looks_like_correction",
 ]
-
-
-# ----------------------------------------------------------------------
-# Text helpers (local, dependency-free)
-# ----------------------------------------------------------------------
-
-
-def _fingerprint(text: str, size: int = 16) -> str:
-    """Stable content fingerprint used for repetition detection."""
-    normalised = " ".join((text or "").lower().split())
-    return hashlib.sha1(normalised.encode("utf-8")).hexdigest()[:size]
-
-
-def _canonical_content(text: str) -> str:
-    """Collapse whitespace so candidates compare and store cleanly."""
-    return " ".join((text or "").split())
-
-
-# ----------------------------------------------------------------------
-# Correction / decision / emphasis patterns
-# ----------------------------------------------------------------------
-
-#: Phrases that signal the user is correcting or constraining the agent.
-_CORRECTION_PATTERNS: tuple[str, ...] = (
-    r"\bdon'?t\b",
-    r"\bdo not\b",
-    r"\bnever\b",
-    r"\binstead\b",
-    r"\bactually\b",
-    r"\bwrong\b",
-    r"\bincorrect\b",
-    r"\bmistake\b",
-    r"\bnot what i\b",
-    r"\bthat'?s not\b",
-    r"^\s*no\b",
-    r"\bplease (?:use|avoid|stop|remember)\b",
-    r"\bmust (?:be|use|always|never)\b",
-    r"\bshould (?:be|use|always|never)\b",
-    r"\balways\b",
-    r"\bremember\b",
-    r"\bkeep in mind\b",
-    r"\bnote that\b",
-    r"不要",
-    r"不对",
-    r"不能用",
-    r"必须",
-    r"应该",
-    r"记住",
-    r"注意",
-    r"改成",
-    r"纠正",
-    r"固定",
-    r"统一",
-    r"规定",
-    r"默认(?:用|是|为)",
-    r"以后都",
-)
-
-#: Phrases that signal an explicit emphasis (without a correction).
-_EMPHASIS_PATTERNS: tuple[str, ...] = (
-    r"\bimportant\b",
-    r"\bcritical\b",
-    r"\bessential\b",
-    r"\bmandatory\b",
-    r"\bfrom now on\b",
-    r"\bplease note\b",
-    r"重要",
-    r"务必",
-    r"一定要",
-)
-
-#: Phrases that signal a deliberate, goal-advancing decision.
-_DECISION_PATTERNS: tuple[str, ...] = (
-    r"\bdecided\b",
-    r"\bdecision\b",
-    r"\bcommit(?:ted|ting)?\b",
-    r"\bresolved\b",
-    r"\bconclusion\b",
-    r"\bsolution\b",
-    r"\bwe agreed\b",
-    r"决定",
-    r"方案",
-    r"结论",
-    r"采用",
-    r"约定",
-)
-
-#: Weaker, higher-recall decision hints.  Alone they stay below threshold;
-#: combined with another signal they raise the aggregate.
-_DECISION_WEAK_PATTERNS: tuple[str, ...] = (
-    r"\bwe(?:'ll| will)\b",
-    r"\bi(?:'ll| will)\b",
-    r"\blet'?s\b",
-    r"\bgoing to\b",
-    r"\bapproach\b",
-    r"\bstrategy\b",
-    r"\bplan\b",
-    r"计划",
-)
-
-#: Phrases that signal a surprising / unexpected outcome.
-_SURPRISE_PATTERNS: tuple[str, ...] = (
-    r"\bunexpected\b",
-    r"\bsurpris(?:e|ing)\b",
-    r"\bcontradict\b",
-    r"\bhowever\b",
-    r"\bbut actually\b",
-    r"\bturns out\b",
-    r"\bdiscovered\b",
-    r"意外",
-    r"竟然",
-    r"出乎意料",
-    r"反而",
-)
-
-#: Metadata flags that mark an experience as an error/failure.
-_ERROR_FLAGS: tuple[str, ...] = (
-    "is_error",
-    "error",
-    "failed",
-    "failure",
-    "exception",
-    "traceback",
-)
-
-#: Metadata flags that mark an experience as a user correction.
-_CORRECTION_FLAGS: tuple[str, ...] = (
-    "correction",
-    "user_correction",
-    "is_correction",
-)
-
-#: Metadata flags that mark an experience as a goal-advancing decision.
-_DECISION_FLAGS: tuple[str, ...] = (
-    "decision",
-    "key_decision",
-    "is_decision",
-    "goal_met",
-    "milestone",
-)
-
-#: Metadata flags that mark an experience as an explicit emphasis.
-_EMPHASIS_FLAGS: tuple[str, ...] = (
-    "emphasis",
-    "user_emphasis",
-    "is_emphasis",
-)
-
-#: Experience kinds whose content is intrinsically about a decision.
-_DECISION_KINDS: frozenset[str] = frozenset({"decision", "key_decision", "commitment", "plan", "goal"})
-
-#: Experience kinds treated as conversational user input.
-_USER_KINDS: frozenset[str] = frozenset({"user_message", "user", "correction"})
-
-#: The five significance signals, in stable order.
-SIGNALS: tuple[str, ...] = (
-    "user_correction",
-    "user_emphasis",
-    "repeated_pattern",
-    "error_or_surprise",
-    "key_decision",
-    "strong_association",
-    "standing_assertion",
-    "entity_focus",
-    "novel_information",
-)
-
-#: Default per-signal weights.  The aggregate is ``1 - prod(1 - w_i * s_i)``,
-#: so a single strong signal is already sufficient to clear the default
-#: threshold while weak, unrelated content never does.
-DEFAULT_WEIGHTS: dict[str, float] = {
-    "user_correction": 0.85,
-    "user_emphasis": 0.65,
-    "repeated_pattern": 0.75,
-    "error_or_surprise": 0.65,
-    "key_decision": 0.65,
-    "strong_association": 0.60,
-    #: A user message that paraphrases an earlier one (high cosine overlap)
-    #: is a re-assertion of the same standing directive.  Pure distributional
-    #: math -- no language-specific vocabulary anywhere.
-    "standing_assertion": 0.80,
-    #: A message sharing a recurring token with message history extends
-    #: knowledge about something already being tracked.
-    "entity_focus": 0.65,
-    #: High information density (mean self-information of tokens) captures
-    #: novel, content-rich first mentions.  Cold-start friendly: as the
-    #: buffer fills, common vocabulary loses information content.
-    "novel_information": 0.60,
-}
-
-#: Rolling user-message history kept for the distributional signals.
-_MAX_MESSAGE_MEMORY = 512
-
-#: Content shorter than this is never a memory candidate.
-_MIN_CONTENT_CHARS = 8
-
-#: Lower bound of the *edge band*: a rejected experience whose significance
-#: lands in ``[REPLAY_SIGNIFICANCE_LO, threshold)`` is too thin for the
-#: per-turn math to admit but too real to silently forget -- it is handed to
-#: the arbitration funnel (:mod:`encre.memdir.arbitration`) for a model's
-#: second look.  Below this bound the content is genuinely noise.
-REPLAY_SIGNIFICANCE_LO = 0.35
-
-
-# ----------------------------------------------------------------------
-# Statistical CJK lexicon (unsupervised, corpus-derived, no word lists)
-# ----------------------------------------------------------------------
-
-#: Longest n-gram promoted into the lexicon (segmentation input).
-_LEXICON_MAX_GRAM = 3
-
-#: N-gram census length: one level above the promotion limit so a gram's
-#: "explained by a longer fixed phrase" coverage can be measured.
-_LEXICON_STAT_GRAM = 4
-
-#: A gram must occur at least this many times to be promoted at all.
-_LEXICON_MIN_FREQ = 2
-
-#: A gram is a word when it occurs far more often than its parts would
-#: predict: PMI = freq(gram) * total / max over splits of
-#: freq(prefix) * freq(suffix).  Casual adjacency of two independent words
-#: scores around ~1 (``freq("我的") * total / (freq("我") * freq("的"))``);
-#: a bound morpheme sequence ("李晓明", "图书馆") scores in the hundreds.
-#: The threshold separates the two bands with three orders of magnitude to
-#: spare -- pure counting arithmetic, one definition for every language.
-_LEXICON_MIN_PMI = 3.0
-
-#: Independence: a gram is only a word when a significant share of its
-#: occurrences are NOT explained by one longer fixed phrase.  Shredded
-#: sub-words (``晓明`` inside ``李晓明``, ``书馆`` inside ``图书馆``,
-#: ``户第一`` inside ``用户第一次``, ``和晓`` inside ``和晓明``) have
-#: essentially all their occurrences covered by one (n+1)-gram, while a
-#: real word always appears free somewhere (sentence edge, different
-#: collocation).  independence = (freq - max(freq(prefix+gram),
-#: freq(gram+suffix))) / freq >= this ratio -- pure counting arithmetic.
-_LEXICON_MIN_INDEPENDENCE = 0.1
 
 #: Derived word set (longest-match segmentation input).  Empty until the
 #: first :func:`refresh_lexicon`; the tokenizer then falls back to bigrams.
@@ -346,22 +158,14 @@ _LEXICON_LIST: list[str] = []
 #: refreshes with an unchanged corpus are skipped entirely.
 _LEXICON_SIG: str = ""
 
-
 def _sync_lexicon_list() -> None:
     """Mirror :data:`_LEXICON_SET` into the list view used by native calls."""
     global _LEXICON_LIST
     _LEXICON_LIST = list(_LEXICON_SET)
 
-
 def _lexicon_list() -> list[str]:
     """Current statistical lexicon as a list for native kernel calls."""
     return _LEXICON_LIST
-
-
-# Precompiled CJK run pattern: the lexicon census calls findall per text and
-# fullmatch per assisted word -- the per-word calls dominate.
-_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
-
 
 def refresh_lexicon(texts: Any, assisted: Any = None) -> None:
     """Rebuild the statistical lexicon from the visible corpus.
@@ -464,7 +268,6 @@ def refresh_lexicon(texts: Any, assisted: Any = None) -> None:
         total_chars,
     )
 
-
 def _lexicon_tokenize(text: str) -> list[str]:
     """Split text into normalised tokens for distributional statistics.
 
@@ -485,157 +288,7 @@ def _lexicon_tokenize(text: str) -> list[str]:
     """
     return _MEMMATH_TOKENIZE(text, _LEXICON_LIST)
 
-
-def _df_update(df: dict[str, int], tokens: Any) -> dict[str, int]:
-    """Add one document share per distinct token to the DF table.
-
-    Mirrors the ``self._msg_df.update(counts.keys())`` step of
-    :meth:`SignificanceJudge._remember_message`.
-
-    Args:
-        df: Current document-frequency table.
-        tokens: Tokens of the message being folded in (duplicates ignored).
-
-    Returns:
-        The updated document-frequency table.
-    """
-    return _MEMMATH_DF_ADD(dict(df), list(tokens))
-
-
-def _df_prune(df: dict[str, int], counts: dict[str, int]) -> dict[str, int]:
-    """Subtract an evicted message's counts from the DF table.
-
-    Entries whose remaining count reaches zero are dropped, mirroring the
-    eviction step of :meth:`SignificanceJudge._remember_message`.
-
-    Args:
-        df: Current document-frequency table.
-        counts: Per-token counts of the evicted message.
-
-    Returns:
-        The updated document-frequency table.
-    """
-    return _MEMMATH_DF_REMOVE(dict(df), dict(counts))
-
-
-#: Content longer than this is truncated when forming a candidate.
-_MAX_CANDIDATE_CHARS = 2000
-
-
-@dataclass
-class Experience:
-    """One judged unit of experience produced during execution.
-
-    Args:
-        kind: Experience type (``"user_message"`` / ``"tool_result"`` /
-            ``"error"`` / ``"turn_end"`` / ``"correction"`` ...).
-        content: The raw experience text.
-        session_id: Owning session.
-        refs: Source references (event id / tool call id / message id).
-        metadata: Optional context such as tool name, success flag, or
-            repetition hints.
-        ts: Wall-clock timestamp (defaults to ``time.time()``).
-    """
-
-    kind: str
-    content: str
-    session_id: str = ""
-    refs: list[str] = field(default_factory=list)
-    metadata: dict[str, Any] = field(default_factory=dict)
-    ts: float = field(default_factory=time.time)
-
-    def to_dict(self) -> dict[str, Any]:
-        """Return a JSON-serialisable dict representation."""
-        return {
-            "kind": self.kind,
-            "content": self.content,
-            "session_id": self.session_id,
-            "refs": list(self.refs),
-            "metadata": dict(self.metadata),
-            "ts": self.ts,
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> Experience:
-        """Build an :class:`Experience` from a dict (see :meth:`to_dict`)."""
-        return cls(
-            kind=str(data.get("kind", "")),
-            content=str(data.get("content", "")),
-            session_id=str(data.get("session_id", "")),
-            refs=[str(r) for r in (data.get("refs") or [])],
-            metadata=dict(data.get("metadata", {}) or {}),
-            ts=float(data.get("ts", 0.0)),
-        )
-
-
-@dataclass
-class MemoryCandidate:
-    """A judged experience that cleared the significance threshold.
-
-    This is the *only* shape in which an experience may leave the judgment
-    stage.  It is a proposal, not a stored memory: persistence is owned by
-    the downstream consolidation stage.
-
-    Args:
-        content: Refined statement (not raw stream output).
-        significance: Aggregate significance in ``[0.0, 1.0]``.
-        confidence: Optional initial belief for internal reorganisation paths.
-            Ordinary candidates omit it and start at the provisional floor.
-        reasons: The signals that fired, each with its contribution, e.g.
-            ``"user_correction (w=0.85, s=1.00)"``.
-        source_refs: Source references (event id / tool call id / message id).
-        suggested_type: One of ``"fact"`` / ``"preference"`` /
-            ``"decision"`` / ``"lesson"`` / ``"entity"`` / ``"episode"``.
-        session_id: Owning session.
-        created_at: Wall-clock timestamp.
-        metadata: Extra provenance (experience kind, judge version, ...).
-    """
-
-    content: str
-    significance: float
-    confidence: float | None = None
-    reasons: list[str] = field(default_factory=list)
-    source_refs: list[str] = field(default_factory=list)
-    suggested_type: str = "episode"
-    session_id: str = ""
-    created_at: float = field(default_factory=time.time)
-    metadata: dict[str, Any] = field(default_factory=dict)
-
-    def to_dict(self) -> dict[str, Any]:
-        """Return a JSON-serialisable dict representation."""
-        return {
-            "content": self.content,
-            "significance": self.significance,
-            "confidence": self.confidence,
-            "reasons": list(self.reasons),
-            "source_refs": list(self.source_refs),
-            "suggested_type": self.suggested_type,
-            "session_id": self.session_id,
-            "created_at": self.created_at,
-            "metadata": dict(self.metadata),
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> MemoryCandidate:
-        """Build a :class:`MemoryCandidate` from a dict (see :meth:`to_dict`)."""
-        return cls(
-            content=str(data.get("content", "")),
-            significance=float(data.get("significance", 0.0)),
-            confidence=(
-                float(data["confidence"])
-                if data.get("confidence") is not None
-                else None
-            ),
-            reasons=[str(r) for r in (data.get("reasons") or [])],
-            source_refs=[str(r) for r in (data.get("source_refs") or [])],
-            suggested_type=str(data.get("suggested_type", "episode")),
-            session_id=str(data.get("session_id", "")),
-            created_at=float(data.get("created_at", 0.0)),
-            metadata=dict(data.get("metadata", {}) or {}),
-        )
-
-
-class SignificanceJudge:
+class SignificanceJudge(_SignificanceJudge_Part1, _SignificanceJudge_Part2):
     """Decides which experiences are meaningful enough to become memory.
 
     The judge is the single gate into memory.  It is deliberately pure and
@@ -671,347 +324,9 @@ class SignificanceJudge:
             forgotten.  Sink failures are logged, never raised.
     """
 
-    #: Signals recognised by :meth:`judge`.
     SIGNALS = SIGNALS
 
-    #: Default weights (class-level so callers can read them).
     DEFAULT_WEIGHTS = DEFAULT_WEIGHTS
-
-    def __init__(
-        self,
-        *,
-        threshold: float = 0.5,
-        recall_engine: Any = None,
-        verifier: Any = None,
-        memory_system: Any = None,
-        weights: dict[str, float] | None = None,
-        replay_sink: Any = None,
-    ) -> None:
-        self.threshold = float(threshold)
-        self._recall_engine = recall_engine
-        # The model-assisted final gate (async callable, optional).  See the
-        # class docstring: it filters the math-approved candidates and may
-        # attach subject keywords, but its failure never blocks publication.
-        self._verifier = verifier
-        # Retained only so existing constructors keep working; retrieval no
-        # longer flows through the file facade.
-        self._memory_system = memory_system
-        # The arbitration funnel's producer door (see the class docstring).
-        self._replay_sink = replay_sink
-        self._weights: dict[str, float] = dict(DEFAULT_WEIGHTS)
-        if weights:
-            for key, value in weights.items():
-                if key in self._weights:
-                    self._weights[key] = float(value)
-        #: Rolling (token counter, l2 norm) pairs over past user messages,
-        #: plus the document-frequency table over their tokens.  The raw
-        #: statistics behind the distributional signals -- no lexicons.
-        self._msg_counters: deque[tuple[Counter, float]] = deque()
-        self._msg_df: Counter[str] = Counter()
-
-        # Content fingerprint -> prior occurrences, per session.  Populated
-        # by :meth:`record` (and automatically by :meth:`judge_batch` /
-        # :meth:`attach`); :meth:`judge` only reads it, so a single call is
-        # deterministic and side-effect free.
-        self._session_fingerprints: dict[str, dict[str, int]] = {}
-        # Subscribed buses, so attach() is idempotent per bus.
-        self._attached: set[int] = set()
-        # The bus candidates are published on when judging observed events.
-        self._attached_bus: Any = None
-        # Fire-and-forget judgment tasks, retained for cancellation/await in
-        # tests and shutdown.
-        self._tasks: set[asyncio.Task] = set()
-
-    # ------------------------------------------------------------------
-    # Introspection
-    # ------------------------------------------------------------------
-
-    @property
-    def weights(self) -> dict[str, float]:
-        """A copy of the effective per-signal weights."""
-        return dict(self._weights)
-
-    def set_threshold(self, threshold: float) -> None:
-        """Update the significance threshold at runtime."""
-        self.threshold = float(threshold)
-
-    # ------------------------------------------------------------------
-    # Core judgment
-    # ------------------------------------------------------------------
-
-    def judge(self, experience: Experience) -> MemoryCandidate | None:
-        """Evaluate one experience and return a candidate, or ``None``.
-
-        Returns ``None`` when the experience is empty, too short, or its
-        aggregate significance falls below :attr:`threshold`.  A ``None``
-        result means "do not remember": no candidate, no event, no write.
-
-        The call is side-effect free: repetition is measured against the
-        history accumulated by :meth:`record` (fed automatically by
-        :meth:`judge_batch` and :meth:`attach`), so judging the same
-        experience twice yields the same result.
-
-        Args:
-            experience: The experience to evaluate.
-
-        Returns:
-            A :class:`MemoryCandidate` when significant, else ``None``.
-        """
-        content = _canonical_content(experience.content)
-        if len(content) < _MIN_CONTENT_CHARS:
-            return None
-
-        signals, detail = self._score(experience)
-        significance = self._aggregate(signals)
-
-        if significance < self.threshold:
-            return None
-
-        reasons = [
-            f"{name} (w={self._weights.get(name, 0.0):.2f}, s={signals[name]:.2f})" for name in SIGNALS if signals.get(name, 0.0) > 0.0
-        ]
-
-        stored = content[:_MAX_CANDIDATE_CHARS]
-        metadata: dict[str, Any] = {
-            "experience_kind": experience.kind,
-            "signals": dict(signals),
-            "detail": detail,
-            "judge_version": "1.0",
-        }
-        # Carry the origin turn so rollback can purge exactly the nodes
-        # produced by turns that were discarded.
-        experience_turn = (experience.metadata or {}).get("turn")
-        if isinstance(experience_turn, int) and not isinstance(experience_turn, bool):
-            metadata["turn"] = experience_turn
-        if len(content) > len(stored):
-            # The node keeps the truncated summary for lexical math; the
-            # verbatim statement rides along into the detail layer (the
-            # hippocampal-trace analog: details are never discarded).
-            metadata["full_content"] = content
-        candidate = MemoryCandidate(
-            content=stored,
-            significance=round(significance, 6),
-            reasons=reasons,
-            source_refs=list(experience.refs),
-            suggested_type=self._suggest_type(experience, signals),
-            session_id=experience.session_id,
-            metadata=metadata,
-        )
-        return candidate
-
-    def judge_batch(self, experiences: Any) -> list[MemoryCandidate]:
-        """Judge an iterable of experiences, dropping the ``None`` results.
-
-        Each experience is recorded after it is judged, so a pattern that
-        repeats within the batch (or across batches) raises its own
-        ``repeated_pattern`` significance on the later occurrences.
-
-        Args:
-            experiences: Iterable of :class:`Experience`.
-
-        Returns:
-            The significant candidates, in input order.
-        """
-        out: list[MemoryCandidate] = []
-        for experience in experiences:
-            candidate = self.judge(experience)
-            self.record(experience)
-            if candidate is not None:
-                out.append(candidate)
-            else:
-                self._maybe_replay(experience)
-        return out
-
-    def record(self, experience: Experience) -> None:
-        """Record an experience's content for repetition detection.
-
-        Repetition is inherently a property of history, not of a single
-        experience, so the streaming entry points (:meth:`judge_batch` and
-        :meth:`attach`) call this automatically.  Callers judging one
-        experience at a time may call it explicitly.
-
-        Args:
-            experience: The experience to remember for overlap counting.
-        """
-        text = _canonical_content(experience.content)
-        if len(text) < _MIN_CONTENT_CHARS:
-            return
-        per_session = self._session_fingerprints.setdefault(experience.session_id, {})
-        fingerprint = _fingerprint(text)
-        per_session[fingerprint] = per_session.get(fingerprint, 0) + 1
-
-    def _maybe_replay(self, experience: Experience) -> None:
-        """Hand a rejected edge-band user message to the arbitration funnel.
-
-        Only user messages are eligible (tool noise never deserves a second
-        look), and only inside ``[REPLAY_SIGNIFICANCE_LO, threshold)`` --
-        below the band the content is genuinely noise, above it the judge
-        already admitted it.  The scorer is pure offline math, so this costs
-        one extra pass only on the rejected path.  Fully exception-isolated:
-        the funnel is an optimisation, never a judgement dependency.
-
-        Args:
-            experience: The rejected experience.
-        """
-        sink = self._replay_sink
-        if sink is None or experience is None:
-            return
-        if str(experience.kind or "") not in ("user_message", "user"):
-            return
-        try:
-            signals, _ = self._score(experience)
-            significance = self._aggregate(signals)
-            if REPLAY_SIGNIFICANCE_LO <= significance < self.threshold:
-                sink(experience, significance)
-        except Exception:
-            logger.debug("[judge] replay hand-off failed", exc_info=True)
-
-    # ------------------------------------------------------------------
-    # Signal scoring
-    # ------------------------------------------------------------------
-
-    def _assertion_score(self, tokens: list[str]) -> float:
-        """Paraphrase overlap with prior user messages (cosine, no lexicon).
-
-        A user restating a directive in different words produces a high
-        cosine against the earlier wording in token space -- the
-        distributional signature of a standing assertion.
-        """
-        if not self._msg_counters or not tokens:
-            return 0.0
-        counts = Counter(tokens)
-        norm_a = math.sqrt(sum(v * v for v in counts.values()))
-        best = 0.0
-        for prior, norm_b in self._msg_counters:
-            dot = sum(v * prior[t] for t, v in counts.items() if t in prior)
-            if dot <= 0.0 or norm_a <= 0.0 or norm_b <= 0.0:
-                continue
-            best = max(best, dot / (norm_a * norm_b))
-        if best < 0.5:
-            return 0.0
-        return min(1.0, 0.75 + 0.25 * (best - 0.5) * 2.0)
-
-    def _entity_focus_score(self, tokens: list[str]) -> float:
-        """Recurring-token signal from the message history's DF table.
-
-        Sharing a token the user has already used in earlier messages means
-        the message extends knowledge about something already tracked.
-        """
-        if not self._msg_df or not tokens:
-            return 0.0
-        df_max = max((self._msg_df.get(t, 0) for t in set(tokens)), default=0)
-        if df_max < 2:
-            return 0.0
-        return min(0.9, 0.6 + 0.1 * (df_max - 2))
-
-    def _novelty_score(self, tokens: list[str]) -> float:
-        """Information density: mean self-information of the message tokens.
-
-        Normalised mean IDF over the message's vocabulary.  A content-rich
-        first mention scores high; stock phrases drain towards zero as the
-        rolling history fills.
-        """
-        return _MEMMATH_INFO_DENSITY(
-            tokens, dict(self._msg_df), len(self._msg_counters)
-        )
-
-    def _remember_message(self, tokens: list[str]) -> None:
-        """Fold one message into the rolling distributional history."""
-        counts = Counter(tokens)
-        norm = math.sqrt(sum(v * v for v in counts.values()))
-        self._msg_counters.append((counts, norm))
-        self._msg_df = _df_update(self._msg_df, counts.keys())
-        while len(self._msg_counters) > _MAX_MESSAGE_MEMORY:
-            old, _ = self._msg_counters.popleft()
-            self._msg_df = _df_prune(self._msg_df, old)
-
-    def _score(self, experience: Experience) -> tuple[dict[str, float], dict[str, str]]:
-        """Return ``({signal: score}, {signal: explanation})`` for one experience."""
-        text = experience.content or ""
-        lowered = text.lower()
-        meta = experience.metadata or {}
-
-        scores: dict[str, float] = {}
-        detail: dict[str, str] = {}
-
-        correction = self._correction_score(experience, lowered, meta)
-        if correction > 0.0:
-            scores["user_correction"] = correction
-            detail["user_correction"] = self._correction_detail(experience, lowered, meta)
-
-        emphasis = self._emphasis_score(experience, lowered, meta)
-        if emphasis > 0.0:
-            scores["user_emphasis"] = emphasis
-            detail["user_emphasis"] = "explicit emphasis marker"
-
-        repetition = self._repetition_score(experience, text)
-        if repetition > 0.0:
-            scores["repeated_pattern"] = repetition
-            detail["repeated_pattern"] = f"content repeated {self._occurrences(experience, text)}x in session"
-
-        error = self._error_score(experience, lowered, meta)
-        if error > 0.0:
-            scores["error_or_surprise"] = error
-            detail["error_or_surprise"] = self._error_detail(experience, lowered, meta)
-
-        decision = self._decision_score(experience, lowered, meta)
-        if decision > 0.0:
-            scores["key_decision"] = decision
-            detail["key_decision"] = "goal-advancing decision marker"
-
-        rule = experience.kind in _USER_KINDS
-        if rule:
-            tokens = _lexicon_tokenize(text)
-            assertion = self._assertion_score(tokens)
-            if assertion > 0.0:
-                scores["standing_assertion"] = assertion
-                detail["standing_assertion"] = "high cosine overlap with prior messages"
-            focus = self._entity_focus_score(tokens)
-            if focus > 0.0:
-                scores["entity_focus"] = focus
-                detail["entity_focus"] = "shares a recurring token with history"
-            novelty = self._novelty_score(tokens)
-            if novelty > 0.0:
-                scores["novel_information"] = novelty
-                detail["novel_information"] = "high information density"
-            self._remember_message(tokens)
-
-        association = self._association_score(experience, text)
-        if association > 0.0:
-            scores["strong_association"] = association
-            detail["strong_association"] = "high overlap with existing memory"
-
-        return scores, detail
-
-    def _aggregate(self, scores: dict[str, float]) -> float:
-        """Noisy-OR the weighted signal scores into ``[0, 1]``.
-
-        ``1 - prod(1 - w_i * s_i)``: each signal independently raises the
-        aggregate and saturates at 1.0, so one strong signal is enough while
-        several weak ones still need to add up.
-        """
-        remaining = 1.0
-        for name, score in scores.items():
-            weight = self._weights.get(name, 0.0)
-            if weight <= 0.0 or score <= 0.0:
-                continue
-            remaining *= 1.0 - min(1.0, weight * score)
-        return 1.0 - remaining
-
-    # ---- user correction -------------------------------------------------
-
-    def _correction_score(self, experience: Experience, lowered: str, meta: dict[str, Any]) -> float:
-        """Score explicit user correction/constraint, 0.0 when absent."""
-        score = 0.0
-        if any(bool(meta.get(flag)) for flag in _CORRECTION_FLAGS):
-            score = max(score, 1.0)
-        if experience.kind in ("correction", "user_correction"):
-            score = max(score, 1.0)
-        if self._from_feedback_learner(meta):
-            score = max(score, 0.95)
-        if experience.kind in _USER_KINDS and _matches(lowered, _CORRECTION_PATTERNS):
-            score = max(score, 0.85)
-        return score
 
     @staticmethod
     def _correction_detail(experience: Experience, lowered: str, meta: dict[str, Any]) -> str:
@@ -1024,95 +339,6 @@ class SignificanceJudge:
         if _matches(lowered, _CORRECTION_PATTERNS):
             return "user correction pattern"
         return "correction signal"
-
-    @staticmethod
-    def _from_feedback_learner(meta: dict[str, Any]) -> bool:
-        """Whether metadata marks this experience as a learned correction."""
-        source = str(meta.get("source", "")).lower()
-        if source in ("feedback", "feedback_learner", "learner"):
-            return True
-        return bool(meta.get("feedback_learner"))
-
-    # ---- user emphasis ---------------------------------------------------
-
-    @staticmethod
-    def _emphasis_score(experience: Experience, lowered: str, meta: dict[str, Any]) -> float:
-        """Score explicit emphasis markers, 0.0 when absent."""
-        if any(bool(meta.get(flag)) for flag in _EMPHASIS_FLAGS):
-            return 1.0
-        if experience.kind in _USER_KINDS and _matches(lowered, _EMPHASIS_PATTERNS):
-            return 0.8
-        return 0.0
-
-    # ---- repeated pattern ------------------------------------------------
-
-    def _repetition_score(self, experience: Experience, text: str) -> float:
-        """Score in-session repetition of an experience's content.
-
-        The count includes the current occurrence: a single occurrence scores
-        0.0, a second occurrence 0.7, and a third (or later) 1.0.
-        """
-        occurrences = self._occurrences(experience, text)
-        if occurrences <= 1:
-            return 0.0
-        # 2 occurrences -> 0.7 (clears the default threshold on its own),
-        # 3 -> 1.0, capped at 1.0.
-        return min(1.0, (occurrences - 1) * 0.7)
-
-    def _occurrences(self, experience: Experience, text: str) -> int:
-        """Return the total occurrence count of ``text`` including this one."""
-        fingerprint = _fingerprint(text)
-        prior = self._session_fingerprints.get(experience.session_id, {}).get(fingerprint, 0)
-        return prior + 1
-
-    # ---- error / surprise ------------------------------------------------
-
-    def _error_score(self, experience: Experience, lowered: str, meta: dict[str, Any]) -> float:
-        """Score tool failures, exceptions, and surprising outcomes."""
-        score = 0.0
-        if experience.kind in ("error", "exception", "tool_error"):
-            score = max(score, 1.0)
-        elif experience.kind == "tool_result" and self._meta_error(meta):
-            score = max(score, 0.9)
-        elif self._meta_error(meta):
-            score = max(score, 0.8)
-        if "traceback (most recent call last)" in lowered:
-            score = max(score, 1.0)
-        if _matches(lowered, _SURPRISE_PATTERNS):
-            score = max(score, 0.6)
-        return score
-
-    def _error_detail(self, experience: Experience, lowered: str, meta: dict[str, Any]) -> str:
-        if experience.kind in ("error", "exception", "tool_error"):
-            return f"error experience kind ({experience.kind})"
-        if self._meta_error(meta):
-            return "metadata error/failure flag"
-        if "traceback (most recent call last)" in lowered:
-            return "traceback detected"
-        if _matches(lowered, _SURPRISE_PATTERNS):
-            return "surprise/contradiction pattern"
-        return "error signal"
-
-    @staticmethod
-    def _meta_error(meta: dict[str, Any]) -> bool:
-        """Whether metadata indicates a failure."""
-        return any(bool(meta.get(flag)) for flag in _ERROR_FLAGS)
-
-    # ---- key decision ----------------------------------------------------
-
-    def _decision_score(self, experience: Experience, lowered: str, meta: dict[str, Any]) -> float:
-        """Score a goal-advancing decision or commitment."""
-        if any(bool(meta.get(flag)) for flag in _DECISION_FLAGS):
-            return 1.0
-        if experience.kind in _DECISION_KINDS:
-            return 0.9
-        if _matches(lowered, _DECISION_PATTERNS):
-            return 0.85
-        if _matches(lowered, _DECISION_WEAK_PATTERNS):
-            return 0.45
-        return 0.0
-
-    # ---- strong association ---------------------------------------------
 
     def _association_score(self, _experience: Experience, text: str) -> float:
         """Score overlap with existing memory through associative recall.
@@ -1139,47 +365,6 @@ class SignificanceJudge:
         # 0.5 similarity is the point at which association becomes meaningful.
         return min(1.0, best / 0.5) if best >= 0.5 else 0.0
 
-    # ------------------------------------------------------------------
-    # Type suggestion
-    # ------------------------------------------------------------------
-
-    def _suggest_type(self, experience: Experience, scores: dict[str, float]) -> str:
-        """Suggest a graph node kind from the fired signals and experience kind.
-
-        * a goal-advancing decision or a stated commitment -> ``decision``;
-        * a correction or constraint about how to work -> ``preference``;
-        * a failure lesson -> ``lesson``;
-        * a repeated pattern or strong association -> ``fact``;
-        * anything else (a lived event) -> ``episode``.
-        """
-        # A real failure's takeaway is always knowledge about what went
-        # wrong, even when the message text also sounds like a directive
-        # ("always run ruff first") -- the error evidence wins the typing.
-        if scores.get("error_or_surprise") and (experience.metadata or {}).get("is_error"):
-            return "lesson"
-        if scores.get("standing_assertion"):
-            # A paraphrased re-assertion of an earlier directive is a
-            # standing user preference.
-            return "preference"
-        if scores.get("entity_focus"):
-            # An extension of knowledge about an already-tracked subject.
-            return "fact"
-        if scores.get("key_decision"):
-            return "decision"
-        if scores.get("user_correction"):
-            return "preference"
-        if scores.get("error_or_surprise"):
-            return "lesson"
-        if scores.get("repeated_pattern"):
-            return "fact"
-        if scores.get("strong_association"):
-            return "fact"
-        return "episode"
-
-    # ------------------------------------------------------------------
-    # Bus integration
-    # ------------------------------------------------------------------
-
     def attach(self, bus: Any) -> None:
         """Subscribe to ``bus`` and judge experiences as events arrive.
 
@@ -1202,259 +387,42 @@ class SignificanceJudge:
             return
         self._attached.add(id(bus))
         self._attached_bus = bus
-        bus.subscribe("*", self._on_event)
-
-    # ``observe`` is an explicit alias for callers that prefer the verb.
-    observe = attach
-
-    def _on_event(self, event: Any) -> None:
-        """Bus observer: judge one event and publish significant candidates."""
-        experience = self.experience_from_event(event)
-        if experience is None:
-            return
-        candidate = self.judge(experience)
-        self.record(experience)
-        if candidate is None:
-            self._maybe_replay(experience)
-            return
-        self.publish_candidate(self._attached_bus, candidate)
-
-    def publish_candidate(self, bus: Any, candidate: MemoryCandidate) -> Any:
-        """Publish a candidate on ``bus`` as a ``"memory_candidate"`` event.
-
-        Args:
-            bus: The event backbone (``publish(kind, session_id=..., payload=...)``).
-            candidate: The candidate to announce.
-
-        Returns:
-            The bus's event object, or ``None`` when publishing is refused.
-        """
-        if bus is None:
-            return None
-        try:
-            return bus.publish(
-                "memory_candidate",
-                session_id=candidate.session_id,
-                payload=candidate.to_dict(),
-                refs=list(candidate.source_refs),
-            )
-        except Exception:
-            logger.warning("[judge] failed to publish memory_candidate", exc_info=True)
-            return None
-
-    def schedule_judgment(self, experiences: Any, bus: Any) -> asyncio.Task | None:
-        """Judge ``experiences`` off the critical path and publish candidates.
-
-        Judgment is scheduled as a background task so the caller (e.g. the
-        end-of-turn phase) never waits on it.  Returns the task so callers
-        that *do* want to await it (tests, shutdown) can.
-
-        Args:
-            experiences: Iterable of :class:`Experience`.
-            bus: The event backbone to publish significant candidates on.
-
-        Returns:
-            The created :class:`asyncio.Task`, or ``None`` when no running
-            loop is available.
-        """
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return None
-        task = loop.create_task(self._judge_and_publish(list(experiences), bus))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-        return task
-
-    async def _judge_and_publish(self, experiences: list[Experience], bus: Any) -> None:
-        """Background worker for :meth:`schedule_judgment`.
-
-        When a model verifier is attached, the math-approved candidates pass
-        through it first and only the returned subset is published; a
-        fail-closed verifier (empty return) publishes nothing, so junk can
-        never bypass the model gate through a degraded path.
-        """
-        try:
-            candidates = self.judge_batch(experiences)
-            if candidates and self._verifier is not None:
-                try:
-                    kept = await self._verifier(candidates)
-                    if kept is not None:
-                        candidates = list(kept)
-                except Exception:
-                    logger.warning(
-                        "[judge] model verification failed; publishing math-approved candidates",
-                        exc_info=True,
-                    )
-            for candidate in candidates:
-                self.publish_candidate(bus, candidate)
-        except Exception:
-            logger.warning("[judge] background judgment failed", exc_info=True)
-
-    # ------------------------------------------------------------------
-    # Event -> Experience conversion
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    def experience_from_event(event: Any) -> Experience | None:
-        """Convert a ledger event into an :class:`Experience`.
-
-        Returns ``None`` for events that carry no judgeable content (phase
-        noise, empty payloads, our own ``memory_candidate`` echoes).
-        """
-        kind = str(getattr(event, "kind", "") or "")
-        if not kind or kind == "memory_candidate":
-            return None
-        session_id = str(getattr(event, "session_id", "") or "")
-        refs = [str(r) for r in (getattr(event, "refs", None) or [])]
-        event_id = str(getattr(event, "event_id", "") or "")
-        if event_id:
-            refs.append(event_id)
-        payload = getattr(event, "payload", None) or {}
-        ts = float(getattr(event, "ts", 0.0) or time.time())
-
-        if not isinstance(payload, dict):
-            return None
-        # The loop publishes typed lifecycle events wrapped as
-        # ``{"event": event}``; the judgeable fields live on the inner event.
-        payload = _unwrap_event_payload(payload)
-
-        # Resolve the experience kind from the event kind and payload.
-        exp_kind = kind
-        if kind.startswith("phase:"):
-            phase = kind[len("phase:") :]
-            if phase in ("turn_end", "turn_started", "turn_start"):
-                exp_kind = "turn_end"
-            else:
-                return None
-        if kind.startswith("user_message"):
-            exp_kind = "user_message"
-
-        content = _extract_content(payload)
-        if not content:
-            return None
-
-        metadata: dict[str, Any] = {
-            key: payload[key]
-            for key in (
-                "is_error",
-                "error",
-                "failed",
-                "exception",
-                "traceback",
-                "tool_name",
-                "success",
-                "source",
-                "correction",
-                "decision",
-                "emphasis",
-                "goal_met",
-                "milestone",
-                "repeated",
-            )
-            if key in payload
-        }
-        if exp_kind in ("error", "exception", "tool_error"):
-            metadata.setdefault("is_error", True)
-        if "correction" in kind:
-            metadata.setdefault("correction", True)
-        if "decision" in kind:
-            metadata.setdefault("decision", True)
-
-        return Experience(
-            kind=exp_kind,
-            content=content,
-            session_id=session_id,
-            refs=refs,
-            metadata=metadata,
-            ts=ts,
+        from encre.triggers import (
+            Action,
+            Subscription,
+            TriggerSource,
+            get_shared_registry,
         )
 
+        # Semantic wildcard judge — bound strictly to this bus and uniquely
+        # named per judge instance so sibling loops never collide in the
+        # shared registry and unregister always removes our own handler.
+        registry = get_shared_registry()
+        registry.attach_bus(bus)
+        subscription = Subscription(
+            owner="memdir.judgment",
+            source=TriggerSource.EVENT,
+            kinds=("*",),
+            action=Action.OBSERVE,
+            name=f"experience_judge:{id(self):x}",
+        )
+        self._reg_subs[id(bus)] = registry.register(subscription, self._on_event, bus=bus)
 
-def _extract_content(payload: dict[str, Any]) -> str:
-    """Pull the most meaningful text out of an event payload."""
-    for key in ("content", "text", "result", "message", "summary", "error"):
-        value = payload.get(key)
-        if isinstance(value, str) and value.strip():
-            return value
-    nested = payload.get("experience")
-    if isinstance(nested, dict):
-        value = nested.get("content")
-        if isinstance(value, str) and value.strip():
-            return value
-    return ""
+    observe = attach
+
+_judgment_part1._lexicon_tokenize = _lexicon_tokenize
+_judgment_part1._matches = _matches
 
 
-#: Scalar fields merged out of a wrapped typed event (see
-#: :func:`_unwrap_event_payload`): content-bearing names plus the metadata
-#: flags the judge consumes.
-_INNER_EVENT_FIELDS: tuple[str, ...] = (
-    "content",
-    "text",
-    "result",
-    "message",
-    "summary",
-    "error",
-    "is_error",
-    "failed",
-    "failure",
-    "exception",
-    "traceback",
-    "tool_name",
-    "success",
-    "source",
-    "correction",
-    "decision",
-    "emphasis",
-    "goal_met",
-    "milestone",
-    "repeated",
+_REEXPORTED_IMPORTS = (
+    Counter,
+    _native_bridge,
+    asyncio,
+    dataclass,
+    deque,
+    field,
+    get_logger,
+    math,
+    re,
+    time,
 )
-
-
-def _unwrap_event_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    """Merge the ``{"event": <typed event>}`` envelope into a flat dict.
-
-    The loop publishes typed lifecycle events wrapped as ``{"event": event}``
-    (:meth:`encre.events.stream.EventStream.publish`), so the judge reads the
-    *inner* event's fields: dataclass-style objects contribute their known
-    scalar fields, nested dicts are merged wholesale.  A plain payload
-    (direct bus publish) passes through unchanged.
-    """
-    inner = payload.get("event")
-    if inner is None or isinstance(inner, str | bytes):
-        return payload
-    merged = dict(payload)
-    if isinstance(inner, dict):
-        merged.update(inner)
-        return merged
-    for name in _INNER_EVENT_FIELDS:
-        value = getattr(inner, name, None)
-        if value is not None:
-            merged[name] = value
-    return merged
-
-
-def _matches(text: str, patterns: tuple[str, ...]) -> bool:
-    """Return ``True`` when ``text`` matches any regex in ``patterns``."""
-    return any(re.search(pattern, text, re.IGNORECASE) for pattern in patterns)
-
-
-def looks_like_correction(text: str) -> bool:
-    """Whether ``text`` reads as a correction or constraint from the user.
-
-    Exposes the *same* pattern set the significance judge uses for its
-    ``user_correction`` signal, so the turn-outcome binder and the memory
-    judge agree on one definition of "the user corrected me" instead of two
-    drifting ones.  An empty or whitespace-only prompt is never a correction.
-
-    Args:
-        text: The user's new prompt.
-
-    Returns:
-        ``True`` when a correction/constraint phrase is present.
-    """
-    lowered = str(text or "").strip().lower()
-    if not lowered:
-        return False
-    return _matches(lowered, _CORRECTION_PATTERNS)

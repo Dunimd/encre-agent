@@ -106,6 +106,7 @@ class SDKRunResult:
     tool_calls: list[str] = field(default_factory=list)
     error: str | None = None
     compacted: bool = False
+    structured_output: Any = None
 
 
 def _coerce_tool_registry(
@@ -288,6 +289,7 @@ class EncreSDK:
         custom_instructions: str = "",
         slash_command_mode: str | None = None,
         slash_commands: list[dict[str, Any]] | None = None,
+        output_schema: dict | type | None = None,
     ) -> AsyncGenerator[AgentEvent]:
         """Stream one agent turn.
 
@@ -317,6 +319,7 @@ class EncreSDK:
             custom_instructions=custom_instructions,
             slash_command_mode=mode,
             slash_commands=slash_commands,
+            output_schema=output_schema,
         )
 
     async def collect(
@@ -327,6 +330,7 @@ class EncreSDK:
         custom_instructions: str = "",
         slash_command_mode: str | None = None,
         slash_commands: list[dict[str, Any]] | None = None,
+        output_schema: dict | type | None = None,
     ) -> SDKRunResult:
         """Drain one turn into a :class:`SDKRunResult`.
 
@@ -355,6 +359,7 @@ class EncreSDK:
             custom_instructions=custom_instructions,
             slash_command_mode=slash_command_mode,
             slash_commands=slash_commands,
+            output_schema=output_schema,
         ):
             if isinstance(event, TextDelta):
                 text.append(event.text)
@@ -368,17 +373,63 @@ class EncreSDK:
                 result.finish_reason = str(event.reason)
                 result.usage = event.usage
                 result.compacted = event.compacted
+                if getattr(event, "structured_output", None) is not None:
+                    result.structured_output = event.structured_output
                 if event.error:
                     result.error = event.error
 
         result.text = "".join(text)
         result.thinking = "".join(thinking)
         result.tool_calls = tool_calls
+        if result.structured_output is None:
+            result.structured_output = getattr(self.loop, "last_structured_output", None)
+        override = getattr(self.loop, "structured_text_override", "")
+        if override and result.structured_output is not None:
+            result.text = override
         return result
 
     # ------------------------------------------------------------------
     # Teardown
     # ------------------------------------------------------------------
+
+    def resolve_permission(
+        self,
+        decision: bool | None = None,
+        remember: bool = False,
+        *,
+        rule: str = "",
+        approve: bool | None = None,
+    ) -> None:
+        """Resolve a pending in-process permission prompt (``True`` = allow)."""
+        if decision is None and approve is None:
+            raise TypeError("resolve_permission requires a decision (or approve=)")
+        effective = approve if decision is None else decision
+        try:
+            self.loop.resolve_permission(bool(effective), remember, rule=rule)
+        except TypeError:
+            self.loop.resolve_permission(bool(effective), remember)
+
+    async def resume_approval(
+        self,
+        run_state_or_session_id: Any = None,
+        decisions: dict[str, bool] | None = None,
+        *,
+        approve: bool | None = None,
+        remember: bool = False,
+    ) -> AsyncGenerator[AgentEvent]:
+        """Resume a suspended approval in-process or from persisted ``RunState``.
+
+        Yields tool-settlement and continuation loop events when restoring
+        cross-process; yields nothing when resolving a live in-process
+        coroutine (its own ``run`` stream continues).
+        """
+        async for event in self.loop.resume_approval(
+            run_state_or_session_id,
+            decisions,
+            approve=approve,
+            remember=remember,
+        ):
+            yield event
 
     def cancel(self) -> None:
         """Ask the running turn to stop at its next checkpoint.

@@ -128,7 +128,9 @@ async def _file_read_execute(**kwargs: Any) -> str:
                     ensure_ascii=False,
                 )
         except Exception:
-            pass
+            return json.dumps({"type": "image", "path": file_path, "mime": mime,
+            "size_bytes": len(data), "base64": base64.b64encode(data).decode("ascii")},
+            ensure_ascii=False)
         return json.dumps({"type": "image", "path": file_path, "mime": mime,
                            "size_bytes": len(data), "base64": base64.b64encode(data).decode("ascii")},
                           ensure_ascii=False)

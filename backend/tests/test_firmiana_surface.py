@@ -23,9 +23,9 @@
 
 from __future__ import annotations
 
-from encre.secure_io import write_json
-from encre.server.datacenter import _rows_for_sessions
-from encre.server.session_manager import FIRMIANA_SESSION_ID, SessionManager
+from encre_agent.secure_io import write_json
+from encre_agent.server.datacenter import _rows_for_sessions
+from encre_agent.server.session_manager import FIRMIANA_SESSION_ID, SessionManager
 
 
 def _write_session(sessions_dir, session_id: str) -> None:

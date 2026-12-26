@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 #
@@ -30,7 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
 from encre.logging_config import get_logger
-from encre.memdir.judgment import (  # noqa: F401  (re-export)
+from encre.memdir.judgment import (
     _fingerprint,
     _lexicon_list,
     _lexicon_tokenize,
@@ -44,7 +43,7 @@ logger = get_logger(__name__)
 
 #: The compiled extension is mandatory: every kernel below is the native
 #: implementation (import-time reexport; missing symbols raise on call).
-from encre import native as _native_bridge
+from encre import native_api as _native_bridge
 
 _MEMMATH_BUILD_IDF = _native_bridge.memmath_build_idf
 _MEMMATH_TF_IDF_VECTORIZE = _native_bridge.memmath_tf_idf_vectorize
@@ -125,6 +124,25 @@ def _jaccard_similarity(a: str, b: str) -> float:
         Jaccard coefficient in ``[0, 1]``; ``0.0`` if either side is empty.
     """
     return _MEMMATH_JACCARD_SIMILARITY(a, b, _lexicon_list())
+
+
+def _jaccard_sets(a: set[str], b: set[str]) -> float:
+    """Return the Jaccard similarity between two already-tokenised sets.
+
+    The single set-Jaccard implementation shared by memory curation,
+    distillation and feedback matching.
+
+    Args:
+        a: First token set.
+        b: Second token set.
+
+    Returns:
+        Jaccard coefficient in ``[0, 1]``; ``0.0`` when both sets are empty.
+    """
+    union = a | b
+    if not union:
+        return 0.0
+    return len(a & b) / len(union)
 
 
 @dataclass
@@ -288,9 +306,7 @@ class SemanticMemorySearch:
         try:
             store = None
             try:
-                from encre.improve.evolution.engine import (
-                    get_shared_evolution_engine,
-                )
+                from encre.contracts.evolution_lookup import get_shared_evolution_engine
 
                 shared = get_shared_evolution_engine().memory_layers
                 if os.path.abspath(str(shared.root)) == os.path.abspath(

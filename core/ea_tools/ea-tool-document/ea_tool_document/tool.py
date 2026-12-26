@@ -127,8 +127,10 @@ def _ensure_docx() -> None:
     Raises:
         ImportError: If the ``python-docx`` package is not installed.
     """
-    if importlib.util.find_spec("docx") is None:
-        raise ImportError("python-docx is required. Install with: pip install python-docx")
+    try:
+        importlib.import_module("docx")
+    except ImportError as exc:
+        raise ImportError("python-docx is required. Install with: pip install python-docx") from exc
 
 
 def _doc_read(file_path: str) -> str:

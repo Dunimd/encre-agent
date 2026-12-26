@@ -26,15 +26,29 @@ cycle or paying for a subsystem import.
 
 Versioning rules
 ================
-* :data:`API_VERSION` covers the public surface exported by ``encre.__all__``.
-  A breaking change (removal, rename, signature change) requires a major bump.
-* :data:`EVENT_SCHEMA_VERSION` covers the serialised event envelope.  Adding an
-  optional field is a minor bump; removing or re-typing a field is a major one.
+* **Package version and semver (0.x pre-release phase):** ``encre-harness``
+  (distribution version :data:`HARNESS_VERSION`, mirrored as ``encre.__version__``
+  and ``version.json``) and ``encre-agent`` (``encre_agent.__version__``) always
+  share the exact same version string (currently ``0.5.1``), and ``encre-agent``
+  pins ``encre-harness==<HARNESS_VERSION>``.  While major is ``0``, a **minor**
+  bump (``0.x`` -> ``0.(x+1)``) MAY contain breaking changes; a **patch** bump
+  (``0.x.y`` -> ``0.x.(y+1)``) is strictly backward compatible.  At ``1.0.0`` and
+  beyond, standard semver applies: breaking -> major, additive -> minor.
+* :data:`API_VERSION` covers ``encre.__all__`` (the curated public contract).
+  Mapping to package semver: during 0.x a breaking ``__all__`` change bumps
+  ``API_VERSION`` major AND the package minor (or patch only if non-breaking);
+  from 1.0.0 ``API_VERSION`` major always equals package major.  Additive-only
+  changes bump ``API_VERSION`` minor.
 * :data:`PLUGIN_API_VERSION` covers ``encre.pluginapi``.  Plugins declare the
-  version they target; the host refuses to load an incompatible major.
-* :data:`TOOL_SPEC_VERSION` covers :class:`encre.contracts.tools.ToolSpec`.
-"""
+  major they target and the host refuses to load an incompatible major.  It
+  tracks ``API_VERSION`` major together with it, independently of minor bumps.
+* :data:`EVENT_SCHEMA_VERSION` covers the serialised event envelope and is a
+  monotonic integer bumped whenever envelope compatibility is broken (adding
+  an optional field with a default is compatible and does not require a bump).
+* :data:`TOOL_SPEC_VERSION` covers :class:`encre.contracts.tools.ToolSpec` under
+  the same monotonic compatibility rule.
 
+"""
 from __future__ import annotations
 
 #: Harness distribution version.  Kept in sync with ``harness/pyproject.toml``.

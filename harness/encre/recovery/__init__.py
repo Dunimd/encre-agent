@@ -36,6 +36,7 @@ Error classification lives in :mod:`encre.errors` (the single taxonomy).
 from encre.recovery.engine import (
     MAX_TOTAL_RECOVERIES_PER_TURN,
     UNKNOWN_ERROR_RETRY_LIMIT,
+    IdempotencyJournalError,
     IdempotencyLedger,
     PostStreamAction,
     PostStreamDecision,
@@ -48,12 +49,15 @@ from encre.recovery.engine import (
     RetryableExecutor,
     compute_args_hash,
     compute_backoff,
+    is_error_result,
+    make_idem_key,
 )
 from encre.recovery.loop import can_fallback
 
 __all__ = [
     "MAX_TOTAL_RECOVERIES_PER_TURN",
     "UNKNOWN_ERROR_RETRY_LIMIT",
+    "IdempotencyJournalError",
     "IdempotencyLedger",
     "PostStreamAction",
     "PostStreamDecision",
@@ -67,4 +71,6 @@ __all__ = [
     "can_fallback",
     "compute_args_hash",
     "compute_backoff",
+    "is_error_result",
+    "make_idem_key",
 ]

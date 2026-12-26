@@ -34,11 +34,11 @@ closes a broken connection and the ciphertext requirement for inbound frames.
 import asyncio
 import json
 
-from encre.crypto import decrypt, encrypt
-from encre.protocol.handlers.base import HandlerBase
-from encre.protocol.handlers.connection import ConnectionState
-from encre.server.protocol import _CLIENT_MESSAGE_PARSERS, ClientPing, parse_client_message
-from encre.server.session_manager import FIRMIANA_SESSION_ID
+from encre_agent.crypto import decrypt, encrypt
+from encre_agent.protocol.handlers.base import HandlerBase
+from encre_agent.protocol.handlers.connection import ConnectionState
+from encre_agent.server.protocol import _CLIENT_MESSAGE_PARSERS, ClientPing, parse_client_message
+from encre_agent.server.session_manager import FIRMIANA_SESSION_ID
 
 
 class _FakeWs:

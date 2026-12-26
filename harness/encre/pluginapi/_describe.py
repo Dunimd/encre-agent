@@ -21,11 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-from __future__ import annotations
-
 """Machine-readable self-description of the plugin API.
 
-The plugin surface is large (14 facade submodules, 20+ context surfaces,
+The plugin surface is large (facade submodules, 20+ context surfaces,
 several capability seams).  A model asked to write a plugin must not
 reconstruct that surface from memory, so this module derives it from the live
 objects instead: every entry below is read from ``PluginContext``,
@@ -36,6 +34,7 @@ system-prompt hint and ``encre-plugin describe``.  Nothing here imports the
 agent loop, so it is safe to call from any process.
 """
 
+from __future__ import annotations
 
 import dataclasses
 import inspect
@@ -43,6 +42,8 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+
+from encre.pluginapi._resolver import SUBFACADE_NAMES
 
 
 def _surface_api_info() -> dict[str, dict[str, Any]]:
@@ -152,16 +153,42 @@ def symbol(name: str) -> dict[str, Any] | None:
     """Return the real signature of one exported plugin API symbol.
 
     Args:
-        name: A name exported by ``encre.pluginapi`` (class or function).
+        name: A name exported by ``encre.pluginapi``, optionally qualified as
+            ``<submodule>.<symbol>`` (e.g. ``"tools.build_tool"``).
 
     Returns:
         A dict with ``name``/``kind``/``signature``/``doc``, or ``None`` when
-        the name is not part of the public surface.
+        the name is not part of the public surface or is ambiguous.
     """
-    import encre.pluginapi as api
+    import importlib
 
-    target = getattr(api, name, None)
-    if target is None:
+    import encre.pluginapi as api
+    from encre.pluginapi._resolver import SUBFACADE_NAMES
+
+    if not isinstance(name, str) or not name or name.startswith("_"):
+        return None
+    target: Any = None
+    if "." in name:
+        sub, _, attr = name.partition(".")
+        if sub not in SUBFACADE_NAMES or not attr or attr.startswith("_"):
+            return None
+        submod = importlib.import_module(f"encre.pluginapi.{sub}")
+        if attr not in getattr(submod, "__all__", ()):
+            return None
+        target = getattr(submod, attr, None)
+    else:
+        if name in getattr(api, "__all__", ()):
+            target = getattr(api, name, None)
+        else:
+            candidates: list[Any] = []
+            for sub in SUBFACADE_NAMES:
+                submod = importlib.import_module(f"encre.pluginapi.{sub}")
+                if name in getattr(submod, "__all__", ()):
+                    candidates.append(getattr(submod, name, None))
+            unique_ids = {id(c) for c in candidates if c is not None}
+            if len(unique_ids) == 1:
+                target = candidates[0]
+    if target is None or inspect.ismodule(target):
         return None
     try:
         signature = str(inspect.signature(target))
@@ -264,10 +291,9 @@ class __CLS__Plugin(EncrePlugin):
         license="Apache-2.0",
         source=PluginSource.INSTALLED,
         tier="user",
-        # Local, author-controlled package: commands/ws handlers are host-side
-        # surfaces, so run in-process (the default would isolate it and the
-        # sidebar action channel would never reach the panel).
-        allow_local=True,
+        # Default to isolated process transport; in-process execution requires
+        # explicit host/admin approval via ENCRE_ALLOW_LOCAL_PLUGINS.
+        allow_local=False,
         engines={"encre": ">=0.5"},
         tags=["pomodoro", "timer", "productivity"],
         permissions=[
@@ -431,7 +457,7 @@ class __CLS__Plugin(EncrePlugin):
         license="Apache-2.0",
         source=PluginSource.INSTALLED,
         tier="user",
-        allow_local=True,
+        allow_local=False,
         engines={"encre": ">=0.5"},
         tags=["example"],
         permissions=["tools:register", "commands:register", "ws:register"],
@@ -486,7 +512,7 @@ class __CLS__Plugin(EncrePlugin):
         license="Apache-2.0",
         source=PluginSource.INSTALLED,
         tier="user",
-        allow_local=True,
+        allow_local=False,
         engines={"encre": ">=0.5"},
         permissions=["ui:register"],
         contributes={
@@ -1189,7 +1215,7 @@ def describe(registry: Any = None) -> dict[str, Any]:
         "surfaces": surfaces(),
         "seams": seams(registry),
         "manifest": manifest(),
-        "submodules": list(getattr(api, "_SUBFACADES", ())),
+        "submodules": list(SUBFACADE_NAMES),
         "ui": ui_contract(),
         "template_kinds": list(_TEMPLATE_KINDS),
     }

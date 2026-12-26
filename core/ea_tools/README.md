@@ -338,9 +338,9 @@ A: `encre.pluginapi` only. It is a frozen surface with 15 facades; importing any
 
 A: A tool is Python that executes. A skill is Markdown that instructs. If the model needs to run something, ship a tool; if it needs to follow a procedure, ship a skill. Many packages ship both.
 
-**Q: Why Python 3.11+ here and 3.14+ in the harness?**
+**Q: Which Python versions do plugins and the harness require?**
 
-A: Plugin wheels are pure Python and stay installable on older interpreters. The harness follows the runtime of the main application. A plugin runs on whatever interpreter its host provides.
+A: Both plugin wheels and the harness (`encre-harness`) require Python 3.11+ (`requires-python = ">=3.11"`, CI-tested on Python 3.11–3.14); they share the same interpreter floor. A plugin runs on whatever compatible interpreter its host provides.
 
 **Q: How is a connector different from a tool?**
 

@@ -176,6 +176,7 @@ class EventStream(Generic[T]):
         self.buffer_size = buffer_size
         self.session_id = session_id
         self._bus = bus
+        self._reg_sub: object = None
         self._subs: list[_Subscription[T]] = []
         # Synchronous inline observers (taps).  Unlike queue subscribers they
         # run in the publisher's frame, preserving the historical behaviour of
@@ -184,7 +185,28 @@ class EventStream(Generic[T]):
         self._closed = False
         self._lock = asyncio.Lock()
         if self._bus is not None:
-            self._bus.subscribe("*", self._on_backbone)
+            from encre.triggers import (
+                Action,
+                Subscription,
+                TriggerSource,
+                get_shared_registry,
+            )
+
+            # Bound strictly to this stream's own bus so multiple loops never
+            # cross-deliver backbone events to each other's streams.
+            registry = get_shared_registry()
+            registry.attach_bus(self._bus)
+            self._reg_sub = registry.register(
+                Subscription(
+                    owner="events.stream",
+                    source=TriggerSource.EVENT,
+                    kinds=("*",),
+                    action=Action.OBSERVE,
+                    name=f"stream-bridge:{name}:{id(self):x}",
+                ),
+                self._on_backbone,
+                bus=self._bus,
+            )
 
     @property
     def closed(self) -> bool:
@@ -317,8 +339,11 @@ class EventStream(Generic[T]):
             if self._closed:
                 return
             self._closed = True
-            if self._bus is not None:
-                self._bus.unsubscribe("*", self._on_backbone)
+            if self._reg_sub is not None:
+                from encre.triggers import get_shared_registry
+
+                get_shared_registry().unregister(self._reg_sub)
+                self._reg_sub = None
             for sub in list(self._subs):
                 sub._seal()
             self._subs.clear()

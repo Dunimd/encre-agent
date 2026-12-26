@@ -37,19 +37,17 @@ decision hooks in handle_message (deny / handled / rewrite / allow), and the
 ``gateway:startup`` emit from GatewayRunner.start as a smoke check.
 """
 
-import asyncio
 import textwrap
 
 import pytest
 
-from encre.gateway.platforms.base import BasePlatformAdapter, MessageEvent, SendResult
-from encre.gateway.session import SessionSource
-from encre.gateway.hooks import (
+from encre_agent.gateway.platforms.base import BasePlatformAdapter, MessageEvent, SendResult
+from encre_agent.gateway.session import SessionSource
+from encre_agent.gateway.hooks import (
     AGENT_END,
     AGENT_START,
     AGENT_STEP,
     COMMAND_WILDCARD,
-    GATEWAY_STARTUP,
     SESSION_START,
     get_hook_registry,
     reset_hook_registry,
@@ -572,8 +570,8 @@ async def test_verify_gateway_startup_emits_after_discovery(tmp_path):
     hook module recorded the startup event, because the gateway lifecycle
     contract requires a startup notification once the adapter graph is ready.
     """
-    from encre.gateway.run import GatewayRunner
-    from encre.gateway.commands import build_command_registry
+    from encre_agent.gateway.run import GatewayRunner
+    from encre_agent.gateway.commands import build_command_registry
 
     hooks_root = tmp_path / "hooks"
     hook_dir = hooks_root / "startup_hook"

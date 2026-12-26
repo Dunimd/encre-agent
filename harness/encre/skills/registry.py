@@ -52,6 +52,7 @@ from typing import Any
 
 import yaml
 
+from encre.kernel.services import set_skill_registry_factory, shared_skill_registry_raw
 from encre.skills.types import (
     _PRIORITY_ORDER,
     BundledSkillDefinition,
@@ -662,3 +663,12 @@ def _render_bundled_resources(skill: Any) -> str:
         blocks.append("```")
         blocks.append("")
     return "\n".join(blocks).rstrip()
+
+
+def get_shared_skill_registry_raw() -> EncreSkillRegistry:
+    """Return the shared skill registry without loading bundled skills."""
+    return shared_skill_registry_raw()
+
+
+# Self-register the default constructor with the kernel service locator.
+set_skill_registry_factory(EncreSkillRegistry)

@@ -3660,22 +3660,6 @@ async def _standalone_send(
 
         return {"error": f"Photon standalone send failed: {e}"}
 
-# ---------------------------------------------------------------------------
-
-# Plugin entry point    # Register CLI subcommands --`encre photon ...`
-
-    ctx.register_cli_command(
-
-        name="photon",
-
-        help="Set up and manage the Photon iMessage integration",
-
-        setup_fn=_cli.register_cli,
-
-        handler_fn=_cli.dispatch,
-
-    )
-
 
 def _build_adapter(config):
     """Adapter factory for the ``photon`` platform registry entry.

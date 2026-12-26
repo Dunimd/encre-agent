@@ -35,10 +35,10 @@ activation behaviour that the plugin registry uses for discovery, UI rendering,
 and policy enforcement.
 """
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Return a new instance of the flyai skill plugin.
 
     This factory function is the entry point that the Encre Agent plugin loader
@@ -52,34 +52,10 @@ def create_plugin() -> EncrePlugin:
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """Encre Agent plugin implementation for the flyai skill.
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-flyai."""
 
-    Inherits from :class:`EncrePlugin` and exposes a single ``manifest`` class
-    attribute. The manifest is the primary contract between this plugin and the
-    Encre Agent harness. It declares the skill name, display name, icon, version,
-    description, source tier (system-default), engine version requirements, tags
-    for filtering, the list of skill identifiers provided, activation events (empty
-    because this skill is manually invoked), and permissions (empty because this
-    skill operates through the Flyai API without requiring system-level
-    permissions).
-    """
-
-    manifest = PluginManifest(
-        name="ea-skill-flyai",
-        display_name="Flyai",
-        icon="plane",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: flyai.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "travel"],
-        provides_skills=["flyai"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-flyai'
+    display_name = 'Flyai'
+    icon = 'plane'
+    category = 'travel'

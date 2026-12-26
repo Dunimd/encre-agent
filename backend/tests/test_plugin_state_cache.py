@@ -25,7 +25,7 @@ from __future__ import annotations
 
 """Persisted installed-plugin snapshot (the market's fast read path)."""
 
-import encre.plugin_state_cache as cache
+import encre_agent.plugin_state_cache as cache
 
 
 def test_round_trip_and_empty_snapshot_guard(tmp_path, monkeypatch):

@@ -412,7 +412,7 @@ class EncreSafetyPolicyReflow:
 
     def sync_to_native(self, entries: Sequence[PolicyEntry] | None = None) -> None:
         """Push entries into the Rust permission engine (tightening layer)."""
-        from encre import native as _native
+        from encre import native_api as _native
 
         chosen = entries if entries is not None else self._entries
         payload = json.dumps([e.to_native() for e in chosen], ensure_ascii=False)
@@ -420,7 +420,7 @@ class EncreSafetyPolicyReflow:
 
     def load_from_native(self) -> list[PolicyEntry]:
         """Read the learned-policy layer back out of the Rust engine."""
-        from encre import native as _native
+        from encre import native_api as _native
 
         raw = _native.permission_get_learned_policies()
         parsed = json.loads(raw) if raw else []

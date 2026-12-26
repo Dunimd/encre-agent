@@ -34,8 +34,6 @@ function resolves its client through ``cli.get_client()`` and renders the
 response via ``cli.print_result()``; ``register()`` attaches the sub-commands
 to the argparse tree.
 """
-from . import cli_common as cli
-
 import tempfile
 from pathlib import Path
 

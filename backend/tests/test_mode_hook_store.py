@@ -63,7 +63,7 @@ from encre.hooks.store import (
     upsert_mode_hook,
     upsert_workspace_hook,
 )
-from encre.protocol.handlers.settings import SettingsHandlers
+from encre_agent.protocol.handlers.settings import SettingsHandlers
 from encre.hooks.system import EncreHookSystem
 
 
@@ -418,14 +418,14 @@ class TestWorkspaceRowsUseTheAppRegistry:
     def _list_rows(self) -> list[dict]:
         import asyncio
 
-        from encre.server.protocol import ClientListModeHooks
+        from encre_agent.server.protocol import ClientListModeHooks
 
         fake = self._Fake()
         asyncio.run(fake._h_list_mode_hooks(None, ClientListModeHooks()))
         return fake.frames[-1]["workspaces"]
 
     def test_every_registered_workspace_is_listed_without_a_bucket(self, data_dir):
-        from encre.protocol.handlers.workspace_store import _save_workspaces
+        from encre_agent.protocol.handlers.workspace_store import _save_workspaces
 
         alpha = str(data_dir / "alpha")
         beta = str(data_dir / "beta")
@@ -440,7 +440,7 @@ class TestWorkspaceRowsUseTheAppRegistry:
         assert all(r["exists"] is False and r["hooks"] == [] for r in rows)
 
     def test_registry_rows_merge_their_store_bucket(self, data_dir):
-        from encre.protocol.handlers.workspace_store import _save_workspaces
+        from encre_agent.protocol.handlers.workspace_store import _save_workspaces
 
         alpha = str(data_dir / "alpha")
         _save_workspaces([{"id": "wa", "path": alpha, "name": "Alpha App", "opened_at": 1.0}])
@@ -488,7 +488,7 @@ class TestHotReloadHonoursTheLiveMode:
     def test_editing_another_modes_list_does_not_touch_the_live_agent(self, data_dir):
         import asyncio
 
-        from encre.server.protocol import ClientSaveModeHook
+        from encre_agent.server.protocol import ClientSaveModeHook
 
         project = str(data_dir / "proj")
         upsert_workspace_hook(project, _entry(command="ws-live"))
@@ -508,7 +508,7 @@ class TestHotReloadHonoursTheLiveMode:
     def test_editing_the_live_modes_list_hot_reloads_it(self, data_dir):
         import asyncio
 
-        from encre.server.protocol import ClientSaveModeHook
+        from encre_agent.server.protocol import ClientSaveModeHook
 
         system = EncreHookSystem()
         handler = self._handler("general", "", system)
@@ -524,7 +524,7 @@ class TestHotReloadHonoursTheLiveMode:
     def test_editing_a_non_live_workspace_leaves_the_open_project_alone(self, data_dir):
         import asyncio
 
-        from encre.server.protocol import ClientSaveWorkspaceHook
+        from encre_agent.server.protocol import ClientSaveWorkspaceHook
 
         live = str(data_dir / "live")
         other = str(data_dir / "other")
@@ -544,7 +544,7 @@ class TestHotReloadHonoursTheLiveMode:
     def test_editing_the_live_workspace_hot_reloads_it(self, data_dir):
         import asyncio
 
-        from encre.server.protocol import ClientSaveWorkspaceHook
+        from encre_agent.server.protocol import ClientSaveWorkspaceHook
 
         live = str(data_dir / "live")
         system = EncreHookSystem()

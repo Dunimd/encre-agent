@@ -153,6 +153,11 @@ class CompetenceTracker:
     def attach(self, bus: Any) -> None:
         """Observe the backbone for judge signals and turn ends.
 
+        Subscribes the two kinds this tracker actually handles
+        (``memory_candidate``, ``phase:turn_end``) through the unified
+        trigger registry instead of a ``"*"`` wildcard, so unrelated
+        backbone traffic never reaches this observer.
+
         Idempotent per bus instance; a malformed payload is logged, never
         raised into the publisher.
 
@@ -163,7 +168,25 @@ class CompetenceTracker:
             return
         self._attached.add(id(bus))
         try:
-            bus.subscribe("*", self._on_event)
+            from encre.triggers import (
+                Action,
+                Subscription,
+                TriggerSource,
+                get_shared_registry,
+            )
+
+            registry = get_shared_registry()
+            registry.attach_bus(bus)
+            registry.register(
+                Subscription(
+                    owner="memdir.competence",
+                    source=TriggerSource.EVENT,
+                    kinds=(_CANDIDATE_EVENT, _TURN_END_EVENT),
+                    action=Action.WAKE_AGENT,
+                    name="competence_tracker",
+                ),
+                lambda event: self._on_event(event),
+            )
         except Exception:
             logger.warning("[memdir.competence] failed to subscribe to bus", exc_info=True)
 

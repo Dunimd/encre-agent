@@ -7,7 +7,7 @@
 # The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# You may not use this file except in compliance with the License.
+# you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -21,33 +21,202 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Harness-level seam over the Rust kernel.
+"""Canonical native kernel entry point for the Encre harness.
 
-The compiled extension (``encre._native``) and its thin re-export module
-(``encre.native``) are base internals.  Product code and third-party plugins
-must never import either one directly: the kernel ABI may change between
-releases, while this module is part of the stable public surface.
+This module is the *only* place inside the Python runtime that loads the
+compiled ``encre._native`` Rust extension and re-exports its symbols.  Harness
+and product code import from :mod:`encre.native_api` (or ``encre.pluginapi``
+for plugins); :mod:`encre.native` is a deprecated compatibility forwarder kept
+only for external callers.
 
-Each wrapper states the contract the product may rely on.  A capability that
-the product needs but is missing here is a base gap to fill in this module,
-never a reason to reach for the extension.
+If the compiled extension is missing, importing this module still succeeds:
+every symbol resolves to a stub that raises ``RuntimeError`` on call, and
+:func:`native_available` returns ``False``.
 """
 
 from __future__ import annotations
 
-from encre.native import (
-    ea_build_secret as _ea_build_secret,
-    hkdf_sha256_expand as _hkdf_sha256_expand,
-    hkdf_sha256_extract as _hkdf_sha256_extract,
-    permission_check_plugin_ui as _permission_check_plugin_ui,
+try:
+    import encre._native as _native
+except ImportError:
+    # The compiled extension is optional at import time: downstream modules
+    # (code search, tokenizer fallbacks, ...) must stay importable on
+    # machines without the built binary.  Every re-export below resolves to
+    # a clear RuntimeError stub instead of hard-failing the whole package.
+    _native = None
+
+_NATIVE_MISSING_MSG = (
+    "Native function '{name}' is unavailable: the encre._native binary is not "
+    "installed. Build it with `cd native && cargo build --release` and copy "
+    "target/release/_native.{{dll,so,pyd}} next to the encre package."
+)
+_NATIVE_STALE_MSG = (
+    "Native function '{name}' is missing from the loaded encre._native binary. "
+    "The binary is stale: rebuild with `cd native && cargo build --release -p encre-py` "
+    "and copy target/release/_native.{{dll,so,pyd}} next to the encre package."
 )
 
-__all__ = [
-    "build_secret",
-    "hkdf_sha256_expand",
-    "hkdf_sha256_extract",
-    "plugin_ui_allowed",
-]
+#: True when the compiled Rust extension loaded successfully.
+_HAS_NATIVE = _native is not None
+
+
+def _missing_native(name: str, message: str = _NATIVE_MISSING_MSG):
+    def _raiser(*_args, **_kwargs):
+        raise RuntimeError(message.format(name=name))
+
+    return _raiser
+
+
+def _reexport(name: str):
+    """Return the native symbol, or a raising stub when it is unavailable."""
+    if _native is None:
+        return _missing_native(name)
+    symbol = getattr(_native, name, None)
+    if symbol is None:
+        return _missing_native(name, _NATIVE_STALE_MSG)
+    return symbol
+
+
+appcontainer_available = _reexport("appcontainer_available")
+apply_diff = _reexport("apply_diff")
+bash_analyze_command = _reexport("bash_analyze_command")
+build_content_length_header = _reexport("build_content_length_header")
+build_lsp_request = _reexport("build_lsp_request")
+compute_diff = _reexport("compute_diff")
+diff_ops = _reexport("diff_ops")
+unified_diff = _reexport("unified_diff")
+count_message_tokens = _reexport("count_message_tokens")
+cosine_similarity = _reexport("cosine_similarity")
+count_tokens = _reexport("count_tokens")
+ea_build_secret = _reexport("ea_build_secret")
+execute_shell = _reexport("execute_shell")
+glob = _reexport("glob")
+grep = _reexport("grep")
+hkdf_sha256_expand = _reexport("hkdf_sha256_expand")
+hkdf_sha256_extract = _reexport("hkdf_sha256_extract")
+path_guard_validate = _reexport("path_guard_validate")
+resolve_session_files = _reexport("resolve_session_files")
+resolve_workspace = _reexport("resolve_workspace")
+ledger_scan_events = _reexport("ledger_scan_events")
+memmath_build_idf = _reexport("memmath_build_idf")
+memmath_cosine_similarity = _reexport("memmath_cosine_similarity")
+memmath_df_add = _reexport("memmath_df_add")
+memmath_df_remove = _reexport("memmath_df_remove")
+memmath_info_density = _reexport("memmath_info_density")
+memmath_jaccard_similarity = _reexport("memmath_jaccard_similarity")
+memmath_token_coverage = _reexport("memmath_token_coverage")
+memmath_tokenize = _reexport("memmath_tokenize")
+memmath_tf_idf_vectorize = _reexport("memmath_tf_idf_vectorize")
+parse_diagnostics = _reexport("parse_diagnostics")
+parse_lsp_message = _reexport("parse_lsp_message")
+permission_check = _reexport("permission_check")
+permission_check_mode = _reexport("permission_check_mode")
+permission_check_dangerous = _reexport("permission_check_dangerous")
+permission_dangerous_verdict = _reexport("permission_dangerous_verdict")
+permission_dangerous_matches = _reexport("permission_dangerous_matches")
+permission_check_immune = _reexport("permission_check_immune")
+permission_check_immune_path = _reexport("permission_check_immune_path")
+permission_clamp_mode = _reexport("permission_clamp_mode")
+permission_clear_protected_paths = _reexport("permission_clear_protected_paths")
+permission_register_protected_path = _reexport("permission_register_protected_path")
+permission_capability_policy = _reexport("permission_capability_policy")
+permission_add_plugin_policy = _reexport("permission_add_plugin_policy")
+permission_remove_plugin_policies = _reexport("permission_remove_plugin_policies")
+permission_plugin_vote = _reexport("permission_plugin_vote")
+permission_get_plugin_policies = _reexport("permission_get_plugin_policies")
+permission_set_plugin_resources = _reexport("permission_set_plugin_resources")
+permission_remove_plugin_resources = _reexport("permission_remove_plugin_resources")
+permission_check_plugin_resource = _reexport("permission_check_plugin_resource")
+permission_check_plugin_ui = _reexport("permission_check_plugin_ui")
+permission_get_plugin_resources = _reexport("permission_get_plugin_resources")
+permission_register_plugin_tool = _reexport("permission_register_plugin_tool")
+permission_remove_plugin_ui = _reexport("permission_remove_plugin_ui")
+permission_set_plugin_tools_active = _reexport("permission_set_plugin_tools_active")
+permission_set_plugin_ui = _reexport("permission_set_plugin_ui")
+permission_plugin_tool_owner = _reexport("permission_plugin_tool_owner")
+permission_get_policies = _reexport("permission_get_policies")
+permission_get_learned_policies = _reexport("permission_get_learned_policies")
+permission_record_decision = _reexport("permission_record_decision")
+permission_set_dangerous_patterns = _reexport("permission_set_dangerous_patterns")
+permission_set_learned_policies = _reexport("permission_set_learned_policies")
+permission_set_mode = _reexport("permission_set_mode")
+permission_set_policies = _reexport("permission_set_policies")
+permission_set_rules = _reexport("permission_set_rules")
+permission_get_rules = _reexport("permission_get_rules")
+permission_set_tool_danger_levels = _reexport("permission_set_tool_danger_levels")
+permission_static_verdict = _reexport("permission_static_verdict")
+plugin_sandbox_prepare_env = _reexport("plugin_sandbox_prepare_env")
+plugin_sandbox_resolve_limits = _reexport("plugin_sandbox_resolve_limits")
+read_file = _reexport("read_file")
+rate_limit_active_tools = _reexport("rate_limit_active_tools")
+rate_limit_backoff = _reexport("rate_limit_backoff")
+rate_limit_check = _reexport("rate_limit_check")
+rate_limit_release_slot = _reexport("rate_limit_release_slot")
+rate_limit_reset = _reexport("rate_limit_reset")
+rate_limit_try_slot = _reexport("rate_limit_try_slot")
+sandbox_capabilities = _reexport("sandbox_capabilities")
+sandbox_execute = _reexport("sandbox_execute")
+sandbox_read_file = _reexport("sandbox_read_file")
+sandbox_write_file = _reexport("sandbox_write_file")
+search_codebase = _reexport("search_codebase")
+# Native pyclass: the Rust module registers it as ``PySandboxSession``
+# (m.add_class::<PySandboxSession>() with no #[pyclass(name)] rename), so the
+# symbol lookup must use that exact name; it is aliased to ``SandboxSession``
+# for the Python side.  A wrong name here would silently fall back to the
+# raiser function and surface later as "'function' object has no attribute
+# 'spawn'" in spawn_confined.
+SandboxSession = _reexport("PySandboxSession")
+
+
+def _with_default_args(fn, *defaults_by_pos):
+    """Wrap *fn* so missing positional args fall back to per-position defaults.
+
+    ``defaults_by_pos[i]`` is the default for argument index ``i``; ``None``
+    entries mean "no default for this position".
+    """
+    def _wrapped(*args, **kwargs):
+        padded = list(args)
+        for i, d in enumerate(defaults_by_pos):
+            if len(padded) <= i and d is not None:
+                padded.append(d)
+        return fn(*padded, **kwargs)
+    return _wrapped
+
+
+if _native is not None:
+    # The Rust symbol requires an explicit path; tests and callers expect a
+    # default of the current directory when none is supplied.  (_missing_native
+    # stubs only exist when _native is None, so no double-wrap is possible.)
+    search_codebase = _with_default_args(search_codebase, None, ".")
+simd_contains = _reexport("simd_contains")
+simd_find_all = _reexport("simd_find_all")
+simd_memmem = _reexport("simd_memmem")
+ssrf_blocked_ranges = _reexport("ssrf_blocked_ranges")
+ssrf_check_host = _reexport("ssrf_check_host")
+ssrf_check_url = _reexport("ssrf_check_url")
+ssrf_clear_dns_cache = _reexport("ssrf_clear_dns_cache")
+ssrf_is_blocked_ip = _reexport("ssrf_is_blocked_ip")
+ssrf_resolve_hostname = _reexport("ssrf_resolve_hostname")
+text_similarity = _reexport("text_similarity")
+tool_budget_plan = _reexport("tool_budget_plan")
+tool_ledger_query = _reexport("tool_ledger_query")
+tool_ledger_record = _reexport("tool_ledger_record")
+tool_ledger_snapshot = _reexport("tool_ledger_snapshot")
+write_file = _reexport("write_file")
+
+# Backward-compatible alias
+glob_pattern = glob
+
+
+def native_available() -> bool:
+    """Return whether the compiled Rust extension is loaded and usable."""
+    return _native is not None
+
+
+_ea_build_secret = _reexport("ea_build_secret")
+_hkdf_sha256_expand = _reexport("hkdf_sha256_expand")
+_hkdf_sha256_extract = _reexport("hkdf_sha256_extract")
+_permission_check_plugin_ui = _reexport("permission_check_plugin_ui")
 
 
 def plugin_ui_allowed(plugin_id: str, surface: str, detail: str = "") -> bool:
@@ -55,16 +224,6 @@ def plugin_ui_allowed(plugin_id: str, surface: str, detail: str = "") -> bool:
 
     This is the fail-closed plugin UI gate: an unknown plugin, an unknown
     surface, or an unavailable kernel all yield ``False``.
-
-    Args:
-        plugin_id: Installed plugin identifier (its package/source name).
-        surface: UI surface being requested, for example ``"providers"`` or
-            ``"tool_meta"``.
-        detail: Optional extra discriminator forwarded to the kernel (for
-            example a specific provider id).
-
-    Returns:
-        ``True`` only when the kernel grants the surface.
     """
     try:
         return bool(_permission_check_plugin_ui(plugin_id, surface, detail))
@@ -72,50 +231,117 @@ def plugin_ui_allowed(plugin_id: str, surface: str, detail: str = "") -> bool:
         return False
 
 
-def hkdf_sha256_extract(salt: bytes, ikm: bytes) -> bytes:
-    """RFC 5869 Extract step: ``PRK = HMAC-SHA256(salt, IKM)``.
-
-    Args:
-        salt: Non-secret salt; may be empty.
-        ikm: Input keying material.
-
-    Returns:
-        The 32-byte pseudorandom key.
-    """
-    return bytes(_hkdf_sha256_extract(salt, ikm))
-
-
-def hkdf_sha256_expand(prk: bytes, info: bytes, length: int = 32) -> bytes:
-    """RFC 5869 Expand step: derive ``length`` output bytes from ``prk``.
-
-    Args:
-        prk: Pseudorandom key produced by :func:`hkdf_sha256_extract`.
-        info: Context/application-specific info string.
-        length: Number of output bytes; must be positive.
-
-    Returns:
-        Exactly ``length`` bytes.
-
-    Raises:
-        ValueError: If ``length`` is not positive.
-    """
-    if length <= 0:
-        raise ValueError("length must be positive")
-    return bytes(_hkdf_sha256_expand(prk, info, length))
-
 
 def build_secret() -> str | None:
-    """Return the build-time injected vendor secret, if the build has one.
-
-    Release builds compiled by CI embed the secret in the kernel.  Source
-    builds and local development return ``None`` so callers can fall back to
-    their own configuration.
-
-    Returns:
-        The injected secret as text, or ``None`` when unavailable.
-    """
+    """Return the build-time injected vendor secret, if the build has one."""
     try:
         value = _ea_build_secret()
     except Exception:
         return None
     return value or None
+
+
+__all__ = [
+    "SandboxSession",
+    "appcontainer_available",
+    "apply_diff",
+    "bash_analyze_command",
+    "build_content_length_header",
+    "build_lsp_request",
+    "build_secret",
+    "compute_diff",
+    "cosine_similarity",
+    "count_message_tokens",
+    "count_tokens",
+    "diff_ops",
+    "ea_build_secret",
+    "execute_shell",
+    "glob",
+    "glob_pattern",
+    "grep",
+    "hkdf_sha256_expand",
+    "hkdf_sha256_extract",
+    "ledger_scan_events",
+    "memmath_build_idf",
+    "memmath_cosine_similarity",
+    "memmath_df_add",
+    "memmath_df_remove",
+    "memmath_info_density",
+    "memmath_jaccard_similarity",
+    "memmath_tf_idf_vectorize",
+    "memmath_token_coverage",
+    "memmath_tokenize",
+    "native_available",
+    "parse_diagnostics",
+    "parse_lsp_message",
+    "path_guard_validate",
+    "permission_add_plugin_policy",
+    "permission_capability_policy",
+    "permission_check",
+    "permission_check_dangerous",
+    "permission_check_immune",
+    "permission_check_immune_path",
+    "permission_check_mode",
+    "permission_check_plugin_resource",
+    "permission_check_plugin_ui",
+    "permission_clamp_mode",
+    "permission_clear_protected_paths",
+    "permission_dangerous_matches",
+    "permission_dangerous_verdict",
+    "permission_get_learned_policies",
+    "permission_get_plugin_policies",
+    "permission_get_plugin_resources",
+    "permission_get_policies",
+    "permission_get_rules",
+    "permission_plugin_tool_owner",
+    "permission_plugin_vote",
+    "permission_record_decision",
+    "permission_register_plugin_tool",
+    "permission_register_protected_path",
+    "permission_remove_plugin_policies",
+    "permission_remove_plugin_resources",
+    "permission_remove_plugin_ui",
+    "permission_set_dangerous_patterns",
+    "permission_set_learned_policies",
+    "permission_set_mode",
+    "permission_set_plugin_resources",
+    "permission_set_plugin_tools_active",
+    "permission_set_plugin_ui",
+    "permission_set_policies",
+    "permission_set_rules",
+    "permission_set_tool_danger_levels",
+    "permission_static_verdict",
+    "plugin_sandbox_prepare_env",
+    "plugin_sandbox_resolve_limits",
+    "plugin_ui_allowed",
+    "rate_limit_active_tools",
+    "rate_limit_backoff",
+    "rate_limit_check",
+    "rate_limit_release_slot",
+    "rate_limit_reset",
+    "rate_limit_try_slot",
+    "read_file",
+    "resolve_session_files",
+    "resolve_workspace",
+    "sandbox_capabilities",
+    "sandbox_execute",
+    "sandbox_read_file",
+    "sandbox_write_file",
+    "search_codebase",
+    "simd_contains",
+    "simd_find_all",
+    "simd_memmem",
+    "ssrf_blocked_ranges",
+    "ssrf_check_host",
+    "ssrf_check_url",
+    "ssrf_clear_dns_cache",
+    "ssrf_is_blocked_ip",
+    "ssrf_resolve_hostname",
+    "text_similarity",
+    "tool_budget_plan",
+    "tool_ledger_query",
+    "tool_ledger_record",
+    "tool_ledger_snapshot",
+    "unified_diff",
+    "write_file",
+]

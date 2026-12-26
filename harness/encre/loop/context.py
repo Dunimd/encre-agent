@@ -387,7 +387,7 @@ class ContextBuilder:
         the system prompt.  Cached on the newest contract file mtime so a new
         contract written mid-session is picked up on the next turn.
         """
-        from encre.contract import latest_contract_mtime, load_architecture_contract
+        from encre.modes.architecture_contract import latest_contract_mtime, load_architecture_contract
 
         ws_path = getattr(self._config, "workspace", "") or ""
         if not ws_path or not os.path.isdir(ws_path):

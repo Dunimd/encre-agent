@@ -119,7 +119,7 @@ The loop is assembled from mixins rather than one monolithic class:
 
 `encre/contracts/` freezes what the loop may depend on. Structural typing, no inheritance requirement:
 
-`ModelPort`, `ToolPort`, `ContextPort`, `DelegationPort`, `MemoryPort`, `EventPort`, `PolicyPort`, `StorePort`, `ClockPort`, `EvolutionStrategy`, `EvolutionPort`.
+`ModelPort`, `ToolPort`, `DelegationPort`, `MemoryPort`, `EventPort`, `PolicyPort`, `StorePort`, `EvolutionStrategy`, `EvolutionPort` — every port has real consumers on the main chain and signature-checked implementations (unused decorative `ContextPort` / `ClockPort` were removed).
 
 Anything swappable is a service, not a constructor argument. The loop holds a `ServiceRef` and re-reads the provider on every use, so a replacement applies immediately everywhere:
 
@@ -239,6 +239,14 @@ Permission and bash-safety verdicts are computed in Rust. Python only calls them
 
 ### Install
 
+From PyPI (recommended):
+
+```bash
+python -m pip install encre-harness
+```
+
+From source:
+
 ```bash
 git clone https://github.com/Dunimd/Encre-Agent-Harness.git
 cd Encre-Agent-Harness
@@ -251,11 +259,23 @@ Capability extras are opt-in and lazily imported, so a core install stays small:
 python -m pip install -e ".[pdf,ocr,desktop]"
 ```
 
-**Python 3.14+** is required. The Rust workspace in `native/` builds with stable Rust; the prebuilt extension arrives through the `native` extra:
+**Python 3.11+** is required. The Rust workspace in `native/` builds with stable Rust; the prebuilt extension arrives through the `native` extra:
 
 ```bash
 python -m pip install -e ".[native]"
 ```
+
+### Runnable Examples
+
+Minimal, runnable scripts live in [`examples/`](examples/):
+
+- [`quickstart_agent.py`](examples/quickstart_agent.py) — stream one agent turn (and batch-drain it via `collect`)
+- [`memory_read_write.py`](examples/memory_read_write.py) — the memory directory: entrypoint + store-backed memory files
+- [`mcp_client_mount.py`](examples/mcp_client_mount.py) — mount external MCP servers onto a run
+
+Runtime micro-benchmarks (cold import, ledger throughput, token estimation,
+session roundtrip) are documented in [`benchmarks/BENCHMARKS.md`](benchmarks/BENCHMARKS.md),
+with CI recording the machine-readable record on every push.
 
 ### Embed the Agent
 
@@ -310,7 +330,7 @@ A: No. This repository is the agent library and its Rust workspace. The WebSocke
 
 **Q: Which Python version is required?**
 
-A: **Python 3.14+**. Plugin packages in the separate `Encre-Agent-Plugins` repository may support Python 3.11+, but the harness follows the runtime of the main application.
+A: **Python 3.11+**. The harness, the product `encre-agent` package, and bundled plugin packages share the same Python 3.11 floor.
 
 **Q: Do I need Rust to use it?**
 

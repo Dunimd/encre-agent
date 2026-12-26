@@ -53,12 +53,30 @@ definePluginUi({
 
 ## Runtimes
 
-- **Worker module**: the host injects `Encre`; `render()` replaces the
-  plugin's own root, `setSlot()` takes a slot.
+- **Sandboxed module**: the host injects `Encre`; `render()` replaces the
+  plugin's own root, `setSlot()` takes a slot. The module runs in a CSP-locked
+  frame (`connect-src 'none'`, `form-action 'none'`) with no direct network,
+  host-DOM or storage access; backend work goes through `actions.send()` /
+  `request()` and UI helpers through `call()`.
 - **Iframe provider**: the host injects `window.encre`; the SDK routes
   `call()` / `setSlot()` / `actions.send()` through the parent bridge with a
   per-provider identity. Iframe UIs own their document, so `render()` is not
-  used there.
+  used there; use `callIframe()` to get compile-time checking against the
+  iframe RPC allowlist.
+
+## Compile-time checks
+
+Run `encre-plugin-check` (or `node sdk/check.mjs <plugin-dir>`) before bundling:
+
+```sh
+node sdk/check.mjs ./my-plugin --iframe
+```
+
+It runs `tsc --noEmit` when `ui/tsconfig.json` exists and statically validates
+`ui/src` against the contract: unknown `ea-ui-*` classes, unknown or
+iframe-blocked EA-UI RPC names, unknown slot ids, sanitizer-stripped markup,
+and blocked network/host/storage APIs — with file:line:column and a fix hint
+for each finding.
 
 ## Backend
 

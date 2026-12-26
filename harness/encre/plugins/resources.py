@@ -49,6 +49,24 @@ from encre.plugins.types import PluginManifest, PluginSource, PluginState
 logger = get_logger("encre.plugins")
 
 
+def _guard_local_items(registry: Any, name: str, plugin: Any, items: Any) -> list[Any]:
+    """Ensure local tool/provider objects returned to the host run under guard scope."""
+    from encre.plugins.activation import _wrap_callback_value
+    from encre.plugins.transport import LocalTransport
+
+    local_rt = getattr(registry, "_local_runtime", {}).get(name)
+    if local_rt is not None:
+        lt, _saved, memo = local_rt
+    else:
+        fallback = registry.__dict__.setdefault("_resource_guard_fallback", {})
+        entry = fallback.get(name)
+        if entry is None or entry[0].plugin is not plugin:
+            entry = (LocalTransport(plugin), {})
+            fallback[name] = entry
+        lt, memo = entry
+    return [_wrap_callback_value(item, lt, memo) for item in (items or ())]
+
+
 class PluginResources:
     """Mixin: aggregate tools and resources from activated plugins.
 
@@ -80,11 +98,13 @@ class PluginResources:
                 )
                 items: Any = [RemoteToolProxy(meta, transport) for meta in metas or ()]
             else:
-                items = absorb(
-                    self._plugins[name].get_tools,
+                plugin = self._plugins[name]
+                raw_items = absorb(
+                    plugin.get_tools,
                     default=(),
                     context=f"plugin {name!r} get_tools",
                 )
+                items = _guard_local_items(self, name, plugin, raw_items)
             for tool in items or ():
                 problem = _validate_plugin_tool(tool)
                 if problem:
@@ -361,13 +381,12 @@ class PluginResources:
         providers: list[Any] = []
         for name in self.list_activated():
             plugin = self._plugins[name]
-            providers.extend(
-                absorb(
-                    plugin.get_context_providers,
-                    default=(),
-                    context=f"plugin {name!r} get_context_providers",
-                )
+            raw_items = absorb(
+                plugin.get_context_providers,
+                default=(),
+                context=f"plugin {name!r} get_context_providers",
             )
+            providers.extend(_guard_local_items(self, name, plugin, raw_items))
         self._context_cache = providers
         return providers
 

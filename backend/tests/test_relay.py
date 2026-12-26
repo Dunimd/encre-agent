@@ -40,23 +40,21 @@ import time
 
 import pytest
 
-from encre.gateway.platforms.base import MessageEvent, MessageType, SendResult
-from encre.gateway.session import SessionSource
-from encre.gateway.relay.adapter import RelayAdapter, RELAY_DISABLED_CODE
-from encre.gateway.relay.auth import (
+from encre_agent.gateway.platforms.base import SendResult
+from encre_agent.gateway.relay.adapter import RelayAdapter, RELAY_DISABLED_CODE
+from encre_agent.gateway.relay.auth import (
     make_token,
     make_upgrade_token,
     sign,
     verify_delivery_signature,
     verify_token,
 )
-from encre.gateway.relay.descriptor import (
+from encre_agent.gateway.relay.descriptor import (
     CONTRACT_VERSION,
     DEFAULT_MAX_MESSAGE_LENGTH,
     CapabilityDescriptor,
 )
-from encre.gateway.relay.transport import RelayTransport
-from encre.gateway.relay.ws_transport import _ws_dial_url
+from encre_agent.gateway.relay.ws_transport import _ws_dial_url
 
 
 # ---- CapabilityDescriptor -------------------------------------------------
@@ -179,10 +177,10 @@ def test_verify_token_expired_rejected(monkeypatch):
     1-second token is signed and then the clock is advanced past its expiry.
     """
     base = int(time.time())
-    monkeypatch.setattr("encre.gateway.relay.auth.time.time", lambda: base)
+    monkeypatch.setattr("encre_agent.gateway.relay.auth.time.time", lambda: base)
     tok = make_token("gw-1", "secret", ttl_seconds=1)
     # Advance the clock well past the 1s expiry.
-    monkeypatch.setattr("encre.gateway.relay.auth.time.time", lambda: base + 60)
+    monkeypatch.setattr("encre_agent.gateway.relay.auth.time.time", lambda: base + 60)
     assert verify_token(tok, ["secret"]) is None
 
 
@@ -513,7 +511,7 @@ def test_verify_relay_not_configured_without_env(monkeypatch):
     settings-sourced URL by requiring the two to agree.
     """
     monkeypatch.delenv("GATEWAY_RELAY_URL", raising=False)
-    from encre.gateway.relay import relay_is_configured, relay_url
+    from encre_agent.gateway.relay import relay_is_configured, relay_url
     # Also ensure settings don't leak a relay_url from the user's env.
     assert relay_url() is None or relay_is_configured() is True
     # The clean assertion: with no env and (in CI) no settings, not configured.
@@ -528,7 +526,7 @@ def test_verify_relay_configured_with_env(monkeypatch):
     flag and the returned URL are both asserted.
     """
     monkeypatch.setenv("GATEWAY_RELAY_URL", "https://connector.example.com")
-    from encre.gateway.relay import relay_is_configured, relay_url
+    from encre_agent.gateway.relay import relay_is_configured, relay_url
     assert relay_is_configured() is True
     assert relay_url() == "https://connector.example.com"
 
@@ -541,7 +539,7 @@ def test_verify_relay_relevance_policy_default_none(monkeypatch):
     still contains the platform key.
     """
     monkeypatch.delenv("GATEWAY_RELAY_URL", raising=False)
-    from encre.gateway.relay import relay_relevance_policy
+    from encre_agent.gateway.relay import relay_relevance_policy
     # With no relevance knobs set, the policy is None (all-default).
     # (Depends on the user's settings.json; in CI it should be None.)
     policy = relay_relevance_policy()

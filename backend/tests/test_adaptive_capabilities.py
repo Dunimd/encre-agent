@@ -463,7 +463,11 @@ class _Harness(PhaseModelMixin):
         self._pending_stream_text = []
         self._pending_stream_thinking = []
         self.event_bus = _EventBus()
+        from encre.events.port import BusEventPort
+
+        self.events = BusEventPort(self.event_bus, session_id=self.session.id if hasattr(self, "session") else "")
         self.session = _Session(messages)
+        self.events.set_session_id(self.session.id)
         self.config = _Config()
         self._steer_queue = _SteerQueue()
         self.compact_engine = _CompactEngine()
@@ -483,6 +487,19 @@ class _Harness(PhaseModelMixin):
     def _resolve_slot_budget(self) -> int:
         """Return a fixed slot budget so budget math stays deterministic."""
         return 1024
+
+    def _get_model_port(self, backend=None, *, model_info=None, model_name=""):
+        """Mirror the loop wiring's ModelGateway construction point."""
+        from encre.model_gateway import ModelGateway
+
+        return ModelGateway(
+            backend if backend is not None else self.backend,
+            model_info=model_info,
+            config=self.config,
+            budget=getattr(self, "_model_budget", None),
+            recorder=getattr(self, "_model_recorder", None),
+            model_name=model_name,
+        )
 
     async def _chat_with_timeout(self, gen, timeout=120.0):
         """Forward each event from the backend generator without a real timeout."""

@@ -67,6 +67,25 @@ let _automationStreamCallback: ((event: import("./types.js").AutomationStreamEve
 /** Progress dialog handle for full data-dir export/import. */
 let _migrationProgress: ReturnType<typeof Dialog.progress> | null = null;
 
+/** Wire protocol revision this renderer was built against.  The backend
+ *  announces its revision on every `session_ready` (`protocol_version`,
+ *  single source of truth: encre.events.wire).  A mismatch means frame
+ *  vocabulary drift: log loudly instead of silently mis-rendering. */
+const SUPPORTED_WIRE_VERSION = 1;
+let _negotiatedWireVersion = 0;
+
+function _adoptWireVersion(version: number | undefined): void {
+  if (!version) return; // legacy backend: omit === v1, stay compatible
+  if (_negotiatedWireVersion && _negotiatedWireVersion !== version) return;
+  _negotiatedWireVersion = version;
+  if (version !== SUPPORTED_WIRE_VERSION) {
+    console.error(
+      `[wire] backend protocol v${version} != renderer v${SUPPORTED_WIRE_VERSION}: `
+      + `frame vocabulary may have drifted; update the renderer or pin the backend`,
+    );
+  }
+}
+
 /** Error codes that can leave the local transcript out of step with the
  *  backend, so the frontend must re-request the authoritative session state.
  *
@@ -1246,6 +1265,9 @@ export function handleEvent(event: ServerEvent): void {
       // synchronous transform below, `paint` the cost of the render pass that
       // follows (two rAFs land after style + layout of that pass).
       const _readyT0 = performance.now();
+      // Wire handshake: adopt the backend's protocol revision before any
+      // frame of this session is rendered.
+      _adoptWireVersion((event as { protocol_version?: number }).protocol_version);
       // New session —increment generation to discard stale tool events.
       // Also clear _activeStreamSessionId because the previous stream may
       // belong to a different session (e.g. user clicked a different

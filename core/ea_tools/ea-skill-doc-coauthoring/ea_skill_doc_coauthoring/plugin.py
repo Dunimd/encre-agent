@@ -37,10 +37,10 @@ data structure so that scanning the plugin catalog is a pure attribute
 read, not a filesystem traversal.
 """
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Instantiate the doc-coauthoring plugin.
 
     Returns a fresh :class:`_SkillPlugin` instance each call so that the
@@ -53,40 +53,10 @@ def create_plugin() -> EncrePlugin:
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """Doc Coauthoring plugin implementation.
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-doc-coauthoring."""
 
-    All behavioural metadata is expressed declaratively through the
-    class-level ``manifest``. The runtime derives discovery keys, engine
-    compatibility, and permission checks from that object, so the class
-    body intentionally stays free of per-instance state.
-
-    Key manifest fields used by the loader:
-
-    * ``source=PluginSource.BUNDLED`` marks this plugin as shipped inside
-      the Encre Agent distribution rather than user-installed, which
-      affects upgrade semantics.
-    * ``tier="system-default"`` groups it with the pre-installed skill
-      set surfaced in the default UI.
-    * ``provides_skills`` enumerates skill ids that the skill registry
-      will resolve to the ``skills/doc-coauthoring`` resource folder.
-    """
-
-    manifest = PluginManifest(
-        name="ea-skill-doc-coauthoring",
-        display_name="Doc Coauthoring",
-        icon="users",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: doc-coauthoring.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "writing"],
-        provides_skills=["doc-coauthoring"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-doc-coauthoring'
+    display_name = 'Doc Coauthoring'
+    icon = 'users'
+    category = 'writing'

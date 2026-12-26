@@ -28,10 +28,18 @@ Groups the lifecycle manager and the local summary sidecar:
 * :mod:`encre.session.runtime` -- the :class:`EncreSession` lifecycle manager
   (checkpoints, branches, message extraction helpers);
 * the SQLite summary sidecar lives in the product layer as
-  :mod:`encre.session_db`; the harness reaches it through
+  :mod:`encre_agent.session_db`; the harness reaches it through
   ``encre.kernel.services.create_summary_db`` and stays storage-agnostic.
 """
 
+from encre.session.run_state import (
+    RUN_STATE_SCHEMA_VERSION,
+    RunState,
+    clear_run_state,
+    list_pending_run_states,
+    load_run_state,
+    save_run_state,
+)
 from encre.session.runtime import (
     BranchMeta,
     EncreSession,
@@ -47,12 +55,18 @@ extract_file_paths_from_messages = _extract_file_paths_from_messages
 is_synthetic_user_message = _is_synthetic_user_message
 
 __all__ = [
+    "RUN_STATE_SCHEMA_VERSION",
     "BranchMeta",
     "EncreSession",
+    "RunState",
     "SessionCheckpoint",
     "_extract_file_paths_from_messages",
     "_is_synthetic_user_message",
+    "clear_run_state",
     "compact_notice_anchor",
     "extract_file_paths_from_messages",
     "is_synthetic_user_message",
+    "list_pending_run_states",
+    "load_run_state",
+    "save_run_state",
 ]

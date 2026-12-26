@@ -33,7 +33,6 @@ description, and the optional compatibility field.
 """
 
 import sys
-import os
 import re
 import yaml
 from pathlib import Path

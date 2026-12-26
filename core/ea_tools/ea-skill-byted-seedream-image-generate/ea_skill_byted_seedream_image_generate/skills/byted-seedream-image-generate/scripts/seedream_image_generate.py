@@ -332,9 +332,9 @@ def list_versions():
         print(f"     Description: {desc}")
         print(f"     Supported parameters: {', '.join(SUPPORTED_FIELDS[version])}")
         if version != "5.0":
-            print(f"     ⚠️  Not supported: tools, output_format")
+            print("     ⚠️  Not supported: tools, output_format")
         else:
-            print(f"     ⭐ Only supported: tools, output_format")
+            print("     ⭐ Only supported: tools, output_format")
         print("")
     print("Recommendation: When in doubt, use 5.0!")
 
@@ -484,7 +484,7 @@ def main():
     print(f"  Watermark: {'Disabled' if args.no_watermark else 'Enabled'}")
     print(f"  Stream output: {'Enabled' if args.stream else 'Disabled'}")
     if args.version == "5.0" and args.web_search:
-        print(f"🔍 Web search: Enabled")
+        print("🔍 Web search: Enabled")
     if args.optimize_prompt_mode:
         print(f"  Prompt optimization: {args.optimize_prompt_mode}")
     print("")
@@ -502,9 +502,9 @@ def main():
         print(f"\n {args.version} version generation successful!")
         print(f"  Generated {len(result['success_list'])} images")
         if args.version == "5.0":
-            print(f"  Great choice! 5.0 is the strongest version currently, and it even supports tools and output_format!")
+            print("  Great choice! 5.0 is the strongest version currently, and it even supports tools and output_format!")
     else:
-        print(f"\n😢 Generation failed")
+        print("\n😢 Generation failed")
         print(f"  Don't worry, let me help you check the error information: {result['error_list']}")
 
 if __name__ == "__main__":

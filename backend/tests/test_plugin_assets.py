@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Tests for the ``/plugin-assets`` route (encre.server.app.EncreServer).
+"""Tests for the ``/plugin-assets`` route (encre_agent.server.app.EncreServer).
 
 The route is how a plugin's own shipped files reach the renderer, and the only
 place that decides what a third-party package may expose over it: its ``ui/``
@@ -35,7 +35,7 @@ traversal refusal, and the unknown-plugin fall-through.
 
 from pathlib import Path
 
-from encre.server.app import EncreServer
+from encre_agent.server.app import EncreServer
 
 
 class _Served:

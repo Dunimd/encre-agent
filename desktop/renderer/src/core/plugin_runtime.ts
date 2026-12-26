@@ -21,38 +21,35 @@
  */
 
 /**
- * Plugin JS runtime.
+ * Plugin JS runtime — sandboxed frontend modules.
  *
- * Plugins may ship real JavaScript (contribution kind `js_module`). The
- * code runs inside a dedicated Web Worker — it has NO DOM, NO network and
- * NO access to app state; it can only call the capability API injected as
- * the global `Encre`:
+ * Plugins may ship frontend JavaScript/TypeScript (contribution kind
+ * `js_module`). The code runs inside a hidden sandboxed `<iframe>` with an
+ * opaque origin and a lock-down CSP that forbids every direct backend/network
+ * path:
+ *
+ *   default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval';
+ *   connect-src 'none'; form-action 'none'; frame-src 'none';
+ *   object-src 'none'; base-uri 'none'
+ *
+ * The module therefore has no `fetch`/XHR/WebSocket/dynamic-import, no form
+ * submission, no navigation and no access to the host DOM or preload APIs. It
+ * can only talk to the host through the `Encre` capability bridge:
  *
  *   Encre.ui.render(html)                  -> own root container (sanitized)
  *   Encre.ui.setSlot(slot, html)           -> take over a UI slot dynamically
- *   Encre.actions.send(kind, plugin, act, payload) -> unified plugin channel
- *   Encre.on("ui_result" | "contributions_changed" | "eaui_event", cb)
- *   Encre.eaui.call(name, ...args)         -> EA-UI registry RPC (Promise)
+ *   Encre.actions.send(kind, plugin, act, payload) -> backend-validated channel
+ *   Encre.on("ui_result" | "contributions_changed" | "dom_event", cb)
+ *   Encre.eaui.call(name, ...args)         -> UI-only RPC (Promise)
  *   Encre.console.log/warn/error
  *
- * Isolation guarantees:
- *   - A worker crash, infinite loop or throwing module can never take down
- *     the renderer: the main thread only reacts to messages, every handler
- *     is guarded, and workers are rebuilt from scratch on resync.
- *   - `Encre.eaui.call` forwards JSON-only args to the EA-UI registry; element
- *     references are selectors resolved strictly inside the plugin's own root
- *     container, and callbacks arrive back as `eaui_event` messages.
- *   - HTML sent by a worker is sanitized before insertion (scripts, inline
- *     event handlers and javascript: URLs are stripped) and can only land
- *     in the plugin's own root container or a registered slot. The stable
- *     `ea-ui-*` class aliases (see ui/ea_ui.ts) are resolved to first-party
- *     classes after sanitization, so worker markup inherits the app look.
- *   - The backend->frontend transport stays the unified encrypted WS; the
- *     worker reaches it only through `Encre.actions.send`.
+ * Every message from the sandbox is attributed to the plugin that owns that
+ * frame (never to a self-declared name), and HTML sent by the module is
+ * sanitized before insertion.
  */
 
 import { sendPluginUiAction, onPluginUiResult } from "../features/plugin_contributions.js";
-import { CONTRIBUTIONS_CHANGED, notifyContributionsChanged } from "./plugin_events.js";
+import { CONTRIBUTIONS_CHANGED } from "./plugin_events.js";
 import { setDynamicSlotOverride, clearDynamicSlotOverrides } from "./ui_slots.js";
 import { replaceDynamicLocation } from "./plugin_locations.js";
 import { EA_UI_RPC, resolveEaUiCall, type EaUiCallContext } from "../ui/ea_ui.js";
@@ -71,14 +68,21 @@ export interface PluginJsModule {
 const MAX_CODE_LEN = 512 * 1024;
 const MAX_HTML_LEN = MAX_PLUGIN_HTML;
 
+/** CSP for the module sandbox: inline/eval only, zero network or navigation. */
+const RUNTIME_CSP =
+  "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; " +
+  "style-src 'unsafe-inline'; img-src plugin-asset: data:; " +
+  "connect-src 'none'; form-action 'none'; frame-src 'none'; " +
+  "object-src 'none'; base-uri 'none'";
+
 /**
  * Wire first-party widget behaviour into freshly injected plugin HTML:
  * lucide icons and the rich-textarea expand/collapse toggle (right-top
  * corner, hover reveal). Interactive widgets (dropdown, color picker) are
- * deliberately NOT auto-bound here: the worker opts in per widget through
+ * deliberately NOT auto-bound here: the module opts in per widget through
  * the EA-UI RPC (`select.bind` / `color-picker.bind`), which forwards every
  * pick back as an `eaui_event`. An automatic bind would stack a second
- * listener on top of the worker's own and double-fire every pick.
+ * listener on top of the module's own and double-fire every pick.
  */
 function activatePluginWidgets(root: ParentNode): void {
   const lucide = (window as any).lucide;
@@ -93,15 +97,15 @@ function activatePluginWidgets(root: ParentNode): void {
 }
 
 /** Remembered draggable card positions, keyed by plugin; re-applied after
- *  every worker re-render so a moved panel survives DOM rebuilds. */
+ *  every module re-render so a moved panel survives DOM rebuilds. */
 const _dragPositions = new Map<string, { x: number; y: number }>();
 
 /**
- * Make a worker-rendered card draggable. The card opts in declaratively:
+ * Make a module-rendered card draggable. The card opts in declaratively:
  * its root element carries `data-eaui-draggable` and (recommended) contains
  * a `data-eaui-drag-handle` child acting as the grip. Dragging applies the
  * position straight to the live DOM — it never round-trips through the
- * worker — and the last position is remembered so re-renders restore it.
+ * sandbox — and the last position is remembered so re-renders restore it.
  */
 function attachPluginDrag(plugin: string, root: ParentNode): void {
   const card = root.firstElementChild as HTMLElement | null;
@@ -150,22 +154,25 @@ function attachPluginDrag(plugin: string, root: ParentNode): void {
   });
 }
 
-/** The bootstrap executed inside every plugin worker. The `__EAUI_METHODS__`
- *  token is replaced with the EA-UI RPC method list at spawn time. */
-const WORKER_PREAMBLE = `
+/** Bootstrap executed inside each sandboxed module frame. The
+ *  `__EAUI_METHODS__` token is replaced with the UI RPC method list. */
+const RUNTIME_PREAMBLE = `
 "use strict";
 const handlers = { ui_result: new Set(), contributions_changed: new Set(), dom_event: new Set() };
 let __eauiSeq = 0;
 const __eauiPending = new Map();
+const __host = window.parent;
+const __PLUGIN = __PLUGIN_ID__;
+const __post = (msg) => __host.postMessage(Object.assign({ source: "encre-plugin-runtime", plugin: __PLUGIN }, msg), "*");
 const Encre = {
-  plugin: __PLUGIN__,
+  plugin: __PLUGIN,
   ui: {
-    render: (html) => self.postMessage({ type: "call", fn: "ui.render", args: [String(html ?? "")] }),
-    setSlot: (slot, html, opts) => self.postMessage({ type: "call", fn: "ui.setSlot", args: [String(slot ?? ""), String(html ?? ""), opts && typeof opts === "object" ? opts : null] }),
+    render: (html) => __post({ type: "call", fn: "ui.render", args: [String(html ?? "")] }),
+    setSlot: (slot, html, opts) => __post({ type: "call", fn: "ui.setSlot", args: [String(slot ?? ""), String(html ?? ""), opts && typeof opts === "object" ? opts : null] }),
   },
   actions: {
     send: (kind, plugin, action, payload, requestId) =>
-      self.postMessage({ type: "call", fn: "actions.send", args: [kind, plugin, action, payload, requestId] }),
+      __post({ type: "call", fn: "actions.send", args: [kind, plugin, action, payload, requestId] }),
   },
   on: (name, cb) => {
     let set = handlers[name];
@@ -176,19 +183,20 @@ const Encre = {
   },
   console,
 };
-// EA-UI registry bridge: JSON-only args; element params are selector strings
-// resolved inside this plugin's own root; callbacks arrive as "eaui_event".
+// EA-UI registry bridge: JSON-only args; callbacks arrive as "eaui_event".
 Encre.eaui = {
   call: (name, ...args) => new Promise((resolve, reject) => {
     const id = ++__eauiSeq;
     __eauiPending.set(id, { resolve, reject });
-    self.postMessage({ type: "call", fn: "eaui.call", args: [String(name), args, id] });
+    __post({ type: "call", fn: "eaui.call", args: [String(name), args, id] });
   }),
   methods: __EAUI_METHODS__,
 };
-self.Encre = Encre;
-self.onmessage = (ev) => {
+window.Encre = Encre;
+window.addEventListener("message", (ev) => {
+  if (ev.source !== window.parent) return;
   const msg = ev.data || {};
+  if (msg.source !== "encre-plugin-runtime-host") return;
   if (msg.type === "eaui_result") {
     const p = __eauiPending.get(msg.id);
     if (p) {
@@ -201,7 +209,7 @@ self.onmessage = (ev) => {
   if (msg.type === "event") {
     const set = handlers[msg.name];
     if (set) for (const cb of Array.from(set)) {
-      try { cb(msg.detail); } catch (e) { reportUiFault("plugin-event", "handler", e); }
+      try { cb(msg.detail); } catch (e) { console.error("[plugin] event handler failed:", e); }
     }
   } else if (msg.type === "run") {
     try {
@@ -209,21 +217,22 @@ self.onmessage = (ev) => {
       run(Encre);
     } catch (e) {
       console.error("[plugin] module failed:", e);
-      self.postMessage({ type: "module_error", message: String((e && e.stack) || e) });
+      __post({ type: "module_error", message: String((e && e.stack) || e) });
     }
   }
-};
+});
 `;
 
-interface RuntimeWorker {
+interface RuntimeFrame {
   plugin: string;
-  worker: Worker;
-  url: string;
+  frame: HTMLIFrameElement;
 }
 
-const _workers = new Map<string, RuntimeWorker>();
+const _frames = new Map<string, RuntimeFrame>();
+const _byWindow = new Map<Window, RuntimeFrame>();
 let _uiResultUnsub: (() => void) | null = null;
 let _contribListener: (() => void) | null = null;
+let _messageListenerBound = false;
 
 const _roots = new Map<string, PluginSurfaceHandle>();
 
@@ -239,7 +248,7 @@ function ensureRootSurface(plugin: string): PluginSurfaceHandle {
       shadow: true,
       showFault: true,
     });
-    // A worker-rendered card has no host-provided layout, so place it as a
+    // A module-rendered card has no host-provided layout, so place it as a
     // floating panel instead of appending unstyled markup at the body end.
     handle.host.style.cssText =
       "position:fixed;right:16px;bottom:16px;z-index:70;display:block;" +
@@ -251,20 +260,19 @@ function ensureRootSurface(plugin: string): PluginSurfaceHandle {
   return handle;
 }
 
-/** Roots that already have the delegated worker DOM listeners. */
-const _workerDomBound = new WeakSet<ParentNode>();
+/** Roots that already have the delegated DOM listeners. */
+const _domBound = new WeakSet<ParentNode>();
 
 /**
- * Forward clicks/changes from worker-rendered markup to the worker.
+ * Forward clicks/changes from module-rendered markup to the sandbox.
  *
- * The worker owns no DOM, so agreement is declarative: an element carries
- * `data-eaui-action` (plus optional `data-eaui-payload` JSON and
- * `data-eaui-value`). The host emits one `dom_event` per interaction and the
- * SDK exposes it as `onDom`.
+ * The sandbox owns no host DOM, so agreement is declarative: an element
+ * carries `data-eaui-action` (plus optional `data-eaui-payload` JSON and
+ * `data-eaui-value`). The host emits one `dom_event` per interaction.
  */
-function attachWorkerDomEvents(plugin: string, root: ParentNode): void {
-  if (_workerDomBound.has(root)) return;
-  _workerDomBound.add(root);
+function attachDomEvents(plugin: string, root: ParentNode): void {
+  if (_domBound.has(root)) return;
+  _domBound.add(root);
   const rootNode = root as unknown as Node;
   const rootEvents = root as unknown as EventTarget;
 
@@ -292,11 +300,15 @@ function attachWorkerDomEvents(plugin: string, root: ParentNode): void {
         : element.tagName === "INPUT" || element.tagName === "SELECT" || element.tagName === "TEXTAREA"
           ? field.value
           : undefined;
-    _workers.get(plugin)?.worker.postMessage({
-      type: "event",
-      name: "dom_event",
-      detail: { action, payload, value, tag: element.tagName.toLowerCase() },
-    });
+    _frames.get(plugin)?.frame.contentWindow?.postMessage(
+      {
+        source: "encre-plugin-runtime-host",
+        type: "event",
+        name: "dom_event",
+        detail: { action, payload, value, tag: element.tagName.toLowerCase() },
+      },
+      "*",
+    );
   };
 
   rootEvents.addEventListener("click", (event) => {
@@ -314,9 +326,18 @@ function attachWorkerDomEvents(plugin: string, root: ParentNode): void {
   });
 }
 
-
-/** Handles one guarded call coming from a plugin worker. */
-function handleWorkerCall(plugin: string, worker: Worker, fn: string, args: unknown[]): void {
+/** Handles one guarded call coming from a sandboxed plugin frame. */
+function handleRuntimeCall(plugin: string, entry: RuntimeFrame, fn: string, args: unknown[]): void {
+  const postToFrame = (message: Record<string, unknown>): void => {
+    try {
+      entry.frame.contentWindow?.postMessage(
+        { source: "encre-plugin-runtime-host", ...message },
+        "*",
+      );
+    } catch {
+      // Frame gone: nothing to deliver.
+    }
+  };
   switch (fn) {
     case "ui.render": {
       const html = typeof args[0] === "string" ? args[0] : "";
@@ -324,7 +345,7 @@ function handleWorkerCall(plugin: string, worker: Worker, fn: string, args: unkn
       const surface = ensureRootSurface(plugin);
       if (!surface.update(html, { allowStyle: true })) return;
       activatePluginWidgets(surface.root);
-      attachWorkerDomEvents(plugin, surface.root);
+      attachDomEvents(plugin, surface.root);
       attachPluginDrag(plugin, surface.root);
       break;
     }
@@ -337,9 +358,6 @@ function handleWorkerCall(plugin: string, worker: Worker, fn: string, args: unkn
       // no unsanitized plugin string should be retained in the registry.
       const safe = compilePluginHtml(html, { stripIds: true });
       if (opts && opts.mode === "append") {
-        // The SAME `ui.setSlot` call, extended with an additive mode: the
-        // fragment is appended at `anchor` (any id or CSS selector) instead
-        // of taking the slot over. Omitting opts keeps the original path.
         replaceDynamicLocation(plugin, {
           anchor: typeof opts.anchor === "string" && opts.anchor ? opts.anchor : slot,
           kind: (typeof opts.kind === "string" ? opts.kind : "inline") as "inline" | "section" | "tab" | "menu-item" | "panel",
@@ -351,7 +369,6 @@ function handleWorkerCall(plugin: string, worker: Worker, fn: string, args: unkn
       } else {
         setDynamicSlotOverride(slot, plugin, () => safe);
       }
-      notifyContributionsChanged();
       break;
     }
     case "actions.send": {
@@ -373,29 +390,11 @@ function handleWorkerCall(plugin: string, worker: Worker, fn: string, args: unkn
       const callId = typeof args[2] === "number" ? args[2] : 0;
       const ctx: EaUiCallContext = {
         root: ensureRootSurface(plugin).root,
-        emit: (evtName, detail) => {
-          try {
-            worker.postMessage({ type: "event", name: evtName, detail });
-          } catch {
-            // Worker gone: nothing to deliver the event to.
-          }
-        },
+        emit: (evtName, detail) => postToFrame({ type: "event", name: evtName, detail }),
       };
       resolveEaUiCall(name, callArgs, ctx).then(
-        (value) => {
-          try {
-            worker.postMessage({ type: "eaui_result", id: callId, ok: true, value });
-          } catch {
-            // Result not cloneable: drop it, the worker's promise stays pending.
-          }
-        },
-        (e) => {
-          try {
-            worker.postMessage({ type: "eaui_result", id: callId, ok: false, error: String((e as Error)?.message || e) });
-          } catch {
-            // Worker gone: nothing to deliver the error to.
-          }
-        },
+        (value) => postToFrame({ type: "eaui_result", id: callId, ok: true, value }),
+        (e) => postToFrame({ type: "eaui_result", id: callId, ok: false, error: String((e as Error)?.message || e) }),
       );
       break;
     }
@@ -404,49 +403,82 @@ function handleWorkerCall(plugin: string, worker: Worker, fn: string, args: unkn
   }
 }
 
-function spawnWorker(mod: PluginJsModule): void {
-  if (_workers.has(mod.plugin)) return;
-  if (typeof mod.code !== "string" || !mod.code || mod.code.length > MAX_CODE_LEN) return;
-  // Inject the EA-UI RPC method list so the worker can validate names offline.
-  const preamble = WORKER_PREAMBLE
-    .replace("__PLUGIN__", JSON.stringify(mod.plugin))
-    .replace("__EAUI_METHODS__", JSON.stringify(Object.keys(EA_UI_RPC)));
-  const blob = new Blob([preamble], { type: "text/javascript" });
-  const url = URL.createObjectURL(blob);
-  const worker = new Worker(url);
-  const entry: RuntimeWorker = { plugin: mod.plugin, worker, url };
-  _workers.set(mod.plugin, entry);
-  worker.onmessage = (ev: MessageEvent) => {
-    const msg = ev.data || {};
-    try {
-      if (msg.type === "call" && Array.isArray(msg.args)) {
-        handleWorkerCall(mod.plugin, worker, String(msg.fn || ""), msg.args);
-      } else if (msg.type === "module_error") {
-        reportUiFault("plugin-worker", mod.plugin, new Error(String(msg.message || "module error")));
-      }
-    } catch (e) {
-      // A malformed worker message must never break the renderer.
-      reportUiFault("plugin-worker", mod.plugin, e);
+function onWindowMessage(event: MessageEvent): void {
+  const data = event.data as { source?: string; type?: string; fn?: string; args?: unknown[]; message?: string } | null;
+  if (!data || data.source !== "encre-plugin-runtime") return;
+  const entry = (event.source ? _byWindow.get(event.source as Window) : undefined)
+    ?? Array.from(_frames.values()).find((e) => e.frame.contentWindow === event.source);
+  if (!entry) return;
+  try {
+    if (data.type === "call" && Array.isArray(data.args)) {
+      handleRuntimeCall(entry.plugin, entry, String(data.fn || ""), data.args);
+    } else if (data.type === "module_error") {
+      reportUiFault("plugin-runtime", entry.plugin, new Error(String(data.message || "module error")));
     }
-  };
-  worker.onerror = (event) => {
-    // Worker-level failures (syntax errors at import, runtime panics) are
-    // contained in the worker; record them in the shared fault registry.
-    reportUiFault("plugin-worker", mod.plugin, new Error(event.message || "worker error"));
-  };
-  worker.postMessage({ type: "run", code: mod.code });
+  } catch (e) {
+    // A malformed message must never break the renderer.
+    reportUiFault("plugin-runtime", entry.plugin, e);
+  }
 }
 
-function terminateWorker(plugin: string): void {
-  const entry = _workers.get(plugin);
+function buildSandboxHtml(plugin: string, code: string): string {
+  const safePlugin = JSON.stringify(plugin).replace(/</g, "\\u003c");
+  const preamble = RUNTIME_PREAMBLE
+    .replace("__PLUGIN_ID__", safePlugin)
+    .replace("__EAUI_METHODS__", JSON.stringify(Object.keys(EA_UI_RPC)));
+  // Escape any closing script tag inside the generated source so the inline
+  // script cannot be broken out of.
+  const inline = preamble.replace(/<\/script/gi, "<\\/script");
+  void code;
+  return `<!doctype html><html><head><meta charset="utf-8">`
+    + `<meta http-equiv="Content-Security-Policy" content="${RUNTIME_CSP}">`
+    + `</head><body><script>${inline}</script></body></html>`;
+}
+
+function spawnFrame(mod: PluginJsModule): void {
+  if (_frames.has(mod.plugin)) return;
+  if (typeof mod.code !== "string" || !mod.code || mod.code.length > MAX_CODE_LEN) return;
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.setAttribute("aria-hidden", "true");
+  frame.tabIndex = -1;
+  frame.style.cssText =
+    "position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none;left:-9999px;top:-9999px;";
+  const entry: RuntimeFrame = { plugin: mod.plugin, frame };
+  _frames.set(mod.plugin, entry);
+  frame.addEventListener("load", () => {
+    const cw = frame.contentWindow;
+    if (!cw) return;
+    _byWindow.set(cw, entry);
+    try {
+      cw.postMessage(
+        { source: "encre-plugin-runtime-host", type: "run", code: mod.code },
+        "*",
+      );
+    } catch {
+      // Frame gone immediately: nothing to run.
+    }
+  });
+  frame.srcdoc = buildSandboxHtml(mod.plugin, mod.code);
+  document.body.appendChild(frame);
+  if (!_messageListenerBound) {
+    _messageListenerBound = true;
+    window.addEventListener("message", onWindowMessage);
+  }
+}
+
+function terminateFrame(plugin: string): void {
+  const entry = _frames.get(plugin);
   if (!entry) return;
-  _workers.delete(plugin);
+  _frames.delete(plugin);
+  for (const [win, value] of Array.from(_byWindow)) {
+    if (value === entry) _byWindow.delete(win);
+  }
   try {
-    entry.worker.terminate();
+    entry.frame.remove();
   } catch {
     // Already gone.
   }
-  URL.revokeObjectURL(entry.url);
   _dragPositions.delete(plugin);
   clearDynamicSlotOverrides(plugin);
   _roots.get(plugin)?.dispose();
@@ -454,12 +486,12 @@ function terminateWorker(plugin: string): void {
   disposePluginState(plugin);
 }
 
-/** Signature of the current module set; rebuilds workers only on change. */
+/** Signature of the current module set; rebuilds frames only on change. */
 let _lastSig = "";
 
 /**
- * Syncs the running worker set with the `js_module` contributions from the
- * latest `plugin_ui_sync`. Workers whose module list changed are rebuilt;
+ * Syncs the running module set with the `js_module` contributions from the
+ * latest `plugin_ui_sync`. Sandboxes whose module list changed are rebuilt;
  * the bridge listeners are installed lazily on first call.
  */
 export function syncPluginRuntime(modules: PluginJsModule[]): void {
@@ -471,24 +503,38 @@ export function syncPluginRuntime(modules: PluginJsModule[]): void {
   _lastSig = sig;
 
   const wanted = new Set(list.map((m) => m.plugin));
-  for (const plugin of Array.from(_workers.keys())) {
-    if (!wanted.has(plugin)) terminateWorker(plugin);
+  for (const plugin of Array.from(_frames.keys())) {
+    if (!wanted.has(plugin)) terminateFrame(plugin);
   }
   for (const mod of list) {
-    if (!_workers.has(mod.plugin)) spawnWorker(mod);
+    if (!_frames.has(mod.plugin)) spawnFrame(mod);
   }
 
   if (!_uiResultUnsub) {
     _uiResultUnsub = onPluginUiResult((result) => {
-      for (const { worker } of _workers.values()) {
-        worker.postMessage({ type: "event", name: "ui_result", detail: result });
+      for (const { frame } of _frames.values()) {
+        try {
+          frame.contentWindow?.postMessage(
+            { source: "encre-plugin-runtime-host", type: "event", name: "ui_result", detail: result },
+            "*",
+          );
+        } catch {
+          // Frame gone: nothing to deliver.
+        }
       }
     });
   }
   if (!_contribListener) {
     _contribListener = () => {
-      for (const { worker } of _workers.values()) {
-        worker.postMessage({ type: "event", name: "contributions_changed", detail: null });
+      for (const { frame } of _frames.values()) {
+        try {
+          frame.contentWindow?.postMessage(
+            { source: "encre-plugin-runtime-host", type: "event", name: "contributions_changed", detail: null },
+            "*",
+          );
+        } catch {
+          // Frame gone: nothing to deliver.
+        }
       }
     };
     window.addEventListener(CONTRIBUTIONS_CHANGED, _contribListener);
@@ -498,7 +544,7 @@ export function syncPluginRuntime(modules: PluginJsModule[]): void {
 /** Stops the whole runtime (plugin system reload / teardown). */
 export function stopPluginRuntime(): void {
   _lastSig = "";
-  for (const plugin of Array.from(_workers.keys())) terminateWorker(plugin);
+  for (const plugin of Array.from(_frames.keys())) terminateFrame(plugin);
   _uiResultUnsub?.();
   _uiResultUnsub = null;
   if (_contribListener) {
@@ -507,7 +553,7 @@ export function stopPluginRuntime(): void {
   }
 }
 
-/** Number of live plugin workers (diagnostics). */
+/** Number of live plugin sandboxes (diagnostics). */
 export function pluginRuntimeCount(): number {
-  return _workers.size;
+  return _frames.size;
 }

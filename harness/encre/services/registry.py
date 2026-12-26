@@ -140,7 +140,7 @@ class ServiceRegistry:
             try:
                 self._listeners.remove(listener)
             except ValueError:
-                pass
+                logger.debug("service registry listener was already removed")
 
         return _unsubscribe
 

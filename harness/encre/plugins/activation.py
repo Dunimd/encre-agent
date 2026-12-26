@@ -42,6 +42,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import importlib
+import inspect
 import json
 import os
 import threading
@@ -54,7 +55,12 @@ from encre.logging_config import get_logger
 from encre.plugins.context import _permission_granted
 from encre.plugins.context import build_context as _build_context
 from encre.plugins.guard import is_fatal
-from encre.plugins.transport import create_transport
+from encre.plugins.transport import (
+    LocalTransport,
+    create_transport,
+    effective_allow_local,
+    is_trusted_manifest,
+)
 from encre.plugins.types import EncrePlugin, PluginSource, PluginState
 
 logger = get_logger("encre.plugins")
@@ -62,9 +68,10 @@ logger = get_logger("encre.plugins")
 #: Hard ceiling for one plugin's activation.  Activation runs while the
 #: process-wide ``_activate_all_lock`` is held, so an unbounded plugin would
 #: freeze every later ``load_plugins`` (and the asyncio default executor with
-#: it).  The value covers the worst legitimate path — plugin sandbox spawn
-#: (15s) plus one worker lifecycle RPC (30s) — with headroom.
-_ACTIVATION_TIMEOUT_SECONDS = 60.0
+#: it).  The value covers the worst legitimate path — OS sandbox spawn with
+#: ACL grants (native spawn timeout 120s, ~65-70s typical on Windows) plus one
+#: worker lifecycle RPC (30s) — with headroom.
+_ACTIVATION_TIMEOUT_SECONDS = 180.0
 
 #: Tiers that ship inside the product.  Their code is never user-supplied and
 #: the product depends on it working (web search, terminal, file access,
@@ -109,6 +116,261 @@ def _event_matches(event: str, activation_events: list[str]) -> bool:
     return False
 
 
+def _memo_wrap(fn: Any, local_transport: LocalTransport, memo: dict[int, tuple[Any, Any]]) -> Any:
+    """Memoized guard-scope wrapper for a plugin callable (stable for ``off``).
+
+    Preserves async ``def`` identity for coroutine functions so host loop
+    scheduling and event-loop-bound resources keep running on the caller's loop.
+    """
+    key = id(fn)
+    existing = memo.get(key)
+    if existing is not None and existing[0] is fn:
+        return existing[1]
+    if getattr(fn, "_encre_guard_local_transport", None) is local_transport:
+        memo[key] = (fn, fn)
+        return fn
+
+    from encre.plugins._transport_part import _await_on_current_loop, _is_async_callable
+
+    if _is_async_callable(fn):
+        async def _wrapped(*args: Any, **kwargs: Any) -> Any:
+            __encre_sandbox_boundary__ = True
+            _ = __encre_sandbox_boundary__
+            with local_transport._guard_scope():
+                result = fn(*args, **kwargs)
+                if inspect.isawaitable(result):
+                    return await result
+                return result
+    else:
+        def _wrapped(*args: Any, **kwargs: Any) -> Any:
+            __encre_sandbox_boundary__ = True
+            _ = __encre_sandbox_boundary__
+            with local_transport._guard_scope():
+                result = fn(*args, **kwargs)
+                if inspect.isawaitable(result):
+                    return _await_on_current_loop(result, local_transport._guard_scope)
+                return result
+
+    _wrapped.__name__ = getattr(fn, "__name__", "_wrapped")
+    _wrapped.__qualname__ = getattr(fn, "__qualname__", _wrapped.__name__)
+    if hasattr(_wrapped, "__dict__"):
+        setattr(_wrapped, "_encre_guard_local_transport", local_transport)
+    memo[key] = (fn, _wrapped)
+    return _wrapped
+
+
+class _GuardedMethodProxy:
+    """Non-mutating proxy guarding ``execute`` / ``provide`` on tool/provider objects."""
+
+    def __init__(self, target: Any, local_transport: LocalTransport, memo: dict[int, tuple[Any, Any]]) -> None:
+        self._target = target
+        self._encre_guard_local_transport = local_transport
+        exec_fn = getattr(target, "execute", None)
+        if callable(exec_fn):
+            self.execute = _memo_wrap(exec_fn, local_transport, memo)
+        provide_fn = getattr(target, "provide", None)
+        if callable(provide_fn):
+            self.provide = _memo_wrap(provide_fn, local_transport, memo)
+
+    @property
+    def __class__(self) -> type[Any]:
+        return type(self._target)
+
+    @property
+    def __doc__(self) -> Any:
+        return getattr(self._target, "__doc__", None)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._target, name)
+
+    def __repr__(self) -> str:
+        return repr(self._target)
+
+
+def _wrap_callback_value(value: Any, local_transport: LocalTransport, memo: dict[int, tuple[Any, Any]], depth: int = 0) -> Any:
+    """Wrap plugin callbacks (and tool ``execute`` / provider ``provide``) crossing into host surfaces."""
+    if depth > 4 or value is None or isinstance(value, (type, str, bytes, int, float, bool)):
+        return value
+    if isinstance(value, dict):
+        out = dict(value)
+        for key in ("handler", "callback", "execute", "run", "fn", "handler_fn", "provide"):
+            if key in out and callable(out[key]):
+                out[key] = _memo_wrap(out[key], local_transport, memo)
+        return out
+    if getattr(value, "_encre_guard_local_transport", None) is local_transport:
+        return value
+    if callable(getattr(value, "execute", None)) or callable(getattr(value, "provide", None)):
+        key = id(value)
+        existing = memo.get(key)
+        if existing is not None and existing[0] is value:
+            return existing[1]
+        proxy = _GuardedMethodProxy(value, local_transport, memo)
+        memo[key] = (value, proxy)
+        return proxy
+    if not callable(value):
+        return value
+    return _memo_wrap(value, local_transport, memo)
+
+
+class _GuardedHostSurface:
+    """Proxy over a host capability object that sandboxes plugin callbacks.
+
+    Host methods themselves run normally; callable arguments (hooks, command
+    handlers, tools) are wrapped to execute inside ``local_transport._guard_scope``
+    when the host later invokes them.  Removal methods (``off``/``unregister``...)
+    map original callables back to their registered wrappers.
+    """
+
+    def __init__(self, target: Any, local_transport: LocalTransport, memo: dict[int, tuple[Any, Any]]) -> None:
+        self._target = target
+        self._lt = local_transport
+        self._memo = memo
+
+    def _map_existing(self, value: Any) -> Any:
+        if callable(value):
+            entry = self._memo.get(id(value))
+            if entry is not None and entry[0] is value:
+                return entry[1]
+        return value
+
+    def __getattr__(self, attr: str) -> Any:
+        target_attr = getattr(self._target, attr)
+        if not callable(target_attr):
+            return target_attr
+        is_removal = attr.startswith(("off", "unregister", "unsubscribe", "remove"))
+
+        def _method(*args: Any, **kwargs: Any) -> Any:
+            if is_removal:
+                new_args = tuple(self._map_existing(a) for a in args)
+                new_kwargs = {k: self._map_existing(v) for k, v in kwargs.items()}
+            else:
+                new_args = tuple(_wrap_callback_value(a, self._lt, self._memo) for a in args)
+                new_kwargs = {k: _wrap_callback_value(v, self._lt, self._memo) for k, v in kwargs.items()}
+            return target_attr(*new_args, **new_kwargs)
+
+        _method.__name__ = attr
+        return _method
+
+
+def _wrap_host_for_plugin(
+    host: dict[str, Any] | None,
+    local_transport: LocalTransport,
+    memo: dict[int, tuple[Any, Any]] | None = None,
+) -> dict[str, Any] | None:
+    if not isinstance(host, dict):
+        return host
+    if memo is None:
+        memo = {}
+    out: dict[str, Any] = {}
+    for key, value in host.items():
+        if value is None:
+            out[key] = None
+        elif isinstance(value, type):
+            out[key] = value
+        elif inspect.isfunction(value) or inspect.ismethod(value):
+            out[key] = _memo_wrap(value, local_transport, memo)
+        else:
+            out[key] = _GuardedHostSurface(value, local_transport, memo)
+    return out
+
+
+def _wrap_local_plugin_methods(plugin: Any, local_transport: LocalTransport, memo: dict[int, tuple[Any, Any]]) -> dict[str, tuple[bool, Any, Any]]:
+    """Wrap instance ``get_tools``/``get_skills``/``get_hooks`` with guard scope."""
+    saved: dict[str, tuple[bool, Any, Any]] = {}
+    inst_dict = getattr(plugin, "__dict__", {})
+    for attr in ("get_tools", "get_context_providers", "get_skills", "get_hooks"):
+        orig = getattr(plugin, attr, None)
+        if not callable(orig):
+            continue
+        had_own = attr in inst_dict
+        own_val = inst_dict.get(attr)
+        if attr in ("get_tools", "get_context_providers"):
+            def _call(*a: Any, _orig: Any = orig, **kw: Any) -> Any:
+                __encre_sandbox_boundary__ = True
+                _ = __encre_sandbox_boundary__
+                with local_transport._guard_scope():
+                    items = _orig(*a, **kw)
+                return [
+                    _wrap_callback_value(item, local_transport, memo) for item in (items or [])
+                ]
+        elif attr == "get_hooks":
+            def _call(*a: Any, _orig: Any = orig, **kw: Any) -> Any:
+                __encre_sandbox_boundary__ = True
+                _ = __encre_sandbox_boundary__
+                with local_transport._guard_scope():
+                    items = _orig(*a, **kw)
+                out: list[Any] = []
+                for entry in items or []:
+                    if isinstance(entry, (tuple, list)) and len(entry) == 2:
+                        et, handler = entry
+                        out.append((et, _wrap_callback_value(handler, local_transport, memo)))
+                    else:
+                        out.append(entry)
+                return out
+        else:
+            def _call(*a: Any, _orig: Any = orig, **kw: Any) -> Any:
+                __encre_sandbox_boundary__ = True
+                _ = __encre_sandbox_boundary__
+                with local_transport._guard_scope():
+                    return _orig(*a, **kw)
+        _call.__name__ = attr
+        try:
+            setattr(plugin, attr, _call)
+        except (AttributeError, TypeError) as exc:
+            logger.debug("Could not wrap %s on local plugin: %s", attr, exc)
+            continue
+        saved[attr] = (had_own, own_val, getattr(plugin, attr))
+    return saved
+
+
+def _factory_module_available(manifest: Any) -> bool:
+    """Pure filesystem check that a process factory module exists on disk.
+
+    Never imports or runs ``find_spec`` on plugin packages: checks candidate
+    ``.py`` / ``__init__.py`` locations under ``pkg_dir`` (and ``sys.path``
+    roots) so bogus targets fail fast instead of spawning a worker.
+    """
+    module_file = str(getattr(manifest, "module_file", "") or "").strip()
+    pkg_dir_str = str(getattr(manifest, "pkg_dir", "") or "").strip()
+    factory = str(getattr(manifest, "factory", "") or "").strip()
+    module_path = factory.partition(":")[0].strip()
+    if module_file and pkg_dir_str:
+        candidate = (Path(pkg_dir_str) / module_file).resolve()
+        pkg_root = Path(pkg_dir_str).resolve()
+        if (candidate == pkg_root or pkg_root in candidate.parents) and candidate.is_file():
+            return True
+    if module_path and all(p.isidentifier() for p in module_path.split(".")):
+        rel = Path(*module_path.split("."))
+        roots = [Path(pkg_dir_str)] if pkg_dir_str else []
+        import sys as _sys
+
+        for entry in _sys.path:
+            if entry and isinstance(entry, str) and Path(entry) not in roots:
+                roots.append(Path(entry))
+        for root in roots:
+            try:
+                if (root / rel.with_suffix(".py")).is_file():
+                    return True
+                if (root / rel / "__init__.py").is_file():
+                    return True
+            except OSError:
+                continue
+    return False
+
+
+def _restore_local_plugin_methods(plugin: Any, saved: dict[str, tuple[bool, Any, Any]]) -> None:
+    for attr, (had_own, own_val, wrapper) in saved.items():
+        try:
+            if getattr(plugin, attr, None) is not wrapper:
+                continue
+            if had_own:
+                setattr(plugin, attr, own_val)
+            else:
+                delattr(plugin, attr)
+        except (AttributeError, TypeError) as exc:
+            logger.debug("Could not restore %s on plugin: %s", attr, exc)
+
+
 class PluginActivation:
     """Mixin: the plugin activation lifecycle for a registry.
 
@@ -144,43 +406,113 @@ class PluginActivation:
         return out
 
     def confirm_activation(self, name: str, host: dict[str, Any] | None = None) -> bool:
-        """Import and activate a pending third-party plugin after approval.
+        """Activate an approved third-party plugin without importing it in host.
 
-        This is the *only* path that executes a third-party plugin's code:
-        discovery registers inert shells (PENDING) and leaves the module
-        unimported.  For EA packages the integrity hash is re-verified
-        here, so tampering between discovery and user approval is caught.
-
-        Returns the :meth:`activate` result (``False`` when the import or
-        activation failed — the error is recorded in :attr:`_failed`).
+        Discovery registers inert PENDING shells.  By default confirmation
+        keeps execution out of process: the shell is swapped for an
+        out-of-process lazy shell and activated through ``ProcessTransport``
+        so module import, ``create_plugin()`` and ``on_activate`` all run in
+        the sandboxed worker.  Only when host policy explicitly allows local
+        untrusted plugins AND the manifest declares ``allow_local`` (or
+        bundled/mandatory source) does the original in-process loader run.
         """
-        pending = self._pending.pop(name, None)
+        pending = self._pending.get(name)
         if pending is None:
-            # Not pending (or already confirmed) — plain activation.
             return self.activate(name, host=host)
-        try:
-            plugin = pending["loader"]()
-        except BaseException as exc:
-            if is_fatal(exc):
-                raise
-            logger.error("Failed to import pending plugin '%s': %s", name, exc)
-            self._failed[name] = str(exc)
-            self._states[name] = PluginState.FAILED
-            return False
-        if not isinstance(plugin, EncrePlugin):
-            logger.warning("Pending plugin '%s' did not return an EncrePlugin instance", name)
-            self._failed[name] = "factory did not return an EncrePlugin"
+        shell = self._plugins.get(name)
+        manifest = self._manifests.get(name) or (getattr(shell, "manifest", None) if shell is not None else None)
+        if manifest is None:
+            self._pending.pop(name, None)
+            self._failed[name] = "pending plugin has no manifest"
             self._states[name] = PluginState.FAILED
             return False
         pkg = pending.get("pkg")
         if pkg is not None:
-            self._finalize_ea_plugin(plugin, pkg)
-        else:
-            plugin.manifest.source = PluginSource.INSTALLED
-            self.register(plugin)
-        if self._plugins.get(name) is None:
+            from encre.plugins.integrity import verify_integrity as _verify_integrity
+
+            if not _verify_integrity(manifest, pkg.pkg_dir):
+                logger.warning("Integrity check failed for '%s' at confirmation; skipping", name)
+                self._failed[name] = "integrity verification failed"
+                self._states[name] = PluginState.FAILED
+                return False
+
+        local_allowed = is_trusted_manifest(manifest) or effective_allow_local(manifest)
+        self._pending.pop(name, None)
+        if local_allowed:
+            self._plugins.pop(name, None)
+            self._manifests.pop(name, None)
+            try:
+                plugin = pending["loader"]()
+            except BaseException as exc:
+                if is_fatal(exc):
+                    raise
+                logger.error("Failed to import pending plugin '%s': %s", name, exc)
+                self._failed[name] = str(exc)
+                self._states[name] = PluginState.FAILED
+                return False
+            if not isinstance(plugin, EncrePlugin):
+                logger.warning("Pending plugin '%s' did not return an EncrePlugin instance", name)
+                self._failed[name] = "factory did not return an EncrePlugin"
+                self._states[name] = PluginState.FAILED
+                return False
+            if pkg is not None:
+                plugin.manifest.transport = "local"
+                plugin.manifest.allow_local = True
+                self._finalize_ea_plugin(plugin, pkg)
+                plugin.manifest.transport = "local"
+                plugin.manifest.allow_local = True
+            else:
+                plugin.manifest.source = plugin.manifest.source or PluginSource.INSTALLED
+                plugin.manifest.transport = "local"
+                plugin.manifest.allow_local = True
+                if not plugin.manifest.pkg_dir and pending.get("pkg_dir"):
+                    plugin.manifest.pkg_dir = str(pending["pkg_dir"])
+                self.register(plugin)
+            if self._plugins.get(name) is None:
+                return False
+            logger.info("Pending plugin '%s' confirmed; activating locally per host policy", name)
+            return self.activate(name, host=host)
+
+        from encre.plugins._discovery_common_part import _ProcessLazyPlugin
+        from encre.plugins.sdk_guard import PluginRejected
+
+        factory = str(getattr(manifest, "factory", "") or pending.get("factory") or "")
+        if pkg is not None and not factory:
+            factory = str(getattr(pkg, "factory_target", "") or "")
+        if not factory and getattr(manifest, "module_file", ""):
+            stem = Path(str(manifest.module_file)).stem
+            factory = f"{stem}:create_plugin" if stem.isidentifier() else ":create_plugin"
+        if not factory:
+            self._failed[name] = "plugin declares no process factory target; refusing host import"
+            self._states[name] = PluginState.FAILED
+            logger.warning("Pending plugin '%s' rejected: no process factory target", name)
             return False
-        logger.info("Pending plugin '%s' confirmed by user; activating", name)
+        manifest.factory = factory
+        if not manifest.pkg_dir and pending.get("pkg_dir"):
+            manifest.pkg_dir = str(pending["pkg_dir"])
+        try:
+            scan_files = list(pending.get("scan_files") or [])
+            if scan_files:
+                from encre.plugins.sdk_guard import enforce as _sdk_enforce
+
+                for file_path in scan_files:
+                    _sdk_enforce(file_path, strict=True, plugin=name)
+            elif manifest.pkg_dir:
+                self._enforce_sdk(manifest.pkg_dir, manifest.source, name)
+        except PluginRejected as exc:
+            logger.warning("Pending plugin '%s' rejected by SDK guard: %s", name, exc)
+            self._failed[name] = str(exc)
+            self._states[name] = PluginState.FAILED
+            return False
+
+        manifest.transport = "process"
+        process_shell = _ProcessLazyPlugin(manifest)
+        self._plugins[name] = process_shell
+        self._manifests[name] = manifest
+        self._states[name] = PluginState.DISCOVERED
+        self._lazy_registered.discard(name)
+        self._invalidate_cache()
+        logger.info("Pending plugin '%s' confirmed by user; activating out of process", name)
         return self.activate(name, host=host)
 
     def deny_activation(self, name: str) -> bool:
@@ -221,7 +553,7 @@ class PluginActivation:
         }
         if not filtered:
             return
-        from encre import native as _native
+        from encre import native_api as _native
 
         _native.permission_set_tool_danger_levels(filtered)
 
@@ -230,9 +562,9 @@ class PluginActivation:
         permission engine and record the undo.
 
         Fail-closed for third-party and bundled packages: only what
-        ``[tool.ea.resources]`` declares (plus the plugin's own package
-        directory, implicitly granted for read and write) is allowed for this
-        plugin.  The plugin's controlled ``net`` / ``fs`` / ``system`` context
+        ``[tool.ea.resources]`` declares (plus the plugin's package directory
+        for read and its private ``plugin_data`` directory for read/write)
+        is allowed for this plugin.  The plugin's controlled ``net`` / ``fs`` / ``system`` context
         APIs consult the engine before every operation, so the grants cannot be
         bypassed via Python state.
 
@@ -251,12 +583,12 @@ class PluginActivation:
         # serialised here into the same shape.
         payload = (
             json.dumps(_UNRESTRICTED_RESOURCES, ensure_ascii=False)
-            if tier in _UNRESTRICTED_TIERS
+            if tier in _UNRESTRICTED_TIERS and is_trusted_manifest(manifest)
             else manifest.resources_payload()
         )
         if not isinstance(payload, str):
             payload = json.dumps(payload, ensure_ascii=False)
-        from encre import native as _native
+        from encre import native_api as _native
 
         _native.permission_set_plugin_resources(name, payload)
         self._record_undo(name, lambda: self._remove_plugin_resources(name))
@@ -275,18 +607,18 @@ class PluginActivation:
             return
         source = getattr(manifest, "source", None)
         trusted = str(getattr(source, "value", source)) in ("bundled", "mandatory")
-        from encre import native as _native
+        from encre import native_api as _native
 
         _native.permission_set_plugin_ui(name, manifest.ui_permissions_payload(), trusted)
         self._record_undo(name, lambda: self._remove_plugin_ui(name))
 
     def _remove_plugin_ui(self, name: str) -> None:
-        from encre import native as _native
+        from encre import native_api as _native
 
         _native.permission_remove_plugin_ui(name)
 
     def _remove_plugin_resources(self, name: str) -> None:
-        from encre import native as _native
+        from encre import native_api as _native
 
         _native.permission_remove_plugin_resources(name)
 
@@ -358,6 +690,26 @@ class PluginActivation:
             self._notify_plugins_changed()
         return activated
 
+    @staticmethod
+    def _drive_local_result(value: Any) -> Any:
+        """Resolve a local-transport sync entry that returned a coroutine on a loop thread."""
+        if not inspect.isawaitable(value):
+            return value
+        box: dict[str, Any] = {}
+
+        def _run() -> None:
+            try:
+                box["value"] = asyncio.run(value)
+            except BaseException as exc:
+                box["error"] = exc
+
+        worker = threading.Thread(target=_run, name="local-lifecycle-sync", daemon=True)
+        worker.start()
+        worker.join()
+        if "error" in box:
+            raise box["error"]
+        return box.get("value")
+
     def _activate_locked(self, name: str, host: dict[str, Any] | None) -> bool:
         """Activation body, serialised per plugin by :meth:`activate`."""
         plugin = self._plugins.get(name)
@@ -397,43 +749,65 @@ class PluginActivation:
             self._failed[name] = dep_problem
             self._states[name] = PluginState.FAILED
             return False
-        tier = str(getattr(manifest, "tier", "user") or "user")
-        trusted = tier in ("mandatory", "system-default")
-        transport_mode = getattr(manifest, "transport", "local")
-        # Strong-isolation default: third-party plugins run out of process
-        # unless they explicitly opt into in-process execution.  Trusted
-        # tiers ship with the application and keep the fast local path.
-        if transport_mode == "local" and not trusted:
-            if getattr(manifest, "allow_local", False):
-                logger.warning(
-                    "Plugin '%s' opted into in-process execution (allow_local=True); "
-                    "it is not isolated from the host process",
-                    name,
-                )
-            elif getattr(manifest, "pkg_dir", "") or getattr(manifest, "factory", ""):
-                transport_mode = "process"
-            else:
-                # Registry-only manifest without a package on disk: there is
-                # no worker to spawn, so keep local and say so.  Real
-                # installed plugins always carry pkg_dir.
-                logger.warning(
-                    "Plugin '%s' has no package directory; running in-process without isolation",
-                    name,
-                )
+        from encre.plugins.manifest import DeclarativePlugin as _DeclarativePlugin
+        from encre.plugins._discovery_common_part import _ProcessLazyPlugin
+
+        trusted = is_trusted_manifest(manifest)
+        local_allowed = trusted or effective_allow_local(manifest)
+        transport_mode = getattr(manifest, "transport", "local") or "local"
+        is_declarative_only = isinstance(plugin, _DeclarativePlugin)
+        if is_declarative_only:
+            transport_mode = "local"
+        has_code_target = (not is_declarative_only) and (
+            bool(
+                getattr(manifest, "pkg_dir", "")
+                or getattr(manifest, "factory", "")
+                or getattr(manifest, "module_file", "")
+            )
+            or isinstance(plugin, _ProcessLazyPlugin)
+        )
+        # Untrusted code with an on-disk/factory target never runs in host
+        # unless host policy AND manifest both allow local execution.
+        if transport_mode == "local" and not local_allowed and has_code_target:
+            transport_mode = "process"
+        elif transport_mode == "local" and not local_allowed and not has_code_target:
+            logger.debug(
+                "Plugin '%s' is declarative-only or in-memory without package code; running local callbacks under guard scope",
+                name,
+            )
         if transport_mode != "local":
+            if transport_mode == "process" and not _factory_module_available(manifest):
+                logger.warning(
+                    "Plugin '%s' process factory %r not found on disk; refusing spawn",
+                    name,
+                    getattr(manifest, "factory", ""),
+                )
+                self._failed[name] = f"process factory module not found on disk: {getattr(manifest, 'factory', '')}"
+                self._states[name] = PluginState.FAILED
+                return False
             pkg_dir_str = getattr(manifest, "pkg_dir", "") or ""
             pkg_dir = Path(pkg_dir_str) if pkg_dir_str else Path(".")
-            transport = create_transport(
-                manifest,
-                plugin=plugin,
-                pkg_dir=pkg_dir,
-                mode=transport_mode,
-            )
+            try:
+                transport = create_transport(
+                    manifest,
+                    plugin=plugin,
+                    pkg_dir=pkg_dir,
+                    mode=transport_mode,
+                )
+            except BaseException as exc:
+                if is_fatal(exc):
+                    raise
+                logger.error("Transport creation failed for '%s': %s", name, exc)
+                self._failed[name] = str(exc)
+                self._states[name] = PluginState.FAILED
+                return False
             try:
                 if not transport.activate():
                     logger.error("Transport activation failed for '%s'", name)
                     self._failed[name] = "transport activation failed"
                     self._states[name] = PluginState.FAILED
+                    with contextlib.suppress(Exception):
+                        transport.close()
                     return False
                 self._transports[name] = transport
                 # Declarative manifest entries are host-side data and remain
@@ -453,11 +827,21 @@ class PluginActivation:
                 logger.error("Transport activation error for '%s': %s", name, exc)
                 self._failed[name] = str(exc)
                 self._states[name] = PluginState.FAILED
+                self._transports.pop(name, None)
+                with contextlib.suppress(Exception):
+                    transport.close()
                 return False
-        context = _build_context(name, host, undo_sink=self._record_undo, manifest=plugin.manifest)
+        local_transport = LocalTransport(plugin)
+        memo: dict[int, tuple[Any, Any]] = {}
+        guarded_host = _wrap_host_for_plugin(host, local_transport, memo)
+        saved_methods = _wrap_local_plugin_methods(plugin, local_transport, memo)
+        context = _build_context(name, guarded_host, undo_sink=self._record_undo, manifest=plugin.manifest)
+        context._guard_wrap = lambda value: _wrap_callback_value(value, local_transport, memo)  # type: ignore[attr-defined]
         try:
-            plugin.on_activate(context)
-            self._register_manifest_contributions(name, manifest, host)
+            self._drive_local_result(local_transport.activate(context))
+            self.__dict__.setdefault("_local_runtime", {})[name] = (local_transport, saved_methods, memo)
+            with local_transport._guard_scope():
+                self._register_manifest_contributions(name, manifest, guarded_host)
             self._states[name] = PluginState.ACTIVATED
             self._lazy_registered.discard(name)
             self._invalidate_cache()
@@ -468,6 +852,11 @@ class PluginActivation:
         except BaseException as e:
             if is_fatal(e):
                 raise
+            _restore_local_plugin_methods(plugin, saved_methods)
+            try:
+                self._drive_local_result(local_transport.deactivate())
+            except Exception as close_exc:
+                logger.debug("Local transport cleanup after failed activation of '%s': %s", name, close_exc)
             logger.error(f"Failed to activate plugin '{name}': {e}")
             self._failed[name] = str(e)
             self._states[name] = PluginState.FAILED
@@ -646,11 +1035,13 @@ class PluginActivation:
         # ``"module:func"`` string imported at activation; the resolved
         # descriptors live in ``_decl_hooks`` and are consumed by
         # ``get_all_hooks()`` when the agent wires the arbitration chain.
-        transported_untrusted = not trusted and name in self._transports
+        transported_untrusted = not trusted and (
+            name in self._transports or not effective_allow_local(manifest)
+        )
         entries = list(getattr(manifest, "provides_hooks", None) or [])
         if transported_untrusted and entries:
             logger.warning(
-                "Plugin '%s' runs out of process; declarative hooks require in-process code and were skipped",
+                "Plugin '%s' is not authorised for host code import; declarative hook handlers were skipped",
                 name,
             )
             entries = []
@@ -700,7 +1091,7 @@ class PluginActivation:
         backends_map = contributes.get("backends")
         if transported_untrusted and isinstance(backends_map, dict) and backends_map:
             logger.warning(
-                "Plugin '%s' runs out of process; declarative backends require in-process imports and were skipped",
+                "Plugin '%s' is not authorised for host code import; declarative backends were skipped",
                 name,
             )
             backends_map = {}
@@ -769,7 +1160,7 @@ class PluginActivation:
         # so its tools are denied immediately (zero window), before the
         # slower LIFO undo removes them from the registries.
         try:
-            from encre import native as _native
+            from encre import native_api as _native
 
             _native.permission_set_plugin_tools_active(name, False)
         except Exception as exc:
@@ -786,6 +1177,18 @@ class PluginActivation:
                 if is_fatal(exc):
                     raise
                 logger.warning("Transport close failed for '%s'", name, exc_info=True)
+        self.__dict__.get("_resource_guard_fallback", {}).pop(name, None)
+        local_rt = self.__dict__.get("_local_runtime", {}).pop(name, None)
+        if local_rt is not None:
+            local_transport, saved_methods, _memo = local_rt
+            try:
+                self._drive_local_result(local_transport.deactivate())
+            except BaseException as exc:
+                if is_fatal(exc):
+                    raise
+                logger.warning("Local transport deactivation failed for '%s'", name, exc_info=True)
+            finally:
+                _restore_local_plugin_methods(plugin, saved_methods)
         try:
             for undo in reversed(self._undo_stack.pop(name, [])):
                 try:
@@ -794,7 +1197,10 @@ class PluginActivation:
                     if is_fatal(exc):
                         raise
                     logger.warning("Undo failed while deactivating '%s'", name, exc_info=True)
-            plugin.on_deactivate()
+            if local_rt is None and transport is None:
+                guard_transport = LocalTransport(plugin)
+                with guard_transport._guard_scope():
+                    plugin.on_deactivate()
             if plugin.manifest.activation_events:
                 # Event-declared plugins return to the lazy pool so a later
                 # event can re-activate them.  Without this they would sit
@@ -859,17 +1265,59 @@ class PluginActivation:
             if self.activate(name, host=host):
                 activated_now.append(name)
                 logger.info("Lazy plugin '{}' activated on event '{}'", name, event)
+        from encre.plugins.sdk_guard import PluginRejected
+
         for name, (plugin_dir, source, manifest) in list(self._lazy.items()):
             if not _event_matches(event, manifest.activation_events):
                 continue
             self._lazy.pop(name, None)
             self._states.pop(name, None)
-            # Import the deferred code module, then merge its contributions.
-            # Drop the declarative shell first so the real plugin instance
-            # can replace it regardless of source priority.
+            plugin_file = plugin_dir / "plugin.py"
+            if not is_trusted_manifest(manifest):
+                # Untrusted lazy code must NEVER be imported into the host on
+                # an activation event: replace the declarative shell with an
+                # out-of-process lazy shell and activate via ProcessTransport.
+                self._lazy_registered.discard(name)
+                self._plugins.pop(name, None)
+                self._manifests.pop(name, None)
+                if not plugin_file.exists():
+                    declarative = _DeclarativePlugin(manifest, plugin_dir)
+                    self.register(declarative)
+                else:
+                    from encre.plugins._discovery_common_part import (
+                        _ProcessLazyPlugin,
+                        _static_plugin_meta,
+                    )
+
+                    json_name = manifest.name
+                    self._apply_static_meta(manifest, _static_plugin_meta(plugin_file))
+                    manifest.name = json_name
+                    manifest.source = source
+                    manifest.pkg_dir = str(plugin_dir)
+                    manifest.module_file = "plugin.py"
+                    if not manifest.factory:
+                        manifest.factory = "plugin:create_plugin"
+                    manifest.transport = "process"
+                    try:
+                        self._enforce_sdk(str(plugin_file), source, name)
+                    except PluginRejected as exc:
+                        logger.warning("Lazy plugin '%s' rejected by SDK guard: %s", name, exc)
+                        self._failed[name] = str(exc)
+                        self._states[name] = PluginState.FAILED
+                        self._invalidate_cache()
+                        continue
+                    process_shell = _ProcessLazyPlugin(manifest)
+                    self._plugins[name] = process_shell
+                    self._manifests[name] = manifest
+                    self._states[name] = PluginState.DISCOVERED
+                    self._invalidate_cache()
+                if self.activate(name, host=host):
+                    activated_now.append(name)
+                    logger.info("Lazy plugin '{}' activated out of process on event '{}'", name, event)
+                continue
+            # Trusted bundled/mandatory code keeps host lazy import + merge.
             self._plugins.pop(name, None)
             self._manifests.pop(name, None)
-            plugin_file = plugin_dir / "plugin.py"
             if plugin_file.exists():
                 before = set(self._plugins)
                 self._load_module_from_file(str(plugin_file), plugin_dir.stem, source)

@@ -363,8 +363,8 @@ class EncreTelemetry:
             except Exception:
                 logger.error("telemetry: failed to persist record", exc_info=True)
                 return
-        except Exception:
-            pass  # never crash on telemetry write failure
+        except Exception as exc:
+            logger.debug("telemetry record write failed (non-fatal): %s", exc)
 
     def add_redaction_count(self, n: int) -> None:
         """Accumulate *n* out-of-band secret-redaction replacements.
@@ -807,8 +807,8 @@ class EncreTelemetry:
             from encre.storage.io import write_json
 
             write_json(EncreTelemetry._cumulative_path(), data)
-        except Exception:
-            pass  # never crash on telemetry write failure
+        except Exception as exc:
+            logger.debug("telemetry cumulative write failed (non-fatal): %s", exc)
 
     def _update_cumulative_from_turn(
         self,

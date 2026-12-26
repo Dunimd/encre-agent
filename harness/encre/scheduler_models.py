@@ -313,6 +313,9 @@ class ScheduledJob:
     # string compatible with ``EncreTaskPlanner.plan_from_json()``.
     dag_definition: str = ""
     push_gateways: list[str] = field(default_factory=list)
+    # Per-task user-facing notification policy (a triggers.NotifyPolicy
+    # value: always | on_change | on_failure | digest | never).
+    notify_policy: str = "on_change"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -335,6 +338,7 @@ class ScheduledJob:
             "agent_config": self._agent_config,
             "dag_definition": self.dag_definition,
             "push_gateways": list(self.push_gateways),
+            "notify_policy": self.notify_policy,
         }
 
     @classmethod
@@ -357,6 +361,7 @@ class ScheduledJob:
             model_index=data.get("model_index", -1),
             dag_definition=data.get("dag_definition", ""),
             push_gateways=data.get("push_gateways", []),
+            notify_policy=data.get("notify_policy", "on_change"),
         )
         job.session_id = data.get("session_id")
         job._agent_config = data.get("agent_config")

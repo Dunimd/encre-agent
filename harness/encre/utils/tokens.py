@@ -25,12 +25,13 @@
 
 from __future__ import annotations
 
-import importlib
+import importlib.util
 import json
+import threading
 from collections import OrderedDict
 from typing import Any
 
-from encre import native as _native_bridge
+from encre import native_api as _native_bridge
 from encre.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -38,18 +39,20 @@ logger = get_logger(__name__)
 # ---------------------------------------------------------------------------
 # Native Rust tokenizer (fastest path)
 # ---------------------------------------------------------------------------
-try:
-    from encre._native import count_tokens as _native_count_tokens
-    _HAS_NATIVE: bool = True
-except ImportError:
-    _native_count_tokens = None
-    _HAS_NATIVE = False
+_native_count_tokens = _native_bridge.count_tokens
+_HAS_NATIVE: bool = _native_bridge.native_available()
 
 # ---------------------------------------------------------------------------
 # tiktoken availability (checked once)
 # ---------------------------------------------------------------------------
 _TIKTOKEN_AVAILABLE: bool = False
 _ENCODING_CACHE: dict[str, Any] = {}
+#: Guards lazy encoding initialisation so concurrent callers never rebuild
+#: the same encoding twice or race on ``_ENCODING_CACHE``.
+_TIKTOKEN_INIT_LOCK = threading.Lock()
+#: Negative cache: set once when a locally-cached encoding fails to load, so
+#: offline / broken-cache machines short-circuit to the heuristic instantly.
+_TIKTOKEN_BROKEN = False
 
 _TIKTOKEN_AVAILABLE = importlib.util.find_spec("tiktoken") is not None
 
@@ -62,27 +65,132 @@ _TIKTOKEN_AVAILABLE = importlib.util.find_spec("tiktoken") is not None
 _DEFAULT_ENCODING = "o200k_base"
 
 
-def _get_encoding(model: str = "") -> Any:
-    """Return the cached tiktoken encoding used for estimation.
+def _local_bpe_cache_path(encoding_name: str = _DEFAULT_ENCODING) -> str | None:
+    """Return tiktoken's on-disk BPE cache file path if known, else ``None``.
 
-    The base owns no model -> encoding table: *model* is accepted for
-    call-surface symmetry, and every model uses the single
-    ``_DEFAULT_ENCODING``.  The compiled Rust tokenizer remains the primary
-    counting path when available.
+    Mirrors ``tiktoken.load.read_file_cached`` cache directory resolution so
+    the hot path can check for a local BPE file with one ``stat`` instead of
+    calling ``tiktoken.get_encoding`` (which downloads over HTTP with no
+    timeout when the cache is cold).
+    """
+    import hashlib
+    import os
+    import tempfile
+
+    try:
+        cache_dir = os.environ.get("TIKTOKEN_CACHE_DIR")
+        if cache_dir is None:
+            cache_dir = os.environ.get("DATA_GYM_CACHE_DIR")
+        if cache_dir is None:
+            cache_dir = os.path.join(tempfile.gettempdir(), "data-gym-cache")
+        if not cache_dir:
+            # TIKTOKEN_CACHE_DIR="" disables tiktoken's cache -> never offline-safe.
+            return None
+
+        import tiktoken_ext.openai_public as public
+
+        fn = getattr(public, encoding_name, None)
+        code = getattr(fn, "__code__", None)
+        if code is None:
+            return None
+        urls = [
+            c
+            for c in code.co_consts
+            if isinstance(c, str) and c.startswith(("http://", "https://"))
+        ]
+        if not urls:
+            return None
+        blob_url = next((u for u in urls if u.endswith(".tiktoken")), urls[0])
+        key = hashlib.sha1(blob_url.encode()).hexdigest()
+        return os.path.join(cache_dir, key)
+    except Exception:
+        return None
+
+
+def _local_bpe_cached(encoding_name: str = _DEFAULT_ENCODING) -> bool:
+    """True when the encoding's BPE vocabulary is already cached on disk."""
+    import os
+
+    path = _local_bpe_cache_path(encoding_name)
+    if not path:
+        return False
+    try:
+        return os.path.isfile(path) and os.path.getsize(path) > 0
+    except OSError:
+        return False
+
+
+def warmup() -> bool:
+    """Explicitly pre-load and cache the tiktoken encoding (non-hot-path API).
+
+    May read from the local BPE cache or, on a connected host, download the
+    BPE vocabulary.  Never called implicitly from ``estimate_tokens`` and
+    never spawns background threads.  Returns ``True`` when an encoding is
+    available afterwards, ``False`` otherwise.
     """
     if not _TIKTOKEN_AVAILABLE:
+        return False
+    global _TIKTOKEN_BROKEN
+    encoding_name = _DEFAULT_ENCODING
+    with _TIKTOKEN_INIT_LOCK:
+        cached = _ENCODING_CACHE.get(encoding_name)
+        if cached is not None:
+            return True
+        if _TIKTOKEN_BROKEN:
+            return False
+        try:
+            import tiktoken
+
+            enc = tiktoken.get_encoding(encoding_name)
+            if enc is None:
+                _TIKTOKEN_BROKEN = True
+                return False
+            _ENCODING_CACHE[encoding_name] = enc
+            return True
+        except Exception:
+            logger.debug("tiktoken warmup failed; char/4 fallback stays active", exc_info=True)
+            _TIKTOKEN_BROKEN = True
+            return False
+
+
+def _get_encoding(model: str = "") -> Any:
+    """Return the cached tiktoken encoding, or ``None`` for instant fallback.
+
+    Hot-path contract:
+      * Never starts threads and never blocks on network downloads.
+      * When the BPE file is not already present in tiktoken's local cache,
+        returns ``None`` immediately so ``estimate_tokens`` uses ``char/4``.
+      * When the local BPE file is cached, initialises the encoding once under
+        ``_TIKTOKEN_INIT_LOCK`` (double-checked locking, no duplicate init).
+    """
+    global _TIKTOKEN_BROKEN
+    if not _TIKTOKEN_AVAILABLE or _TIKTOKEN_BROKEN:
         return None
 
     encoding_name = _DEFAULT_ENCODING
-    if encoding_name not in _ENCODING_CACHE:
+    cached = _ENCODING_CACHE.get(encoding_name)
+    if cached is not None:
+        return cached
+
+    if not _local_bpe_cached(encoding_name):
+        return None
+
+    with _TIKTOKEN_INIT_LOCK:
+        if encoding_name in _ENCODING_CACHE:
+            return _ENCODING_CACHE[encoding_name]
+        if _TIKTOKEN_BROKEN:
+            return None
         try:
             import tiktoken
-            # Cache the Encoding object per encoding name to avoid rebuild cost.
-            _ENCODING_CACHE[encoding_name] = tiktoken.get_encoding(encoding_name)
-        except Exception:
-            return None
 
-    return _ENCODING_CACHE.get(encoding_name)
+            enc = tiktoken.get_encoding(encoding_name)
+            _ENCODING_CACHE[encoding_name] = enc
+            if enc is None:
+                _TIKTOKEN_BROKEN = True
+            return enc
+        except Exception:
+            _TIKTOKEN_BROKEN = True
+            return None
 
 
 def estimate_tokens(text: str, model: str = "") -> int:

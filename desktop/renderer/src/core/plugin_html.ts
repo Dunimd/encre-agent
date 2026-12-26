@@ -45,9 +45,39 @@ export interface SanitizeOptions {
   stripIds?: boolean;
 }
 
-const DROP_TAGS = "script,iframe,frame,object,embed,link,meta,base,form,noscript";
-const URL_ATTRS = new Set(["href", "src", "xlink:href", "action", "formaction", "poster"]);
-const DANGEROUS_URL = /^\s*(?:javascript|vbscript|data:text\/html)/i;
+const DROP_TAGS = "script,iframe,frame,frameset,object,embed,applet,link,meta,base,form,noscript,template,svg,math,audio,video,source,track,canvas,dialog,portal";
+const URL_ATTRS = new Set([
+  "href", "src", "xlink:href", "action", "formaction", "poster",
+  "srcset", "ping", "background", "codebase", "cite", "longdesc",
+  "usemap", "lowsrc", "dynsrc", "manifest", "profile", "data",
+]);
+/** The only URLs a plugin fragment may carry: an in-page anchor or one
+ *  image file served from the plugin's own asset root. Anything else is
+ *  removed so plugin markup cannot make network requests or navigate. */
+const SAFE_PLUGIN_URL = /^(?:#|plugin-asset:\/\/assets\/plugin-assets\/[^/?#]+\/[^?#]*\.(?:svg|png|webp|gif|jpe?g|ico)(?:[?#].*)?$)/i;
+/** CSS primitives that execute or bind anything; always rejected. */
+const DANGEROUS_CSS = /(@import|expression\s*\(|javascript\s*:|vbscript\s*:|-moz-binding|behavior\s*:|<\/?\s*(?:script|style))/i;
+/** A `url(...)` in plugin CSS may only target its own plugin-asset files. */
+const CSS_URL_RE = /url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi;
+const SAFE_CSS_URL = /^plugin-asset:\/\/assets\/plugin-assets\/[^/?#]+\/[^?#]*$/i;
+
+/**
+ * Reject plugin-authored CSS containing any fetch/exec primitive or a `url()`
+ * outside the plugin's own asset root.
+ * @param css Plugin CSS text (theme, location style or `<style>` body).
+ * @returns The CSS unchanged when safe, otherwise "".
+ */
+export function sanitizePluginCss(css: string): string {
+  if (typeof css !== "string" || !css || css.length > MAX_PLUGIN_CSS) return "";
+  if (DANGEROUS_CSS.test(css)) return "";
+  const urlRe = new RegExp(CSS_URL_RE.source, CSS_URL_RE.flags);
+  let match: RegExpExecArray | null;
+  while ((match = urlRe.exec(css)) !== null) {
+    const target = (match[1] ?? match[2] ?? match[3] ?? "").trim();
+    if (!SAFE_CSS_URL.test(target)) return "";
+  }
+  return css;
+}
 
 /**
  * Remove anything that can execute code, navigate the host or replace the
@@ -62,15 +92,22 @@ export function sanitizePluginHtml(html: string, options: SanitizeOptions = {}):
   const tpl = document.createElement("template");
   tpl.innerHTML = clipped;
   tpl.content.querySelectorAll(DROP_TAGS).forEach((el) => el.remove());
-  if (!options.allowStyle) {
-    tpl.content.querySelectorAll("style").forEach((el) => el.remove());
-  }
+  tpl.content.querySelectorAll("style").forEach((el) => {
+    if (!options.allowStyle || !sanitizePluginCss(el.textContent || "")) {
+      el.remove();
+    }
+  });
   tpl.content.querySelectorAll("*").forEach((el) => {
     for (const attr of Array.from(el.attributes)) {
       const name = attr.name.toLowerCase();
       if (name.startsWith("on")) {
         el.removeAttribute(attr.name);
-      } else if (URL_ATTRS.has(name) && DANGEROUS_URL.test(attr.value)) {
+      } else if (name === "srcset") {
+        // Multi-URL attribute: no safe form for plugin markup.
+        el.removeAttribute(attr.name);
+      } else if (URL_ATTRS.has(name) && !SAFE_PLUGIN_URL.test(attr.value.trim())) {
+        el.removeAttribute(attr.name);
+      } else if (name === "style" && (!sanitizePluginCss(attr.value))) {
         el.removeAttribute(attr.name);
       } else if (options.stripIds && name === "id") {
         el.removeAttribute(attr.name);
@@ -118,7 +155,7 @@ export function escapePluginAttr(text: string): string {
  */
 export function sanitizeThemeCss(css: string): string {
   if (typeof css !== "string" || !css || css.length > MAX_PLUGIN_CSS) return "";
-  if (/<\s*\/?\s*(script|style)/i.test(css)) return "";
+  if (!sanitizePluginCss(css) || /<\s*\/?\s*(script|style)/i.test(css)) return "";
   try {
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(css);

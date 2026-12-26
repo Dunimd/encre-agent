@@ -34,7 +34,7 @@ the task description and acceptance criteria with a safe default ceiling
 (20 attempts, 3600s) for long-running goals. :class:`GoalResult` is the
 mutable progress container the runner fills in as it executes, and
 :class:`GoalEvent` is the observer-facing payload emitted on each state
-transition. :class:`EncreGoalRunner` is a policy/controller that drives
+transition. :class:`EncreGoalLoop` is a policy/controller that drives
 attempts through an injected turn executor (the default
 :class:`DelegationGoalExecutor` submits each attempt to the single delegation
 engine), and :class:`EncreGoalLoop` is the thin agent-facing wrapper that
@@ -368,8 +368,8 @@ class TestGoalEvent:
         assert is_dataclass(GoalEvent)
 
 
-class TestEncreGoalRunnerConstruction:
-    """Exercise :class:`EncreGoalRunner` construction, injection, and prompt shape.
+class TestGoalPolicyControllerConstruction:
+    """Exercise :class:`EncreGoalLoop` construction, injection, and prompt shape.
 
     Four scenarios are covered: construction from config only, construction with
     all explicit dependencies, the evaluator prompt type, and goal-prompt
@@ -381,12 +381,12 @@ class TestEncreGoalRunnerConstruction:
     def test_verify_construction_with_config_only_creates_policy_controller(self):
         """Assert config-only construction yields a policy with no execution runtime."""
         from encre.config import EncreConfig
-        from encre.goal import EncreGoalRunner
+        from encre.goal import EncreGoalLoop
 
         # The runner is policy only: it never constructs a loop or session, so
         # construction must not require any execution subsystem.
         config = EncreConfig(model="gpt-5.6", backend_type="openai")
-        runner = EncreGoalRunner(config=config)
+        runner = EncreGoalLoop(config=config)
         assert runner is not None
         assert runner.config is config
         assert runner.executor is None
@@ -394,37 +394,38 @@ class TestEncreGoalRunnerConstruction:
     def test_verify_injected_executor_is_stored_by_identity(self):
         """Assert an explicitly injected turn executor is stored verbatim."""
         from encre.config import EncreConfig
-        from encre.goal import EncreGoalRunner
+        from encre.goal import EncreGoalLoop
 
         # The executor is the execution seam: the controller must use the
         # caller's instance rather than wrapping it in another runtime.
         config = EncreConfig(model="claude-sonnet-4-20250514", backend_type="anthropic")
         executor = object()
 
-        runner = EncreGoalRunner(config=config, executor=executor)
+        runner = EncreGoalLoop(config=config, executor=executor)
         assert runner.executor is executor
 
     def test_verify_evaluator_system_prompt_is_nonempty_string_with_expected_keywords(self):
         """Assert the evaluator system prompt is a non-empty string with expected keywords."""
         from encre.config import EncreConfig
-        from encre.goal import EncreGoalRunner
+        from encre.goal import EncreGoalLoop
 
         # This prompt drives the LLM judge that decides whether a result meets the
         # success criteria, so it must be wired and recognizably the evaluator prompt.
         config = EncreConfig(model="gpt-5.6", backend_type="openai")
-        runner = EncreGoalRunner(config=config)
+        runner = EncreGoalLoop(config=config)
         assert isinstance(runner.EVALUATOR_SYSTEM_PROMPT, str)
         assert "goal completion evaluator" in runner.EVALUATOR_SYSTEM_PROMPT.lower()
 
     def test_verify_build_goal_prompt_includes_description_and_success_criteria(self):
         """Assert the rendered goal prompt contains both the description and the criteria."""
         from encre.config import EncreConfig
-        from encre.goal import EncreGoalRunner, GoalDefinition
+        from encre.goal import GoalDefinition
+        from encre.goal import EncreGoalLoop
 
         # The prompt is the primary contract sent to the LLM, so it must carry both
         # the task and the acceptance criteria for the model to judge correctly.
         config = EncreConfig(model="gpt-5.6", backend_type="openai")
-        runner = EncreGoalRunner(config=config)
+        runner = EncreGoalLoop(config=config)
         goal = GoalDefinition(
             description="Implement login",
             success_criteria="Login endpoint works with JWT",
@@ -613,9 +614,10 @@ class TestGoalPolicyExecution:
     async def test_verify_run_requires_a_turn_executor(self):
         """Assert ``run`` fails fast instead of spawning an implicit loop."""
         from encre.config import EncreConfig
-        from encre.goal import EncreGoalRunner, GoalDefinition
+        from encre.goal import GoalDefinition
+        from encre.goal import EncreGoalLoop
 
-        runner = EncreGoalRunner(
+        runner = EncreGoalLoop(
             config=EncreConfig(model="gpt-5.6", backend_type="openai")
         )
         goal = GoalDefinition(description="Do work", success_criteria="It works")
@@ -669,7 +671,7 @@ class TestGoalPolicyExecution:
         """Assert the controller never builds a loop and reports the verdict."""
         from encre.config import EncreConfig
         from encre.goal import (
-            EncreGoalRunner,
+            EncreGoalLoop,
             GoalDefinition,
             GoalEvent,
             GoalStatus,
@@ -688,7 +690,7 @@ class TestGoalPolicyExecution:
                 self.prompts.append(prompt)
                 return GoalTurn(output="attempt output")
 
-        runner = EncreGoalRunner(
+        runner = EncreGoalLoop(
             config=EncreConfig(model="gpt-5.6", backend_type="openai")
         )
         # The evaluator is a real backend in production; the policy logic under

@@ -37,10 +37,10 @@ untouched while still listing it as active.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Build a fresh :class:`_SkillPlugin` instance for the harness to register.
 
     The harness calls this factory once per loaded plugin and treats the
@@ -51,30 +51,9 @@ def create_plugin() -> EncrePlugin:
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """Plugin carrier for the ``weixin-connect`` system-default skill.
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-weixin-connect."""
 
-    The static :attr:`manifest` class attribute describes identity, packaging
-    metadata, and the skill this plugin contributes. The harness reads the
-    manifest when building the plugin registry, so the class intentionally adds
-    no behaviour beyond what :class:`EncrePlugin` already provides.
-    """
-
-    manifest = PluginManifest(
-        name="ea-skill-weixin-connect",
-        display_name="Weixin Connect",
-        icon="assets/icon.svg",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: weixin-connect.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "comms"],
-        provides_skills=["weixin-connect"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-weixin-connect'
+    display_name = 'Weixin Connect'
+    category = 'comms'

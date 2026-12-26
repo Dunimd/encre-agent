@@ -20,7 +20,7 @@
 
 """Document helpers on top of the active :class:`StorePort`.
 
-These functions are the harness-facing replacement for ``encre.secure_io``
+These functions are the harness-facing replacement for ``encre_agent.secure_io``
 inside feature packages: they keep the same call shapes (text, JSON, JSONL,
 raw bytes) but route every operation through
 :func:`encre.kernel.services.get_store`.  Encryption, atomicity and legacy
@@ -28,7 +28,7 @@ plaintext tolerance belong to the store implementation (the product's
 ``FileStore``); the harness default keeps everything in memory.
 
 Feature packages such as :mod:`encre.memdir` import from here instead of
-``encre.secure_io`` so the base never depends on the product encryption layer.
+``encre_agent.secure_io`` so the base never depends on the product encryption layer.
 """
 
 from __future__ import annotations

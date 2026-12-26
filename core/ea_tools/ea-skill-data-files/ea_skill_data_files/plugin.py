@@ -31,10 +31,10 @@ results back to a chosen format for downstream use.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from encre.pluginapi import SkillPlugin
 
 
-def create_plugin() -> EncrePlugin:
+def create_plugin() -> SkillPlugin:
     """Build and return the plugin instance.
 
     This is the entry point the plugin loader calls to instantiate the skill.
@@ -47,30 +47,10 @@ def create_plugin() -> EncrePlugin:
     return _SkillPlugin()
 
 
-class _SkillPlugin(EncrePlugin):
-    """Plugin descriptor for the data-files skill.
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-skill-data-files."""
 
-    The manifest declares the plugin identity (name, display name, version)
-    plus the metadata the loader uses for dependency resolution, capability
-    matching and skill discovery. The manifest is intentionally declarative:
-    no logic is attached here so the descriptor stays trivially inspectable.
-    """
-
-    manifest = PluginManifest(
-        name="ea-skill-data-files",
-        display_name="Data Files",
-        icon="folder-open",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default skill: data-files.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "skill", "data"],
-        provides_skills=["data-files"],
-        activation_events=[],
-        permissions=[],
-    )
+    name = 'ea-skill-data-files'
+    display_name = 'Data Files'
+    icon = 'folder-open'
+    category = 'data'

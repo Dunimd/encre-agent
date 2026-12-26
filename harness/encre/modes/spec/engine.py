@@ -45,6 +45,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from encre.capabilities.fs import write_text
 from encre.prompts.loader import PromptLoader
 
 _loader = PromptLoader()
@@ -209,7 +210,7 @@ class EncreSpecEngine:
         for f in self._current.files:
             target = base / f.rel_path
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(f.content, encoding="utf-8")
+            write_text(target, f.content, encoding="utf-8")
         self._current.root = str(base)
         return str(base)
 

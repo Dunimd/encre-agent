@@ -64,12 +64,15 @@ class RulesLoader:
         self._plugin_registry_getter = lambda _registry=registry: _registry
 
     def clear_cache(self) -> None:
-        """Kept for the hot-reload interface.
+        """Invalidate the plugin registry's rule cache for the next prompt build.
 
-        Rules are not cached here: the plugin registry owns its rule cache and
-        invalidates it on activation changes, and the next prompt build reads
-        the fresh list.
+        Rules are cached on the bound/shared plugin registry rather than on
+        this loader; clearing ``_rule_cache`` forces ``get_all_rules()`` to
+        re-query activated plugins on the next prompt build.
         """
+        registry = self._plugin_registry()
+        if registry is not None and hasattr(registry, "_rule_cache"):
+            registry._rule_cache = None
 
     def _plugin_registry(self) -> Any:
         if self._plugin_registry_getter is not None:

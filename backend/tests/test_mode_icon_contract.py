@@ -255,7 +255,7 @@ def test_mode_control_acts_on_the_effective_state() -> None:
 
 
 def test_stopping_the_session_also_stops_the_mode_drive() -> None:
-    chat = (ROOT / "core" / "encre" / "protocol" / "handlers" / "chat.py").read_text(
+    chat = (ROOT / "core" / "encre_agent" / "protocol" / "handlers" / "chat.py").read_text(
         encoding="utf-8"
     )
     start = chat.index("async def _cancel_local_session")
@@ -263,11 +263,11 @@ def test_stopping_the_session_also_stops_the_mode_drive() -> None:
     assert "_pause_mode_for_cancel" in body
     # A session with no real user message cannot own a mode, so unsent mode
     # state must be discarded rather than leaked into the drive.
-    base = (ROOT / "core" / "encre" / "protocol" / "handlers" / "base.py").read_text(
+    base = (ROOT / "core" / "encre_agent" / "protocol" / "handlers" / "base.py").read_text(
         encoding="utf-8"
     )
     assert "def _discard_unsent_mode" in base
-    run = (ROOT / "core" / "encre" / "protocol" / "handlers" / "run.py").read_text(
+    run = (ROOT / "core" / "encre_agent" / "protocol" / "handlers" / "run.py").read_text(
         encoding="utf-8"
     )
     assert "self._discard_unsent_mode(session)" in run
@@ -279,7 +279,7 @@ def test_ending_the_session_stops_the_mode_drive() -> None:
     When the session ends the mode state machine must be torn down too, so a
     closed run cannot leave a mode drive behind.
     """
-    run = (ROOT / "core" / "encre" / "protocol" / "handlers" / "run.py").read_text(
+    run = (ROOT / "core" / "encre_agent" / "protocol" / "handlers" / "run.py").read_text(
         encoding="utf-8"
     )
     assert "SSM -> MSM" in run

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Tests for the market catalog service (core/encre/market_catalog.py).
+"""Tests for the market catalog service (core/encre_agent/market_catalog.py).
 
 The service is exercised with a fake ``ea_cwh`` module injected into
 ``sys.modules`` and ``ENCRE_DATA_DIR`` pointed at a tmp path, so the
@@ -40,7 +40,7 @@ import types
 import zipfile
 
 import pytest
-from encre import market_catalog
+from encre_agent import market_catalog
 
 
 @pytest.fixture(autouse=True)

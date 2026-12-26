@@ -56,8 +56,10 @@ from encre.events.retry import RetryObservation
 
 # How a model turn ended.
 FinishReason = Literal["stop", "tool_calls", "error", "max_tokens", "cancelled"]
-# Frontend permission mode selected for the session.
-PermissionMode = Literal["default", "accept_edits", "bypass", "dont_ask", "goal", "spec", "auto", "blacklist", "custom"]
+# Approval strategy for tool calls (PermissionMode axis only; goal/spec run
+# modes live on RunMode in encre.modes.run_mode -- use set_permission_mode to
+# forward legacy "goal"/"spec" strings to the run-mode axis).
+PermissionMode = Literal["default", "accept_edits", "bypass", "dont_ask", "auto", "blacklist", "custom"]
 # Outcome of a single permission decision.
 PermissionBehavior = Literal["allow", "deny", "ask"]
 
@@ -199,6 +201,7 @@ class Finish:
     error_code: str = ""
     error_category: str = ""
     compacted: bool = False
+    structured_output: Any = None
     context_usage: dict[str, Any] | None = None
     """Per-request context composition breakdown (system prompt /
     messages / tools by connector kind / skills), from the prompt phase."""
@@ -551,30 +554,15 @@ class BackendError:
 BackendEvent = BackendText | BackendThinking | BackendToolCall | BackendToolCallDelta | BackendFinish | BackendError
 
 
-@dataclass
-class PermissionAllow:
-    """Decision: permit the tool call to run."""
-    behavior: PermissionBehavior = "allow"
-    reason: str = ""
-
-
-@dataclass
-class PermissionDeny:
-    """Decision: reject the tool call."""
-    behavior: PermissionBehavior = "deny"
-    reason: str = ""
-
-
-@dataclass
-class PermissionAsk:
-    """Decision: ask the user before running, bound to a rule id."""
-    behavior: PermissionBehavior = "ask"
-    reason: str = ""
-    rule: str = ""
-
-
-# One of the three possible permission outcomes.
-PermissionDecision = PermissionAllow | PermissionDeny | PermissionAsk
+# Permission decisions have a single canonical model in contracts.decisions.
+# Re-exported here so historical `encre.utils.types` imports keep working.
+from encre.contracts.decisions import (  # noqa: E402
+    PermissionAllow as PermissionAllow,
+    PermissionAsk as PermissionAsk,
+    PermissionDecision as PermissionDecision,
+    PermissionDeny as PermissionDeny,
+    PolicyDecision as PolicyDecision,
+)
 
 
 @dataclass
@@ -670,10 +658,12 @@ def create_question_request(tool_call_id: str, questions: list[dict[str, Any]]) 
 def create_finish(reason: FinishReason, usage: dict[str, Any] | None = None, error: str | None = None,
                    error_code: str = "", error_category: str = "",
                    compacted: bool = False,
-                   context_usage: dict[str, Any] | None = None) -> Finish:
+                   context_usage: dict[str, Any] | None = None,
+                   structured_output: Any = None) -> Finish:
     return Finish(reason=reason, usage=usage, error=error,
                   error_code=error_code, error_category=error_category,
-                  compacted=compacted, context_usage=context_usage)
+                  compacted=compacted, context_usage=context_usage,
+                  structured_output=structured_output)
 
 
 def create_system_message(content: str, kind: str = "info") -> SystemMessage:

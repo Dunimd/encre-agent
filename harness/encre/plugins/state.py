@@ -17,9 +17,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Per-plugin persistent state store.
+"""Per-plugin persistent state store and private data directory.
 
-One JSON file per plugin under ``<data>/plugins/state/<safe-name>.json``.
+Each plugin owns a private directory ``<data>/plugin_data/<safe-name>/`` and
+its state JSON lives at ``<data>/plugin_data/<safe-name>/state.json``.  This
+keeps ``<data>/plugins`` purely host-managed (code + deployment metadata) so
+plugin sandbox write roots never overlap another plugin's state or code.
 The store is deliberately tiny and strict:
 
 - JSON-only values, a hard size cap, atomic replace on every write;
@@ -31,6 +34,7 @@ The store is deliberately tiny and strict:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
@@ -38,16 +42,53 @@ from pathlib import Path
 from typing import Any
 
 from encre.capabilities.fs import atomic_write
+from encre.logging_config import get_logger
 from encre.paths import get_data_dir
+
+logger = get_logger("encre.plugins.state")
 
 _MAX_BYTES = 1024 * 1024
 _KEY_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+_WIN_RESERVED = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+
+
+def safe_name_for(plugin_name: str) -> str:
+    """Collision-resistant single path segment for *plugin_name* (never ``.``/``..``)."""
+    raw = str(plugin_name or "")
+    cleaned = re.sub(r"[^A-Za-z0-9_.-]", "-", raw).strip(".")[:60]
+    if cleaned.split(".", 1)[0].upper() in _WIN_RESERVED:
+        cleaned = f"p-{cleaned}"
+    if not cleaned:
+        return f"plugin-{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:16]}"
+    if cleaned != raw:
+        cleaned = f"{cleaned}-{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:10]}"
+    return cleaned[:80].rstrip(".") or f"plugin-{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:16]}"
+
+
+def plugin_data_dir(plugin_name: str, *, ensure: bool = True) -> Path:
+    """Private per-plugin data directory under ``<data>/plugin_data/<safe>``.
+
+    Lives outside ``<data>/plugins`` so it can be granted as the plugin's
+    writable root without granting access to installed plugin code or host
+    deployment metadata.  Traversal names (``..`` etc.) cannot escape.
+    """
+    safe = safe_name_for(plugin_name)
+    path = get_data_dir("plugin_data", safe, ensure=False)
+    if ensure:
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            logger.debug("Could not pre-create plugin data dir %s: %s", path, exc)
+    return path
 
 
 def state_path(plugin: str) -> Path:
     """Absolute state-file path for *plugin* (never shared across plugins)."""
-    safe = re.sub(r"[^A-Za-z0-9_.-]", "-", plugin)[:120] or "plugin"
-    return get_data_dir("plugins", "state") / f"{safe}.json"
+    return plugin_data_dir(plugin, ensure=False) / "state.json"
 
 
 class PluginStateStore:

@@ -33,27 +33,22 @@ execution of unsafe tools with live sub-agent / workflow progress streaming.
 import asyncio
 import contextlib
 import json
-import os
-import shutil
-import threading
 import time
 from collections.abc import AsyncGenerator
-from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
-from encre.capabilities.fs import atomic_write
 from encre.capability_gateway import CapabilityDescriptor, CapabilityGateway
 from encre.contracts.decisions import PolicyDecision
 from encre.contracts.evolution import EvolutionSignal, EvolutionSignalKind
 from encre.logging_config import get_logger
 from encre.loop.phase_api import LoopPhase, PhaseContext, PhaseResult
 from encre.loop.turn_ctx import TurnContext
-from encre.recovery import RecoveryEngine, compute_args_hash
-from encre.tools.executor import _is_untrusted_source, _wrap_untrusted_result
+from encre.recovery import RecoveryEngine
+from encre.session.undo import UndoStack as UndoStack
+from encre.tools.validation import _is_untrusted_source, _wrap_untrusted_result
 from encre.tools.fault import annotate_tool_fault
 from encre.tools.runtime import reset_progress_emitter, set_progress_emitter
-from encre.tracing import trace_tool_call
+from encre.contracts.spans import DomainSpan
 from encre.utils.loop_helpers import (
     _ERROR_CASCADE_TOOLS,
     _PROGRESS_POLL_INTERVAL,
@@ -87,254 +82,6 @@ from encre.utils.types import (
 logger = get_logger(__name__)
 
 
-def _utc_now_iso() -> str:
-    """Return the current UTC time as an ISO8601 string."""
-    return datetime.now(UTC).isoformat()
-
-
-def _undo_backup_name(seq: int, path: str) -> str:
-    """Backup file name ``<seq>_<basename>`` inside the session undo dir."""
-    base = os.path.basename(path.replace("\\", "/")) or "unnamed"
-    return f"{seq:06d}_{base}"
-
-
-class UndoStack:
-    """Explicit LIFO undo stack for write-tool side effects.
-
-    Every successful write-tool execution pushes one record describing how
-    to revert the change:
-
-    * ``created``  -- the tool created a new file; undo deletes it.
-    * ``modified`` -- the tool overwrote an existing file; undo restores the
-      backed-up prior content.
-    * ``deleted``  -- the tool removed an existing file; undo recreates it
-      from the backup.
-
-    Record schema (one JSONL line in ``<session_dir>/undo/stack.jsonl``):
-    ``{ts, tool, path, action, backup_path, content_available, undo_seq}``.
-    The stack is loaded from that file on startup so undo keeps working after
-    a process restart.  Prior content is backed up to
-    ``<session_dir>/undo/<seq>_<basename>``; content larger than
-    :attr:`BACKUP_SIZE_LIMIT` is NOT backed up and the record carries
-    ``content_available: false`` so undo can report it honestly.  A pending
-    capture made *before* the tool runs is turned into a record by
-    :meth:`commit` only when the tool succeeded (:meth:`discard` on failure).
-    """
-
-    #: Cap for backed-up prior content (oversized content: unavailable marker).
-    BACKUP_SIZE_LIMIT = 1024 * 1024
-
-    def __init__(self, session_dir: str | os.PathLike[str]) -> None:
-        self._dir = Path(session_dir) / "undo"
-        self._stack_path = self._dir / "stack.jsonl"
-        self._log_path = self._dir / "undo.jsonl"
-        self._lock = threading.Lock()
-        self._records: list[dict[str, Any]] = []
-        self._pending: dict[str, dict[str, Any]] = {}
-        self._counter = 0
-        self._load()
-
-    # -- Persistence ---------------------------------------------------------
-
-    def _load(self) -> None:
-        """Load persisted records and re-sync the backup sequence counter."""
-        try:
-            with self._stack_path.open("r", encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        rec = json.loads(line)
-                    except Exception:
-                        continue
-                    if isinstance(rec, dict) and rec.get("path"):
-                        self._records.append(rec)
-        except FileNotFoundError:
-            logger.debug("exception suppressed", exc_info=True)
-        except OSError:
-            logger.debug("[undo] failed to load undo stack", exc_info=True)
-        # The counter continues past both the loaded records and any backup
-        # file left on disk (e.g. orphaned by a discarded pending capture).
-        seqs = [int(rec.get("undo_seq", 0) or 0) for rec in self._records]
-        try:
-            for child in self._dir.iterdir():
-                head = child.name.split("_", 1)[0]
-                if head.isdigit():
-                    seqs.append(int(head))
-        except OSError:
-            logger.debug("exception suppressed", exc_info=True)
-        self._counter = max(seqs, default=0)
-
-    def _persist_append(self, record: dict[str, Any]) -> None:
-        """Append one record line to ``stack.jsonl`` (best effort)."""
-        try:
-            self._dir.mkdir(parents=True, exist_ok=True)
-            with self._stack_path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
-        except OSError:
-            logger.debug("[undo] failed to persist stack record", exc_info=True)
-
-    def _persist_rewrite(self) -> None:
-        """Rewrite ``stack.jsonl`` from memory after a pop (best effort)."""
-        try:
-            payload = "".join(
-                json.dumps(rec, ensure_ascii=False, default=str) + "\n"
-                for rec in self._records
-            )
-            atomic_write(self._stack_path, payload.encode("utf-8"))
-        except OSError:
-            logger.debug("[undo] failed to rewrite stack file", exc_info=True)
-
-    def log_operation(self, entry: dict[str, Any]) -> None:
-        """Append one audit line to ``undo.jsonl`` (redo trail, best effort)."""
-        try:
-            self._dir.mkdir(parents=True, exist_ok=True)
-            with self._log_path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
-        except OSError:
-            logger.debug("[undo] failed to append undo log", exc_info=True)
-
-    # -- Capture / commit / discard -------------------------------------------
-
-    def capture(self, tool: str, path: str) -> dict[str, Any] | None:
-        """Snapshot the pre-write state of ``path`` before a write tool runs.
-
-        Returns a pending token to hand to :meth:`commit` (tool succeeded) or
-        :meth:`discard` (tool failed), or ``None`` for an empty path.  A
-        second capture for the same path supersedes the previous pending one.
-        """
-        if not path:
-            return None
-        with self._lock:
-            old = self._pending.pop(path, None)
-            if old is not None:
-                self._remove_backup(old)
-            pending: dict[str, Any] = {
-                "tool": tool,
-                "path": path,
-                "existed": os.path.isfile(path),
-                "backup_path": None,
-                "content_available": False,
-                "undo_seq": 0,
-            }
-            if pending["existed"]:
-                try:
-                    if os.path.getsize(path) <= self.BACKUP_SIZE_LIMIT:
-                        self._dir.mkdir(parents=True, exist_ok=True)
-                        seq = self._counter + 1
-                        bpath = self._dir / _undo_backup_name(seq, path)
-                        shutil.copyfile(path, bpath)
-                        pending["backup_path"] = str(bpath)
-                        pending["content_available"] = True
-                        pending["undo_seq"] = seq
-                        self._counter = seq
-                except OSError:
-                    logger.debug("[undo] failed to back up %s", path, exc_info=True)
-            self._pending[path] = pending
-            return pending
-
-    def commit(self, pending: dict[str, Any] | None) -> dict[str, Any] | None:
-        """Turn a pending capture into an undo record (tool succeeded).
-
-        The action is derived by comparing the captured pre-state with the
-        file system now: ``created`` (absent before, present now),
-        ``deleted`` (present before, absent now) or ``modified`` (present
-        both times).  Returns the pushed record or ``None`` when there is
-        nothing to undo.
-        """
-        if pending is None:
-            return None
-        with self._lock:
-            path = pending.get("path", "")
-            if path and self._pending.get(path) is pending:
-                self._pending.pop(path, None)
-            existed = bool(pending.get("existed"))
-            now_exists = os.path.isfile(path)
-            if not existed and not now_exists:
-                return None
-            action = "created" if not existed else ("deleted" if not now_exists else "modified")
-            keep_backup = action in ("modified", "deleted")
-            record: dict[str, Any] = {
-                "ts": _utc_now_iso(),
-                "tool": pending.get("tool", ""),
-                "path": path,
-                "action": action,
-                "backup_path": pending.get("backup_path") if keep_backup else None,
-                "content_available": bool(pending.get("content_available")) if keep_backup else False,
-                "undo_seq": pending.get("undo_seq") or (self._counter + 1),
-            }
-            if not keep_backup and record["undo_seq"] > self._counter:
-                self._counter = int(record["undo_seq"])
-            self._records.append(record)
-            self._persist_append(record)
-            return record
-
-    def discard(self, pending: dict[str, Any] | None) -> None:
-        """Drop a pending capture (tool failed); its backup is removed."""
-        if pending is None:
-            return
-        with self._lock:
-            path = pending.get("path", "")
-            if path and self._pending.get(path) is pending:
-                self._pending.pop(path, None)
-        self._remove_backup(pending)
-
-    @staticmethod
-    def _remove_backup(pending: dict[str, Any]) -> None:
-        """Delete the backup file of a pending capture, if any."""
-        bpath = pending.get("backup_path")
-        if bpath:
-            with contextlib.suppress(OSError):
-                os.remove(bpath)
-
-    # -- Pop / restore --------------------------------------------------------
-
-    def pop(self) -> dict[str, Any] | None:
-        """Pop the most recent undo record (LIFO), or ``None`` when empty."""
-        with self._lock:
-            if not self._records:
-                return None
-            record = self._records.pop()
-            self._persist_rewrite()
-            return record
-
-    def push_back(self, record: dict[str, Any]) -> None:
-        """Re-append a popped record (retryable undo failure)."""
-        with self._lock:
-            self._records.append(record)
-            self._persist_append(record)
-
-    def restore(self, record: dict[str, Any]) -> bool:
-        """Revert the filesystem change described by ``record``.
-
-        ``created`` -> delete the file; ``modified``/``deleted`` -> copy the
-        backed-up prior content back.  Returns ``False`` when the change
-        cannot be reverted (unavailable content, missing backup, I/O error).
-        """
-        action = record.get("action")
-        path = str(record.get("path", ""))
-        try:
-            if action == "created":
-                if os.path.isfile(path):
-                    os.remove(path)
-                return True
-            if action in ("modified", "deleted"):
-                if not record.get("content_available"):
-                    return False
-                bpath = record.get("backup_path")
-                if not bpath or not os.path.isfile(bpath):
-                    return False
-                parent = os.path.dirname(path)
-                if parent:
-                    os.makedirs(parent, exist_ok=True)
-                shutil.copyfile(bpath, path)
-                return True
-        except OSError:
-            logger.debug("[undo] restore failed for %s", path, exc_info=True)
-        return False
-
-
 class PhaseExecuteMixin:
     """Primary tool execution (safe-parallel and unsafe-sequential)."""
 
@@ -356,11 +103,12 @@ class PhaseExecuteMixin:
     ) -> Any:
         """Execute one prepared tool through the Capability Gateway.
 
-        The prepare phase already recorded the permission decision in
-        ``p["policy_decision"]``.  Directly constructed prepared records (tests
-        and embedders) still pass through a recorded allow decision so the
-        gateway's admission contract is never bypassed.
+        The prepare/gate phase records an explicit ``PolicyDecision`` in
+        ``p["policy_decision"]``.  Records lacking a valid ``PolicyDecision``
+        fail closed at gateway admission (deny, never allow) and never run.
         """
+        from encre.contracts.decisions import PermissionDeny
+
         gateway = CapabilityGateway(self.recovery_engine, idempotency=self._idempotency)
         timeout = float(getattr(self.config, "tool_timeout_seconds", 300.0) or 0.0)
         descriptor = CapabilityDescriptor.from_tool(
@@ -369,22 +117,49 @@ class PhaseExecuteMixin:
             args=p["args"],
             timeout_seconds=timeout,
         )
-        decision = p.get("policy_decision") or PolicyDecision.allow(
-            "tool call authorized by prepare phase",
-            policy_id="loop.execute.prepared",
-            metadata={"tool": p["name"]},
-        )
+        decision = p.get("policy_decision")
+        if not isinstance(decision, PolicyDecision):
+            decision = PermissionDeny(
+                reason="Tool call refused: prepared record is missing an explicit PolicyDecision.",
+                policy_id="loop.execute.missing_policy_decision",
+                metadata={"tool": p["name"]},
+            )
+        call_id = str(p.get("id") or "")
         runner = execute_fn or (lambda args, p=p: p["tool"].execute(**args))
-        return await gateway.execute(
-            descriptor,
-            p["args"],
-            runner,
-            decision=decision,
-            idempotency=self._idempotency,
-            idem_key=self._idem_key_for(p["name"], p["args"]),
-            turn_key=turn_key,
-            on_retry=on_retry,
+        tool_start = time.monotonic()
+        _span = DomainSpan(
+            f"tool.{p['name']}",
+            span_kind="INTERNAL",
+            attributes={
+                "tool.name": str(p["name"]),
+                "tool.call_id": call_id,
+                "tool.timeout_s": timeout,
+            },
+            session_id=self.session.id or "",
+            turn=getattr(self.session, "turn_count", 0),
+            emitter=getattr(self, "_emit_event", None),
         )
+        try:
+            execution = await gateway.execute(
+                descriptor,
+                p["args"],
+                runner,
+                decision=decision,
+                idempotency=self._idempotency,
+                idem_key=self._idem_key_for(p["name"], p["args"], call_id=call_id),
+                turn_key=turn_key,
+                on_retry=on_retry,
+                call_id=call_id,
+            )
+            st = execution.state if hasattr(execution, "state") else execution
+            _span.set_attribute("tool.success", bool(getattr(st, "succeeded", True)))
+            _span.set_attribute("tool.latency_ms", (time.monotonic() - tool_start) * 1000.0)
+            return execution
+        except BaseException as exc:
+            _span.record_exception(exc)
+            raise
+        finally:
+            _span.end()
 
     def _write_tool_paths(self, name: str, args: dict[str, Any]) -> list[str]:
         """On-disk paths a write tool is about to touch (from its arguments).
@@ -455,17 +230,25 @@ class PhaseExecuteMixin:
             if pend is not None:
                 stack.discard(pend)
 
-    def _idem_key_for(self, name: str, args: dict[str, Any]) -> str:
-        """Content-addressed idempotency key for a guarded tool call.
+    def _idem_key_for(self, name: str, args: dict[str, Any], call_id: str = "") -> str:
+        """Call-scoped idempotency key for a guarded write tool call.
 
         Only side-effecting write tools are journaled; read-only and
-        idempotent-by-nature tools always return an empty key.  The key
-        deliberately excludes the turn -- after a crash the turn counter
-        moves, so the key must stay stable across restarts.
+        idempotent-by-nature tools always return an empty key.  The key binds
+        ``(session_id, tool_name, call_id, args_hash)`` so retries of one tool
+        call deduplicate while two distinct calls with identical arguments
+        both execute (and neither is suppressed by another call's crash residue).
         """
         if self._idempotency is None or name not in _WRITE_TOOL_NAMES or _is_idempotent_tool(name):
             return ""
-        return f"{name}|{compute_args_hash(args)}"
+        from encre.recovery import make_idem_key
+
+        return make_idem_key(
+            name,
+            args,
+            call_id=call_id,
+            session_id=str(getattr(self.session, "id", "") or ""),
+        )
 
     def _audit_builtin_call(
         self,
@@ -573,44 +356,38 @@ class PhaseExecuteMixin:
                 """
                 tool_start = time.time()
                 tool_error = False
-                _span = trace_tool_call(self._tracer, p["name"], p["args"])
-                try:
-                    # Load this tool's usage guide *before* the call so the
-                    # guidance is in context for the very next step --
-                    # including interpreting a failure and retrying.  The
-                    # post-call collect below stays as a safety net.
-                    await self._collect_tool_skill(p["name"])
-                    execution = await self._run_capability(p, turn_key=_turn_key)
-                    state = execution.state
-                    if state.succeeded:
-                        result = state.final_result
-                        sub_agent_messages = None
-                        sub_agent_references: list[dict[str, Any]] = []
-                        if isinstance(result, dict):
-                            sub_agent_messages = result.get("messages")
-                            sub_agent_references = result.get("references", [])
-                            result = str(result.get("content", ""))
-                        result = self.safety.validate_tool_output(p["name"], result)
-                    else:
-                        result = state.final_result
-                        sub_agent_messages = None
-                        sub_agent_references = []
-                        if isinstance(result, dict):
-                            sub_agent_messages = result.get("messages")
-                            result = str(result.get("content", ""))
-                        tool_error = True
-                    extra = await self.hook_system.emit_post_tool(p["name"], p["args"], result)
-                    if extra:
-                        result = result + "\n" + extra
-                    await self._collect_tool_skill(p["name"])
-                    await self._collect_doc_skills(p["args"])
-                    _span.set_attribute("tool.success", not tool_error)
-                    _span.set_attribute("tool.latency_ms", (time.time() - tool_start) * 1000)
-                except Exception as _exc:
-                    _span.record_exception(_exc)
-                    raise
-                finally:
-                    _span.end()
+                # Load this tool's usage guide *before* the call so the
+                # guidance is in context for the very next step --
+                # including interpreting a failure and retrying.  The
+                # post-call collect below stays as a safety net.
+                await self._collect_tool_skill(p["name"])
+                execution = await self._run_capability(p, turn_key=_turn_key)
+                state = execution.state
+                if state.succeeded:
+                    raw = state.raw_result if state.raw_result is not None else state.final_result
+                    result = raw
+                    sub_agent_messages = None
+                    sub_agent_references: list[dict[str, Any]] = []
+                    if isinstance(result, dict):
+                        sub_agent_messages = result.get("messages")
+                        sub_agent_references = result.get("references", [])
+                        result = str(result.get("content", ""))
+                    elif not isinstance(result, str):
+                        result = str(result)
+                    result = self.safety.validate_tool_output(p["name"], result)
+                else:
+                    result = state.final_result
+                    sub_agent_messages = None
+                    sub_agent_references = []
+                    if isinstance(result, dict):
+                        sub_agent_messages = result.get("messages")
+                        result = str(result.get("content", ""))
+                    tool_error = True
+                extra = await self.hook_system.emit_post_tool(p["name"], p["args"], result)
+                if extra:
+                    result = result + "\n" + extra
+                await self._collect_tool_skill(p["name"])
+                await self._collect_doc_skills(p["args"])
                 p["result"] = result
                 p["sub_agent_messages"] = sub_agent_messages
                 p["sub_agent_references"] = sub_agent_references
@@ -725,7 +502,9 @@ class PhaseExecuteMixin:
                 if not p["is_error"] and p["name"] in _WRITE_TOOL_NAMES:
                     fp = _extract_file_path(p["name"], p["result"])
                     if fp:
-                        _lsp_text = await _try_lsp_diagnostics(fp)
+                        from encre.tools.runtime import get_lsp_manager
+
+                        _lsp_text = await _try_lsp_diagnostics(fp, get_lsp_manager())
                         if _lsp_text:
                             p["result"] += _lsp_text
                         else:
@@ -1210,10 +989,12 @@ class PhaseExecuteMixin:
                         t.turn_events += 1
                         continue
                     if state.succeeded:
-                        result = state.final_result
+                        result = state.raw_result if state.raw_result is not None else state.final_result
                         if isinstance(result, dict):
                             sub_agent_messages = result.get("messages")
                             result = str(result.get("content", ""))
+                        elif not isinstance(result, str):
+                            result = str(result)
                         result = self.safety.validate_tool_output(p["name"], result)
                         if state.recovery_history:
                             _recovery_correction = RecoveryEngine.infer_correction(state)

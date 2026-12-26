@@ -213,7 +213,7 @@ class TestMemoryScanBench:
         # process defaults to the in-memory store, so install the durable
         # FileStore first or the freshly written files are invisible and
         # scan() returns an empty list (same pattern as the benchmark runner).
-        from encre.file_store import install_storage
+        from encre_agent.file_store import install_storage
         install_storage()
         ms = EncreMemorySystem(tmpdir)
         start = time.perf_counter()
