@@ -19,8 +19,8 @@ Trigger when the user asks to refactor, clean up, or restructure code. If no tar
 
 ## Configuration
 
-None required.
+None required. The skill pairs with the agent's own tools and skills: `file_read` / `file_edit`, `grep`, `lsp` (references and rename), `test_run`, `lint_format`, and the `gen-test` / `code-review` skills.
 
 ## Requirements
 
-Bundled with Encre Agent; no extra setup.
+Bundled with Encre Agent; no extra setup, no CLI, no package install.

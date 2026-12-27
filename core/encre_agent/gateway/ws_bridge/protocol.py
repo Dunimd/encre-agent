@@ -348,7 +348,13 @@ class GatewayMessage:
         return GatewayMessage(op=GatewayOp.TOOL_RESULT, data=d)
 
     @staticmethod
-    def finish(reason: str = "done", usage: dict[str, Any] | None = None, error: str = "", request_id: str = "", context_usage: dict[str, Any] | None = None) -> "GatewayMessage":
+    def finish(
+        reason: str = "done",
+        usage: dict[str, Any] | None = None,
+        error: str = "",
+        request_id: str = "",
+        context_usage: dict[str, Any] | None = None,
+    ) -> "GatewayMessage":
         """Build a terminal FINISH frame ending one request.
 
         Every request started by :meth:`submit` or :meth:`submit_stream` must

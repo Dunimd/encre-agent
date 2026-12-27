@@ -36,11 +36,20 @@ fully configured plugin instance so callers never have to know about the
 private ``_GoogleChatConnectorPlugin`` class.
 """
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .adapter import (
     _build_adapter,
     _check_requirements,
+    _validate_config,
 )
 
 #: Declarative connector card consumed by the desktop renderer. Locale keys
@@ -50,38 +59,33 @@ from .adapter import (
 #: renderer's ``ADAPTER_DEFS`` table.
 GOOGLE_CHAT_UI = {
     "name": "Google Chat",
-    "desc": (
-        "Connect to Google Chat spaces to send and receive messages via "
-        "Webhook"
-    ),
+    "desc": ("Connect to Google Chat spaces to send and receive messages via Webhook"),
     "docs": "https://developers.google.com/chat",
     "qr": False,
-    "auth": {
-        "permissions": [
-            {
-                "icon": "message-circle",
-                "labelKey": "connector.permMsg",
-                "descKey": "connector.permMsgDesc",
-            },
-            {
-                "icon": "key-round",
-                "labelKey": "connector.permCfg",
-                "descKey": "connector.permCfgDesc",
-            },
-        ],
-    },
     "fields": [
         {
-            "key": "webhook_url",
-            "labelKey": "fieldWebhookUrl",
+            "key": "project_id",
+            "labelKey": "fieldProjectId",
             "type": "text",
-            "placeholderKey": "placeholderWebhookUrl",
+            "placeholderKey": "placeholderProjectId",
         },
         {
-            "key": "service_account",
+            "key": "subscription_name",
+            "labelKey": "fieldSubscriptionName",
+            "type": "text",
+            "placeholderKey": "placeholderSubscriptionName",
+        },
+        {
+            "key": "service_account_json",
             "labelKey": "fieldServiceAccount",
             "type": "textarea",
             "placeholderKey": "placeholderServiceAccount",
+        },
+        {
+            "key": "http_events_url",
+            "labelKey": "fieldHttpEventsUrl",
+            "type": "text",
+            "placeholderKey": "placeholderHttpEventsUrl",
         },
     ],
 }
@@ -96,6 +100,12 @@ GOOGLE_CHAT_ADAPTER_SPEC = GatewayAdapterSpec(
     platform=Platform.GOOGLE_CHAT,
     adapter_factory=_build_adapter,
     check_fn=_check_requirements,
+    validate_config=_validate_config,
+    required_env=[
+        "GOOGLE_CHAT_PROJECT_ID",
+        "GOOGLE_CHAT_SUBSCRIPTION_NAME",
+        "GOOGLE_CHAT_SERVICE_ACCOUNT_JSON",
+    ],
     emoji="💬",
     plugin_name="ea-connector-google_chat",
     ui=GOOGLE_CHAT_UI,
@@ -124,18 +134,18 @@ class _GoogleChatConnectorPlugin(EncrePlugin):
 
     * A class-level ``manifest`` (``PluginManifest``) describing the plugin's
       identity, capabilities, dependency graph, and safety classification,
-      including the ``provides_gateways`` declaration and the
-      ``gateways:register`` permission the S8 surface gates on.
+      including the ``provides_connectors`` declaration and the
+      ``connectors:register`` permission the S8 surface gates on.
     * An ``on_activate`` hook that registers
       ``GOOGLE_CHAT_ADAPTER_SPEC`` so the gateway runner bridges it into the
       platform registry.
 
-    The heavy google-cloud plus googleapiclient stack remains an optional
-    dependency: ``adapter.py`` defers those imports to first adapter use, and
-    the real gates are ``check_google_chat_requirements`` (are the optional
-    deps importable) and the adapter's own configuration checks. The trivial
-    ``_check_requirements`` keeps ``gateway status`` from hiding the platform
-    for users who configure it through config.yaml only.
+    The google-cloud plus googleapiclient stack is declared in the package's
+    ``all`` extra and imported eagerly by the adapter mixin modules. The real
+    gates are ``check_google_chat_requirements`` and the adapter's own
+    configuration checks. The trivial ``_check_requirements`` keeps
+    ``gateway status`` from hiding the platform for users who configure it
+    through config.yaml only.
 
     Attributes:
         manifest: The plugin manifest; a class-level ``PluginManifest``.
@@ -155,9 +165,10 @@ class _GoogleChatConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["google_chat"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "google_chat")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

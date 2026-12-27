@@ -35,12 +35,21 @@ the caller to know about the internal ``_SmsConnectorPlugin`` class.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .adapter import (
     MAX_SMS_LENGTH,
-    SmsAdapter,
-    check_sms_requirements,
+    _build_adapter,
+    _dependencies_available,
+    validate_sms_config,
 )
 
 #: Adapter spec bridged into the platform registry at activation.  Carries
@@ -50,8 +59,9 @@ SMS_ADAPTER_SPEC = GatewayAdapterSpec(
     name="sms",
     label="SMS (Twilio)",
     platform=Platform.SMS,
-    adapter_factory=lambda cfg: SmsAdapter(cfg),
-    check_fn=check_sms_requirements,
+    adapter_factory=_build_adapter,
+    check_fn=_dependencies_available,
+    validate_config=validate_sms_config,
     required_env=["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_PHONE_NUMBER"],
     max_message_length=MAX_SMS_LENGTH,
     plugin_name="ea-connector-sms",
@@ -59,27 +69,7 @@ SMS_ADAPTER_SPEC = GatewayAdapterSpec(
         "name": "SMS",
         "desc": "Connect to an SMS provider API to send and receive SMS notifications",
         "qr": False,
-        "auth": {
-            "permissions": [
-                {
-                    "icon": "message-circle",
-                    "labelKey": "connector.permMsg",
-                    "descKey": "connector.permMsgDesc",
-                },
-                {
-                    "icon": "key-round",
-                    "labelKey": "connector.permCfg",
-                    "descKey": "connector.permCfgDesc",
-                },
-            ],
-        },
         "fields": [
-            {
-                "key": "provider",
-                "labelKey": "fieldProvider",
-                "type": "text",
-                "placeholderKey": "placeholderProvider",
-            },
             {
                 "key": "account_sid",
                 "labelKey": "fieldAccountSid",
@@ -91,6 +81,12 @@ SMS_ADAPTER_SPEC = GatewayAdapterSpec(
                 "labelKey": "fieldAuthToken",
                 "type": "password",
                 "placeholderKey": "placeholderAuthToken",
+            },
+            {
+                "key": "phone_number",
+                "labelKey": "fieldPhoneNumber",
+                "type": "text",
+                "placeholderKey": "placeholderPhoneNumber",
             },
         ],
     },
@@ -121,8 +117,8 @@ class _SmsConnectorPlugin(EncrePlugin):
 
     * A ``manifest`` (class-level ``PluginManifest``) that describes the
       plugin's identity, capabilities, dependency graph, and safety
-      classification, including the ``provides_gateways`` declaration and
-      the ``gateways:register`` permission the S8 surface gates on.
+      classification, including the ``provides_connectors`` declaration and
+      the ``connectors:register`` permission the S8 surface gates on.
     * An ``on_activate`` hook that registers :data:`SMS_ADAPTER_SPEC` so
       the gateway runner bridges it into the platform registry.
     """
@@ -141,9 +137,10 @@ class _SmsConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["sms"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "sms")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"network_listen": ["*"], "network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

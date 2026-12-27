@@ -78,7 +78,7 @@ Encre Agent has four layers. This repository contains the bottom two.
 |:------|:------|:------|:------|
 | **Encre Agent Core** | Rust | Async engine: file I/O, search, diff, tokenizing, permission verdicts, sandboxing, LSP framing | `native/crates/encre-core` |
 | **Encre Agent Harness** | Python | The agent itself: loop, backends, tools, skills, memory, delegation, plugin API | `encre/` |
-| **Encre Agent** | Python | The runtime itself: WS/HTTP server, IM adapters, settings, market catalog | Main repo `encre-agent`, `core/encre/` |
+| **Encre Agent** | Python | The runtime itself: WS/HTTP server, IM adapters, settings, market catalog | Main repo `encre-agent`, `core/encre_agent/` |
 | **Encre Agent Desktop** | Electron + TypeScript | Chat UI, terminal, editor, settings | Main repo `encre-agent`, `desktop/` |
 
 The harness imports nothing from the runtime or the desktop. The dependency arrow always points downward: runtime → harness → native engine.
@@ -135,7 +135,7 @@ A plugin may replace a provider through `context.services.register(name, provide
 
 #### 🧠 Model Adapters
 
-`encre/backends/` speaks wire protocols. It does not ship a provider directory — that belongs to the product layer (`core/encre/provider_catalog.py`, 53 entries).
+`encre/backends/` speaks wire protocols. It does not ship a provider directory — that belongs to the product layer (`core/encre_agent/provider_catalog.py`, 53 entries).
 
 | Module | Purpose |
 |:------|:------|

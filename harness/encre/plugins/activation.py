@@ -52,7 +52,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from encre.logging_config import get_logger
-from encre.plugins.context import _permission_granted
+from encre.plugins.context import surface_permitted
 from encre.plugins.context import build_context as _build_context
 from encre.plugins.guard import is_fatal
 from encre.plugins.transport import (
@@ -160,31 +160,74 @@ def _memo_wrap(fn: Any, local_transport: LocalTransport, memo: dict[int, tuple[A
 
 
 class _GuardedMethodProxy:
-    """Non-mutating proxy guarding ``execute`` / ``provide`` on tool/provider objects."""
+    """Non-mutating proxy guarding callables on plugin tool/provider objects.
 
-    def __init__(self, target: Any, local_transport: LocalTransport, memo: dict[int, tuple[Any, Any]]) -> None:
-        self._target = target
-        self._encre_guard_local_transport = local_transport
-        exec_fn = getattr(target, "execute", None)
-        if callable(exec_fn):
-            self.execute = _memo_wrap(exec_fn, local_transport, memo)
-        provide_fn = getattr(target, "provide", None)
-        if callable(provide_fn):
-            self.provide = _memo_wrap(provide_fn, local_transport, memo)
+    State (target, local transport, memo) lives only in the closure of a
+    per-target subclass instance; the proxy exposes no ``_target``-style
+    attribute and every callable attribute is guard-scope wrapped (not just
+    ``execute`` / ``provide``).
+    """
 
-    @property
-    def __class__(self) -> type[Any]:
-        return type(self._target)
+    __slots__ = ()
 
-    @property
-    def __doc__(self) -> Any:
-        return getattr(self._target, "__doc__", None)
 
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._target, name)
+def _make_guarded_method_proxy(
+    target: Any,
+    local_transport: LocalTransport,
+    memo: dict[int, tuple[Any, Any]],
+) -> _GuardedMethodProxy:
+    """Create a closure-backed :class:`_GuardedMethodProxy` for *target*."""
+    exec_fn = getattr(target, "execute", None)
+    exec_wrapped = _memo_wrap(exec_fn, local_transport, memo) if callable(exec_fn) else None
+    provide_fn = getattr(target, "provide", None)
+    provide_wrapped = _memo_wrap(provide_fn, local_transport, memo) if callable(provide_fn) else None
+    attr_cache: dict[str, Any] = {}
 
-    def __repr__(self) -> str:
-        return repr(self._target)
+    def _resolve(name: str) -> Any:
+        if name == "execute" and exec_wrapped is not None:
+            return exec_wrapped
+        if name == "provide" and provide_wrapped is not None:
+            return provide_wrapped
+        if name in attr_cache:
+            return attr_cache[name]
+        attr = getattr(target, name)
+        if callable(attr):
+            attr = _memo_wrap(attr, local_transport, memo)
+            attr_cache[name] = attr
+        return attr
+
+    class _GuardedMethodProxyInstance(_GuardedMethodProxy):
+        __slots__ = ()
+
+        @property
+        def __class__(self) -> type[Any]:
+            return type(target)
+
+        @property
+        def __doc__(self) -> Any:
+            return getattr(target, "__doc__", None)
+
+        def __getattribute__(self, name: str) -> Any:
+            if name == "__class__":
+                return type(target)
+            if name == "__doc__":
+                return getattr(target, "__doc__", None)
+            if name.startswith("__") and name.endswith("__"):
+                return object.__getattribute__(self, name)
+            return _resolve(name)
+
+        def __repr__(self) -> str:
+            return repr(target)
+
+        def __eq__(self, other: Any) -> bool:
+            return self is other
+
+        def __hash__(self) -> int:
+            return object.__hash__(self)
+
+    proxy = _GuardedMethodProxyInstance()
+    memo[id(proxy)] = (proxy, proxy)
+    return proxy
 
 
 def _wrap_callback_value(value: Any, local_transport: LocalTransport, memo: dict[int, tuple[Any, Any]], depth: int = 0) -> Any:
@@ -204,7 +247,7 @@ def _wrap_callback_value(value: Any, local_transport: LocalTransport, memo: dict
         existing = memo.get(key)
         if existing is not None and existing[0] is value:
             return existing[1]
-        proxy = _GuardedMethodProxy(value, local_transport, memo)
+        proxy = _make_guarded_method_proxy(value, local_transport, memo)
         memo[key] = (value, proxy)
         return proxy
     if not callable(value):
@@ -215,41 +258,83 @@ def _wrap_callback_value(value: Any, local_transport: LocalTransport, memo: dict
 class _GuardedHostSurface:
     """Proxy over a host capability object that sandboxes plugin callbacks.
 
-    Host methods themselves run normally; callable arguments (hooks, command
-    handlers, tools) are wrapped to execute inside ``local_transport._guard_scope``
-    when the host later invokes them.  Removal methods (``off``/``unregister``...)
-    map original callables back to their registered wrappers.
+    Host methods run normally; callable arguments (hooks, command handlers,
+    tools) are wrapped to execute inside ``local_transport._guard_scope`` when
+    the host later invokes them.  Removal methods (``off``/``unregister``...)
+    map original callables back to their registered wrappers.  The wrapped
+    target and transport live only in the per-instance closure -- no
+    ``_target``/``_lt``/``_memo`` attributes exist on the proxy.
     """
 
-    def __init__(self, target: Any, local_transport: LocalTransport, memo: dict[int, tuple[Any, Any]]) -> None:
-        self._target = target
-        self._lt = local_transport
-        self._memo = memo
+    __slots__ = ()
 
-    def _map_existing(self, value: Any) -> Any:
+
+def _make_guarded_host_surface(
+    target: Any,
+    local_transport: LocalTransport,
+    memo: dict[int, tuple[Any, Any]],
+) -> _GuardedHostSurface:
+    """Create a closure-backed :class:`_GuardedHostSurface` for *target*."""
+    method_cache: dict[str, Any] = {}
+
+    def _map_existing(value: Any) -> Any:
         if callable(value):
-            entry = self._memo.get(id(value))
+            entry = memo.get(id(value))
             if entry is not None and entry[0] is value:
                 return entry[1]
         return value
 
-    def __getattr__(self, attr: str) -> Any:
-        target_attr = getattr(self._target, attr)
+    def _resolve(attr: str) -> Any:
+        if attr in method_cache:
+            return method_cache[attr]
+        target_attr = getattr(target, attr)
         if not callable(target_attr):
             return target_attr
         is_removal = attr.startswith(("off", "unregister", "unsubscribe", "remove"))
 
         def _method(*args: Any, **kwargs: Any) -> Any:
             if is_removal:
-                new_args = tuple(self._map_existing(a) for a in args)
-                new_kwargs = {k: self._map_existing(v) for k, v in kwargs.items()}
+                new_args = tuple(_map_existing(a) for a in args)
+                new_kwargs = {k: _map_existing(v) for k, v in kwargs.items()}
             else:
-                new_args = tuple(_wrap_callback_value(a, self._lt, self._memo) for a in args)
-                new_kwargs = {k: _wrap_callback_value(v, self._lt, self._memo) for k, v in kwargs.items()}
+                new_args = tuple(_wrap_callback_value(a, local_transport, memo) for a in args)
+                new_kwargs = {k: _wrap_callback_value(v, local_transport, memo) for k, v in kwargs.items()}
             return target_attr(*new_args, **new_kwargs)
 
         _method.__name__ = attr
+        method_cache[attr] = _method
         return _method
+
+    class _GuardedHostSurfaceInstance(_GuardedHostSurface):
+        __slots__ = ()
+
+        @property
+        def __class__(self) -> type[Any]:
+            return type(target)
+
+        @property
+        def __doc__(self) -> Any:
+            return getattr(target, "__doc__", None)
+
+        def __getattribute__(self, name: str) -> Any:
+            if name == "__class__":
+                return type(target)
+            if name == "__doc__":
+                return getattr(target, "__doc__", None)
+            if name.startswith("__") and name.endswith("__"):
+                return object.__getattribute__(self, name)
+            return _resolve(name)
+
+        def __repr__(self) -> str:
+            return repr(target)
+
+        def __eq__(self, other: Any) -> bool:
+            return self is other
+
+        def __hash__(self) -> int:
+            return object.__hash__(self)
+
+    return _GuardedHostSurfaceInstance()
 
 
 def _wrap_host_for_plugin(
@@ -270,7 +355,7 @@ def _wrap_host_for_plugin(
         elif inspect.isfunction(value) or inspect.ismethod(value):
             out[key] = _memo_wrap(value, local_transport, memo)
         else:
-            out[key] = _GuardedHostSurface(value, local_transport, memo)
+            out[key] = _make_guarded_host_surface(value, local_transport, memo)
     return out
 
 
@@ -396,6 +481,7 @@ class PluginActivation:
                     "version": manifest.version,
                     "description": manifest.description,
                     "author": manifest.author,
+                    "co_authors": list(getattr(manifest, "co_authors", None) or []),
                     "tier": getattr(manifest, "tier", "user"),
                     "source": manifest.source.value,
                     "permissions": list(manifest.permissions),
@@ -581,11 +667,13 @@ class PluginActivation:
         # The engine takes a JSON string, which is exactly what
         # ``resources_payload()`` already returns; the unrestricted set is
         # serialised here into the same shape.
-        payload = (
-            json.dumps(_UNRESTRICTED_RESOURCES, ensure_ascii=False)
-            if tier in _UNRESTRICTED_TIERS and is_trusted_manifest(manifest)
-            else manifest.resources_payload()
-        )
+        if tier in _UNRESTRICTED_TIERS and is_trusted_manifest(manifest):
+            payload = json.dumps(_UNRESTRICTED_RESOURCES, ensure_ascii=False)
+        else:
+            from encre.plugins.options import manifest_with_resource_options
+
+            effective_manifest = manifest_with_resource_options(manifest)
+            payload = effective_manifest.resources_payload()
         if not isinstance(payload, str):
             payload = json.dumps(payload, ensure_ascii=False)
         from encre import native_api as _native
@@ -690,6 +778,49 @@ class PluginActivation:
             self._notify_plugins_changed()
         return activated
 
+    def _schedule_requirement_bootstrap(self, name: str, manifest: Any) -> None:
+        """Resolve declared external requirements off the activation path."""
+        if not (
+            getattr(manifest, "requires_bins", None)
+            or getattr(manifest, "binaries", None)
+            or getattr(manifest, "bootstrap", None)
+            or getattr(manifest, "auth", None)
+        ):
+            return
+
+        def _run() -> None:
+            try:
+                from encre.plugins.auth import materialize_stored_auth
+                from encre.plugins.bootstrap import (
+                    clear_bin_status_cache,
+                    ensure_plugin_requirements,
+                )
+
+                report = ensure_plugin_requirements(manifest)
+                auth_errors = materialize_stored_auth(manifest)
+            except Exception as exc:  # noqa: BLE001 - never break activation
+                logger.debug("Requirement bootstrap failed for '%s': %s", name, exc)
+                return
+            if auth_errors:
+                with contextlib.suppress(Exception):
+                    self._notify_plugins_changed()
+            if report.installed or report.ran:
+                clear_bin_status_cache()
+                logger.info(
+                    "Plugin '%s' requirement bootstrap: installed=%s ran=%s",
+                    name,
+                    report.installed,
+                    report.ran,
+                )
+                with contextlib.suppress(Exception):
+                    self._notify_plugins_changed()
+
+        threading.Thread(
+            target=_run,
+            name=f"plugin-bootstrap-{name}",
+            daemon=True,
+        ).start()
+
     @staticmethod
     def _drive_local_result(value: Any) -> Any:
         """Resolve a local-transport sync entry that returned a coroutine on a loop thread."""
@@ -731,16 +862,18 @@ class PluginActivation:
             )
             return False
         if self.is_plugin_disabled(name):
-            # The installed.json ledger is authoritative: a disabled plugin
-            # must not come alive through the manual / event-driven paths
-            # either (only set_plugin_enabled flips it back).
-            logger.warning("Plugin '%s' is disabled; activation refused", name)
-            self._failed[name] = (
-                "plugin is disabled in the installed ledger; enable it first"
+            logger.warning(
+                "Plugin '%s' is disabled in the installed ledger; activation refused until it is enabled",
+                name,
             )
+            self._failed[name] = "plugin is disabled; enable it before activating"
             return False
         if self._states.get(name) == PluginState.ACTIVATED:
             return True
+        # Activation requires both the plugin to be enabled (user-facing
+        # on/off switch) and not opted out of auto-activation for automatic
+        # passes.  Explicit activate() calls still respect enabled, so a
+        # disabled plugin never runs in the background after a restart.
         manifest = plugin.manifest
         # Hard dependency contract: no silent half-working plugins.
         dep_problem = self._dependency_problem(manifest)
@@ -820,6 +953,7 @@ class PluginActivation:
                 self._push_tool_danger_levels(manifest)
                 self._push_plugin_resources(manifest)
                 self._push_plugin_ui(manifest)
+                self._schedule_requirement_bootstrap(name, manifest)
                 return True
             except BaseException as exc:
                 if is_fatal(exc):
@@ -848,6 +982,7 @@ class PluginActivation:
             self._push_tool_danger_levels(manifest)
             self._push_plugin_resources(manifest)
             self._push_plugin_ui(manifest)
+            self._schedule_requirement_bootstrap(name, manifest)
             return True
         except BaseException as e:
             if is_fatal(e):
@@ -933,11 +1068,10 @@ class PluginActivation:
         if not isinstance(contributes, dict):
             return
         trusted = getattr(manifest, "tier", "user") in ("mandatory", "system-default")
-        permissions = list(getattr(manifest, "permissions", None) or [])
 
         contrib_host = host.get("ui_contributions")
         entries = contributes.get("ui_contributions")
-        if entries and not trusted and not _permission_granted("ui_contributions", permissions):
+        if entries and not surface_permitted(manifest, "ui_contributions"):
             logger.warning(
                 "Plugin '%s' declares ui_contributions without the 'ui:register' permission; skipped",
                 name,
@@ -966,7 +1100,7 @@ class PluginActivation:
         # isolated sandbox frame.
         provider_host = host.get("ui_providers")
         provider_entries = contributes.get("ui_providers")
-        if provider_entries and not trusted and not _permission_granted("ui_providers", permissions):
+        if provider_entries and not surface_permitted(manifest, "ui_providers"):
             logger.warning(
                 "Plugin '%s' declares ui_providers without the 'ui:register' permission; skipped",
                 name,
@@ -995,7 +1129,7 @@ class PluginActivation:
         cmd_host = host.get("commands")
         entries = contributes.get("commands")
         if cmd_host is not None and isinstance(entries, list):
-            if not trusted and not _permission_granted("commands", permissions):
+            if not surface_permitted(manifest, "commands"):
                 logger.warning(
                     "Plugin '%s' declares commands without the 'commands:register' permission; skipped",
                     name,
@@ -1014,7 +1148,7 @@ class PluginActivation:
         tpl_host = host.get("templates")
         entries = contributes.get("templates")
         if tpl_host is not None and isinstance(entries, list):
-            if not trusted and not _permission_granted("templates", permissions):
+            if not surface_permitted(manifest, "templates"):
                 logger.warning(
                     "Plugin '%s' declares templates without the 'templates:register' permission; skipped",
                     name,
@@ -1046,7 +1180,7 @@ class PluginActivation:
             )
             entries = []
         if entries:
-            if not trusted and not _permission_granted("loop", permissions):
+            if not surface_permitted(manifest, "loop"):
                 logger.warning(
                     "Plugin '%s' declares hooks without the 'loop:intercept' permission; skipped",
                     name,
@@ -1096,7 +1230,7 @@ class PluginActivation:
             )
             backends_map = {}
         if isinstance(backends_map, dict) and backends_map:
-            if not trusted and not _permission_granted("backends", permissions):
+            if not surface_permitted(manifest, "backends"):
                 logger.warning(
                     "Plugin '%s' declares backends without the 'backends:register' permission; skipped",
                     name,
@@ -1234,6 +1368,12 @@ class PluginActivation:
             self._failed[name] = f"deactivation error: {e}"
             return False
 
+    def _auto_activate_forced_off(self, name: str) -> bool:
+        """True when global auto-activation is switched off (built-ins excepted)."""
+        if self.is_builtin(name):
+            return False
+        return not self.plugin_system_auto_activate()
+
     def emit_activation_event(self, event: str, host: dict[str, Any] | None = None) -> list[str]:
         """Fire an activation event; lazily load+activate matching plugins.
 
@@ -1252,14 +1392,15 @@ class PluginActivation:
             manifest = self._manifests.get(name)
             if manifest is None or not _event_matches(event, manifest.activation_events):
                 continue
+            if self.is_plugin_disabled(name) or self._auto_activate_forced_off(name):
+                logger.debug("Skipping lazy plugin '%s' disabled or opted out of automatic activation", name)
+                continue
             if name in self._lazy:
                 # Directory lazy plugins live in BOTH pools (the shell is a
                 # registered instance AND holds deferred code).  The
                 # directory loop below must own them, otherwise the plugin
                 # activates twice and every manifest contribution (theme,
                 # commands, ...) is registered in duplicate.
-                continue
-            if self.is_plugin_disabled(name):
                 continue
             self._lazy_registered.discard(name)
             if self.activate(name, host=host):
@@ -1269,6 +1410,9 @@ class PluginActivation:
 
         for name, (plugin_dir, source, manifest) in list(self._lazy.items()):
             if not _event_matches(event, manifest.activation_events):
+                continue
+            if self.is_plugin_disabled(name) or self._auto_activate_forced_off(name):
+                logger.debug("Skipping lazy plugin '%s' disabled or opted out of automatic activation", name)
                 continue
             self._lazy.pop(name, None)
             self._states.pop(name, None)
@@ -1351,30 +1495,61 @@ class PluginActivation:
 
     def activate_all(self, host: dict[str, Any] | None = None) -> dict[str, bool]:
         """Activate every registered plugin; return per-name success flags."""
-        lock = getattr(self, "_activate_all_lock", None)
-        if lock is None:
-            lock = threading.RLock()
-            self._activate_all_lock = lock
-        with lock:
-            return self._activate_all_locked(host)
+        if getattr(self._activation_tls, "is_wave_worker", False):
+            # A plugin's on_activate re-entered activate_all from a wave
+            # worker.  The owning caller already holds ``_activate_all_lock``
+            # and is waiting for this worker, so blocking would deadlock until
+            # the activation deadline; the batch in progress covers this work.
+            logger.debug("activate_all called from an activation wave worker; already covered by the running batch")
+            return {}
+        dirty = False
+        try:
+            with self._activate_all_lock:
+                with self._batch_state_lock:
+                    self._activation_batch_depth += 1
+                try:
+                    return self._activate_all_locked(host)
+                finally:
+                    with self._batch_state_lock:
+                        self._activation_batch_depth -= 1
+                        if self._activation_batch_depth == 0 and self._activation_batch_dirty:
+                            self._activation_batch_dirty = False
+                            dirty = True
+        finally:
+            # Emitted only after the lock is released: a listener may call
+            # back into activate_all (reload_plugins), which re-acquires it.
+            if dirty:
+                self._notify_plugins_changed()
+
+    def _snapshot_plugin_names(self) -> list[str]:
+        """Snapshot registered plugin names even if another thread mutates the map."""
+        for _ in range(16):
+            try:
+                return list(self._plugins)
+            except RuntimeError:
+                # Concurrent registration/resize during iteration; retry.
+                continue
+        return list(self._plugins)
 
     def _activate_all_locked(self, host: dict[str, Any] | None = None) -> dict[str, bool]:
         """Serialized activation body; the process-wide first import storm."""
         results: dict[str, bool] = {}
-        # Uniform rule: an installed plugin activates at startup unless the
-        # installed.json ledger marks it disabled or its manifest opts out
-        # via ``activation="manual"`` (explicit manage(plugin_activate) only).
-        # The historical ``mandatory`` exemption is retired — the tier grants
-        # no special treatment.
-        # Plugins declaring ``activation_events`` never reach this path:
-        # they are held in the LAZY pool at discovery time and activate on
-        # their matching event instead.
+        # Default policy: every enabled plugin activates automatically at
+        # startup.  Disabled plugins stay dormant (and are deactivated when
+        # toggled off); explicit auto_activate=False or manifest manual /
+        # event-driven declarations also remove a plugin from this pass.
+        snapshot = self._snapshot_plugin_names()
         candidates = [
             name
-            for name in self._plugins
-            if getattr(self._manifests.get(name), "activation", "deferred") != "manual"
-            and not (self._manifests.get(name) and self._manifests[name].activation_events)
-            and not self.is_plugin_disabled(name)
+            for name in snapshot
+            if name in self._manifests
+            and (
+                self.is_builtin(name)
+                or (
+                    self.plugin_auto_activate_enabled(name)
+                    and not self.is_plugin_disabled(name)
+                )
+            )
         ]
         for wave in self._activation_waves(candidates):
             results.update(self._run_activation_wave(wave, host))
@@ -1391,12 +1566,15 @@ class PluginActivation:
         registration order (with a warning) so nothing is silently skipped.
         """
         from encre.plugins.registry import _parse_dependency
+        # Drop names unregistered between the snapshot and this wave.
+        names = [name for name in names if name in self._manifests]
         name_set = set(names)
         indegree: dict[str, int] = {}
         dependents: dict[str, list[str]] = {name: [] for name in names}
         for name in names:
             satisfied = 0
-            for raw in self._manifests[name].dependencies or []:
+            manifest = self._manifests.get(name)
+            for raw in (getattr(manifest, "dependencies", None) or []):
                 parsed = _parse_dependency(raw)
                 if parsed is None:
                     continue
@@ -1450,7 +1628,7 @@ class PluginActivation:
             return results
         pending: list[tuple[str, threading.Event, dict[str, Any]]] = []
         for name in wave:
-            box: dict[str, Any] = {}
+            box: dict[str, Any] = {"cancelled": False}
             done = threading.Event()
 
             def _activate(
@@ -1458,10 +1636,18 @@ class PluginActivation:
                 result_box: dict[str, Any] = box,
                 finished: threading.Event = done,
             ) -> None:
+                self._activation_tls.is_wave_worker = True
                 try:
-                    result_box["value"] = bool(self.activate(plugin_name, host=host))
+                    value = bool(self.activate(plugin_name, host=host))
+                    if result_box.get("cancelled"):
+                        # The wave already timed out and reported FAILED; undo
+                        # the late activation so it cannot flip state back.
+                        self._rollback_timed_out_activation(plugin_name)
+                        return
+                    result_box["value"] = value
                 except BaseException as exc:
-                    result_box["error"] = exc
+                    if not result_box.get("cancelled"):
+                        result_box["error"] = exc
                 finally:
                     finished.set()
 
@@ -1474,6 +1660,7 @@ class PluginActivation:
         deadline = time.monotonic() + _ACTIVATION_TIMEOUT_SECONDS
         for name, done, box in pending:
             if not done.wait(timeout=max(0.0, deadline - time.monotonic())):
+                box["cancelled"] = True
                 logger.error(
                     "Activation of plugin '%s' timed out after %.0fs; marking it FAILED "
                     "and continuing",
@@ -1491,6 +1678,18 @@ class PluginActivation:
                 continue
             results[name] = bool(box.get("value"))
         return results
+
+    def _rollback_timed_out_activation(self, name: str) -> None:
+        """Undo a wave worker's late activation after its wave timed it out."""
+        try:
+            with self._activation_lock(name):
+                if self._states.get(name) == PluginState.ACTIVATED:
+                    self.deactivate(name)
+        except Exception as exc:
+            logger.warning("Rolling back timed-out activation of '%s' failed: %s", name, exc)
+        self._states[name] = PluginState.FAILED
+        self._failed[name] = "activation timed out"
+        self._invalidate_cache()
 
     async def aactivate_all(self) -> dict[str, bool]:
         """Async variant of :meth:`activate_all` (runs in a worker thread)."""

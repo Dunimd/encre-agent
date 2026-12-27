@@ -45,4 +45,4 @@ SSH transport logic so either can evolve independently.
 from ea_tool_ssh.tool import ssh_tool
 from ea_tool_ssh.plugin import create_plugin
 
-__all__ = [ssh_tool, 'create_plugin']
+__all__ = ["ssh_tool", "create_plugin"]

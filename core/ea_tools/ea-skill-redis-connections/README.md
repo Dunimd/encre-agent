@@ -12,7 +12,7 @@ A skill for Redis connection hygiene across clients (redis-py, Jedis, Lettuce, N
 - **Client-side caching** (RESP3) for hot keys.
 - **Set explicit connect/read timeouts** so calls fail fast instead of hanging.
 
-Python and Java (Lettuce) examples live in `references/pooling.md`.
+Detailed examples live in `references/`: `pooling.md`, `pipelining.md`, `blocking.md`, `client-cache.md`, and `timeouts.md`.
 
 ## How to use
 
@@ -24,4 +24,4 @@ None required beyond the Redis connection settings.
 
 ## Requirements
 
-Bundled with Encre Agent; requires a reachable Redis server.
+Bundled with Encre Agent as a guidance skill; a reachable Redis server is only needed to run the examples. No CLI or extra setup.

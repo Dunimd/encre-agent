@@ -57,7 +57,7 @@ class _DatabasePlugin(EncrePlugin):
         provides_tools=['database'],
         provides_skills=["tool-database"],
         activation_events=[],
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
     )
 
     def get_tools(self) -> list:

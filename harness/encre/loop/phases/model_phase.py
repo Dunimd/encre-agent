@@ -98,7 +98,6 @@ class ModelTurnMixin:
         # the text fallback. Weak-model profiles may narrow the payload;
         # execution gates remain independent. Do not filter for text fallback.
         _raw_tools = self.discovery.get_active_tools_payload(
-            self.session.id,
             fmt="openai",
             profile=self._model_profile() if plan.use_tools else None,
         )
@@ -312,6 +311,17 @@ class ModelTurnMixin:
             logger.info(
                 "[run] injected %d steer instruction(s) turn=%d",
                 len(t.steer_msgs),
+                self.session.turn_count,
+            )
+
+        # 2b. Background sub-agent completion notices: deliver results to
+        #     the parent model without waiting for a new user turn.
+        _bg_notices = self.drain_background_notices()
+        if _bg_notices:
+            t.backend_messages.append({"role": "user", "content": "\n\n".join(_bg_notices)})
+            logger.info(
+                "[run] injected %d background sub-agent completion notice(s) turn=%d",
+                len(_bg_notices),
                 self.session.turn_count,
             )
 
@@ -686,7 +696,7 @@ class ModelTurnMixin:
                             # background while the model continues generating output.
                             # Exclude tools with side effects on the tool/runtime state
                             # (manage discovers/unlocks tools and installs new ones,
-                            # agent/swarm/workflow spawn sub-agents) -- running
+                            # agent spawns sub-agents) -- running
                             # those during streaming corrupts state because the current
                             # turn's tool schema was already sent.  They run in the normal
                             # post-streaming phase instead.
@@ -697,7 +707,6 @@ class ModelTurnMixin:
                                 not in (
                                     "question",
                                     "agent",
-                                    "workflow",
                                     "manage",
                                 )
                             ):

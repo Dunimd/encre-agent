@@ -71,24 +71,6 @@ export function platformIconHtml(id: string, size = 22, extraClass = "", extraSt
 }
 
 /**
- * Official Model Context Protocol (MCP) logo as a single-color inline `<svg>`.
- *
- * The mark is the official favicon geometry (`https://modelcontextprotocol.io/favicon.svg`)
- * with the black rounded-square backdrop removed: three stroked segments in
- * `currentColor` so it inherits the surrounding text color and adapts to the
- * active theme — the same way lucide icons do.  Stroke width stays at the
- * official proportion (11.0667/180) because a presentation attribute beats the
- * `.lucide { stroke-width: 1.8 }` inherited value.
- *
- * @param cls optional CSS class(es), e.g. `"lucide lucide-sm"` to reuse the
- *            project's icon size/color utilities.
- */
-export function mcpMarkHtml(cls = ""): string {
-  const clsAttr = cls ? ` class="${cls}"` : "";
-  return `<svg${clsAttr} viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M23.5996 85.2532L86.2021 22.6507C94.8457 14.0071 108.86 14.0071 117.503 22.6507C126.147 31.2942 126.147 45.3083 117.503 53.9519L70.2254 101.23" stroke="currentColor" stroke-width="11.0667" stroke-linecap="round"/><path d="M70.8789 100.578L117.504 53.952C126.148 45.3083 140.163 45.3083 148.806 53.952L149.132 54.278C157.776 62.9216 157.776 76.9357 149.132 85.5792L92.5139 142.198C89.6327 145.079 89.6327 149.75 92.5139 152.631L104.14 164.257" stroke="currentColor" stroke-width="11.0667" stroke-linecap="round"/><path d="M101.853 38.3013L55.553 84.6011C46.9094 93.2447 46.9094 107.258 55.553 115.902C64.1966 124.546 78.2106 124.546 86.8543 115.902L133.154 69.6025" stroke="currentColor" stroke-width="11.0667" stroke-linecap="round"/></svg>`;
-}
-
-/**
  * Encre Agent app mark as an inline `<svg>`.
  *
  * Inline rather than an `<img>` pointing at a raster or even an SVG file so

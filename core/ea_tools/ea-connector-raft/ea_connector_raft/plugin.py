@@ -7,7 +7,7 @@
 # The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# You may not use this file except in compliance with the License.
+# you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -35,56 +35,44 @@ the caller to know about the internal ``_RaftConnectorPlugin`` class.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .adapter import _build_adapter, check_raft_requirements
 
 #: Adapter spec bridged into the platform registry at activation.  Carries
 #: ``plugin_name`` for ownership display and teardown filtering; the runner's
 #: ``sync_plugin_adapters`` turns it into a first-class ``PlatformEntry``.
-#: ``ui`` is the declarative connector-card definition consumed by the
-#: Encre Agent Desktop settings panel (label/placeholder keys are locale keys).
-#: Raft is configured through ``config.yaml`` ``platforms.raft.extra`` (and
-#: auto-enabled by ``RAFT_PROFILE``), so no env var is strictly required.
+#: Raft is an external agent configured through ``RAFT_PROFILE`` and
+#: ``platforms.raft.extra`` (host, port, path, expected_agent, bridge_token).
 RAFT_ADAPTER_SPEC = GatewayAdapterSpec(
     name="raft",
     label="Raft",
     platform=Platform.RAFT,
     adapter_factory=_build_adapter,
     check_fn=check_raft_requirements,
-    required_env=[],
+    required_env=["RAFT_PROFILE"],
+    install_hint="Install the Raft CLI and run `raft agent login` to create a profile.",
     emoji="🛶",
     plugin_name="ea-connector-raft",
     ui={
         "name": "Raft",
-        "desc": "Connect to the Raft distributed communication network to handle inter-node messages",
+        "desc": "Connect Encre Agent to Raft as an external agent through the local wake-channel bridge",
+        "docs": "https://docs.raft.build/developers/sdk/external-agents/",
         "qr": False,
-        "auth": {
-            "permissions": [
-                {
-                    "icon": "message-circle",
-                    "labelKey": "connector.permMsg",
-                    "descKey": "connector.permMsgDesc",
-                },
-                {
-                    "icon": "key-round",
-                    "labelKey": "connector.permCfg",
-                    "descKey": "connector.permCfgDesc",
-                },
-            ],
-        },
         "fields": [
             {
-                "key": "node_id",
-                "labelKey": "fieldNodeId",
+                "key": "profile",
+                "labelKey": "fieldProfile",
                 "type": "text",
-                "placeholderKey": "placeholderNodeId",
-            },
-            {
-                "key": "peers",
-                "labelKey": "fieldPeers",
-                "type": "text",
-                "placeholderKey": "placeholderPeers",
+                "placeholderKey": "placeholderProfile",
             },
         ],
     },
@@ -115,8 +103,8 @@ class _RaftConnectorPlugin(EncrePlugin):
 
     * A ``manifest`` (class-level ``PluginManifest``) that describes the
       plugin's identity, capabilities, dependency graph, and safety
-      classification, including the ``provides_gateways`` declaration and
-      the ``gateways:register`` permission the S8 surface gates on.
+      classification, including the ``provides_connectors`` declaration and
+      the ``connectors:register`` permission the S8 surface gates on.
     * An ``on_activate`` hook that registers :data:`RAFT_ADAPTER_SPEC`
       so the gateway runner bridges it into the platform registry.
     """
@@ -135,9 +123,10 @@ class _RaftConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["raft"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "raft")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"process_spawn": ["raft"], "network_listen": ["*"], "network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

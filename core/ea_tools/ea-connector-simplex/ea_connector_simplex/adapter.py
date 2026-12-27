@@ -28,75 +28,71 @@ SimpleX Chat platform adapter (Encre plugin).
 
 Connects to a ``simplex-chat`` daemon running in WebSocket mode. Inbound
 messages arrive over a persistent WebSocket connection; outbound messages use
-the same WebSocket with JSON text commands. The daemon models each conversation
-as ephemeral, pairwise message queues identified by numeric contact/group IDs
-rather than long-lived server accounts.
+the same WebSocket with JSON ``corrId`` / ``cmd`` commands. The daemon models
+each conversation as ephemeral, pairwise message queues identified by numeric
+contact/group IDs rather than long-lived server accounts.
 
-This adapter ships as an Encre platform plugin under
-``plugins/platforms/simplex/``. The Encre plugin loader scans the directory at
-startup, calls ``register(ctx)``, and the platform becomes available to
-``gateway/run.py`` and ``tools/send_message_tool`` through the registry -- no
-edits to core files are required.
+This adapter ships as an Encre gateway connector under
+``core/ea_tools/ea-connector-simplex/`` and registers a
+``GatewayAdapterSpec`` through the plugin context's ``gateway_adapters``
+surface; the gateway runner bridges it into the platform registry as a
+first-class ``PlatformEntry``.
 
 SimpleX chat daemon setup:
     simplex-chat -p 5225          # start daemon on port 5225
     # or via Docker:
     # docker run -p 5225:5225 simplexchat/simplex-chat-cli -p 5225
 
-Required environment variables:
-    SIMPLEX_WS_URL             WebSocket URL of the daemon
-                               (default: ws://127.0.0.1:5225)
+Configuration (``PlatformConfig.extra``, with environment fallbacks):
+    ws_url                    WebSocket URL of the daemon, default
+                              ``ws://127.0.0.1:5225`` (env: ``SIMPLEX_WS_URL``)
+    auto_accept               Auto-accept contact requests (default true; env:
+                              ``SIMPLEX_AUTO_ACCEPT``)
+    group_allowed             Comma-separated group IDs to monitor, or ``*``
+                              for any group; empty disables groups (env:
+                              ``SIMPLEX_GROUP_ALLOWED``)
 
-Optional environment variables:
-    SIMPLEX_ALLOWED_USERS      Comma-separated allowlist. Each entry may be
-                               either a numeric contactId (stable across
-                               renames; visible via `/contacts` in the CLI)
-                               or a contact display name (what the SimpleX
-                               UI shows). Both forms are accepted.
-    SIMPLEX_ALLOW_ALL_USERS    Set 'true' to allow all contacts
-    SIMPLEX_AUTO_ACCEPT        Set 'false' to disable contact-request auto-accept
-                               (default: 'true')
-    SIMPLEX_GROUP_ALLOWED      Comma-separated group IDs to monitor, or '*'
-                               for any group. Omit to disable groups entirely.
+Additional optional environment variables:
     SIMPLEX_HOME_CHANNEL       Default contact/group ID for cron delivery
     SIMPLEX_HOME_CHANNEL_NAME  Human label for the home channel
-ENCRE_SIMPLEX_TEXT_BATCH_DELAY
+    ENCRE_SIMPLEX_TEXT_BATCH_DELAY
                                Quiet-period seconds (default: 0.8) used to
                                concatenate rapid-fire inbound text messages
-                               into a single MessageEvent -- same pattern as
-                               Telegram's text batching.
+                               into a single MessageEvent.
 
-The ``websockets`` Python package is imported lazily -- the plugin is
-discoverable and ``encre setup`` can describe it even when websockets is not
-installed. ``check_requirements()`` returns False until the package is present,
-so the gateway will not attempt to instantiate the adapter.
+SimpleX has no message-editing API through the CLI WebSocket commands, so
+``SUPPORTS_MESSAGE_EDITING`` is ``False``; streaming replies are sent once
+rather than rewritten in place. ``websockets`` and Pillow are declared in the
+package's ``all`` extra and imported directly.
 """
 
 import asyncio
 import base64
+import io
 import json
 import logging
 import os
 import random
 import re
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-# Lazy import: BasePlatformAdapter and friends live in the main repo.
-# Imported at module top because they're stdlib-only inside Encre -- no
-# external dependency that would block the plugin from loading.
+import websockets
 from PIL import Image
-from encre.pluginapi.system import get_env_value, save_env_value
-from encre.pluginapi import Platform, PlatformConfig
+from websockets.exceptions import ConnectionClosed
+
 from encre_agent.gateway.platforms.connector_common import BasePlatformConnector
+from encre.pluginapi import Platform, PlatformConfig
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageEvent,
     MessageType,
     SendResult,
 )
+from encre.pluginapi.system import get_env_value, save_env_value
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +100,7 @@ logger = logging.getLogger(__name__)
 # Constants
 # ---------------------------------------------------------------------------
 MAX_MESSAGE_LENGTH = 8000  # SimpleX has no hard limit; chunk for sanity
+DEFAULT_WS_URL = "ws://127.0.0.1:5225"
 WS_RETRY_DELAY_INITIAL = 2.0
 WS_RETRY_DELAY_MAX = 60.0
 HEALTH_CHECK_INTERVAL = 30.0
@@ -133,25 +130,27 @@ def _redact_id(contact_id: str) -> str:
     return s[:2] + "**" + s[-2:]
 
 
-def _guess_extension(data: bytes) -> str:
-    """Guess file extension from magic bytes."""
-    if data[:4] == b"\x89PNG":
-        return ".png"
-    if data[:2] == b"\xff\xd8":
-        return ".jpg"
-    if data[:4] == b"GIF8":
-        return ".gif"
-    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return ".webp"
-    if data[:4] == b"%PDF":
-        return ".pdf"
-    if len(data) >= 8 and data[4:8] == b"ftyp":
-        return ".mp4"
-    if data[:4] == b"OggS":
-        return ".ogg"
-    if len(data) >= 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0:
-        return ".mp3"
-    return ".bin"
+def _send_command_for(chat_id: str, composed_messages: List[dict]) -> str:
+    """Build the structured ``/_send`` command that addresses a chat by id.
+
+    ``/<contact>`` is not reliable for numeric ids and ``#[name]`` is parsed
+    as a display-name lookup, so every outbound message uses the structured
+    ``/_send @<id> json [...]`` (direct) or ``/_send #<id> json [...]``
+    (group) form. The JSON payload carries the composed messages including
+    optional ``quotedItemId`` reply references.
+
+    Args:
+        chat_id: Target conversation id (``group:`` prefix for groups).
+        composed_messages: List of composed message objects.
+
+    Returns:
+        The full command string for the daemon WebSocket.
+    """
+    if chat_id.startswith("group:"):
+        target = f"#{chat_id[6:]}"
+    else:
+        target = f"@{chat_id}"
+    return f"/_send {target} json {json.dumps(composed_messages)}"
 
 
 def _is_image_ext(ext: str) -> bool:
@@ -213,14 +212,17 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
     """
 
     MAX_MESSAGE_LENGTH = MAX_MESSAGE_LENGTH
+    # SimpleX CLI WebSocket commands expose no message edit/update RPC, so
+    # progressive streaming edits are disabled; replies are sent once.
+    SUPPORTS_MESSAGE_EDITING = False
 
     def __init__(self, config: PlatformConfig, **kwargs):
         """Construct the adapter and read its configuration.
 
-        Configuration is taken from ``config.extra`` first and then from the
-        environment, so env vars override seeded config. Connection details,
-        auto-accept behaviour, the group allowlist and text-batching delay are
-        resolved here; background tasks are started later in :meth:`connect`.
+        ``config.extra`` takes precedence over environment fallbacks for the
+        daemon URL, contact-request auto-accept, group allowlist and DM
+        allowlist; text-batching delay is environment-only. Background tasks
+        are started later in :meth:`connect`.
 
         Args:
             config: The platform configuration object supplied by the registry.
@@ -230,22 +232,31 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
         super().__init__(config=config, platform=platform)
 
         extra = getattr(config, "extra", {}) or {}
-        self.ws_url = extra.get("ws_url", "ws://127.0.0.1:5225").rstrip("/")
+        self.ws_url = (extra.get("ws_url") or os.getenv("SIMPLEX_WS_URL") or DEFAULT_WS_URL).rstrip("/")
 
         # Contact-request auto-accept (on by default -- matches the way most
-        # bot deployments expect to behave). Read from env first, then fall
-        # back to the value seeded by ``_env_enablement``.
-        env_auto = os.getenv("SIMPLEX_AUTO_ACCEPT")
-        if env_auto is not None:
-            self.auto_accept = env_auto.strip().lower() not in {"0", "false", "no", ""}
+        # bot deployments expect to behave).
+        if "auto_accept" in extra:
+            self.auto_accept = bool(extra.get("auto_accept"))
         else:
-            self.auto_accept = bool(extra.get("auto_accept", True))
+            env_auto = os.getenv("SIMPLEX_AUTO_ACCEPT")
+            self.auto_accept = True if env_auto is None else env_auto.strip().lower() not in {"0", "false", "no", ""}
 
-        # Group allowlist. Without ``SIMPLEX_GROUP_ALLOWED``, group messages
-        # are ignored entirely (safer default -- a bot in a group otherwise
+        # Group allowlist. Without ``group_allowed``, group messages are
+        # ignored entirely (safer default -- a bot in a group otherwise
         # processes every member's traffic). Use ``*`` to accept any group.
-        group_allowed_str = os.getenv("SIMPLEX_GROUP_ALLOWED", "") or extra.get("group_allowed", "")
+        group_allowed_str = extra.get("group_allowed") or os.getenv("SIMPLEX_GROUP_ALLOWED", "")
         self.group_allow_from = set(_parse_comma_list(group_allowed_str))
+
+        # Direct-chat allowlist: contact ids or display names. Empty means no
+        # direct messages are processed unless SIMPLEX_ALLOW_ALL_USERS is set.
+        allowed_users_str = extra.get("allowed_users") or os.getenv("SIMPLEX_ALLOWED_USERS", "")
+        self.allowed_users = set(_parse_comma_list(allowed_users_str))
+        self.allow_all_users = bool(extra.get("allow_all_users")) or os.getenv("SIMPLEX_ALLOW_ALL_USERS", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+        }
 
         # Running state
         self._ws = None  # websockets connection
@@ -254,8 +265,9 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
         self._running = False
         self._last_ws_activity = 0.0
 
-        # Track sent correlation IDs to filter echoes
-        self._pending_corr_ids: set = set()
+        # Bounded ordered set of correlation IDs we minted so the daemon's
+        # echo of our own commands is dropped without a second code path.
+        self._pending_corr_ids: "OrderedDict[str, None]" = OrderedDict()
         self._max_pending_corr = 200
 
         # File transfers awaiting rcvFileComplete (keyed by fileId). Populated
@@ -307,9 +319,7 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
 
         # Quick connectivity check -- try to open and immediately close
         try:
-            import websockets as _wsclient
-
-            async with _wsclient.connect(self.ws_url, open_timeout=10):
+            async with websockets.connect(self.ws_url, open_timeout=10):
                 pass
         except Exception as e:
             logger.error("SimpleX: cannot reach daemon at %s: %s", self.ws_url, e)
@@ -320,8 +330,7 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
         self._ws_task = asyncio.create_task(self._ws_listener())
         self._health_task = asyncio.create_task(self._health_monitor())
 
-        if hasattr(self, "_mark_connected"):
-            self._mark_connected()
+        self._mark_connected()
         logger.info("SimpleX: connected to %s", self.ws_url)
         return True
 
@@ -368,8 +377,7 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
                 fut.cancel()
         self._pending_responses.clear()
 
-        if hasattr(self, "_mark_disconnected"):
-            self._mark_disconnected()
+        self._mark_disconnected()
         logger.info("SimpleX: disconnected")
 
     # ------------------------------------------------------------------
@@ -378,15 +386,12 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
 
     async def _ws_listener(self) -> None:
         """Maintain a persistent WebSocket connection to the daemon."""
-        import websockets as _wsclient
-        from websockets.exceptions import ConnectionClosed
-
         backoff = WS_RETRY_DELAY_INITIAL
 
         while self._running:
             try:
                 logger.debug("SimpleX WS: connecting to %s", self.ws_url)
-                async with _wsclient.connect(
+                async with websockets.connect(
                     self.ws_url,
                     ping_interval=20,
                     ping_timeout=20,
@@ -427,6 +432,13 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
                     )
             finally:
                 self._ws = None
+                # Fail commands that were awaiting a response on the dead
+                # socket so callers return immediately instead of burning
+                # their full 30-second timeout.
+                for fut in list(self._pending_responses.values()):
+                    if not fut.done():
+                        fut.set_result(None)
+                self._pending_responses.clear()
 
             if self._running:
                 jitter = backoff * 0.2 * random.random()
@@ -476,7 +488,7 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
         # Cosmetic echo filter: prefixed corrIds are ours but didn't make it
         # into _pending_responses (e.g. fire-and-forget).
         if corr_id and isinstance(corr_id, str) and corr_id.startswith(_CORR_PREFIX):
-            self._pending_corr_ids.discard(corr_id)
+            self._pending_corr_ids.pop(corr_id, None)
             return
 
         resp_type = resp.get("type") or event.get("type", "")
@@ -518,14 +530,6 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
                     await self._handle_chat_item(item)
                 except Exception:
                     logger.exception("SimpleX: error processing chat item")
-            return
-
-        # Singular variant -- some daemon versions emit this
-        if resp_type == "newChatItem":
-            try:
-                await self._handle_chat_item(resp)
-            except Exception:
-                logger.exception("SimpleX: error processing chat item")
             return
 
         # File transfer completion -- deliver any deferred chat item
@@ -593,6 +597,13 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
             sender_id = str(contact.get("contactId", ""))
             sender_name = contact.get("localDisplayName", "") or contact.get("profile", {}).get("displayName", "")
             chat_id = sender_id
+
+            # Direct-chat allowlist: match by contact id or display name;
+            # `*` or SIMPLEX_ALLOW_ALL_USERS opens direct messages entirely.
+            if not self.allow_all_users and "*" not in self.allowed_users:
+                if sender_id not in self.allowed_users and sender_name not in self.allowed_users:
+                    logger.debug("SimpleX: ignoring DM from non-allowed contact %s", _redact_id(sender_id))
+                    return
         elif chat_type == "group":
             group_info = chat_info.get("groupInfo", {}) or {}
             group_id = str(group_info.get("groupId", ""))
@@ -702,6 +713,7 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
         except (ValueError, AttributeError):
             timestamp = datetime.now(tz=timezone.utc)
 
+        item_id = meta.get("itemId")
         msg_event = MessageEvent(
             source=source,
             text=text or "",
@@ -709,6 +721,7 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
             media_urls=media_urls,
             media_types=media_types,
             timestamp=timestamp,
+            message_id=str(item_id) if item_id is not None else None,
             raw_message=chat_item,
         )
 
@@ -759,22 +772,16 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
     def _make_corr_id(self) -> str:
         """Mint a new correlation ID and remember it for echo-filtering.
 
-        We add every minted id to ``_pending_corr_ids`` so the inbound
-        event loop can drop the daemon's echo of our own commands without
-        ever invoking ``_handle_chat_item``. The set is bounded -- when
-        it grows past ``_max_pending_corr``, the oldest entries are
-        evicted in a single sweep.
+        We add every minted id to ``_pending_corr_ids`` so the inbound event
+        loop can drop the daemon's echo of our own commands without
+        ever invoking ``_handle_chat_item``. The ordered set is bounded --
+        when it grows past ``_max_pending_corr``, the oldest ids are evicted.
         """
         self._corr_counter += 1
         corr_id = f"{_CORR_PREFIX}{self._corr_counter}-{int(time.time() * 1000)}"
-        self._pending_corr_ids.add(corr_id)
-        if len(self._pending_corr_ids) > self._max_pending_corr:
-            overflow = len(self._pending_corr_ids) - self._max_pending_corr
-            for _ in range(overflow):
-                try:
-                    self._pending_corr_ids.pop()
-                except KeyError:
-                    break
+        self._pending_corr_ids[corr_id] = None
+        while len(self._pending_corr_ids) > self._max_pending_corr:
+            self._pending_corr_ids.popitem(last=False)
         return corr_id
 
     async def _send_ws(self, payload: dict) -> None:
@@ -815,22 +822,21 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
         corr_id = self._make_corr_id()
         payload = json.dumps({"corrId": corr_id, "cmd": command})
 
-        loop = asyncio.get_event_loop()
-        fut: asyncio.Future = loop.create_future()
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
         self._pending_responses[corr_id] = fut
 
         try:
             await ws.send(payload)
-            result = await asyncio.wait_for(fut, timeout=timeout)
-            return result
+            return await asyncio.wait_for(fut, timeout=timeout)
         except asyncio.TimeoutError:
             logger.warning("SimpleX: command timed out: %s", command[:50])
-            self._pending_responses.pop(corr_id, None)
             return None
         except Exception as e:
-            logger.warning("SimpleX: command failed: %s —%s", command[:50], e)
-            self._pending_responses.pop(corr_id, None)
+            logger.warning("SimpleX: command failed: %s -- %s", command[:50], e)
             return None
+        finally:
+            self._pending_responses.pop(corr_id, None)
+            self._pending_corr_ids.pop(corr_id, None)
 
     async def _send_fire_and_forget(self, command: str) -> None:
         """Send a command without waiting for a correlated response.
@@ -859,25 +865,23 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
         tools to signal file attachments), they are stripped from the text
         body and sent as native voice notes or documents.
 
-        Groups use the structured ``/_send #<id> json [...]`` form
-        because the bracket chat-command syntax (``#[<id>] text``) is
-        parsed by the daemon as a display-name lookup, which silently
-        drops when the group's display name isn't the literal ID. DMs
-        use the simple ``@<id> text`` form which has always worked in
-        production.
+        Text goes through the structured ``/_send @<id> json [...]`` (direct)
+        or ``/_send #<id> json [...]`` (group) form built by
+        :func:`_send_command_for`, which addresses numeric ids reliably and
+        carries native ``quotedItemId`` reply references when ``reply_to``
+        names a received chat item id.
 
-        The call is fire-and-forget at the WebSocket level: the daemon
-        doesn't always return a corrId reply for chat commands, and
-        waiting for one would serialise all outbound traffic behind a
-        30-second timeout.
+        The text call is fire-and-forget at the WebSocket level: the daemon
+        doesn't always return a corrId reply for chat commands, and waiting
+        for one would serialise all outbound traffic behind a 30-second
+        timeout.
 
         Args:
             chat_id: Target conversation ID. Group IDs are prefixed ``group:``;
                 everything else is treated as a direct contact ID.
             content: The text body. ``MEDIA:<path>`` tags are expanded into
                 native voice/document attachments and then stripped from text.
-            reply_to: Reserved for signature parity with other adapters; SimpleX
-                has no first-class reply API, so it is ignored.
+            reply_to: Received chat item id to quote as a native SimpleX reply.
             metadata: Optional arbitrary metadata map (currently unused).
 
         Returns:
@@ -890,16 +894,14 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
             content = re.sub(r"MEDIA:\S+", "", content).strip()
 
         if content:
-            corr_id = self._make_corr_id()
-            if chat_id.startswith("group:"):
-                # Structured form: addresses by numeric ID, and json.dumps
-                # escapes newlines + special chars correctly.
-                composed = json.dumps([{"msgContent": {"type": "text", "text": content}}])
-                cmd_str = f"/_send #{chat_id[6:]} json {composed}"
-            else:
-                cmd_str = f"@{chat_id} {content}"
-
-            await self._send_ws({"corrId": corr_id, "cmd": cmd_str})
+            composed: Dict[str, Any] = {"msgContent": {"type": "text", "text": content}}
+            try:
+                quoted_item_id = int(str(reply_to).strip()) if reply_to else None
+            except (TypeError, ValueError):
+                quoted_item_id = None
+            if quoted_item_id is not None:
+                composed["quotedItemId"] = quoted_item_id
+            await self._send_fire_and_forget(_send_command_for(chat_id, [composed]))
 
         for path in media_paths:
             is_voice = os.path.splitext(path)[1].lower() in _voice_exts
@@ -912,6 +914,37 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
 
         return SendResult(success=True)
 
+    @staticmethod
+    def _resp_error(resp: Optional[dict]) -> Optional[str]:
+        """Return a human-readable error when *resp* is a daemon error reply.
+
+        Args:
+            resp: Response dict returned by `_send_command`.
+
+        Returns:
+            An error string for ``chatCmdError`` / ``chatError`` replies,
+            otherwise ``None``.
+        """
+        if not isinstance(resp, dict):
+            return None
+        chat_error = resp.get("chatError")
+        if resp.get("type") in ("chatCmdError", "chatError") or chat_error:
+            return json.dumps(chat_error if chat_error is not None else resp)[:300]
+        return None
+
+    @staticmethod
+    def _new_item_id(resp: Optional[dict]) -> Optional[str]:
+        """Extract the sent chat item id from a ``newChatItems`` response."""
+        if not isinstance(resp, dict):
+            return None
+        items = resp.get("chatItems")
+        if isinstance(items, list) and items:
+            item = items[0].get("chatItem", {}) if isinstance(items[0], dict) else {}
+            item_id = (item.get("meta") or {}).get("itemId") if isinstance(item, dict) else None
+            if item_id is not None:
+                return str(item_id)
+        return None
+
     # ------------------------------------------------------------------
     # Outbound -- media
     # ------------------------------------------------------------------
@@ -923,8 +956,7 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
         SimpleX clients can't display WebP and a few other formats inline.
         This converts to PNG when needed and generates a small JPEG thumbnail
         for the ``image`` field in the ``/_send`` payload so the chat shows
-        an inline preview.         Uses Pillow when available, falls back to
-        ImageMagick ``convert``.
+        an inline preview.
 
         Args:
             file_path: Path to the source image on the local filesystem.
@@ -932,14 +964,10 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
         Returns:
             A ``(png_path, thumb_data_uri)`` tuple where ``png_path`` is the
             (possibly converted) PNG file to upload and ``thumb_data_uri`` is a
-            ``data:`` URI of the inline preview, or ``""`` when conversion is
-            unavailable.
+            ``data:`` URI of the inline preview.
         """
         p = Path(file_path)
         png_path = file_path
-        thumb_uri = ""
-
-        import io
 
         img = Image.open(file_path)
         if p.suffix.lower() not in (".png", ".jpg", ".jpeg"):
@@ -991,31 +1019,23 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
 
         png_path, thumb_uri = self._prepare_image(file_path)
 
-        # /_send addresses by numeric ID; /f only accepts display names which
-        # breaks for group IDs.
-        composed = json.dumps(
-            [
-                {
-                    "filePath": png_path,
-                    "msgContent": {
-                        "type": "image",
-                        "image": thumb_uri,
-                        "text": caption or "",
-                    },
-                }
-            ]
-        )
+        # /_send addresses by numeric ID, unlike /f which accepts display names.
+        composed = [
+            {
+                "filePath": png_path,
+                "msgContent": {
+                    "type": "image",
+                    "image": thumb_uri,
+                    "text": caption or "",
+                },
+            }
+        ]
 
-        if chat_id.startswith("group:"):
-            group_id = chat_id[6:]
-            command = f"/_send #{group_id} json {composed}"
-        else:
-            command = f"/_send @{chat_id} json {composed}"
-
-        result = await self._send_command(command)
-        if result is not None:
-            return SendResult(success=True)
-        return SendResult(success=False, error="Failed to send image")
+        result = await self._send_command(_send_command_for(chat_id, composed))
+        error = self._resp_error(result)
+        if result is not None and error is None:
+            return SendResult(success=True, message_id=self._new_item_id(result))
+        return SendResult(success=False, error=error or "Failed to send image")
 
     async def send_image_file(
         self,
@@ -1031,7 +1051,7 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
             chat_id: Target conversation ID (``group:`` prefix for groups).
             image_path: Filesystem path of the image to send.
             caption: Optional text caption.
-            reply_to: Reserved for parity with other adapters; ignored.
+            reply_to: Accepted for signature parity; media messages do not quote replies.
             kwargs: Forwarded to :meth:`send_image`.
 
         Returns:
@@ -1056,7 +1076,7 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
             chat_id: Target conversation ID (``group:`` prefix for groups).
             video_path: Filesystem path of the video to send.
             caption: Optional text caption.
-            reply_to: Reserved for parity with other adapters; ignored.
+            reply_to: Accepted for signature parity; media messages do not quote replies.
             kwargs: Forwarded to :meth:`send_document`.
 
         Returns:
@@ -1087,25 +1107,17 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
         if not Path(file_path).exists():
             return SendResult(success=False, error="File not found")
 
-        composed = json.dumps(
-            [
-                {
-                    "filePath": file_path,
-                    "msgContent": {"type": "file", "text": caption or ""},
-                }
-            ]
-        )
-
-        if chat_id.startswith("group:"):
-            group_id = chat_id[6:]
-            command = f"/_send #{group_id} json {composed}"
-        else:
-            command = f"/_send @{chat_id} json {composed}"
-
-        result = await self._send_command(command)
-        if result is not None:
-            return SendResult(success=True)
-        return SendResult(success=False, error="Failed to send document")
+        composed = [
+            {
+                "filePath": file_path,
+                "msgContent": {"type": "file", "text": caption or ""},
+            }
+        ]
+        result = await self._send_command(_send_command_for(chat_id, composed))
+        error = self._resp_error(result)
+        if result is not None and error is None:
+            return SendResult(success=True, message_id=self._new_item_id(result))
+        return SendResult(success=False, error=error or "Failed to send document")
 
     async def send_voice(
         self,
@@ -1127,7 +1139,7 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
             chat_id: Target conversation ID (``group:`` prefix for groups).
             audio_path: Filesystem path of the audio file to send.
             caption: Optional text caption shown with the voice note.
-            reply_to: Reserved for parity with other adapters; ignored.
+            reply_to: Accepted for signature parity; media messages do not quote replies.
             duration: Duration of the clip in seconds, for the player UI.
             kwargs: Forwarded for signature parity with the base adapter.
 
@@ -1137,29 +1149,21 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
         if not Path(audio_path).exists():
             return SendResult(success=False, error="Voice file not found")
 
-        composed = json.dumps(
-            [
-                {
-                    "msgContent": {
-                        "type": "voice",
-                        "text": caption or "",
-                        "duration": duration,
-                    },
-                    "fileSource": {"filePath": audio_path},
-                }
-            ]
-        )
-
-        if chat_id.startswith("group:"):
-            group_id = chat_id[6:]
-            command = f"/_send #{group_id} json {composed}"
-        else:
-            command = f"/_send @{chat_id} json {composed}"
-
-        result = await self._send_command(command)
-        if result is not None:
-            return SendResult(success=True)
-        return SendResult(success=False, error="Failed to send voice message")
+        composed = [
+            {
+                "msgContent": {
+                    "type": "voice",
+                    "text": caption or "",
+                    "duration": duration,
+                },
+                "fileSource": {"filePath": audio_path},
+            }
+        ]
+        result = await self._send_command(_send_command_for(chat_id, composed))
+        error = self._resp_error(result)
+        if result is not None and error is None:
+            return SendResult(success=True, message_id=self._new_item_id(result))
+        return SendResult(success=False, error=error or "Failed to send voice message")
 
     async def send_typing(self, chat_id: str, metadata=None) -> None:
         """No-op typing indicator.
@@ -1192,64 +1196,29 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
 # ---------------------------------------------------------------------------
 
 
-def check_requirements() -> bool:
-    """Plugin gate: require SIMPLEX_WS_URL AND the websockets package.
+def _resolve_ws_url(config) -> str:
+    """Resolve the daemon WebSocket URL from config, env, or the local default."""
+    extra = getattr(config, "extra", {}) or {}
+    return (extra.get("ws_url") or os.getenv("SIMPLEX_WS_URL") or DEFAULT_WS_URL).rstrip("/")
 
-    Returning False keeps the platform out of ``get_connected_platforms()``
-    so the gateway never instantiates the adapter when the dependency is
-    missing or no daemon URL is configured.
+
+def check_requirements() -> bool:
+    """Report whether the SimpleX runtime dependencies are available.
+
+    ``websockets`` and Pillow are imported at module load, so reaching this
+    probe means both loaded.
     """
-    if not os.getenv("SIMPLEX_WS_URL"):
-        return False
     return True
 
 
 def validate_config(config) -> bool:
     """Validate that the platform config has enough info to connect."""
-    extra = getattr(config, "extra", {}) or {}
-    ws_url = os.getenv("SIMPLEX_WS_URL") or extra.get("ws_url", "")
-    return bool(ws_url)
+    return bool(_resolve_ws_url(config))
 
 
 def is_connected(config) -> bool:
     """Check whether SimpleX is configured (env or config.yaml)."""
-    extra = getattr(config, "extra", {}) or {}
-    ws_url = os.getenv("SIMPLEX_WS_URL") or extra.get("ws_url", "")
-    return bool(ws_url)
-
-
-def _env_enablement() -> Optional[dict]:
-    """Seed ``PlatformConfig.extra`` from env vars during gateway config load.
-
-    Called by the platform registry's env-enablement hook BEFORE adapter
-    construction, so ``gateway status`` and ``get_connected_platforms()``
-    reflect env-only configuration without instantiating the WebSocket
-    client. Returns ``None`` when SimpleX isn't minimally configured.
-
-    The special ``home_channel`` key is handled by the core hook -- it
-    becomes a proper ``HomeChannel`` dataclass on the ``PlatformConfig``
-    rather than being merged into ``extra``.
-    """
-    ws_url = os.getenv("SIMPLEX_WS_URL", "").strip()
-    if not ws_url:
-        return None
-    seed: dict = {"ws_url": ws_url}
-
-    auto_accept = os.getenv("SIMPLEX_AUTO_ACCEPT", "").strip().lower()
-    if auto_accept:
-        seed["auto_accept"] = auto_accept not in {"0", "false", "no"}
-
-    group_allowed = os.getenv("SIMPLEX_GROUP_ALLOWED", "").strip()
-    if group_allowed:
-        seed["group_allowed"] = group_allowed
-
-    home = os.getenv("SIMPLEX_HOME_CHANNEL", "").strip()
-    if home:
-        seed["home_channel"] = {
-            "chat_id": home,
-            "name": os.getenv("SIMPLEX_HOME_CHANNEL_NAME", "").strip() or home,
-        }
-    return seed
+    return bool(_resolve_ws_url(config))
 
 
 async def _standalone_send(
@@ -1277,28 +1246,19 @@ async def _standalone_send(
         on success, or ``{"error": "<reason>"}`` on failure.
     """
 
-    import websockets as _wsclient
-
     extra = getattr(pconfig, "extra", {}) or {}
-    ws_url = os.getenv("SIMPLEX_WS_URL") or extra.get("ws_url", "ws://127.0.0.1:5225")
-    if not ws_url:
-        return {"error": "SimpleX standalone send: SIMPLEX_WS_URL is required"}
+    ws_url = (extra.get("ws_url") or os.getenv("SIMPLEX_WS_URL") or DEFAULT_WS_URL).rstrip("/")
 
     try:
-        if chat_id.startswith("group:"):
-            group_id = chat_id[6:]
-            composed = json.dumps([{"msgContent": {"type": "text", "text": message}}])
-            cmd_str = f"/_send #{group_id} json {composed}"
-        else:
-            # Direct contacts are addressed by display name without brackets.
-            cmd_str = f"@{chat_id} {message}"
+        composed = [{"msgContent": {"type": "text", "text": message}}]
+        cmd_str = _send_command_for(chat_id, composed)
 
         payload = {
             "corrId": f"{_CORR_PREFIX}snd-{int(time.time() * 1000)}",
             "cmd": cmd_str,
         }
 
-        async with _wsclient.connect(ws_url, open_timeout=10, close_timeout=5) as ws:
+        async with websockets.connect(ws_url, open_timeout=10, close_timeout=5) as ws:
             await ws.send(json.dumps(payload))
             # Give the daemon a moment to process the command before closing.
             await asyncio.sleep(0.5)

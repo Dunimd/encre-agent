@@ -379,9 +379,17 @@ class EncreSkillRegistry:
         # so callers can treat metadata as a flat key-value store regardless
         # of how it was structured in the frontmatter.
         extra_meta: dict[str, str] = {}
+        requires_bins: list[str] = []
+        cli_help = ""
         meta_val = metadata.get("metadata")
         if isinstance(meta_val, dict):
             extra_meta = {str(k): str(v) for k, v in meta_val.items()}
+            requires_raw = meta_val.get("requires")
+            if isinstance(requires_raw, dict):
+                bins_raw = requires_raw.get("bins")
+                if isinstance(bins_raw, list):
+                    requires_bins = [str(b).strip() for b in bins_raw if str(b).strip()]
+            cli_help = str(meta_val.get("cliHelp") or "").strip()
         # Also flatten top-level extra fields into metadata so that
         # frontmatter keys outside the known set are not lost.
         _known = {"name", "description", "license", "compatibility", "aliases",
@@ -465,6 +473,8 @@ class EncreSkillRegistry:
             license=license_val,
             compatibility=compatibility,
             metadata=extra_meta,
+            requires_bins=requires_bins,
+            cli_help=cli_help,
         )
         return skill
 

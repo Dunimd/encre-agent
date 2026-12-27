@@ -16,7 +16,7 @@ Configure the iLink Bot (per the connector's setup flow), enable the WeChat conn
 
 ## Configuration
 
-Required environment variable: `WEIXIN_BOT_TOKEN`. Optional dependency group `all`: `aiohttp>=3.9`, `qrcode>=7.0`, `cryptography>=41.0`.
+Required environment variables: `WEIXIN_ACCOUNT_ID`, `WEIXIN_TOKEN`. Optional dependency group `all`: `aiohttp>=3.9`, `qrcode>=7.0`, `cryptography>=41.0`.
 
 ## Requirements
 

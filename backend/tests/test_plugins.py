@@ -459,6 +459,9 @@ class TestPluginInstalledTruth:
         pkg = tmp_path / "plugins" / "vendor2"
         pkg.mkdir(parents=True)
         self._register(registry, "vendor2", pkg_dir=str(pkg), factory="demo:create_plugin", allow_local=True)
+        # The adoption path persists the flag and then asks for activation;
+        # activation itself is covered elsewhere, so stub it here.
+        monkeypatch.setattr(registry, "activate", lambda name, host=None: True)
         assert registry.set_plugin_enabled("vendor2", True) is True
         assert registry.is_plugin_disabled("vendor2") is False
 

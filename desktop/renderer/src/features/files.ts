@@ -30,7 +30,7 @@
  * helpers are shared with the chat renderers.
  */
 
-import { insertChipsAtCaret, wireChipClose, chipIconHtml } from "../ui/chip.js";
+import { insertChips, wireChipClose, chipIconHtml, buildChip, removeChipWithSeparator, pruneChipSeparators } from "../ui/chip.js";
 import { terminalIconDataUri } from "../ui/icons.js";
 import { dropHintHtml } from "../ui/primitives.js";
 import { finishDragVisual } from "../ui/drag.js";
@@ -56,11 +56,45 @@ import {
  */
 
 import { AttachmentMeta } from "../core/types.js";
-import { addAttachments, clearAttachments, removeAttachment, getState, subscribe } from "../core/state.js";
+import { addAttachments, clearAttachments, removeAttachment, getState, subscribe, attachmentPathKey } from "../core/state.js";
 import { t } from "./i18n.js";
 
 const MAX_SINGLE_SIZE = 10 * 1024 * 1024;
 const BATCH_SIZE = 5;
+
+/** Shared directory-listing data layer used by both the file explorer sidebar
+ *  and the workspace attachment browser: one IPC entry point, one sort order,
+ *  and in-flight deduplication so both surfaces asking for the same folder at
+ *  the same time share a single round trip. */
+const _dirInflight = new Map<string, Promise<DirEntry[]>>();
+
+/** Sorts directory entries the way every explorer surface expects: folders
+ *  first, then case-aware name order (the same comparator the sidebar tree
+ *  has always used). */
+export function sortDirectoryEntries(entries: DirEntry[]): DirEntry[] {
+  return entries
+    .filter((e) => !!e?.name)
+    .sort((a, b) => {
+      if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+}
+
+/** Fetches and sorts one directory through the shared `listDirectory` IPC. */
+export async function fetchDirectoryEntries(dirPath: string): Promise<DirEntry[]> {
+  if (!dirPath) return [];
+  const api = window.electronAPI;
+  if (!api?.listDirectory) return [];
+  const key = dirPath.toLowerCase();
+  const pending = _dirInflight.get(key);
+  if (pending) return pending;
+  const request = api.listDirectory(dirPath)
+    .then((entries) => sortDirectoryEntries(Array.isArray(entries) ? entries : []))
+    .catch(() => [])
+    .finally(() => { _dirInflight.delete(key); });
+  _dirInflight.set(key, request);
+  return request;
+}
 
 // ── Inline attachment placeholder grammar ────────────────────────────────
 // A chip inside the composer serializes to `<attach n="name" />` at its
@@ -147,10 +181,13 @@ function setiIconId(name: string, light: boolean): string {
   const nameHit = (light ? SETI_LIGHT_FILE_NAMES[base] : undefined) ?? SETI_FILE_NAMES[base];
   if (nameHit) return nameHit;
   let dot = base.lastIndexOf(".");
-  while (dot !== -1) {
+  while (dot >= 0) {
     const ext = base.slice(dot + 1);
     const extHit = (light ? SETI_LIGHT_FILE_EXTS[ext] : undefined) ?? SETI_FILE_EXTS[ext];
     if (extHit) return extHit;
+    // A leading dot (`.coverage`, `.env`) is not a separator: looking up a
+    // dot before index 0 clamps to 0 and would loop on the same dot forever.
+    if (dot === 0) break;
     dot = base.lastIndexOf(".", dot - 1);
   }
   return SETI_DEFAULT_ICON;
@@ -259,21 +296,25 @@ export class Files {
     subscribe(() => {
       const attachments = getState().attachments;
       const existingPaths = new Set<string>();
+      let changed = false;
       this.input.querySelectorAll('[data-attach]').forEach(el => {
         const path = el.getAttribute('data-path');
         if (path) {
-          if (attachments.some(a => a.path === path)) {
-            existingPaths.add(path);
+          const key = attachmentPathKey(path);
+          if (attachments.some(a => attachmentPathKey(a.path) === key) && !existingPaths.has(key)) {
+            existingPaths.add(key);
           } else {
-            el.remove();
+            removeChipWithSeparator(el);
+            changed = true;
           }
         }
       });
       const toAdd: AttachmentMeta[] = [];
       for (const a of attachments) {
-        if (!existingPaths.has(a.path)) {
-          toAdd.push(a);
-        }
+        const key = attachmentPathKey(a.path || "");
+        if (key && existingPaths.has(key)) continue;
+        if (key) existingPaths.add(key);
+        toAdd.push(a);
       }
       if (toAdd.length > 0) {
         const frag = document.createDocumentFragment();
@@ -282,6 +323,7 @@ export class Files {
         }
         this.input.appendChild(frag);
         this.input.appendChild(document.createTextNode(""));
+        changed = true;
         if ((window as any).lucide) {
           (window as any).lucide.createIcons({ nodes: [this.input] });
         }
@@ -291,6 +333,10 @@ export class Files {
       // and brings it back when the last chip is removed.  Hiding it only on
       // insert left it gone forever after a chip delete.
       (window as any).__app?.updatePlaceholder?.();
+      if (changed) {
+        pruneChipSeparators(this.input);
+        (window as any).__app?.persistComposerDraft?.();
+      }
     }, ["attachments"]);
   }
 
@@ -400,20 +446,34 @@ export class Files {
     }
   };
 
-  /** Opens the native file picker and reads the selected files. */
-  async promptForFiles(): Promise<void> {
+  /** Opens the native attachment picker immediately and attaches whatever the
+   *  OS returns — files or directories — through the shared readPaths flow. */
+  async promptForAttachments(): Promise<void> {
     if (!window.electronAPI) return;
-    const paths = await window.electronAPI.pickFiles();
+    const paths = await window.electronAPI.pickAttachments();
     if (paths.length === 0) return;
     await this.readPaths(paths);
   }
 
-  /** Opens the native folder picker and attaches the chosen directory. */
-  async promptForFolder(): Promise<void> {
-    if (!window.electronAPI) return;
-    const dirPath = await window.electronAPI.pickDirectory();
-    if (!dirPath) return;
-    await this.readDirectory(dirPath);
+  /**
+   * Attaches one absolute path picked from the workspace attachment browser.
+   *
+   * Directories are attached as directory attachments; files go through the
+   * same single-file size guard as drag/drop and the native picker
+   * (``MAX_SINGLE_SIZE``). Returns ``"too_large"`` when the file exceeds the
+   * limit so the caller can surface feedback instead of failing silently.
+   */
+  async attachWorkspacePath(targetPath: string): Promise<"attached" | "too_large" | "failed"> {
+    const api = window.electronAPI;
+    if (!api || !targetPath) return "failed";
+    const stat = await api.statFile(targetPath);
+    if (!stat) return "failed";
+    if (stat.isDirectory) {
+      return (await this.readDirectory(targetPath)) ? "attached" : "failed";
+    }
+    if (stat.size > MAX_SINGLE_SIZE) return "too_large";
+    await this.readPaths([targetPath]);
+    return "attached";
   }
 
   /** Reads dropped File objects.  OS folders surface as zero-byte `File`
@@ -446,8 +506,8 @@ export class Files {
       } as AttachmentMeta;
     }, BATCH_SIZE);
     if (attachments.length === 0) return;
-    addAttachments(attachments);
-    this.batchInsertChips(attachments);
+    const attached = addAttachments(attachments);
+    if (attached.length > 0) this.batchInsertChips(attached);
   }
 
   /** Reads files and folders from absolute paths via the Electron bridge. */
@@ -491,16 +551,16 @@ export class Files {
     }, BATCH_SIZE);
     const valid = [...dirAtts, ...fileAtts.filter(a => a !== null) as AttachmentMeta[]];
     if (valid.length === 0) return;
-    addAttachments(valid);
-    this.batchInsertChips(valid);
+    const added = addAttachments(valid);
+    if (added.length > 0) this.batchInsertChips(added);
   }
 
   /** Attaches a directory (represented as a special attachment) to the composer. */
-  async readDirectory(dirPath: string): Promise<void> {
+  async readDirectory(dirPath: string): Promise<boolean> {
     const api = window.electronAPI;
-    if (!api) return;
+    if (!api) return false;
     const result = await api.readDirectory(dirPath);
-    if (!result) return;
+    if (!result) return false;
     const att: AttachmentMeta = {
       name: result.name,
       path: result.path,
@@ -509,8 +569,9 @@ export class Files {
       size: 0,
       is_binary: false,
     };
-    addAttachments([att]);
-    this.batchInsertChips([att]);
+    const attached = addAttachments([att]);
+    if (attached.length > 0) this.batchInsertChips(attached);
+    return true;
   }
 
   private fileToBase64(file: File): Promise<string> {
@@ -530,10 +591,11 @@ export class Files {
       const fragChips = attachments.map((a) => this.makeChip(a));
       // Inserts at the caret (or appends) with a trailing separator space so
       // the caret stays off the chip border — see ui/chip.ts.
-      insertChipsAtCaret(this.input, fragChips);
+      insertChips(this.input, fragChips, { placement: "caret" });
       if ((window as any).lucide) {
         (window as any).lucide.createIcons({ nodes: [this.input] });
       }
+      (window as any).__app?.persistComposerDraft?.();
     } catch (e) {
       console.error("[Files] batchInsertChips error:", e);
     }
@@ -567,9 +629,9 @@ export function buildAttachChip(att: AttachmentMeta): HTMLSpanElement {
   // a byte size next to the name is noise.  Terminal chips keep their captured
   // line count, which is the one thing the name cannot convey.
   const summary = isTerminal ? t("files.lineSummary", { count: att.size }) : "";
-  const iconHtml = icon.startsWith("data:")
+  const iconHtml = icon
     ? chipIconHtml(undefined, icon)
-    : chipIconHtml(icon);
+    : chipIconHtml("paperclip");
   const summaryHtml = summary ? `<span class="mode-card-summary">${summary}</span>` : "";
   chip.innerHTML = `${iconHtml}<span class="mode-card-label">${label}</span>${summaryHtml}`;
 
@@ -597,31 +659,54 @@ export function restoreComposerWithChips(
   input.textContent = "";
   const frag = document.createDocumentFragment();
   const atts: AttachmentMeta[] = [];
+  const restoredPaths = new Set<string>();
   const consumed = new Set<number>();
   let last = 0;
-  ATTACH_PLACEHOLDER_RE.lastIndex = 0;
+  const chipRe = /<attach\s+n="([^"]*)"(?:\s+c="\d+")?\s*\/>|<command>([^<]+)<\/command>/g;
   let m: RegExpExecArray | null;
-  while ((m = ATTACH_PLACEHOLDER_RE.exec(text)) !== null) {
+  while ((m = chipRe.exec(text)) !== null) {
     if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
-    const name = decodeAttachName(m[1]);
-    const idx = refs ? refs.findIndex((r, i) => !consumed.has(i) && r.name === name) : -1;
-    const ref = idx >= 0 ? refs![idx] : undefined;
-    if (ref && ref.path && ref.mime_type !== "text/x-terminal") {
-      consumed.add(idx);
-      const att: AttachmentMeta = {
-        name: ref.name,
-        path: ref.path,
-        content: "",
-        mime_type: ref.mime_type || "",
-        size: ref.size,
-        is_binary: false,
-      };
-      atts.push(att);
-      frag.appendChild(buildAttachChip(att));
+    if (m[2]) {
+      // Command/resource chip: rebuild at the exact inline position it was
+      // sent from, using the same catalog/resource resolver as the composer.
+      const id = m[2];
+      const app = (window as any).__app;
+      const cmd = app?.resolveCommandChipMeta?.(id);
+      const chip = buildChip({
+        className: "command-chip",
+        attrs: { "data-command": id },
+        icon: cmd?.icon || "wand-2",
+        label: cmd?.title || id,
+      });
+      wireChipClose(chip, () => app?.deactivateCommandChip?.(chip));
+      frag.appendChild(chip);
+      frag.appendChild(document.createTextNode(" "));
     } else {
-      // No restorable reference (terminal chip or refs unavailable): keep
-      // the placeholder as literal text so nothing disappears.
-      frag.appendChild(document.createTextNode(m[0]));
+      const name = decodeAttachName(m[1]);
+      const idx = refs ? refs.findIndex((r, i) => !consumed.has(i) && r.name === name) : -1;
+      const ref = idx >= 0 ? refs![idx] : undefined;
+      if (ref && ref.path && ref.mime_type !== "text/x-terminal") {
+        consumed.add(idx);
+        const pathKey = attachmentPathKey(ref.path);
+        // Duplicate placeholder for the same path: one chip is enough.
+        if (!restoredPaths.has(pathKey)) {
+          restoredPaths.add(pathKey);
+          const att: AttachmentMeta = {
+            name: ref.name,
+            path: ref.path,
+            content: "",
+            mime_type: ref.mime_type || "",
+            size: ref.size,
+            is_binary: false,
+          };
+          atts.push(att);
+          frag.appendChild(buildAttachChip(att));
+        }
+      } else {
+        // No restorable reference (terminal chip or refs unavailable): keep
+        // the placeholder as literal text so nothing disappears.
+        frag.appendChild(document.createTextNode(m[0]));
+      }
     }
     last = m.index + m[0].length;
   }
@@ -632,4 +717,6 @@ export function restoreComposerWithChips(
   // silently carry the stale attachment again.
   clearAttachments();
   if (atts.length > 0) addAttachments(atts);
+  // Restored prompt-bearing command chips must resync the backend slot.
+  (window as any).__app?.syncActiveCommands?.();
 }

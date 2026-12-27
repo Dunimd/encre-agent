@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -52,7 +53,7 @@ sys.path.insert(0, str(HARNESS_ROOT))
 # Keep every test isolated from the developer's real data directory.
 _TEST_DATA_DIR = Path(
     os.environ.get("ENCRE_TEST_DATA_DIR")
-    or (Path(os.environ.get("TEMP", "/tmp")) / "encre-harness-tests")
+    or tempfile.mkdtemp(prefix="encre-harness-tests-")
 )
 _TEST_DATA_DIR.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("ENCRE_DATA_DIR", str(_TEST_DATA_DIR))
@@ -90,7 +91,8 @@ class DiskStore:
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _path(self, key: str) -> Path:
-        return self.root / str(key).replace("\\", "/").lstrip("/")
+        p = Path(str(key).replace("\\", "/"))
+        return p if p.is_absolute() else self.root / p
 
     # ---- key/value -----------------------------------------------------
 

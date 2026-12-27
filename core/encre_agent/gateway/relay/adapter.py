@@ -560,8 +560,7 @@ class RelayAdapter(BasePlatformAdapter):
             that fronts a specific platform decodes it into a
             :class:`MessageEvent` and calls ``handle_message`` itself.
         """
-        logger.info("[relay] passthrough forward: platform=%s method=%s",
-                    forward.get("platform"), forward.get("method"))
+        logger.info("[relay] passthrough forward: platform=%s method=%s", forward.get("platform"), forward.get("method"))
         # Subclasses/connectors decode platform-specific bodies; the base
         # implementation logs and drops, since decoding is platform-specific.
 

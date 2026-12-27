@@ -4,7 +4,7 @@ Provides a systematic, multi-angle web-research methodology to replace single su
 
 ## What it does
 
-The skill runs a four-phase research methodology instead of one-off `WebSearch` calls:
+The skill runs a four-phase research methodology instead of one-off `web_search` calls:
 
 1. **Broad exploration** — survey the main topic, identify key subtopics/themes/angles, and map the territory (perspectives, stakeholders).
 2. **Deep dive** — targeted queries per dimension, multiple keyword phrasings, `web_fetch` important sources in full, and follow cited references.
@@ -15,7 +15,7 @@ It also enforces cross-validation rules: a claim is credible only when confirmed
 
 ## How to use
 
-Trigger it on "what is X", "explain X", "compare X and Y", "research X", or "investigate X" queries, and load it **before** any content-generation task (presentations, frontend design, articles/reports, videos). Always check `<current_date>` before forming queries, and never generate content from general knowledge alone — a single search is never enough.
+Trigger it on "what is X", "explain X", "compare X and Y", "research X", or "investigate X" queries, and load it **before** any content-generation task (presentations, frontend design, articles/reports, videos). Always check the **Current Date** block in the system context before forming time-sensitive queries, and never generate content from general knowledge alone — a single search is never enough.
 
 ## Configuration
 
@@ -23,4 +23,4 @@ None required.
 
 ## Requirements
 
-Bundled with Encre Agent; uses the agent's web search and `web_fetch` tools.
+Bundled with Encre Agent; uses the built-in `web_search` and `web_fetch` tools. If those tools are unavailable, the skill requires reporting the failure rather than fabricating results.

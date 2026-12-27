@@ -34,6 +34,8 @@ import { isDemoMode, demoItemName } from "../features/demo_mode.js";
 import { t } from "../features/i18n.js";
 import { Dialog } from "../ui/dialog.js";
 import { openConnectorAuth, type ConnectorAuthConfigStage } from "../ui/connector_auth.js";
+import type { FieldValidationRule, FieldValidationRules } from "../ui/form_validation.js";
+import { connectorPluginPermissions } from "../ui/plugin_permissions.js";
 import { platformIconHtml, overlayGlyphSvg } from "../ui/icons.js";
 import { modelFormRow, modelFormLabel } from "../ui/primitives.js";
 import {
@@ -44,6 +46,64 @@ import {
   serializeTargetModelSelection,
 } from "./model-selection.js";
 
+type AdapterFieldDef = {
+  key: string;
+  labelKey: string;
+  type: "text" | "password" | "number" | "textarea";
+  placeholderKey?: string;
+};
+
+/** Per-field format checks passed to the shared form validation layer; each
+ *  adapter field validates according to its own key/placeholder semantics. */
+function connectorFieldRules(fields: AdapterFieldDef[]): FieldValidationRules {
+  const rules: FieldValidationRules = {};
+  for (const f of fields) {
+    const key = f.key.toLowerCase();
+    const ph = (f.placeholderKey || "").toLowerCase();
+    const label = (f.labelKey || "").toLowerCase();
+    let validate: FieldValidationRule["validate"];
+    if (key === "port" || key.endsWith("_port") || ph.includes("port") || f.type === "number") {
+      validate = (value) => {
+        if (!/^\d+$/.test(value)) return t("common.invalidPort");
+        const n = Number(value);
+        return n >= 1 && n <= 65535 ? null : t("common.invalidPort");
+      };
+    } else if (ph.includes("serviceaccount") || key.includes("json")) {
+      validate = (value) => {
+        try {
+          const parsed = JSON.parse(value);
+          return parsed && typeof parsed === "object" ? null : t("common.invalidJson");
+        } catch {
+          return t("common.invalidJson");
+        }
+      };
+    } else if (ph.includes("emailaddress") || key === "address") {
+      validate = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ? null : t("common.invalidEmail");
+    } else if (ph.includes("url") || label.includes("url") || label.includes("homeserver")) {
+      validate = (value) => {
+        try {
+          const u = new URL(value);
+          return ["http:", "https:", "ws:", "wss:"].includes(u.protocol) && !!u.hostname
+            ? null
+            : t("common.invalidUrl");
+        } catch {
+          return t("common.invalidUrl");
+        }
+      };
+    } else if (ph.includes("host") || key === "server") {
+      validate = (value) => /^(?=.{1,253}$)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/.test(value)
+        ? null
+        : t("common.invalidHost");
+    } else if (ph.includes("phone") || key.includes("phone")) {
+      validate = (value) => /^\+?[0-9]{6,15}$/.test(value) ? null : t("common.invalidPhone");
+    } else if (key === "listen_path" || ph.includes("listenpath")) {
+      validate = (value) => /^\/\S*$/.test(value) ? null : t("common.invalidPath");
+    }
+    if (validate) rules[f.key] = { validate };
+  }
+  return rules;
+}
+
 export function showAdapterConfigDialogImpl(this: any, defId: string): void {
   const adapterInfo = (getState().gatewayStatus?.adapters ?? []).find(a => a.name === defId);
   const configured = !!adapterInfo?.connected
@@ -51,8 +111,8 @@ export function showAdapterConfigDialogImpl(this: any, defId: string): void {
       .some(k => k.startsWith(`adapter_${defId}_`)
         && !!(getState().settings as unknown as Record<string, string>)[k]);
   const uiGate = ((adapterInfo?.ui ?? {}) as {
-    name?: string; desc?: string; qr?: boolean;
-    auth?: { title?: string; desc?: string; cta?: string; permissions?: { icon: string; label?: string; labelKey?: string; desc?: string; descKey?: string }[] };
+    name?: string;
+    qr?: boolean;
     fields?: { key: string; labelKey: string; type: "text" | "password" | "number" | "textarea"; placeholderKey?: string }[];
   });
   const connectorName = isDemoMode() ? demoItemName("Connector", defId) : (uiGate.name || defId);
@@ -66,16 +126,21 @@ export function showAdapterConfigDialogImpl(this: any, defId: string): void {
   authHandle = openConnectorAuth({
     connectorName,
     connectorIconHtml: platformIconHtml(defId, 34),
-    title: uiGate.auth?.title,
-    desc: uiGate.auth?.desc ?? uiGate.desc ?? "",
     // The permission list belongs to the ENTRY preview only: configured
-    // connectors go straight to editing, so no rows are needed there.
-    permissions: configured ? [] : (uiGate.auth?.permissions ?? []),
-    cta: uiGate.auth?.cta,
+    // connectors go straight to editing, so no rows are needed there.  The
+    // rows come from the IM connector plugin's manifest permissions through
+    // the shared plugin vocabulary (default registration permission omitted).
+    permissions: configured
+      ? []
+      : connectorPluginPermissions("im", defId).map((p) => ({
+          icon: p.icon,
+          labelKey: p.labelKey,
+          label: p.labelKey ? undefined : p.id,
+        })),
     host: this._editorHost() ?? undefined,
     startAtConfig: configured,
     config: this._adapterConfigStage(defId, () => authHandle?.close),
-    onCancel: () => { this._cleanupQrStage(); this.renderGateway(); },
+    onCancel: () => { this._cleanupQrStage(); },
   });
 }
 
@@ -113,7 +178,7 @@ export function qrAreaHtmlImpl(this: any, defId: string): string {
 export function adapterFieldRowsHtmlImpl(
   this: any,
   defId: string,
-  fields: { key: string; labelKey: string; type: "text" | "password" | "number" | "textarea"; placeholderKey?: string }[],
+  fields: AdapterFieldDef[],
 ): string {
   const s = getState().settings;
   let bodyHtml = "";
@@ -186,7 +251,7 @@ export function cleanupQrStageImpl(this: any): void {
 export function adapterConfigStageImpl(this: any, defId: string, getClose?: () => (() => void) | undefined): ConnectorAuthConfigStage {
   const ui = ((getState().gatewayStatus?.adapters ?? []).find(a => a.name === defId)?.ui ?? {}) as {
     name?: string; desc?: string; qr?: boolean;
-    fields?: { key: string; labelKey: string; type: "text" | "password" | "number" | "textarea"; placeholderKey?: string }[];
+    fields?: AdapterFieldDef[];
   };
   const isQr = ui.qr === true;
   const s = getState().settings;
@@ -208,15 +273,14 @@ export function adapterConfigStageImpl(this: any, defId: string, getClose?: () =
     if (qrConnected) {
       const appIdRaw = (s[`adapter_${defId}_app_id` as keyof typeof s] as string) ?? "";
       const appId = defId === "weixin"
-        ? (appIdRaw || (s["adapter_weixin_account_id" as keyof typeof s] as string) || "")
+        ? ((s["adapter_weixin_account_id" as keyof typeof s] as string) ?? "")
         : defId === "wecom"
           ? ((s["adapter_wecom_bot_id" as keyof typeof s] as string) ?? "")
           : appIdRaw;
       const secretKey = defId === "weixin" ? "token" : defId === "wecom" ? "secret" : "client_secret";
       const secret = (s[`adapter_${defId}_${secretKey}` as keyof typeof s] as string) ?? "";
       const apiUrl = defId === "weixin"
-        ? ((s["adapter_weixin_api_url" as keyof typeof s] as string)
-          || (s["adapter_weixin_base_url" as keyof typeof s] as string) || "")
+        ? ((s["adapter_weixin_base_url" as keyof typeof s] as string) ?? "")
         : "";
       const secretLabel = defId === "weixin"
         ? tFn("settings.fieldToken")
@@ -227,9 +291,10 @@ export function adapterConfigStageImpl(this: any, defId: string, getClose?: () =
           <input type="text" class="model-form-input" value="${this.esc(apiUrl)}" readonly style="user-select:none;-webkit-user-select:none" />
         `, ` style="user-select:none;-webkit-user-select:none"`)}
         ` : "";
-      // Read-only credential rows (QR bind already filled them) + model
-      // selection; the Save button becomes the danger Unbind action.
-      const html = `
+      // Read-only credential rows (QR bind already filled them); the model
+      // selection lives on config page 2.  Page 1's primary action advances;
+      // Save (danger Unbind) lives on the final page.
+      const credentialsHtml = `
         ${modelFormRow(`${modelFormLabel("")}${appIdLabel}</label>
           <input type="text" class="model-form-input" value="${this.esc(appId)}" readonly style="user-select:none;-webkit-user-select:none" />
         `, ` style="user-select:none;-webkit-user-select:none"`)}
@@ -240,9 +305,11 @@ export function adapterConfigStageImpl(this: any, defId: string, getClose?: () =
               <i data-lucide="eye"></i>
             </button>
           </div>
-        `, ` style="user-select:none;-webkit-user-select:none"`)}${apiUrlRow}${modelSectionHtml()}`;
+        `, ` style="user-select:none;-webkit-user-select:none"`)}${apiUrlRow}`;
+      const modelHtml = modelSectionHtml();
       return {
-        html,
+        html: credentialsHtml,
+        ...(modelHtml ? { secondPage: { html: modelHtml } } : {}),
         showSave: true,
         saveLabel: tFn("settings.wechatUnbind"),
         saveDanger: true,
@@ -273,8 +340,11 @@ export function adapterConfigStageImpl(this: any, defId: string, getClose?: () =
   const manualConfigured = !!((getState().gatewayStatus?.adapters ?? []).find(a => a.name === defId)?.connected)
     || Object.keys(getState().settings as Record<string, unknown>)
       .some(k => k.startsWith(`adapter_${defId}_`) && !!(getState().settings as Record<string, unknown>)[k]);
+  const manualModelHtml = modelSectionHtml();
   return {
-    html: this._adapterFieldRowsHtml(defId, ui.fields ?? []) + modelSectionHtml(),
+    html: this._adapterFieldRowsHtml(defId, ui.fields ?? []),
+    ...(manualModelHtml ? { secondPage: { html: manualModelHtml } } : {}),
+    fieldRules: connectorFieldRules(ui.fields ?? []),
     showSave: true,
     onMount: (root) => { this._bindEyeToggles(root); bindModelSelection(root); },
     ...(manualConfigured ? {
@@ -325,9 +395,10 @@ export function adapterConfigStageImpl(this: any, defId: string, getClose?: () =
 export function adapterUnbindKeysImpl(this: any, defId: string): Record<string, any> {
   if (defId === "weixin") {
     return {
-      adapter_weixin_enabled: false, adapter_weixin_app_id: "",
-      adapter_weixin_token: "", adapter_weixin_api_url: "",
-      adapter_weixin_account_id: "", adapter_weixin_base_url: "",
+      adapter_weixin_enabled: false,
+      adapter_weixin_token: "",
+      adapter_weixin_account_id: "",
+      adapter_weixin_base_url: "",
     };
   }
   if (defId === "wecom") {

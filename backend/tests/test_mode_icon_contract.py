@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from encre.session_modes import SESSION_MODES
 from encre.slash_commands import (
     BUILTIN_SLASH_COMMANDS,
     CommandSource,
@@ -37,38 +38,31 @@ TS = ROOT / "desktop" / "renderer" / "src" / "ui" / "slash-commands.ts"
 CSS = ROOT / "desktop" / "renderer" / "styles.css"
 STYLE_DIR = ROOT / "desktop" / "renderer" / "styles"
 PY = ROOT / "harness" / "encre" / "slash_commands.py"
+MODES_PY = ROOT / "harness" / "encre" / "session_modes.py"
+MODES_TS = ROOT / "desktop" / "renderer" / "src" / "ui" / "session-modes.ts"
 
 EXPECTED = {"goal": "mode-goal", "spec": "mode-plan"}
 
 
-def _frontend_icon(source: str, command_id: str) -> str:
-    """Read one builtin's icon from the TypeScript source without a regex.
-
-    Uses positional string searches so the lookup is escape-safe regardless
-    of how the command literal is laid out.
-
-    Args:
-        source: the raw TypeScript source of the slash-commands file.
-        command_id: the builtin command id whose icon to extract.
-
-    Returns:
-        str: the icon identifier for that command.
-    """
-    start = source.index(f'id: "{command_id}"')
-    icon_at = source.index('icon: "', start) + len('icon: "')
-    return source[icon_at:source.index('"', icon_at)]
-
-
-def test_backend_builtin_mode_icons() -> None:
-    icons = {c.name: c.icon for c in BUILTIN_SLASH_COMMANDS}
+def test_backend_session_mode_icons_are_separate_from_commands() -> None:
+    modes = {m.name: m.icon for m in SESSION_MODES}
     for name, icon in EXPECTED.items():
-        assert icons[name] == icon
+        assert modes[name] == icon
+    command_names = {c.name for c in BUILTIN_SLASH_COMMANDS}
+    assert not (set(EXPECTED) & command_names)
 
 
-def test_frontend_builtin_mode_icons_match_backend() -> None:
+def test_frontend_uses_unified_backend_catalogue() -> None:
+    """The renderer must not ship a second builtin command table."""
     source = TS.read_text(encoding="utf-8")
-    for name, icon in EXPECTED.items():
-        assert _frontend_icon(source, name) == icon
+    assert "const BUILTIN_SLASH_COMMANDS" not in source
+    assert "applyUnifiedCommands" in source
+    assert "applyServerCommands" not in source
+    assert "applyProjectCommands" not in source
+    assert "DESKTOP_UNSUPPORTED" not in source
+    assert "sessionMode" not in source
+    assert "sessionMode" not in MODES_TS.read_text(encoding="utf-8").replace("ServerSessionMode", "")
+    assert "Goal and Spec are persistent session modes, not slash commands" in MODES_TS.read_text(encoding="utf-8")
 
 
 def test_server_merge_preserves_icons() -> None:
@@ -79,24 +73,34 @@ def test_server_merge_preserves_icons() -> None:
 
 
 def test_builtin_mode_names_are_reserved() -> None:
-    ts = TS.read_text(encoding="utf-8")
     py = PY.read_text(encoding="utf-8")
-    assert "RESERVED_MODE_IDS" in ts
-    assert "_RESERVED_MODE_NAMES" in py
+    assert "_RESERVED_COMMAND_NAMES" in py
+    assert "is_builtin_command_name" in py
 
     registry = EncreCommandRegistry()
     registry.register(SlashCommandDef(
         name="goal",
         title="Hijack",
         description="",
-        kind="action",
         icon="wand-2",
         source=CommandSource.USER,
     ))
     current = registry.lookup("goal")
-    assert current is not None
-    assert current.source is CommandSource.BUNDLED
-    assert current.icon == "mode-goal"
+    assert current is None
+
+
+def test_unified_catalogue_holds_core_and_product_commands() -> None:
+    from encre_agent.slash_commands import PRODUCT_SLASH_COMMANDS, unified_command_defs
+
+    defs = {c["name"]: c for c in unified_command_defs(EncreCommandRegistry())}
+    for name in ("steer", "stop", "compact", "approve", "deny", "init"):
+        assert defs[name]["layer"] == "core"
+    assert not (set(EXPECTED) & set(defs))
+    for command in PRODUCT_SLASH_COMMANDS:
+        assert defs[command.name]["layer"] == "product"
+    assert set(c.name for c in PRODUCT_SLASH_COMMANDS) == {
+        "new", "sessions", "resume", "clear", "model", "status", "help",
+    }
 
 
 def test_styles_key_accents_to_goal_not_plan() -> None:
@@ -144,31 +148,29 @@ def test_state_machine_resume_is_synthetic() -> None:
     assert "addUserMessage(" not in body.split("startAssistantMessage")[0]
 
 
-def test_mode_activation_is_a_draft_chip_not_a_dock_bar() -> None:
-    """Selecting a mode before sending shows ONLY the composer chip.
+def test_slash_commands_are_commands_with_a_draft_chip_not_a_dock_bar() -> None:
+    """Session modes live outside the slash-command catalogue and chips.
 
-    The persistent dock bar is for a mode that was actually sent, so the
-    activation path must not persist the mode or create a machine entry.
+    Goal/Spec activate through the dedicated mode layer; selecting one before
+    sending shows only the composer mode chip and must not persist or create a
+    machine entry.
     """
     app = (ROOT / "desktop" / "renderer" / "src" / "app.ts").read_text(encoding="utf-8")
-    start = app.index("if (cmd.kind === \"mode\") {")
-    end = app.index("} else if (cmd.kind === \"action\") {", start)
+    start = app.index("private insertModeCommandChip(")
+    end = app.index("private removeModeCommandChip", start)
     body = app[start:end]
-    assert "insertModeChip(cmd.id" in body
+    assert "findSessionMode(mode)" in body
+    assert "SLASH_COMMANDS" not in body
     assert "setConfirmedMode" not in body
     assert 'type: "set_mode"' not in body
-    assert "_persistentMode = cmd.id" not in body
+    assert "_persistentMode = mode" not in body
     assert "refreshDocks()" not in body
 
 
 def test_sending_the_mode_shows_the_dock_bar() -> None:
-    """The bar appears when the mode leaves the composer, not before.
-
-    Sending the mode is what persists it and refreshes the dock; merely
-    selecting it in the composer must not show the bar.
-    """
+    """The bar appears when the mode leaves the composer, not before."""
     app = (ROOT / "desktop" / "renderer" / "src" / "app.ts").read_text(encoding="utf-8")
-    start = app.index("const _cmd = SLASH_COMMANDS.find(c => c.id === sendMode);")
+    start = app.index("const _mode = findSessionMode(sendMode);")
     end = app.index("\n    }", start)
     body = app[start:end]
     assert "setConfirmedMode(sendMode" in body

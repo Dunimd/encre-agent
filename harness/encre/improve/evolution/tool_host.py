@@ -46,14 +46,13 @@ every call:
 
 Shortcut (``.lnk``) resolution is hosted here too: the environment observer
 tracks Recent-shortcut *names*, and an inspection needs the target path.
-The resolution is stdlib COM via ctypes (no new dependency) and degrades to
+The resolution delegates to :mod:`encre.capabilities.os_probe` and degrades to
 "" when it cannot resolve -- a guess is never read.
 """
 
 from __future__ import annotations
 
 import asyncio
-import os
 import time
 from typing import Any
 
@@ -98,68 +97,20 @@ def _evolution_config() -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Windows shortcut resolution (stdlib COM via ctypes; no new dependency)
+# Windows shortcut resolution (delegates to the single OS-probe seam)
 # ---------------------------------------------------------------------------
 
 def resolve_lnk_target(lnk_path: str) -> str:
     """Resolve a Windows ``.lnk`` shortcut to its target path ("" on failure).
 
-    Uses the shell's IShellLink COM interface through ctypes -- the same
-    mechanism Explorer itself uses.  Any failure (non-Windows, missing
-    interface, dangling target) degrades to an empty string: the caller
-    treats an unresolvable shortcut as uninspectable instead of guessing.
+    Thin alias over :func:`encre.capabilities.os_probe.resolve_shortcut_target`
+    -- the capability seam owns the COM implementation; any failure degrades to
+    an empty string so the caller treats an unresolvable shortcut as
+    uninspectable instead of guessing.
     """
-    import sys
+    from encre.capabilities.os_probe import resolve_shortcut_target
 
-    if sys.platform != "win32":
-        return ""
-    try:
-        import ctypes
-        from ctypes import wintypes
-
-        CLSID_ShellLink = ctypes.c_wchar_p("{00021401-0000-0000-C000-000000000046}")
-        IID_IShellLinkW = ctypes.c_wchar_p("{000214F9-0000-0000-C000-000000000046}")
-        ole32 = ctypes.windll.ole32
-        ole32.CoInitialize(None)
-        punk = ctypes.c_void_p()
-        try:
-            hr = ole32.CoCreateInstance(
-                ctypes.byref(CLSID_ShellLink),
-                None,
-                1,  # CLSCTX_INPROC_SERVER
-                ctypes.byref(IID_IShellLinkW),
-                ctypes.byref(punk),
-            )
-            if hr != 0 or not punk:
-                return ""
-            # Read IShellLinkW::GetPath (vtable slot 3, after QueryInterface /
-            # AddRef / Release) straight from the object's vtable: fFlags =
-            # SLGP_RAWPATH(4) yields the raw target path.
-            vtbl = ctypes.cast(
-                ctypes.cast(punk, ctypes.POINTER(ctypes.c_void_p)).contents,
-                ctypes.POINTER(ctypes.c_void_p),
-            )
-            GetPathFn = ctypes.WINFUNCTYPE(
-                wintypes.HRESULT,
-                ctypes.c_void_p,
-                wintypes.LPWSTR,
-                ctypes.c_int,
-                ctypes.c_void_p,
-                wintypes.DWORD,
-            )(vtbl[3])
-            buf = ctypes.create_unicode_buffer(1024)
-            if GetPathFn(punk, buf, 1024, None, 4) != 0:
-                return ""
-            target = str(buf.value or "").strip()
-            return target if (target and os.path.isfile(target)) else ""
-        finally:
-            try:
-                ole32.CoUninitialize()
-            except Exception:
-                logger.debug("exception suppressed", exc_info=True)
-    except Exception:
-        logger.debug("[evolution.tool_host] lnk resolution failed", exc_info=True)
-        return ""
+    return resolve_shortcut_target(lnk_path)
 
 
 # ---------------------------------------------------------------------------

@@ -54,7 +54,7 @@ Constant groups:
 * Message length and deduplication windows.
 * QQ Bot wire codes (:const:`MSG_TYPE_*`, :const:`MEDIA_TYPE_*`).
 
-Reference: https://bot.q.qq.com/wiki/develop/api-v2/
+Reference: https://bot.qq.com/wiki/develop/api-v2/
 """
 
 import os
@@ -81,12 +81,12 @@ PORTAL_HOST = os.getenv("QQ_PORTAL_HOST", "q.qq.com")
 # REST API v2 base URL. Every authenticated endpoint the adapter calls is a
 # path relative to this origin, so it is composed in
 # :meth:`ea_connector_qqbot.adapter.QQAdapter._api_request`.
-API_BASE = "https://api.sgroup.qq.com"
+API_BASE = "https://api.bot.qq.com"
 
 # OAuth2 client-credentials endpoint. Exchanges appId + clientSecret for a
 # short-lived access_token; the response is cached and refreshed by
 # :meth:`ea_connector_qqbot.adapter.QQAdapter._ensure_token`.
-TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken"
+TOKEN_URL = "https://api.bot.qq.com/app/getAppAccessToken"
 
 # Gateway discovery path. A GET against ``API_BASE + GATEWAY_URL_PATH``
 # returns the WebSocket URL the adapter must connect to next.
@@ -100,10 +100,7 @@ ONBOARD_POLL_PATH = "/lite/poll_bind_result"
 # The ``source=encre`` query parameter tags the scan as originating from
 # Encre, which lets the portal distinguish Encre traffic from other QQ bot
 # clients in its own telemetry.
-QR_URL_TEMPLATE = (
-    "https://q.qq.com/qqbot/openclaw/connect.html"
-    "?task_id={task_id}&_wv=2&source=encre"
-)
+QR_URL_TEMPLATE = "https://q.qq.com/qqbot/openclaw/connect.html?task_id={task_id}&_wv=2&source=encre"
 
 # ---------------------------------------------------------------------------
 # Timeouts and retry tuning
@@ -176,10 +173,10 @@ DEDUP_CONTENT_WINDOW_SECONDS = 5
 # Outbound ``msg_type`` discriminators from the QQ Bot v2 message schema.
 # The adapter always sends MSG_TYPE_TEXT for chat content and uses the
 # other codes only for media and typing indicators.
-MSG_TYPE_TEXT = 0         # Plain text message
-MSG_TYPE_MARKDOWN = 2     # QQ markdown message (rich formatting)
-MSG_TYPE_MEDIA = 7        # RichMedia message (image/video/voice/file with file_info)
-MSG_TYPE_INPUT_NOTIFY = 6 # Typing indicator (input_notify)
+MSG_TYPE_TEXT = 0  # Plain text message
+MSG_TYPE_MARKDOWN = 2  # QQ markdown message (rich formatting)
+MSG_TYPE_MEDIA = 7  # RichMedia message (image/video/voice/file with file_info)
+MSG_TYPE_INPUT_NOTIFY = 6  # Typing indicator (input_notify)
 
 # ---------------------------------------------------------------------------
 # QQ Bot file media types (file_type field of upload requests)
@@ -187,7 +184,7 @@ MSG_TYPE_INPUT_NOTIFY = 6 # Typing indicator (input_notify)
 
 # Outbound ``file_type`` discriminators accepted by the upload endpoints.
 # Values are threaded through _send_media from the caller-facing helpers.
-MEDIA_TYPE_IMAGE = 1      # Image file (jpg, png, gif, etc.)
-MEDIA_TYPE_VIDEO = 2      # Video file (mp4, mov, etc.)
-MEDIA_TYPE_VOICE = 3      # Voice file (silk, amr, wav, etc.)
-MEDIA_TYPE_FILE = 4       # Generic file (doc, zip, pdf, etc.)
+MEDIA_TYPE_IMAGE = 1  # Image file (jpg, png, gif, etc.)
+MEDIA_TYPE_VIDEO = 2  # Video file (mp4, mov, etc.)
+MEDIA_TYPE_VOICE = 3  # Voice file (silk, amr, wav, etc.)
+MEDIA_TYPE_FILE = 4  # Generic file (doc, zip, pdf, etc.)

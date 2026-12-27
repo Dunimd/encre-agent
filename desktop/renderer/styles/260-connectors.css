@@ -1,9 +1,8 @@
 /* ── Unified connector authorization preview (DEMO) ───────────────
    ONE skeleton for EVERY connector, hardcoded once: icon pair with a
-   flowing link animation, headline, description, permission rows, one
-   full-width CTA and the privacy footer.  Connectors contribute DATA
-   only (name/description/permissions/copy) · the layout can never
-   fork per adapter. */
+   flowing link animation, headline, permission list, one full-width CTA
+   and the privacy footer.  Connectors contribute DATA only
+   (name/permissions/copy) · the layout can never fork per adapter. */
 .connector-auth-overlay {
   position: absolute;
   inset: 0;
@@ -11,8 +10,9 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: color-mix(in srgb, var(--bg-primary) 72%, transparent);
-  backdrop-filter: blur(var(--glass-blur-overlay));
+  /* Shared glass material: `ui/glass.ts` marks this scrim as a sheet target
+     and owns its diffusion/tint through `[data-glass]`; this is fallback only. */
+  background: var(--glass-tint);
   opacity: 0;
   transition: var(--transition-control);
 }
@@ -56,14 +56,15 @@
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-lg);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-light);
+  background: transparent;
   box-sizing: border-box;
   overflow: hidden;
 }
 .connector-auth-icon-tile img,
 .connector-auth-icon-tile svg { width: 34px; height: 34px; object-fit: contain; display: block; }
-.connector-auth-icon-app { background: var(--bg-primary); color: var(--text-primary); }
+.connector-auth-icon-app {
+  color: var(--text-primary);
+}
 
 /* Icon-connector handoff: three chevrons flowing toward the app icon. This
    is part of the connector-preview illustration, NOT a loading indicator, so
@@ -86,37 +87,40 @@
 }
 
 .connector-auth-title {
-  margin: 0 0 10px;
+  margin: 0;
   font-size: 19px;
   font-weight: 700;
   color: var(--text-primary);
-}
-.connector-auth-desc {
-  margin: 0 0 26px;
-  max-width: 380px;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--text-secondary);
-  white-space: pre-line;
 }
 
 .connector-auth-perms {
   width: 100%;
   max-width: 430px;
+  margin-top: 22px;
   margin-bottom: 30px;
-  text-align: left;
+  text-align: center;
 }
 .connector-auth-perms-label {
   font-size: 12px;
   font-weight: 600;
   color: var(--text-muted);
-  margin-bottom: 14px;
+  margin-bottom: 12px;
+}
+.connector-auth-perm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
 }
 .connector-auth-perm {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 8px 0;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: default;
+  outline: none;
 }
 .connector-auth-perm-icon {
   flex-shrink: 0;
@@ -127,11 +131,39 @@
   justify-content: center;
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
+  transition: color var(--transition-control);
 }
+.connector-auth-perm:hover .connector-auth-perm-icon,
+.connector-auth-perm:focus-visible .connector-auth-perm-icon { color: var(--text-primary); }
 .connector-auth-perm-icon .lucide { width: 18px; height: 18px; }
-.connector-auth-perm-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.connector-auth-perm-label { font-size: 13.5px; font-weight: 600; color: var(--text-primary); }
-.connector-auth-perm-desc { font-size: 12px; line-height: 1.55; color: var(--text-secondary); }
+.connector-auth-perm-tip {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 6px);
+  z-index: 2;
+  max-width: 260px;
+  padding: 6px 10px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  background: var(--glass-tint);
+  border-radius: var(--radius-md);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, -4px);
+  transition: opacity var(--transition-control), transform var(--transition-control), visibility var(--transition-control);
+}
+.connector-auth-perm:hover .connector-auth-perm-tip,
+.connector-auth-perm:focus-visible .connector-auth-perm-tip {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+}
 
 /* Stage-2 config slot: replaces the permission list, same column width so
    the QR area / credential rows line up with the preview rows. */
@@ -143,6 +175,126 @@
 .connector-auth-slot[data-slot="config"] {
   margin-bottom: 30px;
   text-align: left;
+}
+/* Two-page config wizard: no preview header; one fixed card height for both
+   pages, the config pages scroll inside while the footer stays pinned. */
+.connector-auth-card--config {
+  height: min(560px, calc(100vh - 64px));
+  padding: 24px 36px 20px;
+  overflow: hidden;
+}
+/* Wizard stepper header (display only — no click-to-jump). */
+.connector-auth-config-header {
+  width: 100%;
+  max-width: 430px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 20px;
+  flex-shrink: 0;
+}
+.connector-auth-stepper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.connector-auth-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+  transition: color var(--transition-control);
+}
+.connector-auth-step-index {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--border);
+  background: var(--bg-primary);
+  color: var(--text-muted);
+  box-sizing: border-box;
+  transition: background var(--transition-control), border-color var(--transition-control), color var(--transition-control);
+}
+.connector-auth-step-index svg { width: 12px; height: 12px; }
+.connector-auth-step.is-active { color: var(--text-primary); }
+.connector-auth-step.is-active .connector-auth-step-index {
+  background: var(--accent, var(--text-primary));
+  border-color: var(--accent, var(--text-primary));
+  color: var(--bg-primary);
+}
+.connector-auth-step.is-done { color: var(--text-secondary); }
+.connector-auth-step.is-done .connector-auth-step-index {
+  color: var(--accent, var(--text-primary));
+  background: color-mix(in srgb, var(--accent, var(--text-primary)) 10%, var(--bg-primary));
+  border-color: color-mix(in srgb, var(--accent, var(--text-primary)) 40%, var(--border));
+}
+.connector-auth-step-line {
+  width: 32px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--border);
+  transition: background var(--transition-control);
+}
+.connector-auth-config-header.is-second .connector-auth-step-line {
+  background: color-mix(in srgb, var(--accent, var(--text-primary)) 55%, var(--border));
+}
+.connector-auth-card--config .connector-auth-slot[data-slot="config"] {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-bottom: 16px;
+  padding: 2px 4px 2px 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+.connector-auth-card--config .connector-auth-footer {
+  flex-shrink: 0;
+  padding-top: 4px;
+  border-top: 0;
+}
+.connector-auth-card--config .connector-auth-cancel,
+.connector-auth-card--config .connector-auth-save,
+.connector-auth-card--config .connector-auth-next,
+.connector-auth-card--config .connector-auth-unbind {
+  height: 40px;
+  padding: 0 22px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  white-space: nowrap;
+}
+.connector-auth-card--config .connector-auth-cancel,
+.connector-auth-card--config .connector-auth-unbind { min-width: 88px; }
+.connector-auth-card--config .connector-auth-save,
+.connector-auth-card--config .connector-auth-next { min-width: 112px; }
+.connector-auth-card--config .connector-auth-unbind {
+  border-color: transparent;
+}
+.connector-auth-card--config .connector-auth-unbind:hover {
+  background: color-mix(in srgb, var(--error) 9%, transparent);
+}
+.connector-auth-config-page > .model-form-row:last-child { margin-bottom: 0; }
+.connector-auth-config-page[hidden] { display: none; }
+.connector-auth-config-page:not([hidden]) {
+  animation: connectorAuthPageIn var(--motion-enter) both;
+}
+@keyframes connectorAuthPageIn {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: none; }
 }
 .connector-auth-slot[data-slot="config"] #dlg-weixin-qr-area {
   text-align: center;
@@ -256,8 +408,16 @@
 /* QR-scan stage: the lone Cancel sits dead center (config/manual surfaces
    keep the right-aligned Save group). */
 .connector-auth-footer--center { justify-content: center; }
+/* Two-page config: secondary actions left, primary Next/Save right. */
+.connector-auth-footer--split { justify-content: space-between; }
+.connector-auth-footer-side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .connector-auth-cancel,
-.connector-auth-save {
+.connector-auth-save,
+.connector-auth-next {
   padding: 10px 22px;
   border-radius: var(--radius-md);
   font-size: 14px;
@@ -279,12 +439,8 @@
   filter: brightness(1);
   background: rgba(217, 48, 37, 0.08);
 }
-.connector-auth-success-text {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-.connector-auth-save {
+.connector-auth-save,
+.connector-auth-next {
   border: none;
   background: var(--accent, var(--text-primary));
   color: var(--bg-primary);
@@ -293,8 +449,10 @@
   background: #d93025;
   color: var(--control-on-accent);
 }
-.connector-auth-save:hover { filter: brightness(1.08); }
+.connector-auth-save:hover,
+.connector-auth-next:hover { filter: brightness(1.08); }
 .connector-auth-save:active,
+.connector-auth-next:active,
 .connector-auth-cancel:active { transform: scale(var(--control-press-scale)); }
 
 .connector-auth-privacy {
@@ -306,14 +464,24 @@
 }
 
 /* ── Connector auth: green-check success flash (save ≈ scan-connect) ── */
-.connector-auth-success {
+.connector-auth-card--config.connector-auth-card--success { padding: 20px; }
+.connector-auth-card--success .connector-auth-config-header,
+.connector-auth-card--success .connector-auth-footer { display: none; }
+.connector-auth-card--success .connector-auth-slot {
+  flex: 1 1 auto;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  margin-bottom: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.connector-auth-success {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 100%;
-  min-height: 180px;
+  height: 100%;
   text-align: center;
 }
 .connector-auth-success-icon {
@@ -329,5 +497,69 @@
 @keyframes connector-auth-pop {
   from { transform: scale(var(--control-hidden-scale)); opacity: 0; }
   to { transform: scale(1); opacity: 1; }
+}
+
+/* ── Connector settings cards (IM + MCP) ─────────────────────────
+   One shared shell for every connector list: platform icon directly (no
+   tile/background), name + status dot, trailing enable/config controls. No
+   description line. Cards are border-only rows with no background fill. */
+.connector-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.connector-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 58px;
+  padding: 11px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: transparent;
+  transition: var(--transition-control);
+}
+.connector-card-main {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex: 1;
+  min-width: 0;
+}
+.connector-card-icon {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.connector-card-icon > img,
+.connector-card-icon > svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+}
+.connector-card-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.connector-card-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.connector-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 

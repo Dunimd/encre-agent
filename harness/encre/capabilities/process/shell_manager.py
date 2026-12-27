@@ -138,6 +138,8 @@ class BackgroundShellManager:
         cwd: str | None = None,
         terminal: str = "auto",
         workspace: str | None = None,
+        grants: dict[str, Any] | None = None,
+        env: dict[str, str] | None = None,
     ) -> _ShellRecord:
         """Spawn a shell command in the background and return its record.
 
@@ -166,7 +168,9 @@ class BackgroundShellManager:
         # Windows, Landlock / Seatbelt on POSIX; a refused Windows profile
         # degrades loudly (degraded event + warning) and reports
         # isolation="none" honestly.
-        proc = await spawn_confined_shell(launch, cwd=cwd or None, workspace=workspace)
+        proc = await spawn_confined_shell(
+            launch, cwd=cwd or None, workspace=workspace, grants=grants, env=env,
+        )
 
         rec = _ShellRecord(
             id=shell_id,

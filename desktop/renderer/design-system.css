@@ -26,6 +26,11 @@
      Only .platform-win / .platform-linux read this (see styles.css). */
   --window-border: rgba(128, 128, 128, 0.28);
 
+  /* Semantic session-mode accents — fixed hues so Goal/Spec stay readable
+     even under the monochrome ink skin (whose --accent is neutral grey). */
+  --mode-goal-accent: #3b82f6;
+  --mode-spec-accent: #8b5cf6;
+
   /* ══ Motion System — single source of truth ═════════════════════
      Four speed steps. Everything animated in the app must pick one of
      these; never hard-code a duration or an easing curve.
@@ -293,15 +298,16 @@
 }
 
 .btn--primary {
-  /* Primary CTA takes the skin accent (step9), not the inverted text
-     colour — this is what makes dialogs/buttons follow the theme skin. */
-  background: var(--accent);
+  /* Primary CTA takes the skin accent fill (a whisper between neighbouring
+     accent tones), not the inverted text colour — this is what makes
+     dialogs/buttons follow the theme skin. */
+  background: var(--accent-fill);
   color: var(--accent-contrast);
   border-color: var(--accent);
   font-weight: 600;
 }
 .btn--primary:hover {
-  background: var(--accent-hover);
+  background: var(--accent-fill-hover);
   color: var(--accent-contrast);
   border-color: var(--accent-hover);
 }
@@ -317,13 +323,13 @@
 }
 
 .btn-primary {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--accent-contrast);
   border: 1px solid var(--accent);
 }
 
 .btn-primary:hover {
-  background: var(--accent-hover);
+  background: var(--accent-fill-hover);
   color: var(--accent-contrast);
   border-color: var(--accent-hover);
 }
@@ -380,7 +386,7 @@
 }
 
 .btn-accent:hover {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--accent-contrast);
 }
 
@@ -689,15 +695,12 @@
 /* ── Keyboard focus ring ───────────────────────────────────────────
    One ring for every interactive control, coloured by the active skin:
    --focus-ring is defined per skin in themes/<skin>.css (light and dark
-   variants), with --accent as the no-skin fallback.  It is a shade of
-   the skin's own accent rather than the raw accent, because every skin's
-   --warning is amber (hue 36-42°) and zhu's vermilion accent sits close
-   to its own warning: a raw accent ring read as a stuck alert frame in
-   the warm skin.  Each skin's value clears 4.5:1 against that skin's
-   paper (light 4.61-6.32:1, dark 6.60-12.39:1), so the ring is visible
-   in every skin/mode without per-control overrides. Elements whose own
-   `outline: none` would win on specificity rely on this rule appearing
-   later in the cascade (design-system.css loads after styles.css). */
+   variants), with --accent as the no-skin fallback.  Each skin sets its
+   ring to a shade of its own accent that stays legible on that skin's
+   paper, and ink keeps the ring neutral grey so monochrome holds.  There
+   are no per-control overrides; elements whose own `outline: none` would
+   win on specificity rely on this rule appearing later in the cascade
+   (design-system.css loads after styles.css). */
 .btn:focus-visible,
 .btn--primary:focus-visible,
 .btn-primary:focus-visible,
@@ -1023,8 +1026,8 @@ html[data-theme="dark"] .ea-drop-hint {
 .sp-todo-done-body,
 /* Inline-dimension folds: same ONE motion, state values stay on each rule. */
 .prompt-input,
+.dock-panel,
 .input-wrapper--dialog textarea.setting-rich-text,
-.dock-panel-body,
 .dock-source-row,
 .prov-fetch-search,
 #sidebar,

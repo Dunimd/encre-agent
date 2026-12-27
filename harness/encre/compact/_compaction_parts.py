@@ -36,7 +36,7 @@ import re
 from typing import Any
 
 from encre.utils.msg_shape import is_synthetic_user_message as _is_synthetic_user_message
-from encre.utils.tokens import estimate_tokens
+from encre.utils.tokens import count_message_tokens, estimate_tokens
 
 # Post-compact attachment re-injection (port of CC's POST_COMPACT budget):
 # the summary mentions files but does not carry their contents, so the model
@@ -53,6 +53,55 @@ _PRIMARY_REQUEST_RE = re.compile(
     r"(?:#+\s*)?\d*\.?\s*Primary\s+Request\s+(?:and\s+Intent)?[:\]]*\s*\n(.*?)(?:\n(?:#+\s*)?\d*\.?\s*(?:Key|Files|Errors|Problem|All|Pending|Current|Workspace|Next)|$)",
     re.DOTALL | re.IGNORECASE,
 )
+
+
+#: Hard ceiling for the summariser output; compaction must stay small relative
+#: to the window or a 128K model still receives an unusable ~100K context.
+COMPACT_SUMMARY_TARGET_TOKENS = 8_192
+
+
+def compact_summary_token_budget(window: int) -> int:
+    """Return the token budget for a compaction summary.
+
+    Targets ~6% of the active model's window with a hard ceiling so a large
+    window cannot produce an oversized summary, and a floor that still leaves
+    room for the required sections on small windows.
+    """
+    if window <= 0:
+        return 4_096
+    return max(2_048, min(COMPACT_SUMMARY_TARGET_TOKENS, int(window * 0.06)))
+
+
+def _fit_text_to_tokens(text: str, max_tokens: int, *, keep_tail_ratio: float = 0.4) -> str:
+    """Hard-cap *text* to *max_tokens* (estimated via count_message_tokens).
+
+    Keeps the head and the tail (where Pending Tasks / Current Work live) and
+    replaces the middle with an explicit omission marker when the model
+    over-produces.
+    """
+    if not text or max_tokens <= 0:
+        return text
+    if count_message_tokens([{"role": "user", "content": text}]) <= max_tokens:
+        return text
+    marker = "\n... [middle of summary omitted to fit the context window] ...\n"
+
+    def build(total_chars: int) -> str:
+        head_len = max(0, int(total_chars * (1.0 - keep_tail_ratio)))
+        tail_len = max(0, total_chars - head_len)
+        tail = text[-tail_len:] if tail_len > 0 else ""
+        return text[:head_len] + marker + tail
+
+    lo, hi = 0, len(text)
+    best = build(0)
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        cand = build(mid)
+        if count_message_tokens([{"role": "user", "content": cand}]) <= max_tokens:
+            best = cand
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best
 
 
 def extract_user_requirements(summary: str) -> str:
@@ -75,6 +124,9 @@ def _build_compacted(
     workspace_context: str = "",
     _system_prompt: str = "",
     session_id: str = "",
+    *,
+    summary_only: bool = False,
+    tail_token_budget: int = 0,
 ) -> list[dict[str, Any]]:
     """Build the compacted message list.
 
@@ -126,7 +178,11 @@ def _build_compacted(
     # most recently touched files, under a strict token budget (CC's
     # POST_COMPACT budget port).  Prevents the post-compact staleness trap
     # where the model rebuilds code from a summary's memory of a file.
-    attachments = _build_post_compact_attachments(messages)
+    # Summary-only fallback (used when keeping recent turns would not shrink the
+    # context): system + summary + archive hint only.  The summary already
+    # preserves intent/key facts/current state, so keeping raw turns here only
+    # made short/huge-message sessions grow after "compaction".
+    attachments = _build_post_compact_attachments(messages) if not summary_only else ""
     if attachments:
         result.append({
             "role": "user",
@@ -147,6 +203,9 @@ def _build_compacted(
             "is_compact_archive_hint": True,
         })
 
+    if summary_only:
+        return result
+
     if workspace_context:
         result.append({
             "role": "user",
@@ -166,6 +225,14 @@ def _build_compacted(
             first_user_idx = i
             break
     if first_user:
+        first_user = dict(first_user)
+        _content = first_user.get("content")
+        if isinstance(_content, str) and _content:
+            _anchor_budget = (
+                max(400, min(1_500, int(tail_token_budget * 0.10)))
+                if tail_token_budget > 0 else 1_200
+            )
+            first_user["content"] = _fit_text_to_tokens(_content, _anchor_budget)
         result.append(first_user)
 
     # Protected messages: spec definitions and plan messages that must
@@ -194,7 +261,29 @@ def _build_compacted(
     keep_from = max(keep_from, first_user_idx if first_user_idx >= 0 else 0)
 
     seen_ids = {m.get("id", "") for m in result}
-    for msg in messages[keep_from:]:
+    # Budget-bounded recent tail (mirrors dsh-compaction-basic's retainRatio /
+    # Claude Code microcompact tail): keep the newest verbatim messages that
+    # fit within the retain budget instead of blindly keeping N whole turns.
+    # A session with a few huge messages previously grew after compaction.
+    tail_start = len(messages)
+    if tail_token_budget > 0:
+        used_tail = 0
+        for i in range(len(messages) - 1, keep_from - 1, -1):
+            m = messages[i]
+            if (
+                m.get("is_compact_summary")
+                or m.get("is_compact_boundary")
+                or m.get("is_compact_active_archive")
+                or m.get("is_compact_archive_hint")
+                or m.get("is_compact_attachments")
+            ):
+                continue
+            t = count_message_tokens([m])
+            if tail_start < len(messages) and used_tail + t > tail_token_budget:
+                break
+            used_tail += t
+            tail_start = i
+    for msg in messages[tail_start:]:
         # Never stack previous compaction artifacts into the new view.
         if (
             msg.get("is_compact_summary")

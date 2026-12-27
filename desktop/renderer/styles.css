@@ -22,13 +22,14 @@
 
 @import "_components.css";
 
-/* Colour palettes: one file per skin, light + dark each (theme-demo v5.2,
- * natural material tones).  The mode rides on [data-theme="light"|"dark"], the skin
- * on [data-skin="..."]; a page with neither falls back to the default ink
- * palette inside themes/ink.css.  themes/tokens.css is the single import
- * point, also used by the tray popup.  Only structure and mode-level
- * constants remain below · every skin-dependent colour lives in its own
- * file, and the content/chassis/control surfaces are defined once here. */
+/* Colour palettes: one file per skin (ink, song, indigo, zhu — Ink Wash,
+ * Daybreak, Tide, Afterglow), light + dark each. The mode rides on
+ * [data-theme="light"|"dark"], the skin on [data-skin="..."]; a page with
+ * neither falls back to the default ink palette inside themes/ink.css.
+ * themes/tokens.css is the single import point, also used by the tray popup.
+ * Only structure and mode-level constants remain below · every skin-dependent
+ * colour lives in its own file, and the content/chassis/control surfaces are
+ * defined once here. */
 @import "themes/tokens.css";
 
 

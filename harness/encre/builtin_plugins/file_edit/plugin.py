@@ -38,6 +38,7 @@ class _FileEditPlugin(EncrePlugin):
         name="ea-tool-file-edit",
         display_name="File Edit",
         icon="file-pen",
+        hidden=True,
         version="0.5.1",
         description="Built-in file edit tool (ships with Encre Agent Harness).",
         author="Dunimd Team <dunimd@outlook.com>",

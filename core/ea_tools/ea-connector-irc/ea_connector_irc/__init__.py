@@ -30,13 +30,15 @@ plugin. It exposes the public symbols of the IRC adapter at a single
 import level so callers can write
 ``from ea_connector_irc import IRCAdapter`` without naming a sub-module.
 
-The adapter is dependency-free: the IRC protocol (RFC 1459 style) is
+The adapter is dependency-free: the IRC protocol (RFC 1459 / RFC 2812) is
 implemented directly on top of Python's standard-library asyncio sockets.
 Inbound, the receive loop answers PING with PONG, watches for the ``001``
-RPL_WELCOME reply, and routes PRIVMSG traffic into
-:class:`encre.gateway.platforms.base.MessageEvent`. Outbound, agent text
-is stripped of markdown, split by byte count to respect the IRC line
-limit, and paced to stay clear of server flood limits.
+RPL_WELCOME reply, routes PRIVMSG traffic into
+:class:`encre.pluginapi.gateway.MessageEvent`, and reconnects with
+exponential backoff when an established connection drops. Outbound, agent
+text is stripped of markdown, split by byte count to respect the IRC
+512-byte line limit, sanitized against command injection, and paced to stay
+clear of server flood limits.
 
 Ownership and data flow:
 

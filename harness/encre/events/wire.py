@@ -351,6 +351,7 @@ def _project(event: Any, snapshot: SessionSnapshot | None) -> WireFrame | None:
                 "old_tokens": event.old_tokens,
                 "new_tokens": event.new_tokens,
                 "notice_id": event.notice_id,
+                "anchor_id": event.anchor_id,
                 "messages": snapshot.renderer_messages if snapshot else [],
                 "plan_items": snapshot.plan_items if snapshot else None,
                 "artifacts": snapshot.artifacts if snapshot else None,

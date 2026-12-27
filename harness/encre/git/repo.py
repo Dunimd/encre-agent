@@ -158,14 +158,27 @@ class EncreGitRepo:
         """
         if not self._in_repo:
             return ""
-        return self._run_git(["git", "status", "--porcelain", "-b", "--untracked-files=all"])
+        # `core.quotepath=false` keeps non-ASCII paths verbatim instead of
+        # C-quoting them, so status parsing and diff pathspecs see real names.
+        return self._run_git(
+            ["git", "-c", "core.quotepath=false", "status", "--porcelain", "-b", "--untracked-files=all"]
+        )
 
-    def get_diff_ex(self, filter_type: str = "all", file_path: str | None = None) -> str:
+    def get_diff_ex(
+        self,
+        filter_type: str = "all",
+        file_path: str | None = None,
+        old_path: str | None = None,
+    ) -> str:
         """Return diff for a specific filter type, with untracked file support.
 
         Args:
             filter_type: One of "all", "unstaged", "staged", "branch", "commit".
-            file_path: Optional path to limit the diff to a single file.
+            file_path: Optional path to limit the diff to a single file (for a
+                rename/copy this is the destination path).
+            old_path: Optional HEAD-side path of a rename/copy entry.  Passing
+                both sides lets git pair them into a rename diff; limited to
+                the destination alone it would print the whole file as new.
 
         Returns:
             The unified diff text, or an empty string.
@@ -186,11 +199,13 @@ class EncreGitRepo:
             args = ["git", "diff", "HEAD", "--"]
         if file_path:
             args.append(file_path)
+            if old_path and old_path != file_path:
+                args.append(old_path)
         try:
             output = self._run_git(args)
         except RuntimeError:
             output = ""
-        if not output and file_path:
+        if not output and file_path and not old_path:
             untracked = self._get_untracked_files()
             if file_path in untracked:
                 import os

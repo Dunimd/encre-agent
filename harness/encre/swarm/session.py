@@ -52,7 +52,7 @@ from encre.swarm.roles import (
 logger = get_logger("encre.swarm")
 
 # Sub-agent turn budget for each swarm teammate. Kept in sync with the
-# workflow tool's NODE_MAX_TURNS so both delegation paths give participants
+# agent tool's NODE_MAX_TURNS so both delegation paths give participants
 # the same working room.
 NODE_MAX_TURNS = 30
 

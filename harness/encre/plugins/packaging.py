@@ -20,7 +20,6 @@ while plain skill zips (``SKILL.md``) and legacy manifest-only archives are
 converted into generated standard packages before installation.
 """
 
-
 from __future__ import annotations
 
 
@@ -85,7 +84,7 @@ from ._packaging_spec_part import package_name as package_name  # noqa: F401
 from ._packaging_spec_part import PackageSpec as PackageSpec  # noqa: F401
 from ._packaging_spec_part import _skill_md as _skill_md  # noqa: F401
 from ._packaging_spec_part import skill_spec as skill_spec  # noqa: F401
-from ._packaging_spec_part import mcp_spec as mcp_spec  # noqa: F401
+from ._packaging_spec_part import connector_spec as connector_spec  # noqa: F401
 from ._packaging_spec_part import agent_spec as agent_spec  # noqa: F401
 
 from ._packaging_write_part import plugins_root as plugins_root  # noqa: F401
@@ -133,7 +132,7 @@ __all__ = [
     "agent_spec",
     "install_package",
     "install_uploaded_package",
-    "mcp_spec",
+    "connector_spec",
     "package_name",
     "plugins_root",
     "remove_conflicting_installs",

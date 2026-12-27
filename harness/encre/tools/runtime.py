@@ -371,6 +371,143 @@ def get_cdp_url() -> str | None:
 MAX_SUB_AGENT_DEPTH = 1
 
 
+def list_sub_agents() -> list[Any]:
+    """Return the active session's sub-agent roster (user roles + built-ins)."""
+    loop = resolve_loop()
+    if loop is None:
+        return []
+    config = getattr(loop, "config", None)
+    return list(getattr(config, "sub_agents", None) or [])
+
+
+def get_sub_agent_depth() -> int:
+    """Return the active loop's delegation depth (0 for a top-level agent)."""
+    loop = resolve_loop()
+    if loop is None:
+        return 0
+    try:
+        return int(getattr(loop, "sub_agent_depth", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def get_parent_cache_context() -> Any | None:
+    """Build the parent prompt-cache context for an inline sub-agent run.
+
+    Returns ``None`` when no loop is active or the loop has not cached its
+    system-prompt prefix yet.
+    """
+    loop = resolve_loop()
+    if loop is None:
+        return None
+    prompt_cache = getattr(loop, "_sys_prompt_cache", None)
+    if not prompt_cache:
+        return None
+    from encre.sub_agent.cache import CacheContext
+
+    return CacheContext.from_parent_context(
+        prompt_cache,
+        parent_session_id=get_session_id() or "",
+    )
+
+
+async def submit_delegation(request: Any) -> Any:
+    """Run *request* through the active loop's single delegation engine.
+
+    Returns a :class:`~encre.contracts.delegation.DelegationResult`.  When no
+    active loop or delegation engine exists the result is a failed one carrying
+    an explicit error message instead of raising.
+
+    When invoked from an in-process plugin tool, plugin-supplied callbacks are
+    wrapped to re-enter the plugin's guard scope because the delegated run
+    itself executes under the host guard boundary.
+    """
+    from encre.contracts.delegation import DelegationResult, DelegationStatus
+    from encre.sandbox import guard as _guard
+
+    policy = _guard.guard.policy
+    if policy is not None and request is not None:
+        import dataclasses
+
+        progress = getattr(request, "progress_callback", None)
+        event = getattr(request, "event_callback", None)
+        if callable(progress) or callable(event):
+            policy_kwargs = {
+                "writable_roots": policy.writable_roots,
+                "network_patterns": dict(policy.network_patterns),
+                "network_default": policy.network_default,
+                "listen_hosts": policy.listen_hosts,
+                "allowed_commands": policy.allowed_commands,
+                "plugin_root": policy.plugin_root,
+            }
+
+            def _callback_scope() -> Any:
+                return _guard.use_policy(**policy_kwargs)
+
+            request = dataclasses.replace(
+                request,
+                progress_callback=(
+                    _guard.wrap_scoped_callback(progress, _callback_scope)
+                    if callable(progress)
+                    else progress
+                ),
+                event_callback=(
+                    _guard.wrap_scoped_callback(event, _callback_scope)
+                    if callable(event)
+                    else event
+                ),
+            )
+
+    loop = resolve_loop()
+    delegation = getattr(loop, "delegation", None) if loop is not None else None
+    if delegation is None:
+        return DelegationResult(
+            status=DelegationStatus.FAILED,
+            content="Error: delegation engine is unavailable on the active session.",
+        )
+    return await delegation.delegate(request)
+
+
+def spawn_background_sub_agent(
+    prompt: str,
+    *,
+    system_prompt: str = "",
+    tool_policy: str = "all",
+    agent_name: str = "",
+    session_id: str | None = None,
+    resume_session_id: str | None = None,
+    cache_context: Any = None,
+    isolated: bool = False,
+    timeout_seconds: float | None = None,
+    permission_mode: str = "",
+    model_index: int | None = None,
+    origin_metadata: dict[str, Any] | None = None,
+) -> Any | None:
+    """Start one detached sub-agent on the active loop's background manager.
+
+    Returns the manager's status record, or ``None`` when the active session
+    exposes no background sub-agent manager.
+    """
+    loop = resolve_loop()
+    spawn = getattr(loop, "spawn_background_sub_agent", None) if loop is not None else None
+    if spawn is None:
+        return None
+    return spawn(
+        prompt,
+        system_prompt=system_prompt,
+        tool_policy=tool_policy,
+        agent_name=agent_name,
+        session_id=session_id,
+        resume_session_id=resume_session_id,
+        cache_context=cache_context,
+        isolated=isolated,
+        timeout_seconds=timeout_seconds,
+        permission_mode=permission_mode,
+        model_index=model_index,
+        origin_metadata=origin_metadata,
+    )
+
+
 def _enforce_tool_policy(tool_name: str, tool_input: dict[str, Any] | None = None) -> str | None:
     """Return an error string if the active sub-agent's policy forbids the tool.
 
@@ -382,12 +519,12 @@ def _enforce_tool_policy(tool_name: str, tool_input: dict[str, Any] | None = Non
     if loop is None:
         return None
     policy = getattr(loop.config, "current_tool_policy", "all")
-    # Hard-fence first: a sub-agent (depth > 0) must not spawn more sub-agents
-    # or workflows, regardless of policy.
-    if tool_name in ("agent", "workflow") and getattr(loop, "sub_agent_depth", 0) > 0:
+    # Hard-fence first: a sub-agent (depth > 0) must not spawn more sub-agents,
+    # regardless of policy.
+    if tool_name == "agent" and getattr(loop, "sub_agent_depth", 0) > 0:
         return (
-            "Sub-agents are forbidden from spawning further sub-agents or "
-            "workflows. The runtime only allows one level of delegation. "
+            "Sub-agents are forbidden from spawning further sub-agents. "
+            "The runtime only allows one level of delegation. "
             "Complete the assigned task with your own tools and return the "
             "result."
         )
@@ -410,7 +547,6 @@ def _enforce_tool_policy(tool_name: str, tool_input: dict[str, Any] | None = Non
     if policy == "readonly" and tool_name in (
         "docker",
         "deploy",
-        "workflow",
         "cron",
         "task",
         "agent",
@@ -418,7 +554,7 @@ def _enforce_tool_policy(tool_name: str, tool_input: dict[str, Any] | None = Non
         return f"Tool {tool_name} is forbidden in readonly sub-agent policy."
     if policy == "no_writes" and tool_name in write_tools:
         return f"Tool {tool_name} is forbidden in no_writes sub-agent policy."
-    if policy == "no_writes" and tool_name in ("docker", "deploy", "workflow", "agent"):
+    if policy == "no_writes" and tool_name in ("docker", "deploy", "agent"):
         return f"Tool {tool_name} is forbidden in no_writes sub-agent policy."
     return None
 

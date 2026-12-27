@@ -590,6 +590,8 @@ class EncreRollbackGit:
         start_hash: str | None,
         max_turn: int | None = None,
         before_ts: float | None = None,
+        *,
+        excluded_message_ids: set[str] | None = None,
     ) -> dict[str, str]:
         """Merge ``file_states`` deltas along a commit chain.
 
@@ -606,6 +608,11 @@ class EncreRollbackGit:
         - ``before_ts``: skip commits whose wall-clock timestamp is after it.
           This is the Git-aligned ordering (commit sequence), stable no matter
           which branch was HEAD when each commit was written.
+        - ``excluded_message_ids``: for commits carrying a non-empty snapshot
+          message list, membership decides inclusion instead of ``before_ts``
+          (a commit is kept iff it contains none of the discarded messages).
+          Avoids same-millisecond truncation mismatches between integer
+          ``created_at`` (ms) and float commit ``timestamp`` (s).
         """
         states: dict[str, str] = {}
         current = start_hash
@@ -619,11 +626,26 @@ class EncreRollbackGit:
             _included = True
             if max_turn is not None and obj.get("turn_count", 0) > max_turn:
                 _included = False
-            if before_ts is not None and (
-                not isinstance(_ts, (int, float))
-                or isinstance(_ts, bool)
-                or _ts > before_ts
-            ):
+            _ts_excluded = (
+                before_ts is not None
+                and (
+                    not isinstance(_ts, (int, float))
+                    or isinstance(_ts, bool)
+                    or _ts > before_ts
+                )
+            )
+            if excluded_message_ids is not None:
+                _st = obj.get("state")
+                _msgs = _st.get("messages") if isinstance(_st, dict) else None
+                if isinstance(_msgs, list) and _msgs:
+                    if any(
+                        isinstance(m, dict) and m.get("id") in excluded_message_ids
+                        for m in _msgs
+                    ):
+                        _included = False
+                elif _ts_excluded:
+                    _included = False
+            elif _ts_excluded:
                 _included = False
             if _included:
                 raw = obj.get("file_states")
@@ -646,7 +668,11 @@ class EncreRollbackGit:
         )
 
     def file_states_asof(
-        self, session_id: str, before_ts: float | None = None,
+        self,
+        session_id: str,
+        before_ts: float | None = None,
+        *,
+        excluded_message_ids: set[str] | None = None,
     ) -> dict[str, str]:
         """Per-path file content as of wall-clock time *before_ts*.
 
@@ -657,9 +683,14 @@ class EncreRollbackGit:
         filter cannot express that (counts are per-branch and get recounted).
         ``before_ts=None`` means no time filter (full HEAD state); callers
         pass it when the target message carries no usable timestamp.
+        ``excluded_message_ids`` overrides the timestamp cutoff for commits
+        whose snapshot message list is available (see ``_collect_file_states``).
         """
         return self._collect_file_states(
-            session_id, self._read_head(session_id), before_ts=before_ts,
+            session_id,
+            self._read_head(session_id),
+            before_ts=before_ts,
+            excluded_message_ids=excluded_message_ids,
         )
 
     def head(self, session_id: str) -> str | None:

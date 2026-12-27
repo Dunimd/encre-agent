@@ -21,4 +21,4 @@ None required; the preferred `pdfplumber` / fallback `PyPDF2` are imported on de
 
 ## Requirements
 
-Bundled with Encre Agent; requires `pdfplumber` (or `PyPDF2`) installed.
+Bundled with Encre Agent; uses the bundled `pdf` tool from `ea-tool-pdf`, which needs `pdfplumber` (declared dependency) or `PyPDF2` (fallback) installed. No extra CLI or setup.

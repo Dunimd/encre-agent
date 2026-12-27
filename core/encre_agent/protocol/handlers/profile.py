@@ -88,6 +88,8 @@ from encre_agent.server.protocol import (
     ClientListGlobalRules,
 )
 
+from encre_agent.profile.system import build_profile_system
+
 logger = logging.getLogger("encre.transport.ws")
 
 
@@ -672,7 +674,6 @@ class ProfileHandlers:
         """
         try:
             from encre import get_data_dir
-            from encre.pluginapi.memory import build_profile_system
 
             mem_dir = str(get_data_dir() / "memory")
             ps = build_profile_system(mem_dir)

@@ -30,6 +30,7 @@ classifiers = [
 dependencies = [
     "encre-harness>=0.5.1",
     "encre-agent>=0.5.1",
+    "httpx>=0.27",
 ]
 
 [project.license]
@@ -37,11 +38,6 @@ text = "Apache-2.0"
 
 [project.entry-points."ea.plugins"]
 photon = "ea_connector_photon.plugin:create_plugin"
-
-[project.optional-dependencies]
-all = [
-    "httpx>=0.27",
-]
 
 [tool.ea]
 icon = "apple"
@@ -59,4 +55,6 @@ include = [
 [tool.setuptools.package-data]
 ea_connector_photon = [
     "README.md",
+    "sidecar/index.mjs",
+    "sidecar/package.json",
 ]

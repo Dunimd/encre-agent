@@ -89,6 +89,9 @@ class DelegationRequest:
     base_url: str = ""
     tool_policy: str = "all"
     session_id: str | None = None
+    #: Continue a persisted, parent-owned sub-agent session instead of
+    #: creating a fresh one.  When set, ``session_id`` is ignored.
+    resume_session_id: str | None = None
     cache_context: Any = None
     permission_mode: str = ""
     model_index: int | None = None
@@ -123,6 +126,7 @@ class DelegationRequest:
             "progress_callback": self.progress_callback,
             "event_callback": self.event_callback,
             "session_id": self.session_id,
+            "resume_session_id": self.resume_session_id,
             "cache_context": self.cache_context,
             "permission_mode": self.permission_mode,
             "model_index": self.model_index,
@@ -164,6 +168,10 @@ class DelegationResult:
         }
         if self.status == DelegationStatus.FAILED:
             out["error"] = True
+            if self.error:
+                out["error_message"] = self.error
+            if not str(self.content or "").strip() and self.error:
+                out["content"] = f"Error: {self.error}"
         if self.cancelled:
             out["cancelled"] = True
         return out
@@ -180,5 +188,7 @@ class DelegationHandle:
     created_at: float = field(default_factory=time.time)
     #: The ``asyncio.Task`` backing the run; private to the engine.
     task: Any = None
+    #: Failure detail when the run could not even be claimed/started.
+    error: str = ""
     #: The originating request, retained for status/result reconstruction.
     request: DelegationRequest | None = None

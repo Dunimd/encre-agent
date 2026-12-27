@@ -24,12 +24,15 @@
  * Dynamic glass material.
  *
  * Glass is never a frozen colour: every floating surface samples the real
- * backdrop underneath it, composites that stack with its own translucent
- * tint, then publishes the material as a local custom property
- * (`--g-surface`). The CSS rule `[data-glass]` only consumes that variable,
- * so the material stays correct while the window scrolls, resizes, switches
- * skin or repaints. Text and border colours are never touched: the material
- * must not repaint the skin's cascade.
+ * backdrop underneath it, then publishes the rgba colour (`--g-surface`) that
+ * makes that surface land on the ONE canonical material colour for the active
+ * theme. The canonical colour is the skin tint composited over the page plate
+ * (with coverage raised until the theme's primary ink keeps readable contrast);
+ * each surface solves its own tint against its local backdrop so that a
+ * dropdown over the composer and a dock panel over chat render the same shade
+ * instead of drifting with whatever sits behind them. The CSS rule
+ * `[data-glass]` only consumes that variable; text and border colours are
+ * never touched, so the material never repaints the skin's cascade.
  *
  * Sampling is rAF-throttled and driven by pointer movement, scrolling,
  * resizing and DOM/theme mutations rather than a fixed polling timer. One
@@ -57,6 +60,11 @@ const GLASS_TARGETS: ReadonlyArray<{ selector: string; kind: GlassKind }> = [
      paper for editor forms — so a form never sits on a tinted pane
      (styled in `styles.css`). */
   { selector: ".encre-dialog-overlay", kind: "sheet" },
+  /* Connector auth/detail scrim: floats over the connector-card list. Being a
+     glass target means cards behind it are sampled against the real page, not
+     against this scrim, and the overlay itself uses the shared material
+     instead of its own backdrop-filter. */
+  { selector: ".connector-auth-overlay", kind: "sheet" },
   { selector: ".toast-overlay", kind: "sheet" },
   { selector: ".panel-editor", kind: "sheet" },
   { selector: ".summary-panel", kind: "sheet" },
@@ -80,6 +88,7 @@ const GLASS_TARGETS: ReadonlyArray<{ selector: string; kind: GlassKind }> = [
      glass target. Marking both stacked two materials, two blurs and two
      specular hairlines on one surface. */
   { selector: ".settings-color-picker-panel", kind: "panel" },
+  { selector: ".si-office-popover", kind: "panel" },
   { selector: ".browser-bookmarks-menu", kind: "panel" },
   { selector: ".browser-downloads-menu", kind: "panel" },
   { selector: ".browser-bookmarks-ctx", kind: "panel" },
@@ -107,6 +116,10 @@ const GLASS_TARGETS: ReadonlyArray<{ selector: string; kind: GlassKind }> = [
      other surface, and `--glass-tint` is only the first-frame fallback. */
   { selector: ".dc-cat", kind: "chrome" },
   { selector: ".dc-mod-row", kind: "chrome" },
+    /* Firmiana settings scene backing sheet: the leaf artwork sits above the
+     shared glass material so the hero band matches menus/dialogs while the
+     SVG stays crisp. */
+  { selector: ".firmiana-scene-glass", kind: "panel" },
 ];
 
 /**
@@ -121,7 +134,6 @@ let started = false;
 let rafId = 0;
 let timerId = 0;
 let lastRefresh = 0;
-let lastMutationRefresh = 0;
 
 /**
  * Values resolved once per refresh pass.
@@ -134,6 +146,13 @@ type PassCache = {
   tokens: Map<string, RGBA>;
   bodyBg: RGBA | null;
   layers: WeakMap<Element, RGBA>;
+  canonical: CanonicalMaterial | null;
+};
+
+/** Opaque colour every pane should display, plus the tint coverage used to get it. */
+type CanonicalMaterial = {
+  rgb: [number, number, number];
+  alpha: number;
 };
 
 /** Probe grid per axis. Six points describe the stack under a surface closely
@@ -149,9 +168,6 @@ const SAMPLE_DEPTH = 8;
 
 /** Wall-clock budget one frame may spend sampling before yielding. */
 const PASS_BUDGET_MS = 6;
-
-/** Smallest gap between two passes driven by structural mutations. */
-const MUTATION_GAP_MS = 300;
 
 /** Smallest gap between two passes driven by scrolling / resizing. */
 const SCROLL_GAP_MS = 100;
@@ -198,6 +214,29 @@ function compositeOver(top: RGBA, bottom: RGBA): RGBA {
     a,
   ];
 }
+
+/** WCAG relative luminance of an sRGB colour, ignoring alpha. */
+function relativeLuminance(c: RGBA): number {
+  const channel = (v: number) => {
+    const s = Math.min(255, Math.max(0, v)) / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(c[0]) + 0.7152 * channel(c[1]) + 0.0722 * channel(c[2]);
+}
+
+/** WCAG contrast ratio between two opaque colours. */
+function contrastRatio(a: RGBA, b: RGBA): number {
+  const la = relativeLuminance(a);
+  const lb = relativeLuminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+/** Minimum primary-text contrast a published glass material must keep. The
+ *  translucent tint alone can wash out over a white/black backdrop (e.g. a
+ *  dark-theme menu opening over a white document became near-white with white
+ *  text); when the sampled composite falls below this the material deepens
+ *  toward the themed tint until the theme's ink is readable again. */
+const MIN_GLASS_CONTRAST = 6;
 
 function tokenColor(name: string, fallback: string, cache: PassCache): RGBA {
   const hit = cache.tokens.get(name);
@@ -308,17 +347,120 @@ function invalidateMaterials(): void {
   }
 }
 
+/**
+ * The one material every glass pane must show, resolved once per pass from
+ * the skin tint composited over the page plate. Individual panes sit over
+ * different underlays (a dock panel over chat, the model dropdown over the
+ * composer, a menu over a dialog) — resolving per-underlay was what made two
+ * panes show two shades. Instead this canonical colour is the target every
+ * surface is fitted to; contrast against the theme ink is settled here once,
+ * independent of whatever happens to lie underneath the pane.
+ */
+function canonicalMaterial(fill: RGBA, ink: RGBA, page: RGBA, cache: PassCache): CanonicalMaterial {
+  if (cache.canonical) return cache.canonical;
+  const material = compositeOver(fill, page);
+  let alpha = fill[3];
+  let displayed = compositeOver([material[0], material[1], material[2], alpha], page);
+  if (contrastRatio(displayed, ink) < MIN_GLASS_CONTRAST) {
+    let lo = alpha;
+    let hi = 1;
+    for (let i = 0; i < 18; i++) {
+      const mid = (lo + hi) / 2;
+      const probe = compositeOver([fill[0], fill[1], fill[2], mid], page);
+      if (contrastRatio(probe, ink) >= MIN_GLASS_CONTRAST) hi = mid;
+      else lo = mid;
+    }
+    alpha = hi;
+    displayed = compositeOver([fill[0], fill[1], fill[2], alpha], page);
+  }
+  const value: CanonicalMaterial = {
+    rgb: [displayed[0], displayed[1], displayed[2]],
+    alpha,
+  };
+  cache.canonical = value;
+  return value;
+}
+
+/**
+ * Solve for the rgba colour a pane must publish so that, painted over its own
+ * local backdrop, it lands on the canonical material colour. When the local
+ * backdrop sits too far from the target for the tint alpha to reproduce it
+ * (e.g. a dark dropdown over the lighter composer plate), coverage is raised
+ * just enough for the solve to fit — the visible colour still lands on the
+ * same target, so every dropdown/dock/menu reads as one material.
+ */
+function fitMaterial(
+  target: [number, number, number],
+  alpha: number,
+  backdrop: RGBA,
+): { rgb: [number, number, number]; alpha: number } {
+  const fits = (a: number): boolean =>
+    target.every((f, i) => {
+      const s = (f - (1 - a) * backdrop[i]) / a;
+      return s >= -0.01 && s <= 255.01;
+    });
+  let a = alpha;
+  if (!fits(a)) {
+    let lo = a;
+    let hi = 1;
+    for (let i = 0; i < 18; i++) {
+      const mid = (lo + hi) / 2;
+      if (fits(mid)) hi = mid;
+      else lo = mid;
+    }
+    a = hi;
+  }
+  const rgb = target.map((f, i) =>
+    Math.max(0, Math.min(255, (f - (1 - a) * backdrop[i]) / a))) as [number, number, number];
+  return { rgb, alpha: a };
+}
+
+/**
+ * Surfaces that are currently laid out and have a painted material.
+ *
+ * A class / aria toggle on an already-visible pane (open state, enter/exit
+ * animation classes, selection state) is not a material change: sampling
+ * ignores every glass layer, so opening or closing a pane ABOVE another one
+ * can never change the lower pane's material. Only a real hidden → visible
+ * transition invalidates a surface and schedules a fresh sample; a visible
+ * pane stays untouched, which stops exit/enter animation classes from making
+ * the same pane repaint over and over. Hidden panes are dropped from this set
+ * so the next show repaints them once, immediately (not after the mutation
+ * rate-limit window, which used to leave a just-shown menu on the fallback
+ * tint for 300 ms).
+ */
+const shownTargets = new WeakSet<HTMLElement>();
+
+/** True when the surface is actually laid out and not display/visibility hidden. */
+function isSurfaceVisible(el: HTMLElement): boolean {
+  if (!el.isConnected || el.hidden) return false;
+  const cs = getComputedStyle(el);
+  if (cs.display === "none" || cs.visibility === "hidden" || cs.visibility === "collapse") return false;
+  const rect = el.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
+}
+
 function paint(target: HTMLElement, kind: GlassKind, cache: PassCache, mark = true): void {
   if (mark && target.getAttribute("data-glass") !== kind) target.setAttribute("data-glass", kind);
-  const backdrop = sampleBackdrop(target, cache);
-  if (!backdrop) return;
+  if (!isSurfaceVisible(target)) {
+    shownTargets.delete(target);
+    published.delete(target);
+    return;
+  }
   /* One tint for every pane. `kind` only records what the surface IS (kept for
      the attribute and for diagnostics); it no longer picks a density, because
      tiered densities are exactly what made neighbouring panes differ in shade. */
   const fill = tokenColor("--glass-tint", "rgba(252,252,252,.45)", cache);
-  const material = compositeOver(fill, backdrop);
-  const rgb = `${Math.round(material[0])}, ${Math.round(material[1])}, ${Math.round(material[2])}`;
-  const surface = `rgba(${rgb}, ${fill[3].toFixed(3)})`;
+  const page = pageColor(cache);
+  const ink = tokenColor("--text-primary", "#1c1c1c", cache);
+  const canonical = canonicalMaterial(fill, ink, page, cache);
+  /* A surface without a measurable backdrop still gets a concrete material on
+     the theme's own page colour, so no pane can sit on the bare CSS fallback
+     with unreadable ink (the old early return left it half-transparent). */
+  const backdrop = sampleBackdrop(target, cache) ?? page;
+  const fitted = fitMaterial(canonical.rgb, canonical.alpha, backdrop);
+  const surface = `rgba(${Math.round(fitted.rgb[0])}, ${Math.round(fitted.rgb[1])}, ${Math.round(fitted.rgb[2])}, ${fitted.alpha.toFixed(3)})`;
+  shownTargets.add(target);
   if (published.get(target) === surface) return;
   published.set(target, surface);
   target.style.setProperty("--g-surface", surface);
@@ -340,8 +482,13 @@ function collectTargets(): GlassTarget[] {
      from wherever they last were. */
   const fresh: GlassTarget[] = [];
   const rest: GlassTarget[] = [];
+  const seen = new Set<HTMLElement>();
   for (const { selector, kind } of GLASS_TARGETS) {
     for (const el of document.querySelectorAll<HTMLElement>(selector)) {
+      // One element can carry two glass-target classes (the More panel is
+      // both `.dock-panel` and `.mention-dropdown`); never sample it twice.
+      if (seen.has(el)) continue;
+      seen.add(el);
       const target: GlassTarget = { el, kind, mark: true };
       if (published.has(el)) rest.push(target);
       else fresh.push(target);
@@ -367,7 +514,7 @@ function runPass(): void {
   if (!pending.length) {
     pending = collectTargets();
     pendingIndex = 0;
-    pendingCache = { tokens: new Map(), bodyBg: null, layers: new WeakMap() };
+    pendingCache = { tokens: new Map(), bodyBg: null, layers: new WeakMap(), canonical: null };
   }
   const cache = pendingCache as PassCache;
   const start = performance.now();
@@ -402,10 +549,9 @@ function schedule(): void {
  * that arrives inside the window still arms a timer, and the refresh always
  * runs after the last event instead of after the first one.
  */
-function scheduleLimited(minGap: number, mutation: boolean): void {
+function scheduleLimited(minGap: number): void {
   const now = performance.now();
-  const last = mutation ? lastMutationRefresh : lastRefresh;
-  if (now - last < minGap) {
+  if (now - lastRefresh < minGap) {
     if (!timerId) {
       timerId = window.setTimeout(() => {
         timerId = 0;
@@ -414,8 +560,7 @@ function scheduleLimited(minGap: number, mutation: boolean): void {
     }
     return;
   }
-  if (mutation) lastMutationRefresh = now;
-  else lastRefresh = now;
+  lastRefresh = now;
   schedule();
 }
 
@@ -429,13 +574,14 @@ function glassSelectorValue(): string {
   return glassSelector;
 }
 
-/** True when `node` is itself a surface that can carry the glass material. */
+/** True when `node` is itself or contains a surface that can carry glass. */
 function relatesToGlass(node: Node | null): boolean {
   if (!node || node.nodeType !== 1) return false;
   const el = node as Element;
   if (el.hasAttribute("data-glass")) return true;
   try {
-    return el.matches(glassSelectorValue());
+    if (el.matches(glassSelectorValue())) return true;
+    return el.childElementCount > 0 && !!el.querySelector(glassSelectorValue());
   } catch {
     return true;
   }
@@ -447,9 +593,18 @@ function relatesToGlass(node: Node | null): boolean {
  * The former version refreshed on *any* body mutation, so streaming an answer
  * (a DOM write per token) re-sampled every surface on a fixed cadence for the
  * whole stream. A write inside the content paper cannot move a floating
- * material, so only mutations on a glass surface itself, or a direct
- * insert/removal of one, arm a pass. Layers that appear inside a freshly built
- * wrapper are still covered by the pointer, click and transition listeners.
+ * material, so only mutations on a glass surface itself, or an insert/removal
+ * of one, arm a pass. Added/removed glass layers schedule an immediate pass
+ * (fresh-first ordering paints them on the next frame) instead of going
+ * through the 300 ms mutation limiter — a freshly opened menu must never sit
+ * on the fallback tint waiting for the limiter.
+ *
+ * Visibility transitions are tracked explicitly via `shownTargets`: while a
+ * pane stays laid out, class / aria / animation-class toggles are ignored;
+ * only hidden → visible invalidates its material. Because sampling skips
+ * glass layers, an upper pane opening or closing leaves the backdrop of every
+ * lower pane unchanged, so those lower panes short-circuit in `paint` and are
+ * never re-painted when the upper layer ends.
  */
 function onMutations(records: MutationRecord[]): void {
   for (const record of records) {
@@ -463,35 +618,43 @@ function onMutations(records: MutationRecord[]): void {
       return;
     }
     if (record.attributeName) {
-      const el = record.target as Element;
-      if (record.attributeName === "style") {
-        // Our own variable writes land here; skipping them breaks the loop
-        // between painting a surface and observing that paint.
-        if (el.hasAttribute && el.hasAttribute("data-glass")) continue;
-      } else if (el.hasAttribute("data-glass")) {
-        /* A class / hidden / open toggle on a glass surface is usually a
-           show/hide: the element may reappear over a different backdrop, so
-           its published material is dropped and it re-enters the next pass as
-           a fresh (front-of-queue) surface. Style records must NOT delete —
-           republishing from a deleted entry dirties the style again and the
-           observer would feed itself forever. */
-        published.delete(el as HTMLElement);
+      if (!relatesToGlass(record.target)) continue;
+      const el = record.target as HTMLElement;
+      if (!(el instanceof HTMLElement) || !el.hasAttribute("data-glass")) continue;
+      const visible = isSurfaceVisible(el);
+      if (!visible) {
+        if (shownTargets.has(el)) {
+          shownTargets.delete(el);
+          published.delete(el);
+        }
+      } else if (!shownTargets.has(el)) {
+        /* Hidden → visible: paint it fresh on the next frame. */
+        published.delete(el);
+        schedule();
       }
-      if (relatesToGlass(record.target)) {
-        scheduleLimited(MUTATION_GAP_MS, true);
-        return;
-      }
+      /* Visible → visible (open state, closing class, hover, aria-expanded):
+         the material is unchanged; touching it here is what caused repeated
+         repaints during/after layer animations. */
       continue;
     }
     for (const node of Array.from(record.addedNodes)) {
       if (relatesToGlass(node)) {
-        scheduleLimited(MUTATION_GAP_MS, true);
+        schedule();
         return;
       }
     }
     for (const node of Array.from(record.removedNodes)) {
       if (relatesToGlass(node)) {
-        scheduleLimited(MUTATION_GAP_MS, true);
+        const removed = node as HTMLElement;
+        if (removed.hasAttribute && removed.hasAttribute("data-glass")) {
+          shownTargets.delete(removed);
+          published.delete(removed);
+        }
+        for (const el of Array.from(removed.querySelectorAll<HTMLElement>("[data-glass]"))) {
+          shownTargets.delete(el);
+          published.delete(el);
+        }
+        schedule();
         return;
       }
     }
@@ -533,17 +696,33 @@ export function initDynamicGlass(): void {
   if (!hasHardwareCompositing()) {
     document.documentElement.setAttribute("data-glass-tier", "flat");
   }
-  window.addEventListener("pointermove", () => scheduleLimited(120, false), { passive: true });
-  window.addEventListener("scroll", () => scheduleLimited(SCROLL_GAP_MS, false), { passive: true, capture: true });
-  window.addEventListener("resize", () => scheduleLimited(SCROLL_GAP_MS, false), { passive: true });
-  document.addEventListener("wheel", () => scheduleLimited(SCROLL_GAP_MS, false), { passive: true, capture: true });
+  // Pointer movement alone never changes what sits under a surface: the probe
+  // points are fixed inside each target, so a `pointermove` refresh only
+  // re-runs layout reads + `elementsFromPoint` on every surface (including
+  // `.input-wrapper`) while the cursor is merely near it. Surfaces that DO
+  // change under the cursor repaint through the mutation / transition / click /
+  // focus hooks below.
+  window.addEventListener("scroll", () => scheduleLimited(SCROLL_GAP_MS), { passive: true, capture: true });
+  window.addEventListener("resize", () => scheduleLimited(SCROLL_GAP_MS), { passive: true });
+  document.addEventListener("wheel", () => scheduleLimited(SCROLL_GAP_MS), { passive: true, capture: true });
   document.addEventListener("keyup", schedule);
   // A floating layer appears through a class / inline-style toggle, not through
-  // inserted nodes, so pointer, focus and transition events must repaint too.
+  // inserted nodes, so click, focus and transition events must repaint too.
   document.addEventListener("pointerdown", schedule, { passive: true, capture: true });
   document.addEventListener("click", schedule, { passive: true, capture: true });
   document.addEventListener("focusin", schedule, { passive: true, capture: true });
-  document.addEventListener("transitionend", () => scheduleLimited(120, false), { passive: true, capture: true });
+  document.addEventListener("transitionend", (event) => {
+    const el = event.target;
+    if (!(el instanceof Element)) return;
+    /* Transitions inside a pane's children (rows, chips, buttons) do not move
+       or resize the pane itself, so they cannot change its glass material.
+       Only a transition on the surface itself (or on non-glass chrome above
+       it) warrants a resample — otherwise every hover/animation transition in
+       an open menu fires an extra sampling pass. */
+    const glassHost = el.closest("[data-glass]");
+    if (glassHost && glassHost !== el) return;
+    scheduleLimited(120);
+  }, { passive: true, capture: true });
   new MutationObserver(onMutations).observe(document.documentElement, {
     attributes: true,
     attributeFilter: ["data-theme", "data-skin"],

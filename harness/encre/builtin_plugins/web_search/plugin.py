@@ -38,6 +38,7 @@ class _WebSearchPlugin(EncrePlugin):
         name="ea-tool-web-search",
         display_name="Web Search",
         icon="search",
+        hidden=True,
         version="0.5.1",
         description="Built-in web search tool backed by Exa.",
         author="Dunimd Team <dunimd@outlook.com>",

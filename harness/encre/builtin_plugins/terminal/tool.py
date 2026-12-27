@@ -345,11 +345,32 @@ async def _bash_execute(**kwargs: Any) -> str:
     timeout = min(max(1, int(kwargs.get("timeout", 120))), 600)
     max_chars = min(max(0, int(kwargs.get("max_output_chars", _DEFAULT_MAX_CHARS))), 10_000_000)
 
+    # A CLI owned by an installed plugin (``requires_bins``) runs under that
+    # plugin's effective resource grants — the Rust sandbox enforces network,
+    # extra file roots and secret-env allow-list from the manifest, and a
+    # disabled ``process_spawn`` refuses the command before it starts.
+    from encre.plugins.cli_grants import resolve_cli_grants
+
+    decision = resolve_cli_grants(command)
+    if decision is not None and not decision.allowed:
+        return dumps(
+            {
+                "success": False,
+                "error": decision.reason,
+                "command": command,
+                "plugin": decision.plugin,
+                "summary": "blocked by plugin permissions",
+            },
+        )
+    grants = decision.grants if decision is not None else None
+    env = decision.env if decision is not None and decision.env else None
+
     if bool(kwargs.get("run_in_background", False)):
         mgr = BackgroundShellManager.instance()
         try:
             rec = await mgr.spawn(
                 command, cwd=cwd, terminal=terminal, workspace=get_workspace(),
+                grants=grants, env=env,
             )
         except Exception as exc:
             return dumps({"success": False, "error": f"spawn failed: {exc}", "summary": "background spawn failed"})
@@ -398,6 +419,8 @@ async def _bash_execute(**kwargs: Any) -> str:
             on_chunk=on_chunk,
             stop_event=event,
             workspace=get_workspace(),
+            grants=grants,
+            env=env,
         )
     except asyncio.CancelledError:
         # The turn is being aborted: the manager already killed the shell
@@ -419,6 +442,7 @@ async def _bash_execute(**kwargs: Any) -> str:
                 cwd=cwd,
                 timeout=timeout,
                 stop_event=event,
+                env=env,
                 max_output=10_000_000,
             )
         except Exception as exc2:

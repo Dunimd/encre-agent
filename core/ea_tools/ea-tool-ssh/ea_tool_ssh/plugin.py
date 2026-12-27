@@ -88,7 +88,7 @@ class _SshPlugin(EncrePlugin):
 
     manifest = PluginManifest(
         name="ea-tool-ssh",
-        display_name="Ssh",
+        display_name="SSH",
         icon="terminal",
         version="0.5.1",
         description="EA (Encre Agent) system-default tools: ssh.",
@@ -105,15 +105,17 @@ class _SshPlugin(EncrePlugin):
         activation_events=[],
         # Surface token: this package contributes tools through ``get_tools()``,
         # which the host gates on ``tools:register``.
-        # A temporary script is written with ``tempfile`` before the ``exec``
-        # action, and ``ssh`` / ``scp`` are spawned with caller-supplied
-        # arguments (``key_file`` is handed to the child, not read here).
-        permissions=["tools:register"],
-        # Resource grants enforced by the engine (``context.resources``);
-        # anything not listed here is denied for this plugin.
+        # The harness SSH service owns the asyncssh/SFTP transport; the worker
+        # audit still checks its socket and local-file operations against these
+        # grants, so user-chosen hosts and transfer paths are allowed while raw
+        # process spawning is no longer required.
+        permissions=["tools:register", "skills:register"],
+        # Resource grants enforced by the engine; anything not listed here is
+        # denied for this plugin.
         resources={
+            "network": ["*"],
+            "file_read": ["**"],
             "file_write": ["**"],
-            "process_spawn": ["ssh", "scp", "sshpass"],
         },
     )
 

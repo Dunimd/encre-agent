@@ -32,7 +32,7 @@
 // `XImpl.call(this, ...)` so the instance context is preserved.
 
 import type { Message, ToolCallState, BranchMeta } from "../core/types.js";
-import { getState, showToast, removeBranchMessages, startAssistantMessage, setSessionState, truncateToUserMessage, rememberRollbackEditTarget, restoreInputModeChip, restoreInputCommandChip, openRoutedLink, isNoticeMode, realUserMessages } from "../core/state.js";
+import { getState, showToast, removeBranchMessages, startAssistantMessage, setSessionState, truncateToUserMessage, rememberRollbackEditTarget, restoreInputModeChip, restoreInputCommandChip, openRoutedLink, isNoticeMode, realUserMessages, viewScrollKey } from "../core/state.js";
 import { restoreComposerWithChips } from "../features/files.js";
 import { send, sendRollback, sendMessageFeedback } from "../core/ws.js";
 import { t } from "../features/i18n.js";
@@ -280,7 +280,7 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
     // uses the one shared copy behaviour (clipboard + flash + toast).
     if (handleCodeCopyClick(e)) return;
 
-    const timeSep = target.closest(".firmiana-time-sep") as HTMLElement | null;
+    const timeSep = target.closest(".firmiana-time-sep, .ai-time") as HTMLElement | null;
     if (timeSep) {
       // WeChat's divider toggles between the clock and the full date.  Both
       // strings are rendered by the timeline (locale-aware Intl), so the click
@@ -488,7 +488,8 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
         prompt: prompt.slice(0, 8000),
         content: content.slice(0, 8000),
       });
-      showToast(t("chat.rateRecorded"), "", "success", "Evolution");
+      // The button state is the only feedback; the response frame in stream.ts
+      // rolls it back if the ledger write did not happen.
       return;
     }
 
@@ -681,75 +682,66 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
   export function scrollToBottomAfterMediaImpl(this: Chat, force = false): void {
     const c = document.getElementById("chat-container");
     if (!c) return;
-    // A forced entry (session open / rollback) is a fresh navigation: any
-    // leftover "user scrolled away" intent from the previous session must
-    // not block the follow on the new transcript.
+    // Each pin session owns a generation token. Any later navigation, scroll
+    // intent, or new pin invalidates this one so its rAF / observer / timeout
+    // callbacks can never write scrollTop after the user has moved on.
+    const token = (this._pinToken = (this._pinToken || 0) + 1);
+    const alive = () => this._pinToken === token;
     if (force) this.userScrolledAway = false;
-    // The userScrolledUp flag alone is not trustworthy: the innerHTML swap
-    // collapses media heights, the browser clamps the stale scrollTop and the
-    // resulting scroll event marks the user as "scrolled up" even though
-    // they never touched the wheel.  "Near the bottom" therefore counts as
-    // pinned; only a real upward scroll keeps the view anchored.
+    let holdRaf = 0;
+    let hold = false;
+    let ro: ResizeObserver | null = null;
+    let finished = false;
     const atBottom = () => c.scrollHeight - c.scrollTop - c.clientHeight < 120;
     const pin = () => {
+      if (finished || !alive()) return;
       if (!force && this.userScrolledUp && !atBottom()) return;
       c.scrollTop = c.scrollHeight;
     };
     pin();
-    // On a forced entry (session open / rollback), re-pin EVERY FRAME for the
-    // whole hold window — do not stop early just because the layout looks
-    // stable for a few frames. The transcript grows in bursts long after the
-    // first frames (deferred markdown slices, lucide icons, webfonts, lazy
-    // media), and the message list is a `flex:1` child whose own box never
-    // changes size — so no ResizeObserver on it or on the scroll container
-    // fires, and the view used to sit mid-history until some unrelated
-    // notification happened to trigger the next render. A per-frame pin costs
-    // one scrollHeight read plus a no-op scrollTop write; running it for the
-    // full window is the only watcher that cannot miss a growth step.
-    // Non-forced renders (streaming updates) keep the cheap single-frame
-    // behaviour: the per-chunk markdown upgrade pins by itself.
-    let holdRaf = 0;
-    let hold = false;
-    const stopHold = (): void => {
-      window.removeEventListener("keydown", stopHold, true);
-      if (!hold) return;
-      hold = false;
-      cancelAnimationFrame(holdRaf);
+    const stop = (): void => {
+      if (finished) return;
+      finished = true;
+      window.removeEventListener("keydown", interrupt, true);
+      if (hold) {
+        hold = false;
+        cancelAnimationFrame(holdRaf);
+      }
+      ro?.disconnect();
+      ro = null;
     };
+    // A user gesture takes over the anchor: invalidate this pin session
+    // immediately so no callback or timeout can pull the viewport back.
+    const interrupt = (): void => {
+      this._pinToken = (this._pinToken || 0) + 1;
+      stop();
+    };
+    if (force) {
+      c.addEventListener("wheel", interrupt, { once: true, capture: true, passive: true });
+      c.addEventListener("touchstart", interrupt, { once: true, capture: true, passive: true });
+      c.addEventListener("pointerdown", interrupt, { once: true, capture: true });
+      window.addEventListener("keydown", interrupt, true);
+    }
     if (force) {
       let lastHeight = -1;
       let stableFrames = 0;
       const settle = (): void => {
-        if (!hold) return;
+        if (!hold || !alive()) return;
         pin();
-        // Early exit once the layout has been quiet for a full second —
-        // nothing more will grow, so stop burning frames.
         if (c.scrollHeight === lastHeight) stableFrames++;
         else { stableFrames = 0; lastHeight = c.scrollHeight; }
         if (stableFrames < 60) holdRaf = requestAnimationFrame(settle);
-        else stopHold();
+        else stop();
       };
       hold = true;
       holdRaf = requestAnimationFrame(settle);
-      // A wheel / touch / pointer press means the user wants a different
-      // anchor: stop holding immediately so their scroll is not hijacked.
-      c.addEventListener("wheel", stopHold, { once: true, capture: true, passive: true });
-      c.addEventListener("touchstart", stopHold, { once: true, capture: true, passive: true });
-      c.addEventListener("pointerdown", stopHold, { once: true, capture: true });
-      window.addEventListener("keydown", stopHold, true);
     } else {
-      // Re-pin on the next frame so layout shifts from the same tick apply.
-      requestAnimationFrame(pin);
+      requestAnimationFrame(() => pin());
     }
-    // Late layout growth (webfonts, KaTeX, code highlighting, lazy media
-    // resolving after the settle window) can land after every media event
-    // has fired. Watch the SCROLL CONTAINER, not the message list: the list
-    // is a `flex:1` child whose own box stays the size of the viewport even
-    // while its content grows, so observing it never fired on a session
-    // switch and only the 1.5s fallback ever pinned.
-    const ro = new ResizeObserver(() => pin());
-    ro.observe(c);
-    ro.observe(this.ml);
+    const roLocal = new ResizeObserver(() => pin());
+    ro = roLocal;
+    roLocal.observe(c);
+    roLocal.observe(this.ml);
     const media = Array.from(this.ml.querySelectorAll("img, video")).filter(
       (el) => el instanceof HTMLImageElement && !el.complete
         || el instanceof HTMLVideoElement && el.readyState < 2,
@@ -769,19 +761,14 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
         el.addEventListener("error", done, { once: true });
       });
     }
-    // Safety net: never wait longer than this for slow media or a long
-    // deferred-markdown upgrade, then stop watching for layout shifts.
-    // Matches the forced hold window above.
     window.setTimeout(() => {
       media.forEach((el) => {
         el.removeEventListener("load", done);
         el.removeEventListener("loadeddata", done);
         el.removeEventListener("error", done);
       });
-      // End the hold loop and its intent listeners with it.
-      stopHold();
-      ro.disconnect();
       pin();
+      stop();
     }, 3000);
   }
 
@@ -795,8 +782,36 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
     if (!btn) return;
     const { scrollTop, scrollHeight, clientHeight } = this.container;
     const scrollable = scrollHeight - clientHeight > 8;
-    this.userScrolledUp = scrollable && scrollHeight - scrollTop - clientHeight > 8;
+    const dist = scrollHeight - scrollTop - clientHeight;
+    this.userScrolledUp = scrollable && dist > 8;
+    // Reaching the tail re-arms follow, but a wheel-up gesture that has only
+    // moved a few pixels must not be cancelled by the synchronous near-bottom
+    // scroll event — otherwise the next stream frame snaps back to bottom.
+    const wheelUpGrace = performance.now() - (this._lastWheelUpAt || 0) < 180;
+    if (!this.userScrolledUp && dist <= 1 && !wheelUpGrace) this.userScrolledAway = false;
     btn.classList.toggle("hidden", !this.userScrolledUp);
+  }
+
+  /** Stable key for one navigable transcript view: the root session, or a
+   *  specific sub-agent view inside the currently loaded session. */
+  export function viewScrollKeyImpl(st: any): string {
+    return viewScrollKey(st);
+  }
+
+  /** Remember the current viewport before leaving a view. */
+  export function rememberViewScrollImpl(this: Chat): void {
+    // Leaving this view invalidates any scroll-pin loop it still owns.
+    this._pinToken = (this._pinToken || 0) + 1;
+    const st = getState();
+    this._viewScrollTops.set(viewScrollKeyImpl(st), this.container.scrollTop);
+  }
+
+  /** Schedule the viewport to return to the last saved offset for `key` on
+   *  its next render (instead of pinning to the bottom). */
+  export function restoreViewScrollImpl(this: Chat, key: string): void {
+    this._pinToken = (this._pinToken || 0) + 1;
+    const saved = this._viewScrollTops.get(key);
+    this._pendingScrollRestore = saved === undefined ? null : { key, top: saved };
   }
 
   /** Public reset so the view-switch cleanup can hide the button eagerly. */
@@ -827,24 +842,75 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
     this.startStatusBarFollow();
   }
 
-  /** Viewport-relative bottom of the last non-empty text line inside `root`,
-   *  or null when the block paints no text at all (images, cards, a turn that
-   *  only holds tool strips). */
-  function lastTextLineBottom(root: HTMLElement): number | null {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let node: Node | null = null;
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) node = n;
-    // Step back over text nodes that paint nothing (they live in a
-    // display:none subtree) until one reports a real line box. Bounded so a
-    // pathological tail cannot turn a per-frame measure into a tree walk.
-    for (let steps = 0; node && steps < 64; steps++) {
-      if (node.nodeValue && node.nodeValue.trim()) {
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        const rect = range.getBoundingClientRect();
-        if (rect.height || rect.width) return rect.bottom;
+  /** Outermost ancestor inside `root` that hides `lineRect`, or null when the
+   *  line is actually painted.
+   *
+   *  Folded cards keep their full body in the DOM (`.strip-body`,
+   *  `.terminal-body`, `.tool-timeline-body` are `height: 0; overflow: hidden`
+   *  while collapsed), so a Range over their text still reports a real line
+   *  rect — at the position the body WOULD occupy when opened. Trusting that
+   *  rect pinned the status bar under an unopened card's expanded footprint,
+   *  leaving a tall blank band under the last visible row. The same holds for
+   *  content scrolled out of an expanded body's capped viewport. A line counts
+   *  only when it intersects every clipping ancestor; returning the outermost
+   *  clipped ancestor lets the caller skip that whole subtree in one jump. */
+  function clippedOutAncestor(node: Node, root: HTMLElement, lineRect: DOMRect): HTMLElement | null {
+    let clipped: HTMLElement | null = null;
+    let el = node.parentElement;
+    while (el) {
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") return el;
+      if (cs.overflowY !== "visible" || cs.overflowX !== "visible") {
+        const box = el.getBoundingClientRect();
+        const intersects = box.width > 0 && box.height > 0
+          && lineRect.bottom > box.top && lineRect.top < box.bottom
+          && lineRect.right > box.left && lineRect.left < box.right;
+        if (!intersects) clipped = el;
       }
-      node = walker.previousNode();
+      if (el === root) break;
+      el = el.parentElement;
+    }
+    return clipped;
+  }
+
+  /** Viewport-relative bottom of the last non-empty VISIBLE text line inside
+   *  `root`, or null when the block paints no text at all (images, cards, a
+   *  turn that only holds folded strips whose bodies are clipped away). */
+  function lastTextLineBottom(root: HTMLElement): number | null {
+    // Walk backwards from the end of the block: the status bar only needs the
+    // last painted line, and a streaming block can hold thousands of text
+    // nodes. A forward TreeWalker over all of them ran on every follow tick;
+    // this is O(depth) in the common case and still bounded to 64 candidates.
+    let node: Node | null = root;
+    let checked = 0;
+    let skipSubtree = false;
+    while (node) {
+      if (!skipSubtree && node.nodeType === Node.TEXT_NODE) {
+        if (node.nodeValue && node.nodeValue.trim()) {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const rect = range.getBoundingClientRect();
+          if (rect.height || rect.width) {
+            const clipped = clippedOutAncestor(node, root, rect);
+            if (!clipped) return rect.bottom;
+            // Folded body: jump past the whole hidden subtree instead of
+            // walking every text node laid out inside it.
+            node = clipped;
+            skipSubtree = true;
+            if (++checked >= 64) return null;
+            continue;
+          }
+        }
+        if (++checked >= 64) return null;
+      }
+      if (!skipSubtree && node.lastChild) {
+        node = node.lastChild;
+        continue;
+      }
+      skipSubtree = false;
+      while (node && node !== root && !node.previousSibling) node = node.parentNode;
+      if (!node || node === root) break;
+      node = node.previousSibling;
     }
     return null;
   }
@@ -932,12 +998,19 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
    *  webfonts, KaTeX, lazy media, a resize, a transcript rebuild. */
   export function startStatusBarFollowImpl(this: Chat): void {
     if (this.statusBarRaf) return;
-    const step = () => {
+    let lastSync = 0;
+    const step = (now: number) => {
       this.statusBarRaf = 0;
       const bar = this.statusBar;
       // Hidden bar (turn finished, session switched) ends the loop.
       if (!bar || bar.classList.contains("hidden")) return;
-      this.syncStatusBarPosition();
+      // The render pipeline already re-pins on every content tick; this loop
+      // only catches layout changes between ticks (media, fonts, resize).
+      // ~8 fps is enough for a status line and avoids a forced layout at 60 fps.
+      if (now - lastSync >= 120) {
+        lastSync = now;
+        this.syncStatusBarPosition();
+      }
       this.statusBarRaf = requestAnimationFrame(step);
     };
     this.statusBarRaf = requestAnimationFrame(step);

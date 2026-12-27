@@ -111,7 +111,6 @@ export const KEYBIND_SCOPES: Record<string, KeybindScope> = {
   settings_general: "global",
   settings_models: "global",
   settings_skills: "global",
-  settings_mcp: "global",
   settings_agent: "global",
   settings_library: "global",
   settings_terminal: "global",

@@ -33,6 +33,7 @@ lock-protected single initialisation.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import queue
 import socket
@@ -58,8 +59,7 @@ def _clean_sandbox_contexts():
     yield
     fs._ROOTS_VAR.set(None)
     net._EGRESS_VAR.set(None)
-    guard._POLICY_VAR.set(None)
-    guard._SCOPE_STACK.set(())
+    guard._reset_context_state_if_vacant()
 
 
 def _norm(p: str | os.PathLike[str]) -> str:
@@ -448,37 +448,57 @@ def test_c_local_transport_cannot_escalate(tmp_path, host_module, monkeypatch):
     assert not outside_file.exists()
 
 
-def test_c_explicit_boundary_marker_stops_stack_attribution(tmp_path):
-    import sys
+def test_c_explicit_boundary_marker_stops_stack_attribution(tmp_path, monkeypatch):
+    import importlib
+    import importlib.util
     import types
+
+    import encre.backends as backends_pkg
 
     mod_name = "encre.backends.host_with_net_grant"
     mod_path = tmp_path / "host_with_net_grant.py"
     source = "def run_boundary(fn):\n    return fn()\n"
     mod_path.write_text(source, encoding="utf-8")
-    mod = types.ModuleType(mod_name)
-    mod.__file__ = str(mod_path)
-    sys.modules[mod_name] = mod
-    host_ns = mod.__dict__
+
+    def probe_from_host():
+        # Plain function defined in test module (no net grant), called by host module
+        return guard._stack_has("net")
+
+    # P0-1: a hand-built module with forged file/spec/loader and exec'd code
+    # (even one whose code leaks into its namespace) earns no module grants.
+    forged = types.ModuleType(mod_name)
+    forged.__file__ = str(mod_path)
+    forged.__spec__ = importlib.util.spec_from_file_location(mod_name, str(mod_path))
+    forged.__loader__ = forged.__spec__.loader
+    sys.modules[mod_name] = forged
+    try:
+        exec(compile(source, str(mod_path), "exec"), forged.__dict__)
+        with guard.use_policy(writable_roots=[], network_default="deny"):
+            assert forged.run_boundary(probe_from_host) is False
+    finally:
+        sys.modules.pop(mod_name, None)
+
+    # Genuine import machinery under encre.backends earns net attribution;
+    # an explicit boundary marker on the callback frame stops it propagating.
+    monkeypatch.setattr(
+        backends_pkg,
+        "__path__",
+        [*list(backends_pkg.__path__), str(tmp_path)],
+        raising=False,
+    )
+    importlib.invalidate_caches()
     boundary_ns: dict = {"__name__": "external_rpc_dispatcher", "_stack_has": guard._stack_has}
     try:
-        exec(compile(source, str(mod_path), "exec"), host_ns)
+        mod = importlib.import_module(mod_name)
         exec(
             "def dispatch():\n"
             "    __encre_sandbox_boundary__ = True\n"
             "    return _stack_has('net')\n",
             boundary_ns,
         )
-
-        def probe_from_host():
-            # Plain function defined in test module (no net grant), called by host module
-            return guard._stack_has("net")
-
         with guard.use_policy(writable_roots=[], network_default="deny"):
-            # Verified host module frame with net grant lends its grant to direct
-            # callees below it, bounded by the explicit boundary frame.
-            assert host_ns["run_boundary"](probe_from_host) is True
-            assert host_ns["run_boundary"](boundary_ns["dispatch"]) is False
+            assert mod.run_boundary(probe_from_host) is True
+            assert mod.run_boundary(boundary_ns["dispatch"]) is False
 
         # Anonymous exec namespace forging the same __name__ earns no grant.
         forged_ns: dict = {"__name__": mod_name}
@@ -487,11 +507,9 @@ def test_c_explicit_boundary_marker_stops_stack_attribution(tmp_path):
             assert forged_ns["run_boundary"](probe_from_host) is False
     finally:
         sys.modules.pop(mod_name, None)
+        with contextlib.suppress(AttributeError):
+            delattr(backends_pkg, "host_with_net_grant")
 
-
-# ---------------------------------------------------------------------------
-# (d) Host loopback & socketpair never killed
-# ---------------------------------------------------------------------------
 
 async def test_d_host_loopback_server_and_socketpair_under_deny_policy(tmp_path):
     with guard.use_policy(

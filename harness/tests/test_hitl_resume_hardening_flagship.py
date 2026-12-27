@@ -266,9 +266,19 @@ async def test_partial_decisions_only_run_listed_true_and_pair_unlisted_denials(
     policy_calls: list[str] = []
     monkeypatch.setattr(loop.safety, "check_tool_permission", _allow_policy(policy_calls))
     try:
+        # Unknown call_id keys fail loudly before any side effect or state change.
+        with pytest.raises(ValueError, match="unknown call_id"):
+            _ = [ev async for ev in sdk.resume_approval(
+                loop.session.id,
+                decisions={"ok_call": True, "ok_unknown": True},
+            )]
+        assert tool.calls == []
+        assert policy_calls == []
+        assert load_run_state(loop.session.id) is not None
+
         events = [ev async for ev in sdk.resume_approval(
             loop.session.id,
-            decisions={"ok_call": True, "ok_unknown": True},
+            decisions={"ok_call": True},
         )]
         assert tool.calls == [{"tag": "yes", "value": "yes"}], f"calls={tool.calls}"
         # Policy recheck only runs for user-approved candidates.

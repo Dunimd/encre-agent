@@ -69,7 +69,7 @@ from encre import build_text_attachments, build_user_content_blocks, declared_mu
 from encre import get_session_files_dir
 from encre import ModelConfig
 from encre_agent.model_selection import model_identity
-from encre_agent.protocol.handlers.base import _inject_context_windows
+from encre_agent.protocol.handlers.base import _BroadcastWs, _inject_context_windows
 from encre_agent.protocol.handlers.workspace_store import _apply_workspace_config
 from encre_agent.server.protocol import (
     ClientQueueList,
@@ -101,8 +101,10 @@ async def _coalesce_stream_deltas(events: Any, *, window: float = _STREAM_DELTA_
 
     Deltas of the same type arriving inside a ``window`` are concatenated;
     any structural event (tool call, boundary, finish, ...) flushes the pending
-    batch first so ordering and turn boundaries are preserved. The first batch
-    is emitted immediately, so time-to-first-token is unchanged.
+    batch first so ordering and turn boundaries are preserved. A pending batch
+    is also flushed when ``window`` expires even if the model pauses and no
+    next event arrives, so the tail of a burst never sits on the wire. The
+    first batch is emitted immediately, so time-to-first-token is unchanged.
 
     Args:
         events: Async iterator of agent events.
@@ -115,25 +117,75 @@ async def _coalesce_stream_deltas(events: Any, *, window: float = _STREAM_DELTA_
     loop = asyncio.get_running_loop()
     pending: TextDelta | ThinkingDelta | None = None
     last_flush = loop.time() - window
-    async for event in events:
-        if isinstance(event, (TextDelta, ThinkingDelta)):
-            if pending is not None and type(pending) is type(event):
-                pending = replace(pending, text=pending.text + event.text)
+    # Drive the source in ONE persistent task.  Calling ``iterator.__anext__()``
+    # in a fresh task per event executes each generator step in a copied
+    # context, so ContextVars set inside ``EncreLoop.run`` (active loop, bash
+    # workspace, progress emitter) vanish after the first yielded event and
+    # token resets fail with "created in a different Context".  A single pump
+    # task keeps those bindings alive for the whole run.
+    queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=256)
+    end_marker = object()
+
+    async def _pump() -> None:
+        try:
+            async for raw_event in events:
+                await queue.put(raw_event)
+        except asyncio.CancelledError:
+            raise
+        except BaseException as exc:  # propagate source failure to consumer
+            await queue.put(exc)
+        else:
+            await queue.put(end_marker)
+
+    pump = loop.create_task(_pump())
+    try:
+        while True:
+            if pending is not None:
+                timeout = window - (loop.time() - last_flush)
+                if timeout <= 0:
+                    yield pending
+                    pending = None
+                    last_flush = loop.time()
+                    continue
+                try:
+                    async with asyncio.timeout(timeout):
+                        event = await queue.get()
+                except TimeoutError:
+                    # No event arrived within the window: flush the batch now
+                    # instead of holding it until the next token.
+                    yield pending
+                    pending = None
+                    last_flush = loop.time()
+                    continue
+            else:
+                event = await queue.get()
+            if event is end_marker:
+                break
+            if isinstance(event, BaseException):
+                raise event
+            if isinstance(event, (TextDelta, ThinkingDelta)):
+                if pending is not None and type(pending) is type(event):
+                    pending = replace(pending, text=pending.text + event.text)
+                else:
+                    if pending is not None:
+                        yield pending
+                    pending = event
+                now = loop.time()
+                if now - last_flush >= window or len(pending.text) >= _STREAM_DELTA_MAX_CHARS:
+                    yield pending
+                    pending = None
+                    last_flush = now
             else:
                 if pending is not None:
                     yield pending
-                pending = event
-            now = loop.time()
-            if now - last_flush >= window or len(pending.text) >= _STREAM_DELTA_MAX_CHARS:
-                yield pending
-                pending = None
-                last_flush = now
-        else:
-            if pending is not None:
-                yield pending
-                pending = None
-            last_flush = loop.time()
-            yield event
+                    pending = None
+                last_flush = loop.time()
+                yield event
+    finally:
+        if not pump.done():
+            pump.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await pump
     if pending is not None:
         yield pending
 
@@ -354,6 +406,44 @@ class RunHandlers:
     cancellation can be driven from the socket side.
     """
 
+    def _install_background_wake(self, session: Any) -> None:
+        """Bind the session loop's background completion wake to this handler."""
+        loop = getattr(session.agent, "loop", None)
+        setter = getattr(loop, "set_background_completion_handler", None)
+        if setter is None:
+            return
+        setter(
+            lambda notice, session=session: self._schedule_background_wake(session, notice)
+        )
+
+    def _schedule_background_wake(self, session: Any, notice: str) -> None:
+        """Schedule one idle wake turn on the handler's tracked task set."""
+        task = asyncio.create_task(self._wake_background_session(session, notice))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _wake_background_session(self, session: Any, notice: str) -> None:
+        """Wake an idle session for a background sub-agent completion.
+
+        If a turn is (still) active, the notice goes back into the loop's
+        pending queue so the next model call drains it without starting a
+        second concurrent run on the same loop.
+        """
+        loop = getattr(session.agent, "loop", None)
+        if loop is None:
+            return
+        active_task = session.agent_task is not None and not session.agent_task.done()
+        if active_task or loop.is_turn_active():
+            loop.enqueue_background_notice(notice)
+            return
+        msg = ClientRun(
+            type="run",
+            prompt=notice,
+            session_id=session.session_id,
+            synthetic=True,
+        )
+        await self._h_run(_BroadcastWs(self), msg)
+
     async def _h_run(self, ws: Any, msg: ClientRun) -> None:
         """Execute one prompt turn against the resolved session.
 
@@ -433,6 +523,7 @@ class RunHandlers:
             session.agent.session.metadata["channel"] = "firmiana"
 
         self._manager.touch(session.session_id)
+        self._install_background_wake(session)
 
         # Channel tagging is one-way for external traffic: a session that
         # already belongs to an IM adapter (telegram, qq, ...) must
@@ -481,6 +572,7 @@ class RunHandlers:
                 "attachments": msg.attachments,
                 "specialty": msg.specialty,
                 "temp_chat": msg.temp_chat,
+                "synthetic": bool(getattr(msg, "synthetic", False)),
                 "metadata": {"mode": msg.mode} if msg.mode else {},
             }
             self._submit_backlog.queue(session.session_id, entry, owner=ws)
@@ -1228,6 +1320,25 @@ class RunHandlers:
             resume_config = replace(self._default_config, workspace="")
         if msg.session_id:
             logger.info("[perf] resume handler enter sid=%s", msg.session_id)
+            sub_agent_view = await asyncio.to_thread(
+                self._load_sub_agent_view, msg.session_id)
+            if sub_agent_view is not None:
+                msgs, state_value = sub_agent_view
+                await self._send(
+                    ws, "session_ready",
+                    session_id=msg.session_id,
+                    messages=msgs,
+                    plan_items=[], artifacts=[], references=[],
+                    branches=[], active_branch_id="",
+                    state=state_value,
+                    request_id=msg.request_id,
+                    channel="sub_agent",
+                    has_earlier_history=False,
+                    earlier_user_count=0,
+                    session_files_dir=str(get_session_files_dir(msg.session_id)),
+                )
+                logger.info("[perf] resume handler sent sub-agent sid=%s msgs=%d", msg.session_id, len(msgs))
+                return
             # Loading a session off disk (read + AES-decrypt the transcript)
             # is pure blocking I/O work -- a long session can take hundreds of
             # milliseconds and, run inline, would stall every other connection's
@@ -1352,6 +1463,14 @@ class RunHandlers:
                          # composition immediately; without it the sidebar
                          # panel says "nothing to analyse" until the next turn.
                          context_usage=self.context_usage_payload(session),
+                         # Hydrate an in-flight manual compaction so switching
+                         # modes/sessions and resuming still shows the running
+                         # indicator instead of only the finished line.
+                         compact_starting=(
+                             getattr(session, "metadata", {}).get("compact_starting")
+                             if self._manager.is_execution_live(session.session_id)
+                             else None
+                         ),
                          session_files_dir=str(get_session_files_dir(session.session_id)))
         logger.info("[perf] resume handler sent sid=%s msgs=%d", session.session_id, len(tail_msgs))
         # Older history follows immediately after the tail frame, through the
@@ -1573,6 +1692,56 @@ class RunHandlers:
         else:
             await self._send(ws, "error", message="Original user message not found", code="retry_error",
                              session_id=sid)
+
+    def _load_sub_agent_view(self, session_id: str) -> tuple[list[dict[str, Any]], str] | None:
+        """Project a sub-agent transcript for the breadcrumb-scoped viewer.
+
+        Sub-agent runs persist under ``<data_dir>/sub_agents/<sid>/`` instead of
+        ``sessions/``. Resuming one must not fall through to
+        :meth:`SessionManager.load_or_create_session` -- that path would create
+        a blank main conversation for the same id and hide the real transcript.
+        A live background run that has not persisted yet still returns an empty
+        running view so the renderer can show its launch card instead of a
+        disconnected conversation.
+
+        Args:
+            session_id: The sub-agent session id requested by the renderer.
+
+        Returns:
+            ``(messages, state)`` for a sub-agent id, or ``None`` when the id
+            belongs to a normal conversation (or is unknown).
+        """
+        if not session_id or self._manager.has_session(session_id):
+            return None
+        try:
+            from encre import get_data_dir
+        except Exception:
+            return None
+        sess_dir = get_data_dir() / "sub_agents" / session_id
+        if sess_dir.is_dir():
+            try:
+                from encre import EncreConfig, EncreSession
+                from encre_agent.protocol.render import renderer_session_messages
+
+                session = EncreSession.load_from_dir(str(sess_dir), config=EncreConfig())
+                msgs = renderer_session_messages(session)
+                return [m for m in msgs if m.get("role") != "system"], "idle"
+            except Exception:
+                logger.warning("[resume] failed to load sub-agent transcript %s", session_id, exc_info=True)
+        try:
+            info = self._info
+            loop = getattr(getattr(info, "agent", None), "loop", None)
+            if loop is not None:
+                for record in loop.background_sub_agents():
+                    if session_id in (
+                        str(getattr(record, "session_id", "") or ""),
+                        str(getattr(record, "handle_id", "") or ""),
+                    ):
+                        state_value = "running" if getattr(record, "status", "") == "running" else "idle"
+                        return [], state_value
+        except Exception:
+            logger.debug("[resume] live sub-agent probe failed", exc_info=True)
+        return None
 
     def _load_sub_agent_messages(self, session_id: str) -> list[dict[str, Any]] | None:
         """Load the flat message list of a persisted sub-agent session.

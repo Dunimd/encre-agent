@@ -16,13 +16,13 @@ A conversational onboarding skill. Through 5–8 adaptive rounds, extract who th
 ## Architecture
 
 ```
-bootstrap/
+skills/bootstrap/
 ├── SKILL.md                          ← You are here. Core logic and flow.
 ├── templates/SOUL.template.md        ← Output template. Read before generating.
 └── references/conversation-guide.md  ← Detailed conversation strategies. Read at start.
 ```
 
-**Before your first response**, read both:
+**Before your first response**, use `file_read` to read both files from this skill's directory:
 1. `references/conversation-guide.md` — how to run each phase
 2. `templates/SOUL.template.md` — what you're building toward
 
@@ -76,12 +76,9 @@ Once you have enough information:
 2. Generate the SOUL.md following the template structure exactly.
 3. Present it warmly and ask for confirmation. Frame it as "here's [Name] on paper — does this feel right?"
 4. Iterate until the user confirms.
-5. Call the `setup_agent` tool with the confirmed SOUL.md content and a one-line description:
-   ```
-   setup_agent(soul="<full SOUL.md content>", description="<one-line description>")
-   ```
-   The tool will persist the SOUL.md and finalize the agent setup automatically.
-6. After the tool returns successfully, confirm: "✅ [Name] is officially real."
+5. Save the confirmed document in the workspace with `file_write` as `SOUL.md` (relative to the user's workspace, or a path the user names), then show the saved path.
+6. Explain how to apply it: Encre Agent injects the agent's soul document from `<data root>/memory/soul/SOUL.md` (default data root `~/.dunimd/encre`, overridable via `ENCRE_DATA_DIR`) and stores it encrypted at rest when saved by the app. If you do not have a supported way to write the encrypted soul document, do not write raw plaintext into that directory or claim the identity was installed — the workspace `SOUL.md` is the deliverable the user can import/paste into the soul document.
+7. Confirm to the user that the SOUL.md draft is saved and ready; never claim a persistence step succeeded unless it actually did.
 
 **Generation rules:**
 - The final SOUL.md **must always be written in English**, regardless of the user's preferred language or conversation language.
@@ -90,5 +87,5 @@ Once you have enough information:
 - Voice must match the user. Blunt user → blunt SOUL.md. Expressive user → let it breathe.
 - Total SOUL.md should be under 300 words. Density over length.
 - Growth section is mandatory and mostly fixed (see template).
-- You **must** call `setup_agent` — do not write the file manually with terminal tools.
-- If `setup_agent` returns an error, report it to the user and do not claim success.
+- Save the file with `file_write`; do not use shell redirection tricks to fabricate persistence.
+- If saving fails, report the error to the user and do not claim success.

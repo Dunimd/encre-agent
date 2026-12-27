@@ -1,0 +1,37 @@
+# `harness/encre/builtin_plugins/file_read/plugin.py`
+
+**Purpose** — Built-in file-read plugin.
+
+| Field | Value |
+|---|---|
+| Package | `harness.encre.builtin_plugins.file_read` |
+| Size | 58 lines |
+| Tag | — |
+| `__all__` | — |
+| Source | [plugin.py](../../../../harness/encre/builtin_plugins/file_read/plugin.py) |
+
+## Exposed / public API
+
+| Symbol | Kind | Signature | Purpose | Visibility |
+|---|---|---|---|---|
+| `create_plugin` | function | `def create_plugin() -> EncrePlugin` |  | PUBLIC |
+
+## Internal-only symbols
+
+Do not import these across components: `_FileReadPlugin`
+
+## Classes
+
+### `_FileReadPlugin` (EncrePlugin)
+
+Visibility: **INTERNAL**
+
+| Member | Signature | Purpose | Visibility |
+|---|---|---|---|
+| `get_tools` | `def get_tools() -> list` |  | PUBLIC |
+
+## Module-level functions
+
+| Function | Signature | Purpose | Visibility |
+|---|---|---|---|
+| `create_plugin` | `def create_plugin() -> EncrePlugin` |  | PUBLIC |

@@ -23,17 +23,19 @@
 
 """Builtin manage tool -- the runtime capability gateway and plugin manager.
 
-The model-facing tool surface is deliberately small: only the built-in
-plugin tools (``BASE_TOOLS``) are visible by default.  Everything else --
-optional ``ea-tool-*`` plugins, connectors, the ``skill`` activation tool and
-connected MCP servers -- is registered but hidden until this tool exposes it.
+All installed and enabled plugins are activated automatically on install and
+discovery; their tools are registered in the live tool registry and callable
+directly with no per-session visibility gate.  ``manage`` is the plugin-system
+manager: discover/search installed capabilities, activate a newly installed or
+inactive plugin, restart/reload to fix loading issues, and install new
+capabilities -- it never re-activates a plugin that is already active.
 
-``discover`` searches the *already installed* inventory -- tools, plugins and
-skills -- by keyword and says exactly how to unlock each match; it never
-installs anything.  ``activate`` makes a tool or a whole plugin visible for
-the session.  The lifecycle actions install, uninstall, enable, disable,
-reload and restart plugins; an activation or install also unlocks the
-contributed tools immediately.
+``discover`` searches the live tools, installed plugins and skills by keyword
+and never installs or activates anything.  ``plugin_activate`` explicitly
+starts any registered but inactive plugin (for example a newly written local
+plugin or one whose activation was deferred); calling it on an already-active
+plugin reports ``already_active`` without re-activating it.  Disabled plugins
+are not started by ``plugin_activate`` -- re-enable them with ``plugin_enable``.
 
 Hardcoded builtin: previously shipped as the ``ea-tool-manage`` EA plugin.
 """
@@ -57,9 +59,9 @@ async def _manage_execute(**kwargs: Any) -> str:
     if not action:
         return (
             "Error: 'action' is required. "
-            "Choose: discover, activate, install_agent, install_skill, "
-            "install_mcp, plugin_list, plugin_install, plugin_activate, "
-            "plugin_uninstall, plugin_enable, plugin_disable, plugin_reload, "
+            "Choose: discover, install_agent, install_skill, "
+            "install_mcp, plugin_list, plugin_install, "
+            "plugin_uninstall, plugin_enable, plugin_disable, plugin_activate, plugin_reload, "
             "plugin_restart, evo_status, evo_reflect, evo_veto, "
             "firmiana_speak, firmiana_task"
         )
@@ -70,8 +72,6 @@ async def _manage_execute(**kwargs: Any) -> str:
 
     if action == "discover":
         return await _discover(loop, kwargs)
-    elif action == "activate":
-        return await _activate(loop, kwargs)
     elif action == "install_agent":
         return await _install_agent(loop, kwargs)
     elif action == "install_skill":
@@ -82,14 +82,14 @@ async def _manage_execute(**kwargs: Any) -> str:
         return await _plugin_list(loop, kwargs)
     elif action == "plugin_install":
         return await _plugin_install(loop, kwargs)
-    elif action == "plugin_activate":
-        return await _plugin_activate(loop, kwargs)
     elif action == "plugin_uninstall":
         return await _plugin_uninstall(loop, kwargs)
     elif action == "plugin_enable":
         return await _plugin_enable(loop, kwargs)
     elif action == "plugin_disable":
         return await _plugin_disable(loop, kwargs)
+    elif action == "plugin_activate":
+        return await _plugin_activate(loop, kwargs)
     elif action == "plugin_reload":
         return await _plugin_reload(loop, kwargs)
     elif action == "plugin_restart":
@@ -107,9 +107,9 @@ async def _manage_execute(**kwargs: Any) -> str:
     else:
         return (
             f"Error: unknown action '{action}'. "
-            "Choose: discover, activate, install_agent, install_skill, "
-            "install_mcp, plugin_list, plugin_install, plugin_activate, "
-            "plugin_uninstall, plugin_enable, plugin_disable, plugin_reload, "
+            "Choose: discover, install_agent, install_skill, "
+            "install_mcp, plugin_list, plugin_install, "
+            "plugin_uninstall, plugin_enable, plugin_disable, plugin_activate, plugin_reload, "
             "plugin_restart, evo_status, evo_reflect, evo_veto, "
             "firmiana_speak, firmiana_task"
         )
@@ -332,10 +332,6 @@ def revert_manage_op(op: dict[str, Any]) -> bool:
         # Inverse of confirming a pending plugin: it was registered but not
         # activated before the confirmation, so deactivate only.
         return bool(registry.deactivate(name))
-    if action == "plugin_activate":
-        # Inverse of a logical activation: back to DISCOVERED, contributions
-        # unwound through the plugin's own deactivate hooks.
-        return bool(registry.deactivate(name))
     if action == "plugin_uninstall":
         # Inverse of an uninstall: restore the ledger record, re-discover the
         # package from its on-disk ``pkg_dir`` (uninstall never deletes
@@ -362,6 +358,8 @@ def revert_manage_op(op: dict[str, Any]) -> bool:
         if op.get("had_ledger"):
             return bool(registry.set_plugin_enabled(name, True))
         return bool(registry.activate(name, host=registry.default_host_dict()))
+    if action == "plugin_activate":
+        return bool(registry.deactivate(name))
     return False
 
 
@@ -371,7 +369,15 @@ async def _plugin_list(_loop: Any, _kwargs: dict[str, Any]) -> str:
     if registry is None:
         return "Error: plugin registry is not available in this process."
     payload: dict[str, Any] = {
-        "plugins": registry.snapshot_states(),
+        # Built-in plugins ship with the harness and are never part of the
+        # manageable plugin catalogue: keep them out of the model-facing list.
+        "plugins": [
+            entry
+            for entry in registry.snapshot_states()
+            if not entry.get("hidden")
+            and entry.get("tier") != "mandatory"
+            and entry.get("source") != "mandatory"
+        ],
         "failed": registry.list_failed(),
         "pending": registry.pending_plugins(),
     }
@@ -396,17 +402,11 @@ async def _plugin_install(loop: Any, kwargs: dict[str, Any]) -> str:
             )
         return "Error: 'name' is required. No pending plugins await confirmation."
     pending_names = {
-        str(item.get("name") or "")
-        for item in registry.pending_plugins()
-        if isinstance(item, dict)
+        str(item.get("name") or "") for item in registry.pending_plugins() if isinstance(item, dict)
     }
     if name not in pending_names:
         state = next(
-            (
-                item.get("state")
-                for item in registry.snapshot_states()
-                if item.get("name") == name
-            ),
+            (item.get("state") for item in registry.snapshot_states() if item.get("name") == name),
             None,
         )
         if state is None:
@@ -442,14 +442,12 @@ async def _plugin_install(loop: Any, kwargs: dict[str, Any]) -> str:
         return dumps({"status": "failed", "name": name, "reason": reason}, indent=2)
     manifest = registry.get_manifest(name)
     _record_manage_op(loop, "plugin_install", name=name)
-    added = _expose_plugin_tools(loop, name)
     return dumps(
         {
             "status": "activated",
             "name": name,
             "version": getattr(manifest, "version", ""),
-            "newly_visible": added,
-            "note": "The plugin's tools are available from your next turn.",
+            "note": "The plugin is active; its tools are registered and callable directly.",
         },
         indent=2,
     )
@@ -490,7 +488,7 @@ async def _plugin_uninstall(_loop: Any, kwargs: dict[str, Any]) -> str:
 
 
 async def _plugin_enable(loop: Any, kwargs: dict[str, Any]) -> str:
-    """Re-enable a disabled plugin (ledger flag + live re-activation)."""
+    """Enable an installed plugin and activate it live."""
     registry = _plugin_registry()
     if registry is None:
         return "Error: plugin registry is not available in this process."
@@ -501,27 +499,30 @@ async def _plugin_enable(loop: Any, kwargs: dict[str, Any]) -> str:
     if resolved is None:
         return f"Error: no plugin named '{name}' is registered."
     name = resolved
+    if registry.is_builtin(name):
+        return (
+            f"Error: '{name}' is a built-in plugin: it is always active and "
+            "cannot be enabled or disabled."
+        )
     if registry.set_plugin_enabled(name, True):
-        _record_manage_op(loop, "plugin_enable", name=name, had_ledger=name in registry.installed_records())
+        _record_manage_op(
+            loop, "plugin_enable", name=name, had_ledger=name in registry.installed_records()
+        )
         state = registry.plugin_state(name)
-        added = _expose_plugin_tools(loop, name)
         return dumps(
             {
                 "status": "enabled",
                 "name": name,
                 "state": state.value if state else "unknown",
-                "newly_visible": added,
             },
             indent=2,
         )
     # Never user-installed: no ledger entry -- activate it directly.
     ok = registry.activate(name, host=registry.default_host_dict())
-    added = _expose_plugin_tools(loop, name) if ok else []
     return dumps(
         {
             "status": "enabled" if ok else "failed",
             "name": name,
-            "newly_visible": added,
             "note": None if ok else "activation failed; see plugin_list for the reason",
         },
         indent=2,
@@ -529,7 +530,7 @@ async def _plugin_enable(loop: Any, kwargs: dict[str, Any]) -> str:
 
 
 async def _plugin_disable(_loop: Any, kwargs: dict[str, Any]) -> str:
-    """Disable a plugin (ledger flag + immediate deactivation)."""
+    """Disable an installed plugin and deactivate it immediately."""
     registry = _plugin_registry()
     if registry is None:
         return "Error: plugin registry is not available in this process."
@@ -546,7 +547,9 @@ async def _plugin_disable(_loop: Any, kwargs: dict[str, Any]) -> str:
             "Use plugin_reload to apply an updated version."
         )
     if registry.set_plugin_enabled(name, False):
-        _record_manage_op(_loop, "plugin_disable", name=name, had_ledger=name in registry.installed_records())
+        _record_manage_op(
+            _loop, "plugin_disable", name=name, had_ledger=name in registry.installed_records()
+        )
         return dumps({"status": "disabled", "name": name}, indent=2)
     # Never user-installed: no ledger entry -- deactivate for this session.
     ok = registry.deactivate(name)
@@ -555,6 +558,70 @@ async def _plugin_disable(_loop: Any, kwargs: dict[str, Any]) -> str:
             "status": "disabled" if ok else "failed",
             "name": name,
             "note": "session-only (plugin was not user-installed)" if ok else None,
+        },
+        indent=2,
+    )
+
+
+async def _plugin_activate(loop: Any, kwargs: dict[str, Any]) -> str:
+    """Activate one registered but inactive plugin.
+
+    This is the explicit activation path for newly written/installed plugins or
+    any plugin whose activation is currently inactive (for example after a
+    manual/event activation policy).  Already-active plugins are a no-op that
+    reports ``already_active``; disabled plugins stay off until re-enabled.
+    """
+    from encre.plugins.types import PluginState
+
+    registry = _plugin_registry()
+    if registry is None:
+        return "Error: plugin registry is not available in this process."
+    name = (kwargs.get("name") or "").strip()
+    if not name:
+        return "Error: 'name' is required."
+    resolved = _resolve_plugin_name(registry, name)
+    if resolved is None:
+        return f"Error: no plugin named '{name}' is registered."
+    name = resolved
+    state = registry.plugin_state(name)
+    if state == PluginState.ACTIVATED:
+        return dumps(
+            {
+                "status": "already_active",
+                "name": name,
+                "note": "The plugin is already active; call its tools directly -- no activation needed.",
+            },
+            indent=2,
+        )
+    if registry.is_plugin_disabled(name):
+        return dumps(
+            {
+                "status": "disabled",
+                "name": name,
+                "reason": "The plugin is disabled. Re-enable it with plugin_enable or the settings UI instead of activating it.",
+            },
+            indent=2,
+        )
+    ok = registry.activate(name, host=registry.default_host_dict())
+    if not ok:
+        reason = registry.list_failed().get(name, "activation failed (no error recorded)")
+        return dumps(
+            {
+                "status": "failed",
+                "name": name,
+                "reason": reason,
+            },
+            indent=2,
+        )
+    manifest = registry.get_manifest(name)
+    tools = [str(t) for t in (getattr(manifest, "provides_tools", None) or [])]
+    _record_manage_op(loop, "plugin_activate", name=name)
+    return dumps(
+        {
+            "status": "activated",
+            "name": name,
+            "tools": tools,
+            "note": "The plugin is active; its tools are registered and callable directly.",
         },
         indent=2,
     )
@@ -580,38 +647,40 @@ async def _plugin_reload(_loop: Any, kwargs: dict[str, Any]) -> str:
 
 
 async def _plugin_restart(_loop: Any, _kwargs: dict[str, Any]) -> str:
-    """Rediscover packages without cold-starting the whole plugin catalogue.
+    """Rediscover packages and rebuild the live plugin set.
 
-    The old implementation called ``activate_all``, which activates every
-    non-manual registered plugin (200+ bundled tool/skill packages) and made a
-    restart block the event loop for seconds. A restart only needs to restore
-    the plugins that were live before plus any newly discovered package;
-    everything else stays lazy until it is explicitly activated.
+    Discovery auto-activates every enabled plugin eligible for automatic
+    activation (the default for installed packages), so no second activation
+    pass is needed for them.  Previously-active plugins that opt out of auto
+    activation (manual or event-driven) are restored explicitly unless the user
+    disabled them; disabled plugins stay off across restarts.
     """
+    from encre.plugins.types import PluginState
+
     registry = _plugin_registry()
     if registry is None:
         return "Error: plugin registry is not available in this process."
 
     active_before = set(registry.list_activated())
-    names_before = {manifest.name for manifest in registry.list_all()}
-
     registry.deactivate_all()
     # Discovery imports package metadata and can take a while; run it off the
     # event loop so the desktop UI and WebSocket stay responsive.
     found = await registry.adiscover_all()
 
-    names_after = {manifest.name for manifest in registry.list_all()}
-    targets = active_before | (names_after - names_before)
-    results: dict[str, bool] = {}
-    for name in sorted(targets):
-        results[name] = registry.activate(name, host=registry.default_host_dict())
-    ok = sum(1 for value in results.values() if value)
+    restored: dict[str, bool] = {}
+    for name in sorted(active_before):
+        if registry.is_plugin_disabled(name):
+            continue
+        if registry.plugin_state(name) == PluginState.ACTIVATED:
+            continue
+        restored[name] = registry.activate(name, host=registry.default_host_dict())
+    activated_now = registry.list_activated()
     return dumps(
         {
             "status": "restarted",
             "rediscovered": found,
-            "activated": f"{ok}/{len(results)}",
-            "scope": "previously-active + newly-discovered",
+            "active_total": len(activated_now),
+            "restored_manual": sum(1 for ok in restored.values() if ok),
             "failed": registry.list_failed(),
         },
         indent=2,
@@ -621,35 +690,6 @@ async def _plugin_restart(_loop: Any, _kwargs: dict[str, Any]) -> str:
 def _session_id(loop: Any) -> str:
     """Return the loop's session id ('' when unavailable)."""
     return str(getattr(getattr(loop, "session", None), "id", "") or "")
-
-
-def _plugin_tool_names(loop: Any, plugin_name: str) -> list[str]:
-    """Names of the registered tools an activated plugin contributes."""
-    registry = _plugin_registry()
-    if registry is None:
-        return []
-    tool_registry = getattr(loop, "tool_registry", None)
-    names: list[str] = []
-    if tool_registry is not None:
-        for name in tool_registry.list_tools():
-            try:
-                if registry.tool_owner(name) == plugin_name:
-                    names.append(name)
-            except Exception:
-                continue
-    if not names:
-        manifest = registry.get_manifest(plugin_name)
-        names = [str(n) for n in (getattr(manifest, "provides_tools", None) or [])]
-    return sorted(names)
-
-
-def _expose_plugin_tools(loop: Any, plugin_name: str) -> list[str]:
-    """Unlock an activated plugin's tools on the session's visible surface."""
-    discovery = getattr(loop, "discovery", None)
-    session_id = _session_id(loop)
-    if discovery is None or not session_id:
-        return []
-    return discovery.activate_tools(session_id, _plugin_tool_names(loop, plugin_name))
 
 
 _WORD_RE = re.compile(r"[a-z0-9_]+|[\u4e00-\u9fff]+")
@@ -667,8 +707,63 @@ def _search_terms(text: str) -> set[str]:
     for run in _WORD_RE.findall((text or "").lower()):
         terms.add(run)
         if len(run) > 1 and not run.isascii():
-            terms.update(run[index:index + 2] for index in range(len(run) - 1))
+            terms.update(run[index : index + 2] for index in range(len(run) - 1))
     return terms
+
+
+def _parameter_summary(schema: Any) -> list[str]:
+    """Compact argument outline for a discovery card.
+
+    Discover helps the model choose a tool; dumping every nested JSON-schema
+    description for each hit makes a single search return hundreds of lines.
+    Keep one line per argument (name, type, required, enum, array item type);
+    the full schema is exposed when the tool is active.
+    """
+    if not isinstance(schema, dict):
+        return []
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        return []
+    required = {str(name) for name in (schema.get("required") or [])}
+    summary: list[str] = []
+    for name, spec in properties.items():
+        if not isinstance(spec, dict):
+            continue
+        parts = [f"{name}: {spec.get('type') or 'any'}"]
+        if str(name) in required:
+            parts.append("required")
+        enum = spec.get("enum")
+        if isinstance(enum, list) and enum:
+            parts.append("one of " + "|".join(str(value) for value in enum))
+        items = spec.get("items")
+        if isinstance(items, dict):
+            item_type = items.get("type")
+            if item_type:
+                parts.append(f"items={item_type}")
+            elif isinstance(items.get("properties"), dict):
+                parts.append("items=object")
+        summary.append(" ".join(parts))
+    return summary
+
+
+def _compact_description(text: Any, limit: int = 240) -> str:
+    """Collapse a tool description to one bounded line for discovery output."""
+    line = " ".join(str(text or "").split())
+    if len(line) <= limit:
+        return line
+    return line[: max(0, limit - 3)].rstrip() + "..."
+
+
+def _tool_guide_name(loop: Any, tool_name: str) -> str:
+    """Return the ``tool-<tool>`` usage guide name when one is registered."""
+    registry = getattr(loop, "skill_registry", None)
+    if registry is None:
+        return ""
+    guide = f"tool-{str(tool_name).replace('_', '-')}"
+    try:
+        return guide if registry.lookup(guide) is not None else ""
+    except Exception:
+        return ""
 
 
 def _match_skills(loop: Any, query: str, top_k: int) -> list[dict[str, Any]]:
@@ -696,8 +791,7 @@ def _match_skills(loop: Any, query: str, top_k: int) -> list[dict[str, Any]]:
         # An alias is an explicit author intent; a substring hit counts even
         # when CJK word segmentation does not produce an identical token.
         alias_hit = any(
-            len(alias) >= 2 and (alias in lowered or lowered in alias)
-            for alias in aliases
+            len(alias) >= 2 and (alias in lowered or lowered in alias) for alias in aliases
         )
         if overlap or alias_hit:
             score = overlap / max(len(query_terms), 1) + (1.0 if alias_hit else 0.0)
@@ -707,23 +801,18 @@ def _match_skills(loop: Any, query: str, top_k: int) -> list[dict[str, Any]]:
         {
             "name": str(getattr(skill, "name", "") or ""),
             "description": str(getattr(skill, "description", "") or ""),
-            "activate": (
-                "First manage(action='activate', name='skill'); "
-                f"then skill(action='activate', name='{getattr(skill, 'name', '')}')"
-            ),
+            "activate": f"skill(action='activate', name='{getattr(skill, 'name', '')}')",
         }
         for _score, skill in scored[:top_k]
     ]
 
 
 async def _discover(loop: Any, kwargs: dict[str, Any]) -> str:
-    """Read the already-installed tools, plugins and skills and say how to unlock.
+    """Read the already-active tools, plugins and skills by natural-language query.
 
-    Discover never installs anything: every tool and plugin it reports is
-    already installed (bundled by default).  Hidden ones are only dormant --
-    each non-active card carries the exact ``manage(action='activate', ...)``
-    call that makes it usable.  Install actions exist only for capabilities
-    that discover cannot find at all.
+    Discover never installs or activates anything: every loaded tool and plugin
+    is already active and directly callable.  Install actions exist only for
+    capabilities that discover cannot find at all.
     """
     query = (kwargs.get("query") or "").strip()
     if not query:
@@ -744,8 +833,6 @@ async def _discover(loop: Any, kwargs: dict[str, Any]) -> str:
     if discovery is None:
         return "Error: tool discovery is not initialised for this loop."
 
-    session_id = _session_id(loop)
-    visible = set(discovery.get_active_tool_names(session_id)) if session_id else set()
     plugin_registry = _plugin_registry()
     payload: dict[str, Any] = {}
 
@@ -755,18 +842,19 @@ async def _discover(loop: Any, kwargs: dict[str, Any]) -> str:
             card: dict[str, Any] = {
                 "name": result["name"],
                 "category": result["category"],
-                "description": result["description"],
-                "parameters": result["parameters"],
+                "description": _compact_description(result["description"]),
+                "parameters": _parameter_summary(result["parameters"]),
                 "installed": True,
-                "active": result["name"] in visible,
+                "active": True,
             }
+            guide = _tool_guide_name(loop, result["name"])
+            if guide:
+                card["guide"] = f"skill(name='{guide}')"
             if plugin_registry is not None:
                 with contextlib.suppress(Exception):
                     owner = plugin_registry.tool_owner(result["name"])
                     if owner:
                         card["plugin"] = owner
-            if not card["active"]:
-                card["activate"] = f"manage(action='activate', name='{result['name']}')"
             cards.append(card)
         if cards:
             payload["tools"] = cards
@@ -790,119 +878,21 @@ async def _discover(loop: Any, kwargs: dict[str, Any]) -> str:
         )
 
     payload["note"] = (
-        "Every tool and plugin listed here is already installed -- nothing is "
-        "installed by discover, and no install action is needed to use them. "
-        "Tools with \"active\": false are simply hidden: run the activate call "
-        "on their card to make them callable. A matched skill needs the `skill` "
-        "tool: activate `skill` first, then call it. Install actions exist only "
-        "for capabilities that discover cannot find at all."
+        "Tool cards and plugin cards with active:true are already installed "
+        "and active -- call their tools directly and never install or activate "
+        "them again. Every enabled plugin is auto-activated on install and "
+        "discovery, so discover never requires a plugin activation step. "
+        "Disabled plugins contribute no tools (re-enable with plugin_enable). "
+        "An installed but inactive plugin can be started with plugin_activate, "
+        "which reports already_active as a no-op for active plugins. `parameters` "
+        "is a compact argument outline "
+        "(name/type/required/enum); the full schema is already in your tool "
+        "list, and a tool with `guide` has detailed usage instructions "
+        "available through that `skill(...)` call. A matched skill can be "
+        "activated with its `skill(action='activate', name=...)` call. Install "
+        "actions exist only for capabilities that discover cannot find at all."
     )
     return dumps(payload, indent=2)
-
-
-async def _activate(loop: Any, kwargs: dict[str, Any]) -> str:
-    """Reveal a hidden tool, plugin or the ``skill`` tool for this session."""
-    name = (kwargs.get("name") or "").strip()
-    if not name:
-        return "Error: 'name' is required (a tool name, plugin name, or 'skill')."
-    discovery = getattr(loop, "discovery", None)
-    session_id = _session_id(loop)
-    if discovery is None or not session_id:
-        return "Error: tool discovery is not available for this loop."
-
-    tool_registry = getattr(loop, "tool_registry", None)
-    known_tools = set(tool_registry.list_tools()) if tool_registry is not None else set()
-    registry = _plugin_registry()
-    tools: list[str] = []
-    plugin: str | None = None
-
-    if name in known_tools:
-        tools = [name]
-    elif registry is not None:
-        resolved = _resolve_plugin_name(registry, name)
-        if resolved is None:
-            return dumps(
-                {
-                    "status": "not_found",
-                    "name": name,
-                    "hint": "Use manage(action='discover', query=...) to find the right name.",
-                },
-                indent=2,
-            )
-        plugin = resolved
-        state = registry.plugin_state(resolved)
-        if getattr(state, "name", "") != "ACTIVATED":
-            if not registry.activate(resolved, host=registry.default_host_dict()):
-                reason = registry.list_failed().get(resolved, "activation failed")
-                return dumps({"status": "failed", "name": resolved, "reason": reason}, indent=2)
-            _record_manage_op(loop, "plugin_activate", name=resolved)
-            sync = getattr(loop, "_sync_activated_plugin_tools", None)
-            if callable(sync):
-                sync()
-        tools = _plugin_tool_names(loop, resolved)
-    else:
-        return "Error: plugin registry is not available in this process."
-
-    added = discovery.activate_tools(session_id, tools)
-    return dumps(
-        {
-            "status": "activated",
-            "name": name,
-            "plugin": plugin,
-            "tools": tools,
-            "newly_visible": added,
-            "note": (
-                "These tools are in your tool list now and can be called directly."
-                if added
-                else "Nothing new to unlock: the tools were already visible."
-            ),
-        },
-        indent=2,
-    )
-
-
-async def _plugin_activate(loop: Any, kwargs: dict[str, Any]) -> str:
-    """Activate a registered (not yet active) plugin and reveal its tools.
-
-    Logical activation, not a physical install: flips the plugin into the
-    ACTIVATED state, merging its contributions (tools / sub-agents / MCP
-    servers / skills) into the live runtime.  The contributed tools are also
-    unlocked on this session's visible surface.
-    """
-    registry = _plugin_registry()
-    if registry is None:
-        return "Error: plugin registry is not available in this process."
-    name = (kwargs.get("name") or "").strip()
-    if not name:
-        return "Error: 'name' is required."
-    resolved = _resolve_plugin_name(registry, name)
-    if resolved is None:
-        return f"Error: no plugin named '{name}' is registered."
-    name = resolved
-    pre_state = registry.plugin_state(name)
-    manifest = registry.get_manifest(name)
-    if registry.activate(name, host=registry.default_host_dict()):
-        # Journal the state flip (unless the plugin was already live, in which
-        # case this changed nothing): a rollback that leaves the plugin
-        # activated would hand the model tools the discarded turn never had.
-        if getattr(pre_state, "name", "") != "ACTIVATED":
-            _record_manage_op(loop, "plugin_activate", name=name)
-            sync = getattr(loop, "_sync_activated_plugin_tools", None)
-            if callable(sync):
-                sync()
-        added = _expose_plugin_tools(loop, name)
-        return dumps(
-            {
-                "status": "activated",
-                "name": name,
-                "tools": getattr(manifest, "provides_tools", []) or [],
-                "newly_visible": added,
-                "note": "Contributions are live and the tool schemas are in your tool list.",
-            },
-            indent=2,
-        )
-    reason = registry.list_failed().get(name, "activation failed")
-    return dumps({"status": "failed", "name": name, "reason": reason}, indent=2)
 
 
 async def _permission_gate(loop: Any, action: str, payload: dict[str, Any]) -> str | None:
@@ -931,7 +921,11 @@ async def _permission_gate(loop: Any, action: str, payload: dict[str, Any]) -> s
             telemetry.record_permission_decision(action, effect=effect, source=source)
     if effect == "allow":
         return None
-    reason = getattr(decision, "reason", "") if decision is not None else "no safety engine wired in this process"
+    reason = (
+        getattr(decision, "reason", "")
+        if decision is not None
+        else "no safety engine wired in this process"
+    )
     return (
         f"Error: {action} refused by the permission gate "
         f"(effect={effect or 'unavailable'}, source={source}): {reason or 'policy'}"
@@ -956,14 +950,15 @@ async def _install_via_pipeline(loop: Any, action: str, spec: Any, extra: dict[s
             },
             indent=2,
         )
-    refused = await _permission_gate(loop, action, {"name": spec.name, "plugin": plugin_name, **extra})
+    refused = await _permission_gate(
+        loop, action, {"name": spec.name, "plugin": plugin_name, **extra}
+    )
     if refused:
         return refused
     result = install_package(registry, spec)
     if not result.ok:
         return f"Error: failed to install '{spec.name}': {result.reason}"
     _record_manage_op(loop, action, name=spec.name, plugin_name=plugin_name)
-    added = _expose_plugin_tools(loop, plugin_name)
     return dumps(
         {
             "status": "installed",
@@ -971,8 +966,7 @@ async def _install_via_pipeline(loop: Any, action: str, spec: Any, extra: dict[s
             "plugin": plugin_name,
             "package": result.pkg_dir,
             "managed": True,
-            "newly_visible": added,
-            "note": "Installed as a standard plugin package: disable/uninstall it via manage(plugin_disable/plugin_uninstall).",
+            "note": "Installed, enabled and active as a standard plugin package; its tools are callable directly. Disable/uninstall it via manage(plugin_disable/plugin_uninstall).",
         },
         indent=2,
     )
@@ -1025,7 +1019,7 @@ async def _install_skill(loop: Any, kwargs: dict[str, Any]) -> str:
 
 async def _install_mcp(loop: Any, kwargs: dict[str, Any]) -> str:
     """Convert an MCP server config into a plugin package and install it."""
-    from encre.pluginapi.plugin_manage import mcp_spec
+    from encre.pluginapi.plugin_manage import connector_spec
 
     name = (kwargs.get("name") or "").strip()
     command = (kwargs.get("command") or "").strip()
@@ -1033,6 +1027,14 @@ async def _install_mcp(loop: Any, kwargs: dict[str, Any]) -> str:
     args_raw = kwargs.get("args")
     if not name:
         return "Error: install_mcp requires 'name'."
+    registry = _plugin_registry()
+    if registry is not None:
+        owner = registry.connector_owner_plugin("mcp", name)
+        if owner:
+            return (
+                f"Error: install_mcp: MCP server '{name}' is provided by plugin "
+                f"'{owner}' and belongs to that plugin package."
+            )
 
     args: list[str] = []
     if args_raw:
@@ -1058,7 +1060,7 @@ async def _install_mcp(loop: Any, kwargs: dict[str, Any]) -> str:
         with contextlib.suppress(TypeError, ValueError):
             server["timeout"] = float(kwargs["timeout"])
     try:
-        spec = mcp_spec(name, server, source="model")
+        spec = connector_spec("mcp", name, server, source="model")
     except ValueError as e:
         return f"Error: install_mcp: {e}"
     return await _install_via_pipeline(
@@ -1069,47 +1071,47 @@ async def _install_mcp(loop: Any, kwargs: dict[str, Any]) -> str:
 manage_tool = build_tool(
     name="manage",
     description=(
-        "Capability gateway for the runtime. The default tool surface is small "
-        "(file, shell, web search, memory, Plugin API, manage); every optional "
-        "plugin, connector, skill and MCP tool is already installed but hidden "
-        "until you expose it here.\n\n"
-        "WHEN to use: whenever the task needs a capability you cannot see. Run "
-        "'discover' with a natural-language description -- it reads the "
-        "already-installed tools, plugins and skills (discover never installs "
-        "anything) and every hidden card carries "
-        "the exact 'activate' call that unlocks it. Then run 'activate' with "
-        "the tool name, the plugin name (unlocks all its tools), or 'skill' "
-        "(unlocks the skill activation tool). Install new sub-agents / skills "
-        "/ MCP servers only when discover finds no existing match at all; the "
-        "install actions run through the single plugin package pipeline "
-        "(permission gate, manifest validation, activation gates). Use "
-        "'plugin_list' to inspect installed and PENDING plugins.\n"
-        "WHEN NOT to use: the built-in tools are already installed and visible "
-        "-- call them directly, no discover or activate needed. Do not disable "
-        "or uninstall plugins without a reason; there "
-        "is no protected tier, so any plugin (bundled or third-party) can be "
-        "disabled or uninstalled and will not come back until re-enabled.\n"
-        'TIPS: describe the capability ("run SQL queries"), not a tool name; '
+        "Capability gateway for the runtime. Every enabled/activated plugin's tools "
+        "and the built-in tools are already in your tool list and directly "
+        "callable -- disabled plugins contribute no tools.\n\n"
+        "WHEN to use: use 'discover' to search the already-installed inventory by "
+        "natural-language description (discover never installs or activates "
+        "anything; active cards are ready to call). Every enabled plugin is "
+        "auto-activated on install and restart; do not activate an already "
+        "active plugin -- call its tools directly. Use 'plugin_activate' to "
+        "explicitly activate a registered but inactive plugin (for example a "
+        "newly written local plugin, or when activation was skipped/deferred); "
+        "it returns already_active without side effects if the plugin is already "
+        "active. Install new sub-agents / skills / MCP servers only when "
+        "discover finds no existing match at all; the install actions run "
+        "through the single plugin package pipeline (permission gate, manifest "
+        "validation, automatic activation). Use 'plugin_list' to inspect "
+        "installed and PENDING plugins, and 'plugin_restart'/'plugin_reload' to "
+        "fix discovery/loading problems.\n"
+        "WHEN NOT to use: do not call plugin_activate for tools or plugins that "
+        "are already active -- loading/enabling already activates them. Do not "
+        "disable or uninstall plugins without a reason; there is no protected "
+        "tier, so any plugin (bundled or third-party) can be disabled or "
+        "uninstalled and will not come back until re-enabled.\n"
+        "TIPS: describe the capability (\"run SQL queries\"), not a tool name; "
         "pass 'kind' to narrow the search and 'category' to narrow tools; give "
         "agents a focused system_prompt and a narrow tool_policy; verify MCP "
         "connectivity right after install_mcp; after plugin_restart check the "
         "returned 'failed' map.\n"
-        "PITFALLS: a hidden tool is NOT callable -- discover + activate first; "
-        "discover results are already installed, so never install them, just "
-        "activate; "
-        "vague queries return too many irrelevant matches; install_mcp with "
-        "stdio spawns a long-lived child process, so prefer HTTP transport "
-        "when available; plugin_disable persists across restarts for "
-        "user-installed plugins (session-only otherwise).\n\n"
+        "PITFALLS: discover results marked active:true are already installed and "
+        "active, so call their tools directly and never install or activate "
+        "them again; vague queries return too "
+        "many irrelevant matches; install_mcp with stdio spawns a long-lived "
+        "child process, so prefer HTTP transport when available; "
+        "plugin_disable persists across restarts for user-installed plugins "
+        "(session-only otherwise).\n\n"
         "Actions:\n"
-        "  discover        - Read the already-installed tools, plugins and "
-        "skills and report how to unlock each match. Never installs anything. "
+        "  discover        - Search the already-active tools, plugins and "
+        "skills. Never installs or activates anything. "
         "Requires: query. Optional: "
         "top_k (default 5, max 15), kind (tool/plugin/skill/all), category "
         "(filesystem/search/shell/web/infra/data/code_intel/gui/docs/media/"
         "memory/task/delegation).\n"
-        "  activate        - Make a hidden tool, plugin or 'skill' tool "
-        "visible for this session. Requires: name.\n"
         "  install_agent   - Register a new named sub-agent. "
         "Requires: name, description. "
         "Optional: system_prompt, tool_policy (all/readonly/no_writes).\n"
@@ -1122,20 +1124,21 @@ manage_tool = build_tool(
         "failed reasons, and PENDING items awaiting confirmation.\n"
         "  plugin_install  - Confirm and activate a PENDING plugin "
         "(executes its code). Requires: name.\n"
-        "  plugin_activate - Activate a registered plugin (logical, "
-        "non-destructive: merges contributions into the live runtime). "
-        "Requires: name.\n"
         "  plugin_uninstall - Logical uninstall (deactivate, unregister, "
         "ledger-remove; no files are deleted). Requires: name.\n"
         "  plugin_enable   - Re-enable a disabled plugin. Requires: name.\n"
         "  plugin_disable  - Disable a plugin (persists for user-installed "
         "plugins). Requires: name.\n"
+        "  plugin_activate - Activate a registered but inactive plugin (e.g. a newly "
+        "written/installed local plugin). Requires: name. Already-active "
+        "plugins return already_active without re-activation; disabled plugins "
+        "must use plugin_enable.\n"
         "  plugin_reload   - Hot-reload one plugin (deactivate, re-import, "
         "re-activate). Requires: name.\n"
-        "  plugin_restart  - Rediscover packages and reactivate the previously "
-        "active set plus newly discovered packages. Bundled plugins that were "
-        "lazy stay lazy, so this no longer cold-starts the whole catalogue. "
-        "No arguments.\n"
+        "  plugin_restart  - Rediscover packages and rebuild the live plugin "
+        "set: enabled auto-activation plugins activate during discovery, "
+        "previously-active manual plugins are restored, disabled plugins stay "
+        "off. No arguments.\n"
         "  evo_status      - Report the self-evolution system's liveness: "
         "engine, Firmiana governor, pending arbitration tasks (each with the "
         "task_id evo_veto aims at) and queued Firmiana duties. No arguments.\n"
@@ -1159,16 +1162,15 @@ manage_tool = build_tool(
                 "type": "string",
                 "enum": [
                     "discover",
-                    "activate",
                     "install_agent",
                     "install_skill",
                     "install_mcp",
                     "plugin_list",
                     "plugin_install",
-                    "plugin_activate",
                     "plugin_uninstall",
                     "plugin_enable",
                     "plugin_disable",
+                    "plugin_activate",
                     "plugin_reload",
                     "plugin_restart",
                     "evo_status",
@@ -1178,10 +1180,10 @@ manage_tool = build_tool(
                     "firmiana_task",
                 ],
                 "description": (
-                    "What to do: discover (search hidden tools, plugins and "
-                    "skills), activate (unlock a tool/plugin/skill for this "
-                    "session), package and install a new sub-agent, skill, or "
-                    "MCP server, or manage the plugin lifecycle."
+                    "What to do: discover (search installed tools, plugins and "
+                    "skills), package and install a new sub-agent, skill, or "
+                    "MCP server, or maintain the plugin lifecycle (enable/"
+                    "disable/uninstall/activate/reload/restart)."
                 ),
             },
             "query": {
@@ -1202,11 +1204,10 @@ manage_tool = build_tool(
             "name": {
                 "type": "string",
                 "description": (
-                    "Name of the tool or plugin to activate, or the name of "
-                    "the tool/agent/skill/MCP server to install, or the "
-                    "plugin to manage (for plugin_install, "
+                    "Name of the tool/agent/skill/MCP server to install, "
+                    "or the plugin to manage (for plugin_install, "
                     "plugin_uninstall, plugin_enable, plugin_disable, "
-                    "plugin_reload)."
+                    "plugin_activate, plugin_reload)."
                 ),
             },
             "description": {

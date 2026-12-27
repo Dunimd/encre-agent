@@ -18,8 +18,8 @@ Trigger for Vue component design, composables, state management, and performance
 
 ## Configuration
 
-None required.
+None required; verification runs the project's own Node.js/Vite toolchain (`npm run build` via the `bash` tool).
 
 ## Requirements
 
-Bundled with Encre Agent; no extra setup.
+Bundled with Encre Agent; no extra setup, no CLI bootstrap (`requires_bins`/`bootstrap` not declared). Node.js/npm are not bundled — build and dev-server checks use the project's existing toolchain.

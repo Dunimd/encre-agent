@@ -8,12 +8,12 @@ A travel-research skill that finds destination highlights. Because there is no o
 
 ## How to use
 
-Trigger it when the user asks what to do or see in a destination. Run the search workflow, fetch the most relevant results, and render a concise, well-structured answer. Follow the skill's best practices and avoid its listed pitfalls.
+Trigger it when the user asks what to do or see in a destination. Run the search workflow with `web_search`, fetch the most relevant pages with `web_fetch`, and render a concise destination card with the `info` tool (`display: "base"`, self-contained HTML). Follow the skill's best practices and avoid its listed pitfalls.
 
 ## Configuration
 
-None required; relies on the agent's web search and fetch tools.
+None required; relies on the agent's `web_search`, `web_fetch`, and `info` tools. Live ratings, hours, and prices come from fetched pages — never fabricated.
 
 ## Requirements
 
-Bundled with Encre Agent; no extra setup.
+Bundled with Encre Agent; no extra setup, no CLI, no package install.

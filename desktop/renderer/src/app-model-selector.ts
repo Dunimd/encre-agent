@@ -35,7 +35,7 @@ import { reportUiFault } from "./core/ui_boundary.js";
 import { scheduleRender, runScheduledRenderNow } from "./core/render_scheduler.js";
 import { t, onLocaleChange } from "./features/i18n.js";
 import { isDemoMode, demoModelName, demoWorkspaceName, demoProviderName } from "./features/demo_mode.js";
-import { lucideIcon } from "./ui/primitives.js";
+import { emptyState, lucideIcon } from "./ui/primitives.js";
 import { PERMISSION_MODES, permissionModeGroup, permissionModeLabel, guardPermissionMode, dialogPermissionConfirm } from "./core/permission_mode.js";
 import { permissionModeIconHtml } from "./ui/permission_picker.js";
 import { placeDropdown } from "./ui/dropdown.js";
@@ -152,7 +152,7 @@ export function bindInputModelSelectorImpl(this: any): void {
       ${lucideIcon("arrow-left")}
       <span>${title}</span>
     </button>
-    <div class="mention-dropdown-divider"></div>`;
+    <div class="si-divider mention-dropdown-divider"></div>`;
 
   /** Wires the page's back button: re-render + reveal the main page. */
   const bindSubPageBack = (page: HTMLElement): void => {
@@ -315,7 +315,7 @@ export function bindInputModelSelectorImpl(this: any): void {
     let modelsHtml = "";
     if (models.length === 0) {
       const msg = poolActive ? t("app.noModelsInPool") : t("app.noModelsConfigured");
-      modelsHtml = `<button class="mention-dropdown-item muted" disabled>${msg}</button>`;
+      modelsHtml = emptyState("cpu", msg);
     } else {
       // Provider-grouped picker (OpenCode-style, no icons): a small muted
       // provider header, the models it owns below, selected model keeping
@@ -348,7 +348,7 @@ export function bindInputModelSelectorImpl(this: any): void {
         .join("");
     }
 
-    const divider = models.length > 0 ? `<div class="mention-dropdown-divider"></div>` : "";
+    const divider = models.length > 0 ? `<div class="si-divider mention-dropdown-divider"></div>` : "";
 
     // Two regions, one scroll: the model list scrolls, while reasoning
     // level / permission mode / add-model live in a footer pinned under it,
@@ -514,7 +514,7 @@ export function bindInputModelSelectorImpl(this: any): void {
 
     let items: string;
     if (wsList.length === 0) {
-      items = `<button class="mention-dropdown-item muted" disabled>${t("workspace.noWorkspaces")}</button>`;
+      items = emptyState("folder-open", t("workspace.noWorkspaces"));
     } else {
       items = wsList
         .map((w) => {

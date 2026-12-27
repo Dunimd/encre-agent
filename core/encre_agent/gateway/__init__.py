@@ -84,8 +84,13 @@ register_sources(
         "encre_agent.gateway.pairing",
         "encre_agent.gateway.slash_access",
         "encre_agent.gateway.channel_directory",
+        "encre_agent.gateway.delivery",
         "encre_agent.gateway.sticker_cache",
         "encre_agent.gateway.whatsapp_identity",
+        "encre_agent.host_tools.slash_confirm",
+        "encre_agent.host_tools.approval",
+        "encre_agent.host_tools.microsoft_graph_auth",
+        "encre_agent.host_tools.microsoft_graph_client",
     ),
 )
 register_sources(
@@ -97,7 +102,6 @@ register_sources(
         "encre_agent.setup",
         "encre_agent.provider_catalog",
         "encre_agent.commands",
-        "encre_agent._subprocess_compat",
         "encre_agent.slack_cli",
     ),
 )

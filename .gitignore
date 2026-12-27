@@ -296,5 +296,5 @@ docs/help/screenshot-nav.png
 # on Windows, the tracked docs pages docs/help/agents.md + docs/help/en/agents.md
 # and every skill's own AGENTS.md (harness/encre/skills/builtin/*/AGENTS.md).
 # Those are committed content and must stay visible to `git add`.
-/AGENTS.md
-AGENTS/
+#/AGENTS.md
+#AGENTS/

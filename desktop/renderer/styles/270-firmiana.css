@@ -62,10 +62,29 @@ body.firmiana-mode #btn-stop,
 body.firmiana-mode #chat-scroll-indicator,
 /* A sent message is delivered: Firmiana offers no pull-back, so the queue dock
    (edit / steer / send-now / delete) never appears in that conversation.
-   The mode bar (.dock-mode-wrap) is a different node and stays untouched. */
-body.firmiana-mode .dock-panel,
-body.firmiana-mode .dock-row {
-  display: none;
+   The mode bar (.dock-mode-wrap) is a different node and stays untouched.
+   The "+" More panel shares the dock surface but is NOT run machinery: it
+   holds attachments, slash commands, skills and resources and must stay
+   usable in Firmiana, so only non-more dock panels are hidden. */
+/* The mode bar lives inside .dock-content — never hide .dock-row, or Goal/Spec
+   would disappear from Firmiana. Only the run/queue dock panels and switcher
+   strip are suppressed; the "+" More panel is user-facing and stays available. */
+body.firmiana-mode .dock-panel:not([data-dock="more"]),
+body.firmiana-mode .dock-switchers {
+  /* `!important` overrides the dock panel's `.dock-panel.hidden` grid-fold
+     display (which must stay laid out to animate). */
+  display: none !important;
+}
+
+/* Firmiana is plain chat: session modes (Goal/Spec) and slash commands are
+   deliberately unavailable there. Hide the mode bar, the More → Slash
+   Commands entry/page, and keep the "+" panel for attachments/resources. */
+body.firmiana-mode .dock-mode-wrap,
+body.firmiana-mode #mention-modes,
+body.firmiana-mode #mention-modes + .mention-dropdown-divider,
+body.firmiana-mode [data-action="sub-slash"],
+body.firmiana-mode [data-page="slash"] {
+  display: none !important;
 }
 
 /* Its own row above the bubble, like the WeChat time divider.  Clicking it
@@ -159,17 +178,46 @@ body.firmiana-mode .assistant-text:hover .firmiana-msg-actions {
     var(--bg-primary);
 }
 
+/* Glass backing sheet: uses the project's shared dynamic glass material
+   (glass.ts marks it, `[data-glass]` supplies the blur, saturation and the
+   same skin tint as menus/dialogs). It sits under the SVG artwork so the
+   line work stays crisp while the frame reads as the same material as the rest
+   of the app; the paper fade above still dissolves the bottom edge. */
+.firmiana-scene-glass {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
 .firmiana-settings-scene > svg {
   position: absolute;
   inset: 0;
+  z-index: 1;
   width: 100%;
   height: 100%;
+  --firmiana-scene-line: 0.36;
 }
+
+html[data-theme="dark"] .firmiana-settings-scene > svg {
+  --firmiana-scene-line: 0.34;
+}
+
+.firmiana-scene-currents { stroke-width: 1; opacity: var(--firmiana-scene-line); }
+.firmiana-scene-arcs { stroke-width: 1; opacity: calc(var(--firmiana-scene-line) * 0.78); }
+
+.firmiana-scene-orbit { stroke-width: 1; opacity: calc(var(--firmiana-scene-line) * 0.95); }
+.firmiana-scene-orbit-dash { stroke-dasharray: 2 7; opacity: 0.8; }
+.firmiana-scene-orbit-core { opacity: 0.85; }
+.firmiana-scene-orbit-arc { stroke-width: 0.9; opacity: 0.45; }
+
+.firmiana-scene-motes { opacity: calc(var(--firmiana-scene-line) * 1.15); }
 
 .firmiana-settings-scene::after {
   content: "";
   position: absolute;
   inset: 0;
+  z-index: 2;
   pointer-events: none;
   background: linear-gradient(180deg, transparent 48%, var(--bg-primary) 100%);
 }

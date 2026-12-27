@@ -38,6 +38,7 @@ class _FileWritePlugin(EncrePlugin):
         name="ea-tool-file-write",
         display_name="File Write",
         icon="file-plus",
+        hidden=True,
         version="0.5.1",
         description="Built-in file write tool (ships with Encre Agent Harness).",
         author="Dunimd Team <dunimd@outlook.com>",

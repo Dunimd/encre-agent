@@ -76,7 +76,8 @@ from encre_agent.protocol.session_router import SubmitBacklog
 from encre_agent.server.protocol import serialize_server_message
 from encre_agent.server.session_manager import FIRMIANA_SESSION_ID, SessionManager
 from encre_agent.settings_manager import load_custom_slash_commands
-from encre import get_slash_command_defs
+from encre.session_modes import get_session_mode_defs
+from encre_agent.slash_commands import unified_command_defs
 from encre import EncreSpecEngine
 from encre import set_search_engine_url
 
@@ -582,6 +583,7 @@ class HandlerBase:
             mode=run_mode,
             mode_prompt=entry.get("mode_prompt") if run_mode else None,
             temp_chat=bool(entry.get("temp_chat", False)),
+            synthetic=bool(entry.get("synthetic", False)),
         )
         try:
             await self._h_run(_BroadcastWs(self), run_msg)
@@ -1555,7 +1557,7 @@ class HandlerBase:
 
                 mcp_path = default_mcp_config_path()
                 servers = self._load_mcp_servers(mcp_path)
-                if servers:
+                if os.path.exists(mcp_path):
                     self._info.agent.config.mcp_servers = servers
             except Exception:
                 pass
@@ -1587,14 +1589,13 @@ class HandlerBase:
             from encre import BASE_TOOLS
 
             discovery = info.agent.loop.discovery
-            session_id = info.agent.session.id
             tools_map = info.agent.tool_registry.list_tools()
             return {
                 "base": sorted(BASE_TOOLS),
-                # Kept for UI compatibility: with register-as-activate there is no
-                # per-session unlock state, so this is always empty.
+                # Kept for UI compatibility: registration-as-activation means
+                # there is no per-session unlock state, so this is always empty.
                 "unlocked": [],
-                "active": discovery.get_active_tool_names(session_id),
+                "active": discovery.get_active_tool_names(),
                 "by_category": discovery.list_by_category(),
                 "total_available": len(tools_map),
             }
@@ -1614,9 +1615,9 @@ class HandlerBase:
 
         The legacy top-level fields are updated for existing consumers, while
         the renderer restores from the single ``ui_settings`` bag.  Empty
-        values are omitted except for ``network_proxy_*``, where clearing a
-        field is an intentional edit.  Plugin settings are read from their
-        independent group and merged into the same bag.
+        values are omitted except for ``network_proxy_*`` and ``ssh_*``,
+        where clearing a field is an intentional edit.  Plugin settings are
+        read from their independent group and merged into the same bag.
         """
         from encre import config_store
 
@@ -1632,12 +1633,31 @@ class HandlerBase:
             # default stays absent so renderer-local fast paths can apply.
             if (
                 value not in (None, "")
-                or key.startswith("network_proxy_")
+                or key.startswith(("network_proxy_", "ssh_"))
                 or (key in stored_ui and value == "")
             ):
                 panel[key] = value
         try:
-            panel.update(config_store.load_group("plugin_config"))
+            from encre.capabilities.ssh_config import ssh_config_hosts
+            local_hosts = ssh_config_hosts()
+        except Exception:
+            # Local ~/.ssh/config is an additive convenience source; a malformed
+            # or unreadable file must not break the config snapshot.
+            local_hosts = {}
+        cd["ssh_local_hosts"] = local_hosts
+        panel["ssh_local_hosts"] = local_hosts
+        try:
+            plugin_group = config_store.load_group("plugin_config")
+            # Plugin auth records (``plugin_config/<plugin>/auth``) contain
+            # secrets and are surfaced only through the masked plugin_auth_*
+            # frames, never through the generic ui_settings snapshot.
+            panel.update(
+                {
+                    key: value
+                    for key, value in plugin_group.items()
+                    if not (key.startswith("plugin_config/") and key.endswith("/auth"))
+                }
+            )
         except Exception:
             # Plugin settings are additive; their store must not suppress the
             # rest of the boot-critical config snapshot.
@@ -1740,10 +1760,12 @@ class HandlerBase:
         # scope session-bound fields (active_command) instead of applying them
         # globally (which resurrected stale chips across sessions).
         cd["session_id"] = info.session_id
-        cd["slash_commands"] = get_slash_command_defs(info.agent.command_registry)
-        # Plugin-contributed slash commands ride the same frame so the renderer's
-        # existing applyServerCommands path picks them up with zero extra plumbing
-        # (the host collected them but nothing ever shipped them to the frontend).
+        cd["slash_commands"] = unified_command_defs(info.agent.command_registry)
+        # Session modes are a separate catalogue from slash commands: Goal/Spec
+        # are rendered in the modes strip and never appear in command lists.
+        cd["session_modes"] = get_session_mode_defs()
+        # Plugin-contributed slash commands ride the same unified frame; the single
+        # renderer catalogue consumes them with no second merge layer.
         registry = getattr(info.agent, "plugin_registry", None)
         plugin_host = getattr(registry, "host", None) or getattr(info.agent, "_plugin_host", None)
         plugin_cmds = getattr(plugin_host, "command_entries", None) or []
@@ -1755,7 +1777,7 @@ class HandlerBase:
                         "name": str(c.get("name", "")).strip(),
                         "title": str(c.get("title") or c.get("name", "")),
                         "description": str(c.get("description", "")),
-                        "kind": str(c.get("kind", "prompt")),
+                        "kind": "command",
                         "icon": str(c.get("icon", "")),
                         "argument_hint": str(c.get("argument_hint", "")),
                         "source": "plugin",
@@ -1763,10 +1785,18 @@ class HandlerBase:
                         "prompt": str(c.get("prompt", "")),
                         "file_path": "",
                         "availability": list(c.get("availability", []) or []),
+                        "aliases": [],
+                        "layer": "custom",
                         "plugin": str(c.get("plugin", "")),
                     }
                     for c in plugin_cmds
-                    if isinstance(c, dict) and str(c.get("name", "")).strip()
+                    if isinstance(c, dict)
+                    and str(c.get("name", "")).strip()
+                    and not (
+                        registry is not None
+                        and c.get("plugin")
+                        and registry.is_plugin_disabled(str(c.get("plugin", "")))
+                    )
                 ],
             ]
         cd["custom_slash_commands"] = load_custom_slash_commands()
@@ -2434,11 +2464,15 @@ class HandlerBase:
     def _load_mcp_servers(path: str) -> list[dict[str, Any]]:
         """Load MCP servers from a mcp.json file.
 
-        Tolerates both the canonical ``{"mcpServers": {...}}`` object shape and a
-        bare list, and accepts the ``transport`` alias for ``type`` so files
-        written by other tools still load. Every failure mode returns ``[]``
-        rather than raising, because a broken MCP file must not prevent the server
-        from starting.
+        Tolerates the canonical ``{"mcpServers": {...}}`` object shape, the
+        config-store group shape ``{"mcp_servers": [...]}`` and a bare list, and
+        accepts the ``transport`` alias for ``type`` so files written by other
+        tools still load. Legacy entries for MCP servers that are internal to
+        built-in tools (``exa``, called inside
+        :class:`encre.search.manager.EncreSearchManager`) are ignored so a stale
+        generated-package config never revives them as user servers. Every
+        failure mode returns ``[]`` rather than raising, because a broken MCP
+        file must not prevent the server from starting.
 
         Args:
             path: Path to the mcp.json file.
@@ -2446,6 +2480,7 @@ class HandlerBase:
         Returns:
             A list of server dicts compatible with ``EncreConfig.mcp_servers``.
         """
+        from encre.search.config import is_internal_mcp_server_name
         from encre_agent.secure_io import read_json
 
         try:
@@ -2454,10 +2489,20 @@ class HandlerBase:
             data = read_json(path, default=None)
             if data is None:
                 return []
-            raw = data.get("mcpServers") or data
+            if isinstance(data, dict) and "mcpServers" in data:
+                raw = data["mcpServers"]
+            elif isinstance(data, dict) and isinstance(data.get("mcp_servers"), list):
+                raw = data["mcp_servers"]
+            elif isinstance(data, dict):
+                raw = data
+            else:
+                raw = data
             if isinstance(raw, dict):
                 servers = []
                 for name, cfg in raw.items():
+                    if is_internal_mcp_server_name(str(name)):
+                        logger.debug("[mcp] ignoring internal MCP server '%s' from mcp.json", name)
+                        continue
                     entry: dict[str, Any] = {"name": name, **cfg}
                     if "type" not in entry and "transport" in entry:
                         entry["type"] = entry.pop("transport")
@@ -2466,7 +2511,12 @@ class HandlerBase:
                     servers.append(entry)
                 return servers
             if isinstance(raw, list):
-                return raw
+                return [
+                    entry
+                    for entry in raw
+                    if isinstance(entry, dict)
+                    and not is_internal_mcp_server_name(str(entry.get("name", "")))
+                ]
             return []
         except Exception:
             return []

@@ -148,6 +148,12 @@ export class Session {
     document.addEventListener("click", () => this.hideContextMenu());
     this.bindBatchBar();
     this.bindEventDelegation();
+    // Paint the current list once: sessions_list can land before this
+    // deferred component is constructed (rAF throttled while the window is
+    // still hidden), and lastListRef snapshots that populated array, so the
+    // subscription would never fire and the sidebar would stay blank until
+    // a reload.
+    this.requestRender();
   }
 
   private bindBatchBar(): void {

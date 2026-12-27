@@ -260,6 +260,21 @@ def use_egress_policy(
 
 
 @contextlib.contextmanager
+def _use_process_egress_policy() -> Iterator[None]:
+    """Temporarily ignore the task-scoped egress scope and use process policy.
+
+    Used by the host guard boundary for trusted host-owned work (delegation
+    engines, contract persistence) that must run outside a calling plugin's
+    scoped network policy.  The previous task scope is restored on exit.
+    """
+    token = _EGRESS_VAR.set(None)
+    try:
+        yield
+    finally:
+        _EGRESS_VAR.reset(token)
+
+
+@contextlib.contextmanager
 def use_listen_hosts(
     hosts: Iterable[str] | Mapping[str, bool] | None = None,
 ) -> Iterator[None]:

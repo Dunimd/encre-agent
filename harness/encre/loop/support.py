@@ -1050,7 +1050,7 @@ class LoopSupportMixin:
                 )
                 self._streaming_tool_clients.discard(client_id)
                 return
-            if not self.discovery.is_tool_visible(self.session.id, tool_name):
+            if not self.discovery.is_tool_visible(tool_name):
                 logger.info(
                     "[pre_execute] inactive tool %s for %s; deferring to normal gate",
                     tool_name,

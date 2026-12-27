@@ -22,9 +22,9 @@ If no target was provided above, assume the specified code. Read the code before
 
 ### When NOT to Use
 - **Fix a bug you already found** -> just `file_edit` the fix (review is for *finding*, not fixing)
-- **Verify tests pass / lint clean** -> `test_run` / `lint_format` (review is qualitative)
-- **Generate tests for the code** -> `gen-test`
-- **Refactor without changing behavior** -> `refactor`
+- **Verify tests pass / lint clean** -> `test_run` / `lint_format` tools (review is qualitative)
+- **Generate tests for the code** -> `gen-test` skill (when available)
+- **Refactor without changing behavior** -> `refactor` skill (when available)
 
 ### Review Dimensions
 
@@ -69,10 +69,10 @@ If no target was provided above, assume the specified code. Read the code before
 - `grep` - find all callers of a changed function before declaring it safe
 - `test_run` - verify a suspected bug actually reproduces, or that a fix doesn't regress
 - `lint_format` - catch mechanical issues so the review focuses on logic
-- `gen-test` - after review, generate tests for the edge cases the review surfaced
-- `refactor` - if the review found structural problems, hand off to refactor (separate from fixing bugs)
+- `gen-test` skill - after review, generate tests for the edge cases the review surfaced
+- `refactor` skill - if the review found structural problems, hand off to refactor (separate from fixing bugs)
 
-## Severity Grading (merged from deep-code-reviewer)
+## Severity Grading
 
 Grade every finding P0–P4; the grade decides merge behavior:
 
@@ -84,7 +84,7 @@ Grade every finding P0–P4; the grade decides merge behavior:
 
 Use grades consistently: a P0 must never be softened to P2 for convenience, and style issues must never be escalated to P0.
 
-## Multi-Language Quality Checklist (merged from multi-lang-code-quality-guard)
+## Multi-Language Quality Checklist
 
 Run the same four dimensions for **every** language, then apply the language-specific checkpoints:
 

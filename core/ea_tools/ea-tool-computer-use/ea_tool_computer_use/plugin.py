@@ -80,7 +80,7 @@ class _ComputerPlugin(EncrePlugin):
         source=PluginSource.BUNDLED,
         tier="system-default",
         dependencies=[],
-        engines={"encre": ">=0.6"},
+        engines={"encre": ">=0.5"},
         tags=["system-default", "system", "desktop", "automation"],
         provides_tools=["computer"],
         provides_skills=["tool-computer"],
@@ -94,7 +94,7 @@ class _ComputerPlugin(EncrePlugin):
         # read back from a temp directory, and both the MCP runner and the
         # sub-command runner spawn the desktop binary (path overridable via
         # ``ENCRE_COMPUTER_BINARY``), so the program list stays open.
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={

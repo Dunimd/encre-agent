@@ -366,9 +366,12 @@ class WebSocketRelayTransport:
         self._descriptor = CapabilityDescriptor.from_dict(frame["descriptor"])
         self._connected = True
         self._handshake_done = True
-        logger.info("[relay] handshake OK: platform=%s label=%s max_len=%d",
-                    self._descriptor.platform, self._descriptor.label,
-                    self._descriptor.max_message_length)
+        logger.info(
+            "[relay] handshake OK: platform=%s label=%s max_len=%d",
+            self._descriptor.platform,
+            self._descriptor.label,
+            self._descriptor.max_message_length,
+        )
         self._read_task = asyncio.ensure_future(self._read_loop())
         return True
 
@@ -518,9 +521,7 @@ class WebSocketRelayTransport:
             a synthetic ``{"name": chat_id, "type": "dm"}`` record so callers
             that only need a display name never crash.
         """
-        result = await self._send_with_request(
-            "outbound", {"op": "get_chat_info", "chat_id": chat_id}
-        )
+        result = await self._send_with_request("outbound", {"op": "get_chat_info", "chat_id": chat_id})
         if result.get("success"):
             return result.get("chat_info", {"name": chat_id, "type": "dm"})
         return {"name": chat_id, "type": "dm"}
@@ -692,11 +693,13 @@ class WebSocketRelayTransport:
         elif ftype == "interrupt_inbound":
             # Reached by the adapter's on_interrupt via the inbound handler path.
             if self._inbound_handler:
-                self._inbound_handler({
-                    "__interrupt__": True,
-                    "session_key": frame.get("session_key"),
-                    "chat_id": frame.get("chat_id"),
-                })
+                self._inbound_handler(
+                    {
+                        "__interrupt__": True,
+                        "session_key": frame.get("session_key"),
+                        "chat_id": frame.get("chat_id"),
+                    }
+                )
         elif ftype == "going_idle_ack":
             if self._going_idle_ack is not None and not self._going_idle_ack.done():
                 self._going_idle_ack.set_result(None)

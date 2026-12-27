@@ -58,9 +58,13 @@ If you cannot determine the root cause, explain what additional information you 
 - **Looping on the same failed fix** - retrying the same edit that didn't work. After 2-3 identical failures, stop and reconsider the root cause; a different approach is needed.
 
 ## Pairing with Other Tools
-- `grep` / `lsp` - find the error site and all related call sites
+- `grep` / `glob` / `lsp` - find the error site and all related call sites
 - `file_read` - read the actual source at the failure line
-- `terminal` - reproduce the error in isolation (minimal repro is the fastest path to cause)
+- `file_edit` - apply the minimal fix to the source
+- `bash` - reproduce the error in isolation (minimal repro is the fastest path to cause) and re-run the failing command to verify
 - `test_run` - confirm the fix doesn't regress and (ideally) add a regression test
-- `code-review` - review the fix before declaring done
-- `verify` - run the full verification pipeline after the fix
+- `code-review` skill - review the fix before declaring done
+- `verify` skill - run the full verification pipeline after the fix
+
+Never claim the bug is fixed without re-running the failing command or test and observing
+the result; if the fix cannot be reproduced or run locally, state that explicitly.

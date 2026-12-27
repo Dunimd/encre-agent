@@ -45,4 +45,4 @@ from __future__ import annotations
 from ea_tool_notify.tool import notify_tool
 from ea_tool_notify.plugin import create_plugin
 
-__all__ = [notify_tool, 'create_plugin']
+__all__ = ["notify_tool", "create_plugin"]

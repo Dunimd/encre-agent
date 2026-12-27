@@ -242,7 +242,18 @@ _TOOL_HINTS: dict[str, dict[str, Any]] = {
     # Sub-agent
     "agent": {
         "category": "delegation",
-        "triggers": ["sub agent", "delegate", "spawn agent", "team", "parallel work"],
+        "triggers": [
+            "sub agent",
+            "delegate",
+            "spawn agent",
+            "team",
+            "parallel work",
+            "workflow",
+            "dag",
+            "orchestration",
+            "complex goal",
+            "swarm",
+        ],
     },
     # Self
     "manage": {
@@ -466,19 +477,6 @@ _TOOL_HINTS: dict[str, dict[str, Any]] = {
     "translation": {
         "category": "communication",
         "triggers": ["translate", "translation", "language", "i18n", "localization"],
-    },
-    # Workflow / multi-step orchestration
-    "workflow": {
-        "category": "delegation",
-        "triggers": [
-            "workflow",
-            "multi step",
-            "dag",
-            "orchestration",
-            "sub agent",
-            "parallel task",
-            "complex goal",
-        ],
     },
 }
 

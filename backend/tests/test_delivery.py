@@ -35,10 +35,16 @@ in-memory adapter doubles so no real platform is contacted.
 
 import pytest
 
-from encre_agent.gateway.platforms.base import BasePlatformAdapter, SendResult
+from encre.contracts.gateway import HomeChannel, Platform, PlatformConfig
+from encre_agent.gateway.platforms.base import BasePlatformAdapter, MessageEvent, SendResult
+from encre_agent.gateway.session import SessionSource
 from encre_agent.gateway.delivery import (
     DeliveryRouter,
     DeliveryTarget,
+    clear_active_gateway_runner,
+    deliver_to_connectors,
+    list_connectors,
+    set_active_gateway_runner,
 )
 
 
@@ -56,7 +62,7 @@ class _Adapter(BasePlatformAdapter):
         # Bypass BasePlatformAdapter.__init__ so no platform credentials are needed.
         self.max_message_length = max_len
         self.splits_long_messages = splits
-        self.default_push_chat_id = push_chat_id
+        self._default_push_chat_id = push_chat_id
         self.sent: list[tuple[str, str]] = []
 
     async def connect(self, *, is_reconnect=False) -> bool:
@@ -107,6 +113,24 @@ class _FailingAdapter(_Adapter):
         raise RuntimeError("boom")
 
 
+class _LiveAdapter(BasePlatformAdapter):
+    """Real base-initialized adapter used to verify inbound push-target tracking."""
+
+    def __init__(self) -> None:
+        super().__init__(PlatformConfig(), Platform.QQ)
+        self.sent: list[tuple[str, str]] = []
+
+    async def connect(self, *, is_reconnect: bool = False) -> bool:
+        return True
+
+    async def disconnect(self) -> None:
+        return None
+
+    async def send(self, chat_id, content, *, reply_to=None, metadata=None):
+        self.sent.append((chat_id, content))
+        return SendResult(success=True, message_id="m1")
+
+
 class _Manager:
     """Minimal adapter-manager stub exposing _instances for DeliveryRouter construction."""
 
@@ -117,6 +141,11 @@ class _Manager:
             instances: Mapping of platform name to adapter instance.
         """
         self._instances = instances
+        self._gateway_config = None
+
+    @property
+    def instances(self):
+        return self._instances
 
 
 # ---- DeliveryTarget.parse ----
@@ -266,6 +295,70 @@ async def test_deliver_bare_adapter_no_push_target_reports_error():
     results = await router.deliver("hello", ["telegram"])
     assert results[0].success is False
     assert "chat_id" in results[0].error
+
+
+@pytest.mark.asyncio
+async def test_deliver_bare_adapter_prefers_configured_home_channel():
+    """A configured home channel wins over the auto-detected inbound chat."""
+    a = _Adapter(push_chat_id="auto-chat")
+    a.config = PlatformConfig(enabled=True, home_channel=HomeChannel(chat_id="home-chat"))
+    router = DeliveryRouter(_Manager({"telegram": a}))
+    results = await router.deliver("hello", ["telegram"])
+    assert results[0].success is True
+    assert a.sent == [("home-chat", "hello")]
+
+
+@pytest.mark.asyncio
+async def test_deliver_bare_adapter_uses_gateway_home_channels():
+    """The gateway-level home_channels map also resolves bare targets."""
+    a = _Adapter(push_chat_id="auto-chat")
+    a.platform = Platform.QQ
+    manager = _Manager({"qqbot": a})
+    manager._gateway_config = type("Config", (), {"home_channels": {"qqbot": HomeChannel(chat_id="qq-home")}})()
+    router = DeliveryRouter(manager)
+    results = await router.deliver("hello", ["qqbot"])
+    assert results[0].success is True
+    assert a.sent == [("qq-home", "hello")]
+
+
+@pytest.mark.asyncio
+async def test_base_adapter_tracks_last_authorized_chat_as_push_target():
+    """BasePlatformAdapter records the latest inbound chat for bare-target pushes."""
+    adapter = _LiveAdapter()
+    event = MessageEvent(
+        text="hello",
+        source=SessionSource(platform="qqbot", chat_id="user-openid", user_id="user-openid"),
+    )
+    await adapter.handle_message(event)
+    assert adapter.default_push_chat_id == "user-openid"
+
+
+@pytest.mark.asyncio
+async def test_sdk_connector_bridge_lists_and_delivers_to_connected():
+    """The SDK bridge lists connected connectors and pushes through DeliveryRouter."""
+    adapter = _Adapter(push_chat_id="last-chat")
+    runner = _Manager({"qqbot": adapter})
+    runner.delivery = DeliveryRouter(runner)
+    set_active_gateway_runner(runner)
+    try:
+        connectors = list_connectors()
+        assert [c["name"] for c in connectors] == ["qqbot"]
+        assert connectors[0]["connected"] is True
+        assert connectors[0]["default_target"] == "qqbot:last-chat"
+        results = await deliver_to_connectors("hello")
+        assert results[0]["success"] is True
+        assert adapter.sent == [("last-chat", "hello")]
+    finally:
+        clear_active_gateway_runner(runner)
+
+
+@pytest.mark.asyncio
+async def test_sdk_connector_bridge_without_gateway_raises():
+    """Calling the SDK delivery bridge before a gateway is wired fails clearly."""
+    clear_active_gateway_runner()
+    assert list_connectors() == []
+    with pytest.raises(RuntimeError, match="gateway is not running"):
+        await deliver_to_connectors("hello", ["qqbot"])
 
 
 # ---- truncation ----

@@ -148,12 +148,8 @@ def platform_httpx_limits() -> "httpx.Limits | None":
         # so they are rejected rather than applied.
         return val if val > 0 else default
 
-    keepalive_expiry = _env_float(
-        "ENCRE_GATEWAY_HTTPX_KEEPALIVE_EXPIRY", _DEFAULT_KEEPALIVE_EXPIRY_S
-    )
-    max_keepalive = _env_int(
-        "ENCRE_GATEWAY_HTTPX_MAX_KEEPALIVE", _DEFAULT_MAX_KEEPALIVE
-    )
+    keepalive_expiry = _env_float("ENCRE_GATEWAY_HTTPX_KEEPALIVE_EXPIRY", _DEFAULT_KEEPALIVE_EXPIRY_S)
+    max_keepalive = _env_int("ENCRE_GATEWAY_HTTPX_MAX_KEEPALIVE", _DEFAULT_MAX_KEEPALIVE)
 
     return httpx.Limits(
         max_keepalive_connections=max_keepalive,

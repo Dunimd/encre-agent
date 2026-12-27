@@ -93,7 +93,7 @@ class _TranslationPlugin(EncrePlugin):
         # which the host gates on ``tools:register``.
         # File mode reads the source and writes the translation, and the
         # providers are the Google Translate and MyMemory endpoints.
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={

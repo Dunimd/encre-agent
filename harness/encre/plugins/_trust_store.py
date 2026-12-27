@@ -64,8 +64,8 @@ def trust_dir() -> Path:
 def guard_scope_active() -> bool:
     """True when the current context runs under an active plugin guard policy."""
     guard = sys.modules.get("encre.sandbox.guard")
-    policy_var = getattr(guard, "_POLICY_VAR", None) if guard is not None else None
-    return bool(policy_var is not None and policy_var.get() is not None)
+    is_active = getattr(guard, "is_active", None) if guard is not None else None
+    return bool(is_active()) if callable(is_active) else False
 
 
 def _key_path() -> Path:

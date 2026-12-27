@@ -33,9 +33,55 @@ activates this plugin. The manifest declared below serves as the contract betwee
 this plugin and the harness: it declares metadata, dependency requirements, and
 activation behaviour that the plugin registry uses for discovery, UI rendering,
 and policy enforcement.
+
+The skill drives the external ``git`` CLI: activation checks ``requires_bins``
+and, when ``git`` is missing, runs the platform install step declared in
+``bootstrap``.
 """
 
+from typing import Any
+
 from encre.pluginapi import SkillPlugin
+
+_BOOTSTRAP: list[dict[str, Any]] = [
+    {
+        "when": "bin_missing:git",
+        "platforms": ["win32"],
+        "command": [
+            "winget",
+            "install",
+            "--id",
+            "Git.Git",
+            "--exact",
+            "--silent",
+            "--accept-package-agreements",
+            "--accept-source-agreements",
+        ],
+        "timeout": 600,
+    },
+    {
+        "when": "bin_missing:git",
+        "platforms": ["darwin"],
+        "command": ["brew", "install", "git"],
+        "timeout": 600,
+    },
+    {
+        "when": "bin_missing:git",
+        "platforms": ["linux"],
+        "command": [
+            "sh",
+            "-c",
+            (
+                "if command -v apt-get >/dev/null 2>&1; then "
+                "sudo apt-get update -y && sudo apt-get install -y git; "
+                "elif command -v dnf >/dev/null 2>&1; then sudo dnf install -y git; "
+                "elif command -v pacman >/dev/null 2>&1; then sudo pacman -S --noconfirm git; "
+                "else echo 'no supported package manager for git' >&2; exit 1; fi"
+            ),
+        ],
+        "timeout": 900,
+    },
+]
 
 
 def create_plugin() -> SkillPlugin:
@@ -57,4 +103,10 @@ class _SkillPlugin(SkillPlugin):
 
     name = 'ea-skill-git-commit'
     display_name = 'Git Commit'
+    description = (
+        'Conventional Commits workflow: analyze the diff, stage files and '
+        'create standardized git commits with the git CLI.'
+    )
     category = 'dev'
+    requires_bins = ['git']
+    bootstrap = _BOOTSTRAP

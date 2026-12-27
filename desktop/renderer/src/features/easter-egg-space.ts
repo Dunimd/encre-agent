@@ -49,15 +49,27 @@ const KUIPER_BELT_TIME_SCALE = 32;
 const MIN_ZOOM_REF = 0.15;
 const LAUNCH_MS = 900;
 const CONTROL_RADIUS = 56;
-/** Screen-space length of the 2D rocket icon (constant at every zoom). */
+/** Screen-space length of the 2D rocket icon at the reference zoom (24 px). */
 const SHIP_ICON_LEN = 24;
+/** Floor of the zoom-driven icon scale and start of the hand-off to the
+ *  compact bright marker. The rocket cross-fades into the point over the
+ *  following `SHIP_POINT_BLEND` band instead of snapping at one threshold. */
+const SHIP_POINT_SCALE = 0.22;
+/** Width of the visual-scale band over which the rocket dissolves into the
+ *  luminous point (about 0.50× → 0.30× zoom); both are drawn together inside
+ *  this band so shrinking to the overview is continuous. */
+const SHIP_POINT_BLEND = 0.10;
 const GLOW_TEX_SIZE = 64;
 const SKY_URL = "assets/space/milkyway.jpg";
 const VOYAGER_URL = "assets/space/voyager1.png";
 
-/** Keeps the ship icon and its exhaust legible without dwarfing zoomed-out views. */
+/** Keeps the ship legible without dwarfing zoomed-out views. Below the ~2.6×
+ *  reference the icon shrinks faster than zoom (power 0.72, floor 0.14) and
+ *  cross-fades into the bright point marker across the
+ *  `SHIP_POINT_SCALE .. SHIP_POINT_SCALE + SHIP_POINT_BLEND` band; above
+ *  reference it grows gently and caps at 1.12×. */
 function shipVisualScale(zoom: number): number {
-  return clamp(Math.pow(zoom / SKY_ZOOM_REF, 0.35), 0.55, 1.12);
+  return clamp(Math.pow(zoom / SKY_ZOOM_REF, 0.72), 0.14, 1.12);
 }
 const TEX_FILES: Record<string, string> = {
   sun: "sun.jpg",
@@ -152,6 +164,15 @@ export interface SpaceFrame {
   ctrl: SpaceCtrl;
   launchAt: number;
   launchProgress: number;
+  /** True while the ship is in the temporary Earth-satellite hold. The
+   *  breadcrumb is then stored Earth-relative so the closed orbit loop stays
+   *  centred on Earth instead of smearing with Earth's heliocentric motion. */
+  homeOrbit: boolean;
+  /** Real-time flight forecast in world space (oldest → newest, starting at
+   *  the ship). Integrates the same gravity field with the current thrust
+   *  held constant, so it switches between a coasting orbit and the arc the
+   *  current control input is about to carve. Empty when unavailable. */
+  forecast: Array<{ x: number; y: number }>;
 }
 
 interface ScreenPoint {
@@ -476,6 +497,18 @@ interface TrailParticle {
   maxLife: number;
   size: number;
   tint: number;
+}
+
+interface ShipTrailPoint {
+  x: number;
+  y: number;
+  t: number;
+  /** Total fade time captured when the sample was laid down. Keeping the
+   *  lifetime on the point itself prevents a mode switch (e.g. approaching
+   *  Earth) from resurrecting samples that had already dissolved. */
+  life: number;
+  near: boolean;
+  rel?: boolean;
 }
 
 interface NearStar {
@@ -1048,10 +1081,13 @@ export class SpaceStage {
   private warpStreaks: WarpStreak[] = [];
   private trail: TrailParticle[] = [];
   private trailAcc = 0;
-  /** Breadcrumb path showing how gravity bends the ship's trajectory. Near
-   *  Earth it keeps a long, slowly-fading history so the inbound approach and
-   *  the temporary satellite loop join into one closed heart-like silhouette. */
-  private shipPath: Array<{ x: number; y: number; t: number }> = [];
+  /** Ship breadcrumb trail showing how gravity bends the real trajectory.
+   *  Every sample carries its own lifetime and fade profile, so long Earth
+   *  loops linger smoothly while open-space cruise fades quickly, and an old
+   *  segment can never brighten again after it has dissolved. Samples taken
+   *  during the satellite hold carry `rel` and stay Earth-relative so repeated
+   *  loops overlap into one softly heart-like silhouette. */
+  private shipPath: ShipTrailPoint[] = [];
   private shipPathAcc = 0;
 
   constructor(
@@ -1815,8 +1851,8 @@ export class SpaceStage {
     this.accent2 = hexToRgb01(accent2Hex);
   }
 
-  /** Clears the ship breadcrumb trail (used after a teleport such as the
-   *  completion homecoming so the old route never bridges across the map). */
+  /** Clears the ship breadcrumb trail (used after a teleport or reset so an
+   *  old route never bridges across the map). */
   resetShipPath(): void {
     this.shipPath.length = 0;
     this.shipPathAcc = 0;
@@ -1839,6 +1875,7 @@ export class SpaceStage {
       this.drawBelts(f, proj);
       this.drawOrbits(f, proj);
       this.drawShipPath(f, proj);
+      this.drawForecast(f, proj);
       this.drawHalleyTail(f, proj);
       this.drawEffects(f, proj);
     }
@@ -1858,6 +1895,31 @@ export class SpaceStage {
     }
   }
 
+  /** Dashed real-time forecast ahead of the ship. It is computed by the flight
+   *  layer with the shared gravity field and current thrust, so it changes
+   *  immediately when the input changes instead of being a canned ellipse. */
+  private drawForecast(f: SpaceFrame, proj: Projector): void {
+    if (f.phase !== "playing" || f.forecast.length < 2) return;
+    const c = this.skyCtx;
+    const pt: ScreenPoint = { x: 0, y: 0, z: 0, s: 0 };
+    c.save();
+    c.lineJoin = "round";
+    c.lineCap = "round";
+    c.setLineDash([3, 5]);
+    c.lineDashOffset = -((f.now / 1000) * 7) % 8;
+    c.strokeStyle = rgbaFromHex(this.accentHex, 0.5);
+    c.lineWidth = 1.15;
+    c.beginPath();
+    for (let i = 0; i < f.forecast.length; i++) {
+      const p = f.forecast[i];
+      proj.a(p.x, p.y, pt);
+      if (i === 0) c.moveTo(pt.x, pt.y);
+      else c.lineTo(pt.x, pt.y);
+    }
+    c.stroke();
+    c.restore();
+  }
+
   private updateShipPath(f: SpaceFrame): void {
     if (f.phase !== "playing" || f.calm) {
       this.shipPath.length = 0;
@@ -1866,17 +1928,22 @@ export class SpaceStage {
     }
     const earth = f.bodies.find((b) => b.id === "earth");
     const dEarth = earth ? Math.hypot(f.ship.x - earth.wx, f.ship.y - earth.wy) : Infinity;
-    const nearEarth = dEarth <= 36;
-    const lifeMs = nearEarth ? 22000 : 7000;
-    // Let expired samples fade out naturally instead of trimming the tail in
-    // one jump (which used to cut the heart loop open right as it closed).
-    while (this.shipPath.length > 2 && f.now - this.shipPath[0].t > lifeMs) {
+    const nearEarth = f.homeOrbit || dEarth <= 36;
+    // Retire samples using the lifetime they were born with. Tying expiry to a
+    // live "near Earth" test used to change every old point's lifetime at once
+    // and briefly bring faded trail segments back from the dead.
+    while (this.shipPath.length > 0 && f.now - this.shipPath[0].t >= this.shipPath[0].life) {
       this.shipPath.shift();
     }
     this.shipPathAcc += f.dt;
     const last = this.shipPath[this.shipPath.length - 1];
     if (last) {
-      const jump = Math.hypot(f.ship.x - last.x, f.ship.y - last.y);
+      // Compare in one frame: a hold point is Earth-relative, an approach
+      // point is world-space, and the hand-off between them must not look
+      // like a teleport when Earth has moved.
+      const lastWx = last.rel && earth ? earth.wx + last.x : last.x;
+      const lastWy = last.rel && earth ? earth.wy + last.y : last.y;
+      const jump = Math.hypot(f.ship.x - lastWx, f.ship.y - lastWy);
       if (jump > 260) {
         this.shipPath.length = 0;
         this.shipPathAcc = 0;
@@ -1885,63 +1952,71 @@ export class SpaceStage {
       }
     }
     this.shipPathAcc = 0;
-    this.shipPath.push({ x: f.ship.x, y: f.ship.y, t: f.now });
-    const cap = nearEarth ? 460 : 130;
+    const life = nearEarth ? 22000 : 7000;
+    if (f.homeOrbit && earth) {
+      this.shipPath.push({
+        x: f.ship.x - earth.wx,
+        y: f.ship.y - earth.wy,
+        t: f.now,
+        life,
+        near: nearEarth,
+        rel: true,
+      });
+    } else {
+      this.shipPath.push({ x: f.ship.x, y: f.ship.y, t: f.now, life, near: nearEarth });
+    }
+    const cap = nearEarth ? 480 : 140;
     if (this.shipPath.length > cap) this.shipPath.splice(0, this.shipPath.length - cap);
   }
 
+  /** Draws the breadcrumb segment by segment. Each segment inherits the fade
+   *  curve of its older endpoint, which reaches exactly zero at the same
+   *  instant that endpoint is retired — no banding, no popping, no ghost
+   *  segments. */
   private drawShipPath(f: SpaceFrame, proj: Projector): void {
-    if (this.shipPath.length < 2) return;
+    const n = this.shipPath.length;
+    if (n < 2) return;
     const c = this.skyCtx;
     const pt: ScreenPoint = { x: 0, y: 0, z: 0, s: 0 };
     const earth = f.bodies.find((b) => b.id === "earth");
-    const dEarth = earth ? Math.hypot(f.ship.x - earth.wx, f.ship.y - earth.wy) : Infinity;
-    const nearEarth = dEarth <= 36;
-    const lifeMs = nearEarth ? 22000 : 7000;
-    const ageAlpha = (t: number): number => {
-      const age = clamp((f.now - t) / lifeMs, 0, 1);
-      // Near Earth: hold most of the brightness for the whole orbit so the
-      // trail stays clearly connected, then let it dissolve gently. Elsewhere:
-      // a shorter, quicker fade keeps open-space cruising uncluttered.
-      const k = nearEarth ? Math.pow(1 - age, 1.5) : Math.pow(1 - age, 1.7);
-      return (nearEarth ? 0.72 : 0.46) * k;
+    const project = (p: { x: number; y: number; rel?: boolean }): ScreenPoint => {
+      const wx = p.rel && earth ? earth.wx + p.x : p.x;
+      const wy = p.rel && earth ? earth.wy + p.y : p.y;
+      return proj.a(wx, wy, pt);
     };
     c.save();
     c.lineJoin = "round";
     c.lineCap = "round";
-    const n = this.shipPath.length;
-    const CHUNKS = 14;
-    for (let chunk = 0; chunk < CHUNKS; chunk++) {
-      const i0 = Math.floor((chunk * (n - 1)) / CHUNKS);
-      const i1 = Math.floor(((chunk + 1) * (n - 1)) / CHUNKS);
-      if (i1 <= i0) continue;
-      const mid = this.shipPath[Math.floor((i0 + i1) / 2)];
-      const alpha = ageAlpha(mid.t);
-      if (alpha < 0.015) continue;
-      c.strokeStyle = rgbaFromHex(this.accent2Hex, alpha);
-      c.lineWidth = nearEarth ? 1.7 : 1.15;
-      c.beginPath();
-      for (let i = i0; i <= i1; i++) {
-        const p = this.shipPath[i];
-        proj.a(p.x, p.y, pt);
-        if (i === i0) c.moveTo(pt.x, pt.y);
-        else c.lineTo(pt.x, pt.y);
+    c.strokeStyle = this.accent2Hex;
+    let hasPrev = false;
+    let prevX = 0;
+    let prevY = 0;
+    let prevPoint: ShipTrailPoint | null = null;
+    for (let i = 0; i < n; i++) {
+      const p = this.shipPath[i];
+      if (f.now - p.t >= p.life) {
+        hasPrev = false;
+        prevPoint = null;
+        continue;
       }
-      c.stroke();
-    }
-    // Brighter leading segment near the ship.
-    const tailStart = Math.max(0, n - 14);
-    if (n - tailStart > 1) {
-      c.strokeStyle = rgbaFromHex(this.accent2Hex, nearEarth ? 0.8 : 0.5);
-      c.lineWidth = nearEarth ? 2 : 1.5;
-      c.beginPath();
-      for (let i = tailStart; i < n; i++) {
-        const p = this.shipPath[i];
-        proj.a(p.x, p.y, pt);
-        if (i === tailStart) c.moveTo(pt.x, pt.y);
-        else c.lineTo(pt.x, pt.y);
+      const cur = project(p);
+      if (hasPrev && prevPoint) {
+        const age = clamp((f.now - prevPoint.t) / prevPoint.life, 0, 1);
+        const fade = Math.pow(1 - age, prevPoint.near ? 1.45 : 1.65);
+        const alpha = (prevPoint.near ? 0.72 : 0.46) * fade;
+        if (alpha > 0.004) {
+          c.globalAlpha = alpha;
+          c.lineWidth = (prevPoint.near ? 1.75 : 1.15) * (0.78 + 0.22 * (1 - age));
+          c.beginPath();
+          c.moveTo(prevX, prevY);
+          c.lineTo(cur.x, cur.y);
+          c.stroke();
+        }
       }
-      c.stroke();
+      prevX = cur.x;
+      prevY = cur.y;
+      hasPrev = true;
+      prevPoint = p;
     }
     c.restore();
   }
@@ -2242,14 +2317,7 @@ export class SpaceStage {
         if (i === 0) c.moveTo(x, y);
         else c.lineTo(x, y);
       }
-      if (body.id === "halley") {
-        // Flowing dashes show the comet's true direction of travel along its
-        // eccentric orbit (toward perihelion on the inbound leg).
-        c.setLineDash([5, 7]);
-        c.lineDashOffset = -((f.now * 0.032) % 12);
-        c.strokeStyle = selected ? rgbaFromHex(this.accent2Hex, 0.62) : rgbaFromHex(this.accent2Hex, 0.34);
-        c.lineWidth = selected ? 1.3 : 1.05;
-      } else if (selected) {
+      if (selected) {
         c.strokeStyle = rgbaFromHex(this.accent2Hex, 0.42);
         c.lineWidth = 1.2;
       } else if (body.discovered) {
@@ -2260,10 +2328,6 @@ export class SpaceStage {
         c.lineWidth = 1;
       }
       c.stroke();
-      if (body.id === "halley") {
-        c.setLineDash([]);
-        c.lineDashOffset = 0;
-      }
     }
   }
 
@@ -2669,9 +2733,64 @@ export class SpaceStage {
     c.closePath();
   }
 
+  /** Overview/min-zoom representation: a crisp luminous star-like marker with
+   *  a soft accent halo and (when thrusting) a short exhaust tick, instead of
+   *  a 24 px rocket that would rival planets and moons. */
+  private drawShipPoint(
+    c: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    screenAngle: number,
+    thr: number,
+    alpha: number,
+    t: number,
+    presence = 1,
+  ): void {
+    const mix = clamp(presence, 0, 1);
+    if (mix <= 0.001) return;
+    const pulse = 0.94 + 0.06 * Math.sin(t * 4.6);
+    // The point grows into its final size as the rocket fades out, so the
+    // hand-off reads as one object condensing into light, not two icons swapping.
+    const grow = 0.68 + 0.32 * mix;
+    c.save();
+    c.globalAlpha = alpha * mix;
+    c.globalCompositeOperation = "lighter";
+    const glowR = 4.8 * pulse * grow;
+    const glow = c.createRadialGradient(x, y, 0, x, y, glowR);
+    glow.addColorStop(0, "rgba(255, 255, 255, .98)");
+    glow.addColorStop(0.3, rgbaFromHex(this.accent2Hex, 0.56));
+    glow.addColorStop(1, rgbaFromHex(this.accentHex, 0));
+    c.fillStyle = glow;
+    c.beginPath();
+    c.arc(x, y, glowR, 0, TAU);
+    c.fill();
+    if (thr > 1e-4) {
+      const ux = Math.cos(screenAngle);
+      const uy = Math.sin(screenAngle);
+      const len = (2.2 + 3.2 * Math.sqrt(clamp(thr, 0, 1))) * grow;
+      const tail = c.createLinearGradient(x, y, x - ux * len, y - uy * len);
+      tail.addColorStop(0, rgbaFromHex(this.accent2Hex, 0.78));
+      tail.addColorStop(1, rgbaFromHex(this.accentHex, 0));
+      c.strokeStyle = tail;
+      c.lineWidth = 1.2;
+      c.lineCap = "round";
+      c.beginPath();
+      c.moveTo(x - ux * 0.8, y - uy * 0.8);
+      c.lineTo(x - ux * len, y - uy * len);
+      c.stroke();
+    }
+    c.fillStyle = "rgba(255, 255, 255, .99)";
+    c.beginPath();
+    c.arc(x, y, (1.2 + 0.25 * clamp(thr, 0, 1)) * grow, 0, TAU);
+    c.fill();
+    c.restore();
+  }
+
   /**
-   * Crisp vector rocket icon + a single tapered plasma flame. Kept in screen
-   * space (constant size at every zoom) so it never becomes a white blob.
+   * Crisp vector rocket icon + a single tapered plasma flame. At normal zoom
+   * it keeps a constant screen size; at overview zoom it shrinks continuously
+   * and cross-fades into the bright point marker above so it never outshines
+   * nearby bodies and never pops between the two representations.
    */
   private drawShipSprite(f: SpaceFrame, screenAngle: number, proj: Projector): void {
     const alpha = clamp(f.shipAlpha, 0, 1);
@@ -2679,14 +2798,22 @@ export class SpaceStage {
     const c = this.fxCtx;
     const cx = proj.x(f.ship.x, f.ship.y);
     const cy = proj.y(f.ship.x, f.ship.y);
-    const persp = proj.s(f.ship.x, f.ship.y) / Math.max(f.zoom, 1e-6);
-    const s = (SHIP_ICON_LEN / 24) * shipVisualScale(f.zoom) * persp;
     const thr = clamp(f.thr, 0, 1);
     const t = f.now / 1000;
+    const visual = shipVisualScale(f.zoom);
+    const handoff = clamp((visual - SHIP_POINT_SCALE) / SHIP_POINT_BLEND, 0, 1);
+    const rocketMix = handoff * handoff * (3 - 2 * handoff);
+    const pointMix = 1 - rocketMix;
+    if (pointMix > 0.001) {
+      this.drawShipPoint(c, cx, cy, screenAngle, thr, alpha, t, pointMix);
+    }
+    if (rocketMix <= 0.001) return;
+    const persp = proj.s(f.ship.x, f.ship.y) / Math.max(f.zoom, 1e-6);
+    const s = (SHIP_ICON_LEN / 24) * visual * persp;
     c.save();
     c.translate(cx, cy);
     c.rotate(screenAngle);
-    c.globalAlpha = alpha;
+    c.globalAlpha = alpha * rocketMix;
 
     // --- Engine exhaust: compact single plasma cone, never a huge blob. ---
     const flick = 0.9 + 0.1 * Math.sin(t * 46) + 0.05 * Math.sin(t * 73 + 1.3);

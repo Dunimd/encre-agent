@@ -56,6 +56,7 @@ from pathlib import Path
 from typing import Any
 
 from encre.logging_config import get_logger
+from encre.plugins.types import PLUGIN_PACKAGE_PREFIXES
 
 logger = get_logger("encre.plugins.hot_reload")
 
@@ -188,7 +189,7 @@ class PluginHotReloader:
         """
         prev: Path | None = None
         for parent in [path, *path.parents]:
-            if parent.name.startswith(("ea-tool-", "ea-skill-", "ea-connector-", "ea-plugin-")):
+            if parent.name.startswith(PLUGIN_PACKAGE_PREFIXES):
                 return parent
             if parent.name in ("plugins", "ea_tools"):
                 # The changed file lives inside (or directly at) a plugins
@@ -309,7 +310,7 @@ class PluginHotReloader:
             # A deleted package has no pyproject left; the directory name is
             # still the plugin name for bundled EA packages, which lets the
             # reload path unregister it instead of silently skipping.
-            if pkg_dir.name.startswith(("ea-tool-", "ea-skill-", "ea-connector-", "ea-plugin-")):
+            if pkg_dir.name.startswith(PLUGIN_PACKAGE_PREFIXES):
                 return pkg_dir.name
             return None
         try:

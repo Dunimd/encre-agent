@@ -23,76 +23,133 @@
 
 """Plugin manifest and factory for the ``ea-tool-github`` system-default tool.
 
-This module registers the ``github`` tool, a bundled system-default capability
-shipped with Encre Agent that interacts with GitHub repositories, issues and
-pull requests. Unlike skill plugins, tool plugins provide executable code: the
-:meth:`_GithubPlugin.get_tools` method hands the registered tool object to the
-harness so the model can invoke it during a turn. Declaring
-``provides_tools=['github']`` publishes the tool name to the registry, and
-``source=PluginSource.BUNDLED`` marks the plugin as part of the runtime
-distribution so the offline plugin market leaves it untouched while still
-listing it as active.
+The package is a CLI-backed tool: it ships the ``github`` skill (a complete
+``gh`` command reference) and declares the official GitHub CLI as a required
+binary. Activation bootstraps ``gh`` when it is missing, so every GitHub
+workflow — repositories, issues, pull requests, Actions, projects, releases,
+gists, search and raw API calls — runs through one unified CLI surface.
 """
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
-from ea_tool_github.tool import git_hub_tool
+from typing import Any
+
+from encre.pluginapi import EncrePlugin, SkillPlugin
+
+__all__ = ["create_plugin"]
+
+#: Platform-specific install steps for the official GitHub CLI. Each step is
+#: filtered by host platform and only runs when ``gh`` is not already on PATH.
+_BOOTSTRAP: list[dict[str, Any]] = [
+    {
+        "when": "bin_missing:gh",
+        "platforms": ["win32"],
+        "command": [
+            "winget",
+            "install",
+            "--id",
+            "GitHub.cli",
+            "--exact",
+            "--silent",
+            "--accept-package-agreements",
+            "--accept-source-agreements",
+        ],
+        "timeout": 600,
+    },
+    {
+        "when": "bin_missing:gh",
+        "platforms": ["darwin"],
+        "command": ["brew", "install", "gh"],
+        "timeout": 600,
+    },
+    {
+        "when": "bin_missing:gh",
+        "platforms": ["linux"],
+        "command": [
+            "sh",
+            "-c",
+            (
+                "if command -v apt-get >/dev/null 2>&1; then "
+                "sudo apt-get update -y && sudo apt-get install -y gh; "
+                "elif command -v dnf >/dev/null 2>&1; then sudo dnf install -y gh; "
+                "elif command -v pacman >/dev/null 2>&1; then sudo pacman -S --noconfirm github-cli; "
+                "else echo 'no supported package manager for gh' >&2; exit 1; fi"
+            ),
+        ],
+        "timeout": 900,
+    },
+]
 
 
 def create_plugin() -> EncrePlugin:
-    """Build a fresh :class:`_GithubPlugin` instance for the harness to register.
-
-    The harness calls this factory once per loaded plugin and treats the
-    returned object as an opaque handle. A new instance is constructed on every
-    call rather than caching a module-level singleton so concurrent sessions and
-    plugin reloads never share mutable plugin state.
-    """
-    return _GithubPlugin()
+    """Build a fresh :class:`_GitHubPlugin` instance for the harness to register."""
+    return _GitHubPlugin()
 
 
-class _GithubPlugin(EncrePlugin):
-    """Plugin carrier for the ``github`` tool.
+class _GitHubPlugin(SkillPlugin):
+    """SkillPlugin registration for the unified ``ea-tool-github`` CLI tool."""
 
-    The static :attr:`manifest` class attribute describes identity, packaging
-    metadata, and the tools this plugin contributes. :meth:`get_tools` returns
-    the executable tool objects the harness should register for this plugin.
-    """
-
-    manifest = PluginManifest(
-        name="ea-tool-github",
-        display_name="Github",
-        icon="assets/icon.svg",
-        version="0.5.1",
-        description="EA (Encre Agent) system-default tools: github.",
-        author="Dunimd Team <dunimd@outlook.com>",
-        license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
-        source=PluginSource.BUNDLED,
-        tier="system-default",
-        dependencies=[],
-        engines={"encre": ">=0.5"},
-        tags=["system-default", "dev"],
-        provides_tools=['github'],
-        provides_skills=["tool-github"],
-        activation_events=[],
-        # Surface token: this package contributes tools through ``get_tools()``,
-        # which the host gates on ``tools:register``.
-        # Tokens are read from the environment and the REST calls go to the
-        # GitHub and GitLab API hosts.
-        permissions=["tools:register"],
-        # Resource grants enforced by the engine (``context.resources``);
-        # anything not listed here is denied for this plugin.
-        resources={
-            "network": ["api.github.com", "gitlab.com"],
-            "environment": ["GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "GITLAB_PRIVATE_TOKEN"],
-        },
+    name = "ea-tool-github"
+    display_name = "GitHub"
+    icon = "assets/icon.svg"
+    description = (
+        "GitHub CLI (gh) — repositories, issues, pull requests, Actions, "
+        "projects, releases, gists and API workflows."
     )
-
-    def get_tools(self) -> list:
-        """Return the tool objects contributed by this plugin.
-
-        The harness calls this once during registry construction and treats the
-        returned list as the authoritative set of tools this plugin exposes.
-        """
-        return [git_hub_tool]
+    category = "dev"
+    version = "0.5.1"
+    author = "GitHub"
+    co_authors = ["Dunimd Team <dunimd@outlook.com>"]
+    tags = ["system-default", "tool", "dev"]
+    requires_bins = ["gh"]
+    bootstrap = _BOOTSTRAP
+    env = {"GH_PROMPT_DISABLED": "1"}
+    #: Real capabilities of the GitHub CLI, enforced by the OS sandbox when
+    #: the terminal runs ``gh``: GitHub endpoints + loopback OAuth listener,
+    #: any repo the user runs gh in plus its config/cache/state files, the
+    #: runtime helpers it spawns (gh itself, git, ssh), and the env it reads.
+    #: Toggling a row off in plugin settings removes that grant before spawn;
+    #: toggling ``process_spawn`` off refuses the ``gh`` command outright.
+    resources = {
+        "network": [
+            "api.github.com",
+            "github.com",
+            "*.github.com",
+            "*.githubusercontent.com",
+            "*.githubassets.com",
+        ],
+        "network_listen": ["127.0.0.1:*"],
+        "file_read": [
+            "~/.config/gh/**",
+            "~/.cache/gh/**",
+            "~/Library/Caches/gh/**",
+            "~/AppData/Roaming/GitHub CLI/**",
+            "~/AppData/Local/GitHub CLI/**",
+            "~/.config/git/**",
+            "~/.gitconfig",
+        ],
+        "file_write": [
+            "~/.config/gh/**",
+            "~/.cache/gh/**",
+            "~/Library/Caches/gh/**",
+            "~/.local/state/gh/**",
+            "~/AppData/Roaming/GitHub CLI/**",
+            "~/AppData/Local/GitHub CLI/**",
+            "~/.config/git/**",
+            "~/.gitconfig",
+        ],
+        "process_spawn": ["gh", "git", "ssh"],
+        "environment": [
+            "GH_TOKEN",
+            "GITHUB_TOKEN",
+            "GH_ENTERPRISE_TOKEN",
+            "GH_HOST",
+            "GH_REPO",
+            "GH_CONFIG_DIR",
+            "GH_PROMPT_DISABLED",
+            "XDG_CONFIG_HOME",
+            "HOME",
+            "PATH",
+            "SSH_AUTH_SOCK",
+        ],
+    }

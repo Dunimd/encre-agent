@@ -21,7 +21,7 @@
  */
 
 /**
- * Render pipeline for the Chat view (full / parallel / incremental).
+ * Render pipeline for the Chat view (full / focused sub-agent / incremental).
  *
  * Each pipeline stage was extracted from the `Chat` class and is invoked
  * with `impl.call(this, ...)` from a thin class delegate, so `this` still
@@ -37,14 +37,16 @@ import type { Message, ToolCallState } from "../core/types.js";
 import type { TimelineItem, BranchSwitcherGroup, ToolTimelineMode } from "./timeline.js";
 import { scheduleRender, scheduleBranch, runRenderPhase, cancelScheduledRender, runScheduledRenderNow, RENDER_PRIORITY } from "../core/render_scheduler.js";
 import { guardHtml, reportUiFault } from "../core/ui_boundary.js";
-import { getState, setSubAgentView, isEnabled, toolCallMatchesId, getMutationRev } from "../core/state.js";
+import { getState, setSubAgentView, isEnabled, toolCallMatchesId, getMutationRev, viewScrollKey } from "../core/state.js";
 import { t, getLocale } from "../features/i18n.js";
 import { EALoader } from "../features/ealoader.js";
 import { emptyState, emptyStateWithSub, lucideIcon } from "../ui/primitives.js";
+import { renderSubAgentOrchestrationImpl } from "./chat_review_cards.js";
 import { renderMarkdown, escapeHtml } from "./chat_markdown.js";
+import { stripToolResultEnvelopes } from "../core/tool_result_display.js";
 import { getToolSummary, getToolInlineSummary, getToolBodyText, createLucideIcons, saveVideoPlayback, restoreVideoPlayback } from "./chat_tool_display.js";
 import { metaFor } from "./tool_meta.js";
-import { buildTimeline, buildRenderKey, buildSubAgentTimeline, selectSubAgentTaskMessages, normalizeToolTimelineMode } from "./timeline.js";
+import { buildTimeline, buildRenderKey, buildSubAgentTimeline, resolveSubAgentTaskIndex, selectSubAgentTaskMessages, normalizeToolTimelineMode } from "./timeline.js";
 import { playEnterAnim, setRunningMotion } from "../core/motion.js";
 
   // === Tail-following card bodies ==========================================
@@ -231,7 +233,7 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
           for (const msg of state.messages) {
             for (const tc of msg.toolCalls) {
               if (toolCallMatchesId(tc, crumb.toolCallId)) {
-                setSubAgentView(tc);
+                setSubAgentView({ ...tc, taskIndex: crumb.taskIndex });
                 break;
               }
             }
@@ -264,31 +266,35 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
           : [];
       }
 
-      // When the user clicked one card of a parallel agent run, show only
-      // that single task's transcript instead of the combined run.
-      const selectedMsgs = selectSubAgentTaskMessages(subMsgs, subTc.taskIndex);
+      // A multi-task agent run always focuses one task (clicking a task
+      // strip selects it explicitly; the default is the first task).
+      const effectiveTaskIndex = resolveSubAgentTaskIndex(subMsgs, subTc.taskIndex);
+      const selectedMsgs = selectSubAgentTaskMessages(subMsgs, effectiveTaskIndex);
       const hasInlineData = selectedMsgs.length > 0;
       const isStreaming = sessionBacked
         ? state.running
         : (subTc.status === "running" || subTc.status === "pending");
       this.renderedKey = "__subagent__";
+      const orchestrationMode = subTc.name === "agent"
+        ? String((subTc.params as Record<string, unknown> | undefined)?.mode || "").toLowerCase()
+        : "";
+      // Workflow / team sub-agents have their own compact orchestration
+      // interface inside the breadcrumb page: the same status icon, mode label,
+      // goal, progress bar and one-line task rows as the live card. Never dump
+      // the raw workflow result / merged transcript into the page.
+      if (orchestrationMode === "workflow" || orchestrationMode === "team") {
+        this.ml.innerHTML = renderSubAgentOrchestrationImpl(subTc, isStreaming);
+        createLucideIcons(this.ml);
+        this._updateStatusBar(false);
+        this.autoScroll();
+        return;
+      }
       if (hasInlineData) {
-        // Combined parallel run (no specific task picked, >= 2 task
-        // dividers): tile every task into its own pane via
-        // fullRenderParallel. Routing it through the flat fullRender below
-        // interleaves the two transcripts into one column.
-        const combinedParallel =
-          subTc.taskIndex === undefined &&
-          subMsgs.filter((m) => m.mode === "task_divider").length >= 2;
-        if (combinedParallel) {
-          this.fullRenderParallel(subMsgs, isStreaming);
-        } else {
-          // Sub-agent snapshot arrived: render the real user + assistant
-          // bubbles together.  The loader was already torn down at the
-          // top of render(), so the message area is clean by now.
-          const timeline = buildSubAgentTimeline(selectedMsgs, isStreaming);
-          this.fullRender(timeline, selectedMsgs);
-        }
+        // Sub-agent snapshot arrived: render the real user + assistant
+        // bubbles together.  The loader was already torn down at the
+        // top of render(), so the message area is clean by now.
+        const timeline = buildSubAgentTimeline(selectedMsgs, isStreaming);
+        this.fullRender(timeline, selectedMsgs);
       } else if (isStreaming) {
         // Still waiting for the first snapshot: show the delegated task
         // prompt as a plain user bubble right away (same bubble as the main
@@ -306,7 +312,7 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
         // bare sandbox exit codes (-1 timeout / -2 Docker missing) get a
         // readable label, "Error: …" text is shown verbatim instead of
         // being used as a cryptic error code.
-        const rawResult = typeof subTc.result === "string" ? subTc.result.trim() : "";
+        const rawResult = typeof subTc.result === "string" ? stripToolResultEnvelopes(subTc.result).trim() : "";
         let errorCode = String(rawResult || "AUTOMATION_EXECUTION_FAILED");
         if (rawResult === "-1") {
           errorCode = t("automation.errorBashTimeout") || "Command timed out (-1)";
@@ -321,7 +327,7 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
         // sessions before the snapshot was persisted). Fall back to the
         // aggregated tool result text so the user still sees the real
         // output instead of a bare "no output" placeholder.
-        const resultText = typeof subTc.result === "string" ? subTc.result.trim() : "";
+        const resultText = typeof subTc.result === "string" ? stripToolResultEnvelopes(subTc.result).trim() : "";
         if (resultText) {
           this.ml.innerHTML = `<div class="sub-agent-result-fallback">${renderMarkdown(resultText)}</div>`;
         } else {
@@ -452,11 +458,20 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
    * immediately instead of a bare centered loader.
    */
   export function buildDelegatedPromptBubbleImpl(this: Chat, tc: ToolCallState): string {
-    const prompt =
+    let prompt =
       (typeof tc.params.prompt === "string" && tc.params.prompt.trim()) ||
       (typeof tc.params.task === "string" && tc.params.task.trim()) ||
       (typeof tc.params.description === "string" && tc.params.description.trim()) ||
       "";
+    if (!prompt && Array.isArray(tc.params.tasks)) {
+      const tasks = tc.params.tasks as unknown[];
+      const index = typeof tc.taskIndex === "number" ? tc.taskIndex : 0;
+      const selected = tasks[index];
+      if (selected && typeof selected === "object") {
+        const taskPrompt = (selected as { prompt?: unknown }).prompt;
+        if (typeof taskPrompt === "string") prompt = taskPrompt.trim();
+      }
+    }
     if (!prompt) return "";
     return `<div class="user-item" data-user-idx="0">
       <div class="user-bubble">${escapeHtml(prompt as string)}</div>
@@ -729,10 +744,10 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
             ${lucideIcon("refresh-cw")}
           </button>`;
         }
-        html += `<button class="btn-icon btn-icon--msg assistant-feedback-btn assistant-like-btn${_fb === "up" ? " is-active" : ""}" data-rating="up" data-message-id="${escapeHtml(turnMessageId)}" data-tooltip="${t("chat.rateGood")}" aria-label="${t("chat.rateGood")}">
+        html += `<button class="btn-icon btn-icon--msg assistant-feedback-btn assistant-like-btn${_fb === "up" ? " is-active" : ""}" data-rating="up" data-message-id="${escapeHtml(turnMessageId)}" data-tooltip="${t("chat.rateGood")}" aria-label="${t("chat.rateGood")}" aria-pressed="${_fb === "up" ? "true" : "false"}">
           ${lucideIcon("thumbs-up")}
         </button>`;
-        html += `<button class="btn-icon btn-icon--msg assistant-feedback-btn assistant-dislike-btn${_fb === "down" ? " is-active" : ""}" data-rating="down" data-message-id="${escapeHtml(turnMessageId)}" data-tooltip="${t("chat.rateBad")}" aria-label="${t("chat.rateBad")}">
+        html += `<button class="btn-icon btn-icon--msg assistant-feedback-btn assistant-dislike-btn${_fb === "down" ? " is-active" : ""}" data-rating="down" data-message-id="${escapeHtml(turnMessageId)}" data-tooltip="${t("chat.rateBad")}" aria-label="${t("chat.rateBad")}" aria-pressed="${_fb === "down" ? "true" : "false"}">
           ${lucideIcon("thumbs-down")}
         </button>`;
         if (turnBranchSwitcher) {
@@ -758,7 +773,7 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
     for (let i = 0; i < timeline.length; i++) {
       const item = timeline[i];
 
-      if (item.kind === "compact" || item.kind === "workflow" || (item.kind === "user" && !inSubAgent)
+      if (item.kind === "compact" || (item.kind === "user" && !inSubAgent)
         || item.kind === "compact_notice" || item.kind === "model_switch" || item.kind === "compact_starting") {
         closeTurn.call(_this);
         html += renderItemSafe(item);
@@ -803,122 +818,6 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
     }
     closeTurn.call(_this);
     return html;
-  }
-
-  /**
-   * Render a parallel sub-agent run: one ``agent`` tool that executed several
-   * tasks concurrently. The transcript is a flat list delimited by structured
-   * ``task_divider`` markers (``mode === "task_divider"``); we split it back
-   * into per-task groups and tile them into split regions -- like a window
-   * snap layout -- so "one agent, many jobs" reads as distinct panes:
-   *   1 task  -> fills the whole tape
-   *   2 tasks -> left / right
-   *   3 tasks -> one across the top, two side-by-side below
-   *   4 tasks -> 2x2 grid
-   * Regions are separated by faint dashed lines (CSS). At most 4 tiles are
-   * drawn -- more would deform and can't be laid out cleanly.
-   */
-  export function fullRenderParallelImpl(this: Chat, subMsgs: Message[], isStreaming: boolean): void {
-    // Split the flat transcript by its stable backend task index. A reconnect
-    // may replay dividers out of order, so array position is not task identity.
-    const groupsByIndex = new Map<number, { divider: Message; body: Message[] }>();
-    let fallbackIndex = 0;
-    let current: { divider: Message; body: Message[] } | null = null;
-    for (const m of subMsgs) {
-      if (m.mode === "task_divider") {
-        const index = Number.isInteger(m.taskIndex) ? m.taskIndex! : fallbackIndex;
-        fallbackIndex = Math.max(fallbackIndex, index + 1);
-        current = { divider: m, body: [] };
-        groupsByIndex.set(index, current);
-      } else if (current) {
-        current.body.push(m);
-      }
-    }
-    const groups = [...groupsByIndex.entries()]
-      .sort(([left], [right]) => left - right)
-      .map(([, group]) => group);
-
-    const statusMeta = (s: string | undefined): { label: string; cls: string } => {
-      if (s === "done") return { label: t("chat.taskDone") || "Done", cls: "is-done" };
-      if (s === "error") return { label: t("chat.taskError") || "Failed", cls: "is-error" };
-      if (s === "queued") return { label: t("chat.taskQueued") || "Queued", cls: "is-queued" };
-      return { label: t("chat.taskRunning") || "Running", cls: "is-running" };
-    };
-
-    // Only the first 4 tasks get a region; the split grid can't draw more.
-    const shown = groups.slice(0, 4);
-    const count = shown.length;
-
-    // Build each tile body HTML up-front so we can diff against the
-    // existing DOM and only replace the tiles that actually changed.
-    const tileBodies: string[] = [];
-    for (const g of shown) {
-      const isRunning = statusMeta(g.divider.taskStatus).cls === "is-running";
-      const bodyTimeline = buildSubAgentTimeline(g.body, isRunning);
-      this._subAgentRender = true;
-      let bodyHtml: string;
-      try {
-        bodyHtml = g.body.length > 0
-          ? this.buildTimelineHTML(bodyTimeline, g.body, true)
-          : `<div class="parallel-task-pending">${t("chat.taskWaiting") || "Waiting for output…"}</div>`;
-      } catch (e) {
-        // One failed task pane must not blank every sibling pane.
-        reportUiFault("chat-turn", `parallel-task:${g.divider.taskIndex ?? ""}`, e);
-        bodyHtml = `<div class="parallel-task-pending">${escapeHtml(g.divider.taskName || "")}</div>`;
-      } finally {
-        this._subAgentRender = false;
-      }
-      tileBodies.push(bodyHtml);
-    }
-
-    // Windows-style snap layout: panes tile edge-to-edge with no outer frame.
-    // 1 task fills the tape; 2 tasks split left/right; 3 tasks put one large
-    // pane on the left and two stacked panes on the right; 4 tasks form a 2x2
-    // grid. Split ratios are fixed (no drag resize).
-    const wrapTile = (idx: number): string =>
-      `<section class="parallel-tile"><div class="parallel-tile-body">${tileBodies[idx]}</div></section>`;
-    let html = `<div class="parallel-sub-agent" data-count="${count}">`;
-    if (count === 3) {
-      html += wrapTile(0);
-      html += `<div class="parallel-sub-agent-stack">`;
-      html += wrapTile(1);
-      html += wrapTile(2);
-      html += `</div>`;
-    } else {
-      for (let i = 0; i < count; i++) {
-        html += wrapTile(i);
-      }
-    }
-    html += `</div>`;
-
-    this.ml.classList.add("parallel-active");
-    const existing = this.ml.querySelector(":scope > .parallel-sub-agent") as HTMLElement | null;
-    const _vs = saveVideoPlayback(this.ml);
-    window.__stopAllMedia?.();
-    if (existing && existing.dataset.count === String(count)) {
-      // Diff update: only swap tile bodies whose content changed. This keeps
-      // scroll position, cursor selection, and expansion state intact for the
-      // tiles that are not currently streaming.
-      const bodies = existing.querySelectorAll(".parallel-tile-body");
-      let idx = 0;
-      for (const body of Array.from(bodies)) {
-        if (idx < tileBodies.length && body.innerHTML !== tileBodies[idx]) {
-          body.innerHTML = tileBodies[idx];
-        }
-        idx++;
-      }
-      window.__initMediaCards?.(this.ml);
-      restoreVideoPlayback(_vs, this.ml);
-    } else {
-      this.ml.innerHTML = html;
-      window.__initMediaCards?.(this.ml);
-      restoreVideoPlayback(_vs, this.ml);
-
-    }
-    // The innerHTML rebuild dropped the status bar node — put it back so the
-    // running turn's status line stays pinned under the latest output.
-    this.mountStatusBar();
-    pinBodyTails(this.ml);
   }
 
   /**
@@ -1021,6 +920,41 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
    * no viable insertion point) and the caller must fullRender instead.
    */
   export function appendTimelineTailImpl(this: Chat, timeline: TimelineItem[], prevCount: number): boolean {
+    // Index a freshly created subtree and seed the incremental signatures for
+    // the items it represents. The full render does the same for the whole
+    // transcript; the tail path must do it for what it just inserted, or
+    // `incrementalTextUpdate` looks up stale/absent nodes and the card stays
+    // frozen until the next full render.
+    const indexNodes = (roots: HTMLElement[]): void => {
+      for (const root of roots) {
+        if (root.dataset.id) this.itemEls.set(root.dataset.id, root);
+        root.querySelectorAll<HTMLElement>("[data-id]").forEach((el) => {
+          const id = el.dataset.id;
+          if (id) this.itemEls.set(id, el);
+        });
+      }
+    };
+    const seedItemSigs = (items: TimelineItem[]): void => {
+      const activeThinkingId = this.activeThinkingId(timeline, getState().running);
+      for (const item of items) {
+        if (item.kind === "thinking") {
+          this.incrementalSigs.set(
+            item.id,
+            `${item.id}|${item.text.length}|${item.id === activeThinkingId ? 1 : 0}|${this.expandedItems.has(item.id) ? 1 : 0}`,
+          );
+        } else if (item.kind === "tool") {
+          const tc = item.tc;
+          const subs = tc.subAgentMessages;
+          const subSig = subs && subs.length
+            ? `${subs.length}:${subs[subs.length - 1]?.content?.length ?? 0}`
+            : "0";
+          this.incrementalSigs.set(
+            item.id,
+            `${item.id}|${tc.status}|${(tc.result || "").length}|${tc.isError ? 1 : 0}|${this.expandedItems.has(item.id) ? 1 : 0}|${subSig}|${String(tc.params?.arguments || "").length}`,
+          );
+        }
+      }
+    };
     // A growing execution segment keeps the same item count: the next step is
     // absorbed by the tail segment instead of appending a new top-level item.
     // Rebuild just that one node so the step shows up without a full swap.
@@ -1038,14 +972,29 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
       tmp.innerHTML = html;
       const fresh = tmp.content.firstElementChild as HTMLElement | null;
       if (!fresh) return false;
+      // The replaced node and every card inside it leave the DOM; drop their
+      // entries so the fresh subtree is the only owner of those ids.
+      const oldIds = Array.from(node.querySelectorAll<HTMLElement>("[data-id]"))
+        .map((el) => el.dataset.id)
+        .filter((id): id is string => !!id);
+      if (node.dataset.id) oldIds.push(node.dataset.id);
+      for (const id of oldIds) {
+        this.itemEls.delete(id);
+        this.incrementalSigs.delete(id);
+      }
       node.replaceWith(fresh);
+      indexNodes([fresh]);
+      seedItemSigs(last.items);
       createLucideIcons(fresh);
       runRenderPhase("media", "chat-append", () => window.__initMediaCards?.(fresh));
       runRenderPhase("scroll", "chat-append-pin", () => pinBodyTails(fresh));
       return true;
     }
     // Only content items that stream mid-turn may be appended; turn
-    // boundaries (user bubble, ai header) and session-level cards rebuild.
+    // boundaries (user bubble, Encre Agent header) and session-level cards
+    // start a new turn in the full render. Inserting them into
+    // `.turn:last-of-type` would nest them under the previous answer (and the
+    // header would look misplaced until the next full render). Rebuild those.
     const appendable = new Set(["thinking", "tool", "assistant_text", "error_card", "warning_card", "inline_success", "inline_cancelled"]);
     for (let i = prevCount; i < timeline.length; i++) {
       if (!appendable.has(timeline[i].kind)) return false;
@@ -1094,6 +1043,8 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
       runRenderPhase("media", "chat-append", () => window.__initMediaCards?.(node));
       runRenderPhase("scroll", "chat-append-pin", () => pinBodyTails(node));
     }
+    indexNodes(appended);
+    seedItemSigs(timeline.slice(prevCount));
     return true;
   }
 
@@ -1194,7 +1145,6 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
 
   export function fullRenderImpl(this: Chat, timeline: TimelineItem[], allMsgs?: Message[]): void {
     const _renderStarted = performance.now();
-    this.ml.classList.remove("parallel-active");
     const st = getState();
     const autoExpand = isEnabled(st.settings.auto_expand);
 
@@ -1233,7 +1183,30 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
     // scroll offset would leave the view stranded above the new bottom.
     const sessionChanged = this._lastRenderedSessionId !== st.sessionId;
     this._lastRenderedSessionId = st.sessionId;
-    const forcePin = sessionChanged || this._forcePinNextRender;
+    // Per-view scroll memory: before swapping the DOM, keep the outgoing
+    // view's real offset so navigating back (sub-agent → parent) can restore
+    // it instead of pinning to the bottom.
+    const viewKey = viewScrollKey(st);
+    const prevViewKey = this._lastRenderedViewKey;
+    if (prevViewKey && prevViewKey !== viewKey && !sessionChanged) {
+      this._viewScrollTops.set(prevViewKey, container.scrollTop);
+    }
+    this._lastRenderedViewKey = viewKey;
+    const pendingRestore = this._pendingScrollRestore;
+    let restoreTop: number | null = null;
+    if (pendingRestore && pendingRestore.key === viewKey) {
+      restoreTop = pendingRestore.top;
+      this._pendingScrollRestore = null;
+    } else if (sessionChanged && pendingRestore) {
+      this._pendingScrollRestore = null;
+    }
+    // Entering a sub-agent view starts at its tail; returning to a saved view
+    // keeps that view's own offset and must not be force-pinned.
+    const viewChanged = !!prevViewKey && prevViewKey !== viewKey;
+    // Leaving a view (or switching sessions) invalidates any pin loop still
+    // running from the outgoing render.
+    if (viewChanged || sessionChanged) this._pinToken = (this._pinToken || 0) + 1;
+    const forcePin = sessionChanged || this._forcePinNextRender || (viewChanged && restoreTop === null);
     this._forcePinNextRender = false;
     // Fresh navigation: clear real-user scroll intent so the streaming
     // follow is armed again on the new transcript.
@@ -1294,7 +1267,15 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
     runRenderPhase("chat", "body-pin", () => pinBodyTails(this.ml));
 
     runRenderPhase("chat", "scroll-restore", () => {
-      if (wasScrolledUp) {
+      if (restoreTop !== null) {
+        // Returning from a sub-agent: land on the parent view's saved offset.
+        const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
+        const top = Math.min(Math.max(0, restoreTop), maxTop);
+        container.scrollTop = top;
+        const dist = container.scrollHeight - top - container.clientHeight;
+        this.userScrolledUp = dist > 8;
+        this.userScrolledAway = dist > 8;
+      } else if (wasScrolledUp) {
         // Preserve the user's visual position: when new content is appended
         // below, the previous bottom offset should still point at the same
         // pixel anchor in the re-rendered DOM.
@@ -1548,66 +1529,6 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
       
     }
 
-    // Update workflow card progress bar and task list
-    for (let i = 0; i < timeline.length; i++) {
-      if (timeline[i].kind !== "workflow") continue;
-      const wf = getState().workflowState;
-      if (!wf) continue;
-      const card = this.ml.querySelector(`#wf-${wf.workflowId}`) as HTMLElement | null;
-      if (!card) continue;
-      // Update progress bar
-      const bar = card.querySelector(".workflow-progress-fill") as HTMLElement | null;
-      if (bar) {
-        const pct = wf.totalTasks > 0 ? Math.round((wf.completedCount + wf.failedCount + wf.skippedCount) / wf.totalTasks * 100) : 0;
-        bar.style.width = pct + "%";
-      }
-      // Update progress text
-      const textEl = card.querySelector(".workflow-progress-text") as HTMLElement | null;
-      if (textEl) {
-        const newText = `${wf.completedCount + wf.failedCount + wf.skippedCount}/${wf.totalTasks} tasks — ${wf.completedCount} done, ${wf.failedCount} failed, ${wf.skippedCount} skipped`;
-        if (textEl.textContent !== newText) textEl.textContent = newText;
-      }
-      // Update header badge
-      const badge = card.querySelector(".workflow-card-badge") as HTMLElement | null;
-      if (badge && !wf.active) {
-        // Semantic status vocabulary: success -> --success, failure -> --error.
-        // Tint via color-mix so it follows the token (no alpha-suffix hex).
-        const statusVar = wf.success ? "var(--success)" : "var(--error)";
-        badge.textContent = wf.success ? (t("chat.workflowDone") || "Completed") : (t("chat.workflowFailed") || "Failed");
-        badge.style.background = `color-mix(in srgb, ${statusVar} 12%, transparent)`;
-        badge.style.color = statusVar;
-      }
-      // Update task status dots
-      const taskEls = card.querySelectorAll(".wf-task") as NodeListOf<HTMLElement>;
-      // Keep these in sync with the static renderer's mapping: the dot class
-      // collapses "completed" to "--done", and the visible status text is
-      // translated (never the raw backend enum).
-      const taskStatusLabel: Record<string, string> = {
-        pending: t("chat.taskPending") || "Pending",
-        running: t("chat.workflowRunning") || "Running",
-        completed: t("chat.workflowDone") || "Completed",
-        failed: t("chat.workflowFailed") || "Failed",
-        skipped: t("chat.taskSkipped") || "Skipped",
-      };
-      taskEls.forEach((taskEl, idx) => {
-        if (idx >= wf.tasks.length) return;
-        const task = wf.tasks[idx];
-        const dot = taskEl.querySelector(".status-dot") as SVGElement | null;
-        const statusEl = taskEl.querySelector(".wf-task-status") as HTMLElement | null;
-        if (dot && dot.getAttribute("data-status") !== task.status) {
-          dot.setAttribute("data-status", task.status);
-          const dotKey = task.status === "completed" ? "done"
-            : task.status === "running" ? "active"
-            : "attention";
-          dot.setAttribute("class", `status-dot status-dot--${dotKey}`);
-        }
-        if (statusEl) {
-          const label = taskStatusLabel[task.status] || task.status;
-          if (statusEl.textContent !== label) statusEl.textContent = label;
-        }
-      });
-    }
-
     // Update assistant text content.
     // The whole accumulated answer is re-parsed (and every fenced block
     // re-highlighted) here, so while streaming this is rate-limited instead of
@@ -1709,5 +1630,6 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
     runRenderPhase("stream", "autoscroll", () => this.autoScroll());
     runRenderPhase("stream", "scroll-indicator", () => updateScrollIndicatorImpl.call(this));
     runRenderPhase("stream", "scroll-button", () => this.syncScrollButton());
+    runRenderPhase("stream", "status-bar", () => this.syncStatusBarPosition());
   }
 

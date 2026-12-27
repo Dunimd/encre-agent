@@ -35,7 +35,15 @@ the caller to know about the internal ``_NtfyConnectorPlugin`` class.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .adapter import (
     MAX_MESSAGE_LENGTH,
@@ -63,22 +71,8 @@ NTFY_ADAPTER_SPEC = GatewayAdapterSpec(
     ui={
         "name": "ntfy",
         "desc": "Send notification messages via the ntfy push service",
-        "docs": "https://ntfy.sh/docs/",
+        "docs": "https://docs.ntfy.sh/",
         "qr": False,
-        "auth": {
-            "permissions": [
-                {
-                    "icon": "bell",
-                    "label": "Send push notifications",
-                    "desc": "Deliver notifications to subscribed devices",
-                },
-                {
-                    "icon": "key-round",
-                    "labelKey": "connector.permCfg",
-                    "descKey": "connector.permCfgDesc",
-                },
-            ],
-        },
         "fields": [
             {
                 "key": "topic",
@@ -87,7 +81,7 @@ NTFY_ADAPTER_SPEC = GatewayAdapterSpec(
                 "placeholderKey": "placeholderTopic",
             },
             {
-                "key": "server_url",
+                "key": "server",
                 "labelKey": "fieldServerUrl",
                 "type": "text",
                 "placeholderKey": "placeholderServerUrl",
@@ -121,8 +115,8 @@ class _NtfyConnectorPlugin(EncrePlugin):
 
     * A ``manifest`` (class-level ``PluginManifest``) that describes the
       plugin's identity, capabilities, dependency graph, and safety
-      classification, including the ``provides_gateways`` declaration and
-      the ``gateways:register`` permission the S8 surface gates on.
+      classification, including the ``provides_connectors`` declaration and
+      the ``connectors:register`` permission the S8 surface gates on.
     * An ``on_activate`` hook that registers :data:`NTFY_ADAPTER_SPEC`
       so the gateway runner bridges it into the platform registry.
     """
@@ -141,9 +135,10 @@ class _NtfyConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["ntfy"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "ntfy")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

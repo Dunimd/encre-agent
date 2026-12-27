@@ -233,16 +233,12 @@ class GatewayStreamConsumer:
                     "for this session), /deny to refuse.",
                 )
             except Exception as send_err:
-                logger.warning(
-                    "[stream-consumer] failed to push permission prompt: %s", send_err
-                )
+                logger.warning("[stream-consumer] failed to push permission prompt: %s", send_err)
 
         elif isinstance(event, Finish):
             if event.error:
                 self._finish_error = event.error
-                logger.warning(
-                    "[stream-consumer] finish with error: %s", event.error
-                )
+                logger.warning("[stream-consumer] finish with error: %s", event.error)
 
     async def finalize(self) -> str:
         """Finalize the stream and deliver the complete response.
@@ -285,19 +281,68 @@ class GatewayStreamConsumer:
                 )
             return self._final_text
 
-        if self._config.buffer_only or self._preview_message_id is None:
-            # No preview exists; send the whole message in one go.
+        requires_finalize = bool(getattr(self._adapter, "REQUIRES_EDIT_FINALIZE", False))
+
+        if self._config.buffer_only:
+            # Platform cannot edit: send the whole message in one go.
             await self._adapter.send(
                 self._chat_id,
                 self._final_text,
                 reply_to=self._reply_to,
                 metadata=self._metadata,
             )
+        elif self._preview_message_id is None:
+            if requires_finalize:
+                # Native streaming adapters need an explicit stream start and
+                # a finalize frame even when the whole answer arrived at once.
+                started = await self._adapter.send_stream_start(
+                    self._chat_id,
+                    self._final_text,
+                    reply_to=self._reply_to,
+                    metadata=self._metadata,
+                )
+                if started.success and started.message_id:
+                    try:
+                        await self._adapter.edit_message(self._chat_id, started.message_id, self._final_text, finalize=True)
+                    except Exception as exc:
+                        logger.warning("[stream-consumer] stream finalize failed: %s", exc)
+                elif not started.success:
+                    await self._adapter.send(
+                        self._chat_id,
+                        self._final_text,
+                        reply_to=self._reply_to,
+                        metadata=self._metadata,
+                    )
+            else:
+                await self._adapter.send(
+                    self._chat_id,
+                    self._final_text,
+                    reply_to=self._reply_to,
+                    metadata=self._metadata,
+                )
         else:
             # Final edit: strip the cursor and display the complete text.
-            await self._adapter.edit_message(
-                self._chat_id, self._preview_message_id, self._final_text
-            )
+            # Adapters that require an explicit finalize flag (AI Cards,
+            # Telegram rich messages) only close their streaming state when
+            # told this edit is the last one.
+            edit_kwargs: dict[str, Any] = {}
+            if requires_finalize:
+                edit_kwargs["finalize"] = True
+            result = await self._adapter.edit_message(self._chat_id, self._preview_message_id, self._final_text, **edit_kwargs)
+            if not result.success:
+                # A failed final edit (expired card token, dropped preview,
+                # platform hiccup) must not swallow the answer: fall back to
+                # a fresh message carrying the complete text.
+                logger.warning(
+                    "[stream-consumer] final edit failed (%s); sending full text instead",
+                    result.error,
+                )
+                await self._adapter.send(
+                    self._chat_id,
+                    self._final_text,
+                    reply_to=self._reply_to,
+                    metadata=self._metadata,
+                )
 
         return self._final_text
 
@@ -339,9 +384,9 @@ class GatewayStreamConsumer:
         self._last_edit_time = now
 
         if self._preview_message_id is None:
-            # First progressive message: send it and remember its id so later
-            # edits target the same platform message.
-            result = await self._adapter.send(
+            # First progressive message: open the stream (or plain message for
+            # non-streaming adapters) and remember its id for later edits.
+            result = await self._adapter.send_stream_start(
                 self._chat_id,
                 preview_text,
                 reply_to=self._reply_to,
@@ -351,6 +396,4 @@ class GatewayStreamConsumer:
                 self._preview_message_id = result.message_id
         else:
             # Later edits: update the existing preview message in place.
-            await self._adapter.edit_message(
-                self._chat_id, self._preview_message_id, preview_text
-            )
+            await self._adapter.edit_message(self._chat_id, self._preview_message_id, preview_text)

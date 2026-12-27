@@ -30,6 +30,7 @@ classifiers = [
 dependencies = [
     "encre-harness>=0.5.1",
     "encre-agent>=0.5.1",
+    "aiohttp>=3.9",
 ]
 
 [project.license]
@@ -37,11 +38,6 @@ text = "Apache-2.0"
 
 [project.entry-points."ea.plugins"]
 sms = "ea_connector_sms.plugin:create_plugin"
-
-[project.optional-dependencies]
-all = [
-    "aiohttp>=3.9",
-]
 
 [tool.ea]
 icon = "smartphone"

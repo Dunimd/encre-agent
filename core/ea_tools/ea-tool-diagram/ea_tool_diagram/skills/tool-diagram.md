@@ -30,7 +30,7 @@ Turns diagram-as-code into an image. You supply the DSL, pick the dialect with `
 | `action` | string enum | yes | `generate` (render to an image) or `save_source` (write the DSL text only). |
 | `diagram_type` | string enum | no | `mermaid` (default), `graphviz`, `plantuml` — must match the syntax you wrote. |
 | `source` | string | yes | The DSL source: Mermaid, DOT, or PlantUML. |
-| `output_path` | string | no | Output image (or source) path. Defaults to a temp/working-directory file. |
+| `output_path` | string | for `save_source`; optional for `generate` | Output image (or source) path. `generate` defaults to `diagram.png` in the current directory; `save_source` requires it. |
 | `width` | integer | no | Output width in pixels; Mermaid only. `0` = auto. |
 | `theme` | string enum | no | Mermaid theme: `default`, `dark`, `neutral`, `forest`, `base`. |
 
@@ -41,6 +41,7 @@ Turns diagram-as-code into an image. You supply the DSL, pick the dialect with `
 - Graphviz needs `dot`; PlantUML needs `plantuml` (usually plus Java). Missing CLIs fail rather than degrade.
 - Rendering has a 30–60s timeout. On failure the tool may fall back to saving the source, so always read the returned message to know whether an image exists.
 - `width` and `theme` are ignored by Graphviz and PlantUML.
+- `action` values other than `generate` / `save_source` return an "Unknown action" message.
 
 ## Example
 

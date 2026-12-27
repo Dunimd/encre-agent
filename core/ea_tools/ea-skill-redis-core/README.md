@@ -21,4 +21,4 @@ None required.
 
 ## Requirements
 
-Bundled with Encre Agent; requires a reachable Redis server.
+Bundled with Encre Agent; requires a reachable Redis server. Guidance-only — no CLI or extra package is installed on activation.

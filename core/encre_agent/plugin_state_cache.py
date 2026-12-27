@@ -65,12 +65,21 @@ def read_plugin_states() -> list[dict[str, Any]] | None:
     return plugins if isinstance(plugins, list) else None
 
 
+def _has_visible_plugin(plugins: list[dict[str, Any]]) -> bool:
+    """True when at least one state is a user-visible (non-hidden) plugin."""
+    return any(not entry.get("hidden") for entry in plugins if isinstance(entry, dict))
+
+
 def write_plugin_states(plugins: list[dict[str, Any]]) -> None:
     """Persist an authoritative snapshot atomically.
 
     An empty list is ignored: the first post-warmup broadcast can be empty in a
     broken registry, and overwriting a good cache with it would make the next
-    launch's market start empty.
+    launch's market start empty.  A snapshot that contains only hidden
+    mandatory built-ins is rejected the same way once the cache already holds a
+    non-hidden plugin: that shape means discovery/warmup degraded, not that the
+    user's installed plugins vanished, and replaying it on connect would blank
+    the market.
 
     Writes to a temporary sibling file and renames it into place so a crash
     mid-write cannot leave a truncated cache behind. Failures are logged and
@@ -80,6 +89,12 @@ def write_plugin_states(plugins: list[dict[str, Any]]) -> None:
         plugins: The list of plugin state dicts to persist.
     """
     if not plugins:
+        return
+    if not _has_visible_plugin(plugins):
+        logger.debug(
+            "plugin_state_cache: ignoring hidden-only snapshot of %d plugin(s)",
+            len(plugins),
+        )
         return
     try:
         write_text(

@@ -71,7 +71,7 @@ const CONTENT_ROOTS = [
   ".diff-content",
   ".diff-split-scroll-side",
   ".si-review-diff",
-  ".si-review-diff-content",
+  ".rv-code",
   ".log-row",
   ".log-cell",
   ".log-msg-text",
@@ -80,7 +80,7 @@ const CONTENT_ROOTS = [
 ];
 
 /** Where "add to conversation" should wrap the text as a fenced block. */
-const CODE_ROOTS = "pre, code, .diff-content, .diff-split-scroll-side, .monaco-editor, .xterm";
+const CODE_ROOTS = "pre, code, .diff-content, .diff-split-scroll-side, .rv-code, .monaco-editor, .xterm";
 
 export interface SelectionActionTarget {
   text: string;

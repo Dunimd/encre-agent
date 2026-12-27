@@ -190,7 +190,7 @@ class CapabilityDescriptor:
             kind = CapabilityKind.MCP
         elif lowered.startswith("plugin__") or raw_kind == "plugin":
             kind = CapabilityKind.PLUGIN
-        elif lowered in {"agent", "delegate", "subagent", "workflow"}:
+        elif lowered in {"agent", "delegate", "subagent"}:
             kind = CapabilityKind.SUBAGENT
         elif lowered in {"skill", "skill_run"}:
             kind = CapabilityKind.SKILL

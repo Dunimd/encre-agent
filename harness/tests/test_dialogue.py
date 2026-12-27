@@ -272,3 +272,36 @@ def test_events_published_to_bus():
     kinds = [k for k, _ in bus.events]
     assert "peer_message_sent" in kinds
     assert "peer_message_delivered" in kinds
+
+def test_orchestrator_moderation_registered_only_on_root_runner():
+    from types import SimpleNamespace
+
+    from encre.loop.sub_agent import SubAgentRunner
+    from encre.tools.registry import ToolRegistry
+
+    def make_runner(depth, session_id):
+        registry = ToolRegistry()
+        session = SimpleNamespace(metadata={"workspace": "ws-root"}, id=session_id, event_bus=None)
+        runner = SubAgentRunner(
+            config=SimpleNamespace(),
+            tool_registry=registry,
+            memory_system=None,
+            profile_system=None,
+            soul_system=None,
+            skill_registry=None,
+            hook_system=None,
+            safety=None,
+            sub_agent_depth=depth,
+            child_loops=set(),
+            session=session,
+        )
+        return runner, registry
+
+    _root_runner, root_registry = make_runner(0, "sess-root")
+    assert set(ORCHESTRATOR_TOOL_NAMES).issubset(set(root_registry.list_tools()))
+
+    child_runner, child_registry = make_runner(1, "sess-child")
+    assert not (set(ORCHESTRATOR_TOOL_NAMES) & set(child_registry.list_tools()))
+    # Even an explicit call cannot escalate a child runner into moderation power.
+    child_runner._ensure_orchestrator_tools()
+    assert not (set(ORCHESTRATOR_TOOL_NAMES) & set(child_registry.list_tools()))

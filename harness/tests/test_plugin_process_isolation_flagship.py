@@ -225,7 +225,7 @@ class _CallbackProbePlugin:
 
     def on_activate(self, context: Any) -> str:
         self.events["activate_context"] = context
-        self.events["activate_policy"] = guard._POLICY_VAR.get() is not None
+        self.events["activate_policy"] = guard.is_active()
         inside = self._plugin_root / "activate_inside.txt"
         inside.write_text("inside-ok", encoding="utf-8")
         try:
@@ -236,7 +236,7 @@ class _CallbackProbePlugin:
         return "activate-return-sentinel"
 
     def on_deactivate(self) -> None:
-        self.events["deactivate_policy"] = guard._POLICY_VAR.get() is not None
+        self.events["deactivate_policy"] = guard.is_active()
         (self._plugin_root / "deactivate_inside.txt").write_text("deact-ok", encoding="utf-8")
         try:
             (self._outside_dir / "deactivate_escape.txt").write_text("escape", encoding="utf-8")
@@ -246,7 +246,7 @@ class _CallbackProbePlugin:
         self.events["deactivated"] = True
 
     def hook_handler(self, value: int, suffix: str = "") -> dict[str, Any]:
-        self.events["hook_policy"] = guard._POLICY_VAR.get() is not None
+        self.events["hook_policy"] = guard.is_active()
         (self._plugin_root / "hook_inside.txt").write_text("hook-ok", encoding="utf-8")
         try:
             (self._outside_dir / "hook_escape.txt").write_text("escape", encoding="utf-8")
@@ -304,7 +304,7 @@ def test_3_local_transport_callbacks_and_hooks_respect_guard_scope(tmp_path):
             handlers["pre_turn"](str(outside_strict))
         assert not outside_strict.exists()
 
-    assert guard._POLICY_VAR.get() is None
+    assert not guard.is_active()
     lt.deactivate()
     assert plugin.events["deactivated"] is True
     assert plugin.events["deactivate_policy"] is True

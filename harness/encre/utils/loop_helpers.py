@@ -61,7 +61,12 @@ _WRITE_TOOL_NAMES = {"file_write", "file_edit", "write_file", "writeFile", "appl
 #: Argument keys that carry a filesystem target on write tools.  Builtin and
 #: plugin tools alike; keys are matched in this order.
 _WRITE_PATH_ARG_KEYS = (
-    "file_path", "path", "file", "target_path", "destination", "output_path",
+    "file_path",
+    "path",
+    "file",
+    "target_path",
+    "destination",
+    "output_path",
 )
 _PROMPT_CACHE_TTL_SECONDS = 30.0
 _TASK_STAGES = ("discover", "plan", "execute", "verify", "report")
@@ -80,10 +85,17 @@ _GUARDRAIL_HALT_AFTER = 8
 # Idempotent read-only tools whose *result* being byte-identical on repeat is a
 # strong "no progress" signal, even when the args differ.  Mirrors Hermes
 # IDEMPOTENT_TOOL_NAMES.
-_IDEMPOTENT_TOOL_NAMES = frozenset({
-    "file_read", "glob", "grep", "web_search", "web_fetch",
-    "lsp", "browser",
-})
+_IDEMPOTENT_TOOL_NAMES = frozenset(
+    {
+        "file_read",
+        "glob",
+        "grep",
+        "web_search",
+        "web_fetch",
+        "lsp",
+        "browser",
+    }
+)
 # How many consecutive identical results on an idempotent tool count as no-progress.
 _NO_PROGRESS_AFTER = 3
 # Tools whose errors cancel the remaining sequential tools in the same batch:
@@ -109,7 +121,7 @@ def _canonical_tool_signature(name: str, args_raw: str) -> str:
     Returns:
         A short hex digest of the canonical form.
     """
-    compact = ("".join((args_raw or "").split()))
+    compact = "".join((args_raw or "").split())
     try:
         parsed = json.loads(compact) if compact else {}
         if isinstance(parsed, dict):
@@ -165,10 +177,7 @@ def build_turn_resume_instruction(marker: dict[str, Any]) -> str:
         )
     if not lines and not llm_note:
         return ""
-    parts = [
-        "[TURN-RESUME] The previous run was interrupted while a turn was still "
-        "in flight."
-    ]
+    parts = ["[TURN-RESUME] The previous run was interrupted while a turn was still in flight."]
     if lines:
         parts.append(
             "The following tool steps already completed and their "
@@ -249,9 +258,8 @@ def _summarize_verify_result(tool: str, result: str, passed: bool) -> str:
         return f"{tool}: passed"
     return f"{tool}: failed"
 
-_MAX_TOOL_CONCURRENCY = max(
-    1, int(os.environ.get("ENCRE_MAX_TOOL_USE_CONCURRENCY", "10") or "10")
-)
+
+_MAX_TOOL_CONCURRENCY = max(1, int(os.environ.get("ENCRE_MAX_TOOL_USE_CONCURRENCY", "10") or "10"))
 
 _EVOLUTION_ENABLED = os.environ.get("ENCRE_EVOLUTION", "0") == "1"
 _WORKING_SET_ARTIFACT_LIMIT = 8
@@ -330,10 +338,7 @@ def _apply_result_budget(
                 spillover_path = None
     preview = result[:1000]
     if spillover_path:
-        return (
-            preview
-            + f"\n... (truncated {excess} characters; full output saved to {spillover_path})"
-        )
+        return preview + f"\n... (truncated {excess} characters; full output saved to {spillover_path})"
     return result[:budget] + f"\n... (truncated {excess} characters)"
 
 
@@ -373,13 +378,20 @@ def _extract_file_path(tool_name: str, result: str) -> str | None:
 # "[VERIFY] read the file" reminder into an actionable quality gate that tells
 # the model *which* existing tool to run on the changed file.
 _VERIFY_TOOL_BY_EXT = {
-    ".py": "lint_format", ".pyi": "lint_format",  # ruff
-    ".js": "lint_format", ".jsx": "lint_format",
-    ".ts": "lint_format", ".tsx": "lint_format",  # eslint/prettier
-    ".rs": "lint_format",                         # cargo fmt + clippy
-    ".go": "test_run", ".java": "test_run",
-    ".c": "test_run", ".h": "test_run",
-    ".cpp": "test_run", ".cc": "test_run", ".hpp": "test_run",
+    ".py": "lint_format",
+    ".pyi": "lint_format",  # ruff
+    ".js": "lint_format",
+    ".jsx": "lint_format",
+    ".ts": "lint_format",
+    ".tsx": "lint_format",  # eslint/prettier
+    ".rs": "lint_format",  # cargo fmt + clippy
+    ".go": "test_run",
+    ".java": "test_run",
+    ".c": "test_run",
+    ".h": "test_run",
+    ".cpp": "test_run",
+    ".cc": "test_run",
+    ".hpp": "test_run",
 }
 
 
@@ -404,11 +416,11 @@ def build_verify_instruction(file_path: str, *, has_lsp: bool = False) -> str:
             f"for the changed file. Do not claim the change is verified unless that check passed."
         )
     lines.append(
-        "- If neither LSP nor a lint/test tool applies, read `{fp}` back and confirm the edit "
-        "matches the intended change exactly.".replace("{fp}", file_path)
+        "- If neither LSP nor a lint/test tool applies, read `{fp}` back and confirm the edit matches the intended change exactly.".replace(
+            "{fp}", file_path
+        )
     )
     return "\n".join(lines)
-
 
 
 def _extract_diff_text(_tool_name: str, result: str) -> str:
@@ -416,6 +428,8 @@ def _extract_diff_text(_tool_name: str, result: str) -> str:
     if m:
         return m.group(1).strip()
     return ""
+
+
 def _args_summary(args: dict[str, Any]) -> str:
     try:
         return json.dumps(args, ensure_ascii=False)[:600]
@@ -424,7 +438,8 @@ def _args_summary(args: dict[str, Any]) -> str:
 
 
 def _turn_to_message_index(
-    messages: list[dict[str, Any]], target_turn: int,
+    messages: list[dict[str, Any]],
+    target_turn: int,
 ) -> int | None:
     if target_turn <= 0:
         return 0
@@ -480,9 +495,7 @@ def _name_says_write(lowered_name: str) -> bool:
     ``*_append``) so their files are rollback targets too; read tools
     (``file_read``, ``*_view``) match none of these tokens.
     """
-    return any(
-        tok in lowered_name for tok in ("write", "edit", "patch", "delete", "save", "append")
-    )
+    return any(tok in lowered_name for tok in ("write", "edit", "patch", "delete", "save", "append"))
 
 
 def _extract_bash_write_paths(command: str) -> list[str]:
@@ -494,7 +507,7 @@ def _extract_bash_write_paths(command: str) -> list[str]:
     paths: list[str] = []
 
     def _add(p: str) -> None:
-        p = p.strip().strip('"\'')
+        p = p.strip().strip("\"'")
         if p and p not in paths and not p.startswith("-") and p not in ("/dev/null", "/dev/stdout", "/dev/stderr", "NUL"):
             paths.append(p)
 
@@ -531,7 +544,7 @@ def extract_write_paths(tool_name: str, args: dict[str, Any]) -> list[str]:
             return _extract_bash_write_paths(command)
     paths: list[str] = []
     if tool_name == "apply_patch":
-        for fd in (args.get("files") or []):
+        for fd in args.get("files") or []:
             if not isinstance(fd, dict):
                 continue
             for key in ("old_path", "new_path"):
@@ -559,10 +572,7 @@ def _extract_write_target_paths(tool_name: str, args: dict[str, Any]) -> set[str
 def _split_writes_by_path_conflict(
     write_tools: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    path_map: dict[int, set[str]] = {
-        i: _extract_write_target_paths(p["name"], p.get("args", {}))
-        for i, p in enumerate(write_tools)
-    }
+    path_map: dict[int, set[str]] = {i: _extract_write_target_paths(p["name"], p.get("args", {})) for i, p in enumerate(write_tools)}
     parallel: list[dict[str, Any]] = []
     sequential: list[dict[str, Any]] = []
     for i, p in enumerate(write_tools):
@@ -570,11 +580,7 @@ def _split_writes_by_path_conflict(
         if not my_paths:
             sequential.append(p)
             continue
-        conflict = any(
-            bool(my_paths & path_map[j])
-            for j in range(len(write_tools))
-            if j != i
-        )
+        conflict = any(bool(my_paths & path_map[j]) for j in range(len(write_tools)) if j != i)
         (sequential if conflict else parallel).append(p)
     return parallel, sequential
 
@@ -593,7 +599,7 @@ async def _try_lsp_diagnostics(file_path: str, lsp_manager: Any = None) -> str:
         for d in diags[:20]:
             sev = sev_name.get(d.severity, "Issue")
             raw_msg = (d.message or "").strip()
-            msg = (raw_msg.splitlines()[0][:200] if raw_msg else "")
+            msg = raw_msg.splitlines()[0][:200] if raw_msg else ""
             loc = ""
             try:
                 if d.range and d.range.start is not None:
@@ -609,13 +615,13 @@ async def _try_lsp_diagnostics(file_path: str, lsp_manager: Any = None) -> str:
 
 def _is_reference_tool(tool_name: str) -> bool:
     name = tool_name.lower()
-    return (
-        tool_name.startswith("mcp__") or name.startswith("memory_") or name.startswith("web_")
-    )
+    return tool_name.startswith("mcp__") or name.startswith("memory_") or name.startswith("web_")
 
 
 def _extract_ref_summary(
-    tool_name: str, args: dict[str, Any], result: str,  # noqa: ARG001
+    tool_name: str,
+    args: dict[str, Any],
+    result: str,  # noqa: ARG001
 ) -> str | None:
     """Build the display summary for a reference entry.
 
@@ -709,7 +715,7 @@ def _infer_tool_semantics(tool_name: str, tool: Any) -> dict[str, str]:
             semantic_type = "exec"
         elif lowered.startswith("web_") or lowered in {"browser", "rest_client"}:
             semantic_type = "network"
-        elif lowered in {"agent", "workflow"}:
+        elif lowered == "agent":
             semantic_type = "orchestrate"
         else:
             semantic_type = "general"
@@ -774,5 +780,3 @@ def _tool_retry_allowed(p: dict[str, Any], repeated_signatures: list[tuple[str, 
         # been made recently, even if other tools ran in between.
         return not any(sig == item for turn in recent for item in turn)
     return True
-
-

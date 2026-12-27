@@ -75,6 +75,7 @@ from encre.loop.phases import (
 from encre.loop.skills import SkillManager
 from encre.loop.stability import BudgetState, SteerQueue
 from encre.loop.state import TURN_INTERRUPTED_EVENT_TYPE, LoopStateMachine
+from encre.loop.background_subagents import BackgroundSubAgentManager
 from encre.loop.sub_agent import SubAgentRunner
 from encre.loop.turn_state.manager import StateManager
 from encre.loop.turn_state.state import LoopTurnState
@@ -435,9 +436,12 @@ class _LoopWiringMixin:
         # Client ids of the tool calls those tasks are running, so the tool
         # phase can announce "running" for them before it drains the tasks.
         self._streaming_tool_clients: set[str] = set()
-        # Background sub-agent tracker for async/fire-and-forget mode.
-        # Lazily initialised on first async sub-agent spawn.
-        self._bg_sub_agents: Any = None
+        # Background sub-agent lifecycle owner for async mode.  It delegates
+        # execution to ``self.delegation`` (no second runner) and delivers
+        # completion notices to an active turn or wakes an idle parent.
+        self._background_completion_handler: Any = None
+        self._turn_active: bool = False
+        self._bg_sub_agents = BackgroundSubAgentManager(self)
         # --- Recovery state ------------------------------------------------------
         # Unified error orchestrator — owns all recovery decisions and
         # counters.  Replaces the old RecoveryStateMachine + inline scalars.

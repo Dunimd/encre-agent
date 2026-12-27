@@ -15,7 +15,7 @@
       var t = localStorage.getItem("encre-theme");
       document.documentElement.setAttribute("data-theme", t === "dark" ? "dark" : "light");
     } catch (e) {}
-    // Colour skin (ink / pine smoke / indigo / vermilion): the palettes live in
+    // Colour skin (ink / daybreak / tide / afterglow): the palettes live in
     // themes/<skin>.css and ride on [data-skin]. Markup defaults to ink; only
     // a stored, known skin overrides it before first paint. This list must
     // stay in sync with src/core/state.ts THEME_SKINS (main.ts and
@@ -74,6 +74,7 @@
        CSS and lucide work instead of queueing behind them. -->
   <!--modulepreload:start-->
   <link rel="modulepreload" href="bundle.js" />
+  <link rel="modulepreload" href="chunks/chunk-CKS2HSIX.js" />
   <link rel="modulepreload" href="chunks/chunk-BGEGSM47.js" />
   <link rel="modulepreload" href="chunks/chunk-J4AB6Q6O.js" />
   <!--modulepreload:end-->
@@ -351,12 +352,8 @@
           <div class="settings-nav-divider"></div>
           <!-- Connectors & integrations -->
           <button class="settings-nav-item" data-panel="gateway">
-            <i data-lucide="cable" class="lucide"></i>
-            <span data-i18n="sidebar.gateway">Connector</span>
-          </button>
-          <button class="settings-nav-item" data-panel="mcp">
             <svg class="lucide" viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M23.5996 85.2532L86.2021 22.6507C94.8457 14.0071 108.86 14.0071 117.503 22.6507C126.147 31.2942 126.147 45.3083 117.503 53.9519L70.2254 101.23" stroke="currentColor" stroke-width="11.0667" stroke-linecap="round"/><path d="M70.8789 100.578L117.504 53.952C126.148 45.3083 140.163 45.3083 148.806 53.952L149.132 54.278C157.776 62.9216 157.776 76.9357 149.132 85.5792L92.5139 142.198C89.6327 145.079 89.6327 149.75 92.5139 152.631L104.14 164.257" stroke="currentColor" stroke-width="11.0667" stroke-linecap="round"/><path d="M101.853 38.3013L55.553 84.6011C46.9094 93.2447 46.9094 107.258 55.553 115.902C64.1966 124.546 78.2106 124.546 86.8543 115.902L133.154 69.6025" stroke="currentColor" stroke-width="11.0667" stroke-linecap="round"/></svg>
-            <span data-i18n="sidebar.mcp">MCP Server</span>
+            <span data-i18n="sidebar.gateway">Connector</span>
           </button>
           <button class="settings-nav-item" data-panel="git">
             <i data-lucide="git-branch" class="lucide"></i>
@@ -365,6 +362,10 @@
           <button class="settings-nav-item" data-panel="worktrees">
             <i data-lucide="git-fork" class="lucide"></i>
             <span data-i18n="sidebar.worktrees">Worktrees</span>
+          </button>
+          <button class="settings-nav-item" data-panel="ssh">
+            <i data-lucide="terminal" class="lucide"></i>
+            <span data-i18n="sidebar.ssh">SSH</span>
           </button>
           <div class="settings-nav-divider"></div>
           <!-- System & advanced -->
@@ -469,9 +470,9 @@
               <div class="settings-panel" id="panel-skills"></div>
               <div class="settings-panel" id="panel-hooks"></div>
               <div class="settings-panel" id="panel-plugins"></div>
-              <div class="settings-panel" id="panel-mcp"></div>
               <div class="settings-panel" id="panel-git"></div>
               <div class="settings-panel" id="panel-worktrees"></div>
+              <div class="settings-panel" id="panel-ssh"></div>
               <div class="settings-panel" id="panel-agent"></div>
               <div class="settings-panel" id="panel-about"></div>
               <div class="settings-panel" id="panel-developer"></div>
@@ -498,35 +499,46 @@
               <div class="input-toolbar">
                 <div class="toolbar-left">
                   <div class="toolbar-actions">
-                    <!-- Attach dropdown: anchored INSIDE the trigger's wrap so the
-                         base `.mention-dropdown` rule (bottom: 100%) opens it
-                         directly above the + button — same unified anchoring
-                         as the model / workspace selectors. -->
+                    <!-- "+" More panel: adopted by the pending-dock layer at
+                         boot and rendered as a `.dock-panel` above the composer
+                         (same surface/motion as the queue panel), not as an
+                         absolutely anchored popup inside this wrap. -->
                     <div class="mention-wrap">
                       <button class="btn-icon input-btn" id="btn-mention" data-i18n-title="input.more" title="More">
                         <i data-lucide="plus" class="lucide"></i>
                       </button>
-                      <div id="mention-dropdown" class="mention-dropdown hidden">
+                      <div id="mention-dropdown" class="dock-panel more-panel hidden" role="menu">
                         <div class="mention-page" data-page="main">
-                          <!-- Only .mention-list scrolls; the page itself is a
-                               fixed-height shell so sub-page headers (the back
-                               button) never scroll with the rows. -->
+                          <!-- Only .mention-list scrolls; the page keeps its
+                               natural height so the panel ends right below the
+                               last row instead of holding a dead blank strip. -->
                           <div class="mention-list">
-                          <!-- Mode commands (Plan / Spec, and any server-side
-                               kind:"mode" commands) rendered by app.ts -->
+                          <!-- Mode controls: Goal / Spec (rendered by app.ts) -->
                           <div id="mention-modes"></div>
-                          <!-- User-defined resources. The entries are always
-                               visible (empty groups open to an empty page) and
-                               each opens a sub-page, like the model / reasoning
-                               pickers do. Labels reuse the app's existing
-                               terminology keys (sidebar / market) so every
-                               surface names these the same way. -->
-                          <!-- Icons mirror the settings sidebar one-to-one:
-                               agent = the broken-square sub-agent glyph,
-                               skills = wand-2, connector = cable, rules =
-                               list-checks, library = file-text. No tools
-                               entry: tools are what the model calls, not
-                               something the user picks into a message. -->
+                          <div class="si-divider mention-dropdown-divider"></div>
+                          <!-- Composer actions: attach context, then the slash
+                               command palette entry. -->
+                          <!-- Attachments: general mode opens the OS picker immediately;
+                               workspace mode opens the real workspace directory browser. -->
+                          <button class="mention-dropdown-item" data-action="sub-res" data-res-kind="attach">
+                            <i data-lucide="file-plus-2" class="lucide"></i>
+                            <span data-i18n="mention.addFilesFolders">Add files/folders</span>
+                            <i data-lucide="chevron-right" class="lucide" style="margin-left:auto;"></i>
+                          </button>
+                          <button class="mention-dropdown-item" data-action="sub-slash">
+                            <i data-lucide="terminal" class="lucide"></i>
+                            <span data-i18n="slashCommands.title">Slash Commands</span>
+                            <i data-lucide="chevron-right" class="lucide" style="margin-left:auto;"></i>
+                          </button>
+                          <div class="si-divider mention-dropdown-divider"></div>
+                          <!-- Plugin resources: installed/enabled plugin
+                               contributions and the document library. The entries
+                               stay visible (empty groups open to an empty page)
+                               and each opens its sub-page, like the model /
+                               reasoning pickers do. Icons mirror the settings
+                               sidebar one-to-one: agent = broken-square
+                               sub-agent glyph, skills = wand-2, connector =
+                               unified connector mark, rules = list-checks, library = file-text. -->
                           <button class="mention-dropdown-item" data-action="sub-res" data-res-kind="agents">
                             <span class="sa-agent-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3H5a2 2 0 0 0-2 2v10"/><path d="M9 21h10a2 2 0 0 0 2-2V9"/></svg></span>
                             <span data-i18n="sidebar.agent">Sub-agents</span>
@@ -552,24 +564,12 @@
                             <span data-i18n="sidebar.library">Library</span>
                             <i data-lucide="chevron-right" class="lucide" style="margin-left:auto;"></i>
                           </button>
-                          <!-- Attachments: one entry, two actions behind the
-                               sub-page (Electron cannot offer file + folder
-                               in a single native dialog). -->
-                          <button class="mention-dropdown-item" data-action="sub-res" data-res-kind="attach">
-                            <i data-lucide="paperclip" class="lucide"></i>
-                            <span data-i18n="mention.addAttachment">Add attachment</span>
-                            <i data-lucide="chevron-right" class="lucide" style="margin-left:auto;"></i>
-                          </button>
-                          <button class="mention-dropdown-item" data-action="sub-slash">
-                            <i data-lucide="terminal" class="lucide"></i>
-                            <span data-i18n="slashCommands.title">Slash Commands</span>
-                            <i data-lucide="chevron-right" class="lucide" style="margin-left:auto;"></i>
-                          </button>
                           </div>
                         </div>
                         <div class="mention-page hidden" data-page="slash">
                           <!-- rendered dynamically by app.ts -->
                         </div>
+                        <div class="mention-page hidden" data-page="sessions"></div>
                         <!-- Resource sub-pages, filled in by app.ts on open -->
                         <div class="mention-page hidden" data-page="res-agents"></div>
                         <div class="mention-page hidden" data-page="res-skills"></div>

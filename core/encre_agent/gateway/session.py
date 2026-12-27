@@ -500,10 +500,7 @@ class SessionStore:
                 )
                 """
             )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_pending_messages_lookup "
-                "ON pending_messages (adapter, session_key)"
-            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_pending_messages_lookup ON pending_messages (adapter, session_key)")
             conn.commit()
 
     # -- Durable pending-message queue helpers --
@@ -942,8 +939,7 @@ class SessionStore:
                 (key,),
             ).fetchone()
             hist = conn.execute(
-                "SELECT session_id FROM session_history WHERE session_key = ?"
-                " ORDER BY archived_at DESC",
+                "SELECT session_id FROM session_history WHERE session_key = ? ORDER BY archived_at DESC",
                 (key,),
             ).fetchall()
         ids: list[str] = []

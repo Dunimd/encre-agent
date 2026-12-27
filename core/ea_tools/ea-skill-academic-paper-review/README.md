@@ -16,10 +16,12 @@ The methodology runs in three phases:
 
 Trigger it when the user requests a review, analysis, critique, or summary of academic papers, research articles, preprints, or scientific publications — on paper URLs, uploaded PDFs, arXiv links, or requests like "review this paper", "analyze this research", "summarize this study", or "write a peer review".
 
+The skill uses `file_read` for uploaded papers, `web_search`/`web_fetch` for literature context, and `file_write` to save the finished review as a Markdown file in the workspace.
+
 ## Configuration
 
 None required.
 
 ## Requirements
 
-Bundled with Encre Agent; no extra setup.
+Bundled with Encre Agent; no extra setup. Uses the bundled web search/fetch and file tools.

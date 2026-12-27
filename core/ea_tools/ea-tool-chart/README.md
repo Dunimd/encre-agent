@@ -28,4 +28,4 @@ Ask in plain language: "画一个最近七天用量的折线图" or "make a pie 
 
 ## Requirements
 
-Needs `matplotlib` and `numpy` for Python (`pip install matplotlib numpy`). They are installed on demand the first time the tool is used, and the tool works fine on machines without a display (servers, CI).
+Needs `matplotlib` and `numpy` in the Python environment (`python -m pip install matplotlib numpy`). They are not installed automatically: when they are missing the tool returns `Error: matplotlib is required. Install with: pip install matplotlib numpy`. The tool forces the non-interactive `Agg` backend, so it works on machines without a display (servers, CI).

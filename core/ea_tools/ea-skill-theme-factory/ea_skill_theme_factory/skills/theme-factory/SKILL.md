@@ -2,7 +2,6 @@
 name: theme-factory
 description: "Apply one of 10 curated color-plus-font themes to slides, docs, reports, or landing pages, or generate a custom theme on the fly. Use for consistent, professional styling of any artifact."
 user_invocable: true
-hidden: true
 context: inline
 ---
 
@@ -29,7 +28,7 @@ A library of ten professional font and color themes. Each theme ships as a small
 |------|------|-----|
 | Show all themes visually | `file_read` | Read `theme-showcase.pdf` (never modify it) and show it to the user |
 | Read a theme spec | `file_read` | `themes/<kebab-name>.md` |
-| Apply to a deck | `presentation` | `action: "create"` / `add_slide"`; set fill colors and font names explicitly |
+| Apply to a deck | `presentation` | `action: "create"` / `action: "add_slide"`; set fill colors and font names explicitly |
 | Apply to a document | `document` | `create` / `add_text` / `add_table` |
 | Apply to HTML | `file_write` | Inline CSS custom properties with the hex values |
 | Confirm the output | `file_read` / `presentation` | Re-read the file or its text and check the colors landed |
@@ -67,7 +66,7 @@ When none of the ten fits, create one:
 1. Name it in the same spirit — evocative and descriptive, two or three words.
 2. Define four colors with roles: primary background, accent, secondary accent, text/light surface.
 3. Choose a header font and a body font that complement each other.
-4. Write it in `themes/` using the exact shape of the other specs (heading, one-line description, color palette bullets with hex and role, typography, best-used-for).
+4. Write it in the workspace (for example `themes/<kebab-name>.md` in the project, never inside the installed skill directory) using the exact shape of the bundled specs (heading, one-line description, color palette bullets with hex and role, typography, best-used-for).
 5. Show it for review and get sign-off before applying it.
 
 ## Application Rules
@@ -119,6 +118,6 @@ When none of the ten fits, create one:
 ## Pairing with Other Skills
 
 - `pptx` / `presentation` — the most common consumer of a theme.
-- `document`, `write-docs`, `report` — reports and memos.
+- `document`, `write-docs` — reports and memos.
 - `chart-visualization`, `beautiful-mermaid` — feed the palette in as series and node colors.
 - `canvas-design` — for a standalone poster, use a theme's palette as inspiration only.

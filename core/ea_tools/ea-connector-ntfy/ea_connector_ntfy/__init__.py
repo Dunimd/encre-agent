@@ -28,25 +28,22 @@ ntfy platform package for Encre's IM gateway layer.
 
 This package is the surface of the ``ea-connector-ntfy`` connector plugin.
 Its single adapter module, :mod:`ea_connector_ntfy.adapter`, implements
-:class:`encre.gateway.platforms.base.BasePlatformAdapter` on top of an ntfy
-topic. Inbound traffic arrives over a long-lived
-``GET {server}/{topic}/json?poll=false`` streaming connection that a
-background task decodes line by line into
-:class:`~encre.gateway.platforms.base.MessageEvent` objects; outbound traffic
-is ``POST {server}/{publish_topic}``, whose
-:class:`~encre.gateway.platforms.base.SendResult` values are consumed by
-:class:`encre.gateway.stream_consumer.GatewayStreamConsumer`. Only ``httpx``
-is required, so the adapter stays available on runtimes without an ntfy SDK.
+:class:`encre.pluginapi.gateway.BasePlatformAdapter` on top of an ntfy topic
+(https://docs.ntfy.sh/). Inbound traffic arrives over a long-lived
+``GET {server}/{topic}/json`` streaming connection that a background task
+decodes line by line into :class:`encre.pluginapi.gateway.MessageEvent`
+objects; outbound traffic is ``POST {server}/{publish_topic}``, whose
+:class:`encre.pluginapi.gateway.SendResult` values are consumed by the
+gateway stream consumer. ``httpx`` is a regular package dependency.
 
 Registration is declarative: ``ea_connector_ntfy.plugin`` bridges a
 ``GatewayAdapterSpec`` into the platform registry at plugin activation, which
 makes the ``ntfy`` platform discoverable to
-:class:`encre.gateway.run.GatewayRunner`, to ``encre gateway status``, and to
-the cron / send-message standalone-send paths.
+``encre_agent.gateway.run.GatewayRunner`` and ``encre gateway status``.
 
 ntfy has no authenticated user identity and no topic metadata, so the adapter
 treats a topic as a single trusted channel and fixes ``user_id`` to the topic
-name. A real trust boundary requires a topic read token supplied through
+name. A real trust boundary requires a topic read/write token supplied through
 ``NTFY_TOKEN`` or ``config.yaml`` ``platforms.ntfy.extra["token"]``.
 
 Public API (re-exported for the platform registry):

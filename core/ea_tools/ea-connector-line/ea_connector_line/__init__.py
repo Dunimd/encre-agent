@@ -47,7 +47,7 @@ surface the gateway core probes (`check_requirements`, `validate_config`,
 
 Public API re-exported for the platform registry:
     - `LineAdapter` -- adapter class registered for platform `line`.
-    - `check_requirements` -- module-import / baseline dependency probe.
+    - `check_requirements` -- credential probe checking the LINE env vars.
     - `validate_config` -- config-shape probe.
     - `_build_adapter` -- registry factory constructing `LineAdapter`.
 """

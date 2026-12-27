@@ -19,8 +19,8 @@ Trigger it when an agent needs persistent memory on Redis Cloud. Follow the rule
 
 ## Configuration
 
-Requires Redis Cloud credentials and the Redis Agent Memory store/endpoint.
+Environment variables read by the official SDKs: `AGENT_MEMORY_BASE_URL`, `AGENT_MEMORY_STORE_ID`, `AGENT_MEMORY_API_KEY`. Create the service in the Redis Cloud Agent Memory console.
 
 ## Requirements
 
-Bundled with Encre Agent; a Redis Cloud instance with Agent Memory enabled and the official SDK installed.
+Bundled with Encre Agent as a guidance-only skill (no CLI binary, nothing installed on activation). The target project must have the official SDK installed (`pip install redis-agent-memory` or `npm add @redis-iris/agent-memory`) and a Redis Cloud Agent Memory store.

@@ -12,11 +12,13 @@ the Windows AppContainer behaviour end to end:
   a ``sandbox_degraded`` event is published, the original error is re-raised,
   and the command is never executed unconfined.
 
-Workspace note: an unelevated Windows user cannot re-DACL ``C:\\Users``, so a
-workspace nested below the user profile (``%TEMP%`` included) is *honestly*
-degraded to ``isolation="none"``.  Confinement assertions therefore use a
-workspace created directly under the system-drive root, whose only strict
-ancestor is the volume root and whose DACL the current user owns.
+Workspace note: an unelevated Windows user cannot re-DACL ``C:\\Users``, but
+the default system ACL already grants ``Everyone`` read/traverse there, so a
+workspace nested below the user profile (general-mode session ``files/``
+directory included) still runs under AppContainer.  The host checks that
+existing access for the container SID / Everyone / built-in Users before
+accepting an ancestor it cannot edit; if none grants it, the spawn still fails
+closed.
 """
 
 from __future__ import annotations
@@ -188,27 +190,24 @@ def test_background_shell_reports_appcontainer_isolation(confined_ws):
 
 
 @pytest.mark.skipif(not WINDOWS, reason="Windows AppContainer confinement")
-def test_unconfinable_workspace_fails_closed(tmp_path):
-    """A workspace under the user profile (no DACL write on C:\\Users) must
-    not claim confinement and must not run the command unconfined."""
+def test_user_profile_workspace_uses_inherited_ancestor_acl(tmp_path):
+    """General-mode session files live under the user profile.  The default
+    system ACL on ``C:\\Users`` already grants Everyone read/traverse, so the
+    AppContainer may use that ancestor without writing its DACL, and the
+    confined shell still reads/writes inside its workspace."""
     ws = tmp_path / "profile_ws"
     ws.mkdir()
-    stream = get_sandbox_event_stream()
-    assert stream is not None
-    seen: list[object] = []
-    detach = stream.add_tap(seen.append)
-    try:
-        with pytest.raises(RuntimeError, match="cannot grant traverse"):
-            _run_shell(
-                ["cmd.exe", "/C", "echo degrade-check"],
-                cwd=ws,
-                workspace=ws,
-            )
-    finally:
-        detach()
-    degraded = [ev for ev in seen if getattr(ev, "event_type", "") == "sandbox_degraded"]
-    assert degraded, "a refused AppContainer spawn must publish a degraded event"
-    assert "AppContainer" in degraded[0].reason
+    (ws / "seed.txt").write_text("profile-ok", encoding="utf-8")
+    out, _err, code, isolation = _run_shell(
+        ["cmd.exe", "/C", "cd & echo profile-hi & type seed.txt & echo made>made.txt"],
+        cwd=ws,
+        workspace=ws,
+        timeout_s=30.0,
+    )
+    assert isolation == "appcontainer"
+    assert code == 0
+    assert b"profile-ok" in out
+    assert (ws / "made.txt").read_text(encoding="utf-8").strip() == "made"
 
 
 @pytest.mark.skipif(not WINDOWS, reason="Windows AppContainer confinement")

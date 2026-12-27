@@ -1,25 +1,30 @@
 # WhatsApp
 
-Connects Encre Agent to the WhatsApp Business API to handle customer messages and conversations.
+Connects Encre Agent to the official WhatsApp Cloud API (Meta Graph API) to handle customer messages and conversations.
 
 ## What it does
 
-A WhatsApp platform adapter. WhatsApp integration is more complex than Telegram or Discord because there is no official bot API for personal accounts, the Business API requires Meta Business verification, and most solutions use web-based automation. The adapter therefore supports multiple backends through a **bridge pattern** with a generic interface:
+A WhatsApp platform adapter implemented on the official Cloud API:
 
-1. **WhatsApp Business API** — the official business API (requires Meta verification), for customer messages and conversations.
-2. **whatsapp-web.js** — via a Node.js subprocess, for personal accounts.
-3. **Baileys** — via a Node.js subprocess, an alternative for personal accounts.
-
-The bridge picks the backend at runtime and maps inbound messages to the shared `MessageEvent` model, with agent replies sent back through the selected backend.
-
-## How to use
-
-Enable the WhatsApp connector in the gateway config and choose a backend. For the Business API, complete Meta Business verification; for personal accounts, run the chosen Node.js backend (whatsapp-web.js or Baileys).
+- **Inbound** — a local webhook endpoint receives Meta's signed `messages` notifications, verifies `X-Hub-Signature-256`, normalises text, media, location, contacts, and interactive replies into `MessageEvent`, and hands them to the gateway.
+- **Outbound** — sends text (markdown converted to WhatsApp markup, long messages split), images, videos, audio, documents, locations, and interactive lists through `POST /{phone-number-id}/messages`.
+- **Media** — downloads inbound media through the Graph media endpoint and uploads local files to `/{phone-number-id}/media` before sending.
 
 ## Configuration
 
-Required environment variable: `WHATSAPP_ENABLED`. Optional dependency group `all`: `psutil>=5.9`.
+Required connector fields / environment variables (all four must resolve before the adapter starts):
+
+- `phone_number_id` / `WHATSAPP_PHONE_NUMBER_ID` — Cloud API phone number id
+- `access_token` / `WHATSAPP_ACCESS_TOKEN` — permanent/system-user access token
+- `verify_token` / `WHATSAPP_VERIFY_TOKEN` — token used for webhook verification
+- `app_secret` / `WHATSAPP_APP_SECRET` — app secret for `X-Hub-Signature-256` verification
+
+Optional (`config.extra` or environment):
+
+- `api_version` / `WHATSAPP_API_VERSION` (default `v27.0`)
+- `webhook_host` / `WHATSAPP_WEBHOOK_HOST`, `webhook_port` / `WHATSAPP_WEBHOOK_PORT` (default `0.0.0.0:8090`, path `/webhook`)
+- Policy: `WHATSAPP_DM_POLICY`, `WHATSAPP_ALLOWED_USERS`, `WHATSAPP_ALLOW_ALL_USERS`, `WHATSAPP_REPLY_PREFIX`
 
 ## Requirements
 
-Bundled with Encre Agent; requires either a Meta-verified WhatsApp Business API account or a Node.js runtime for the web.js / Baileys backend.
+Bundled with Encre Agent; requires a Meta WhatsApp Business Cloud API app and a publicly reachable webhook URL pointing to `/webhook`.

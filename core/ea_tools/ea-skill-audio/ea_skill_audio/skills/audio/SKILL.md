@@ -15,50 +15,47 @@ context: inline
 You are processing an audio file: **{{args}}**
 
 ### When to Use
-- Inspect audio properties (duration, codec, bitrate, sample rate)
-- Convert audio to another format (mp3, wav, flac, aac)
+- Inspect audio properties (duration, codec, bitrate, sample rate, channels)
+- Convert audio to another format (mp3, wav, flac, aac, ogg)
 - Transcribe speech in an audio file to text
-- Extract audio from a video file (then process it here)
+- Extract the audio track from a video file, then process it here
 
 ### When NOT to Use
-- **Video files** -> use the `video` skill; if you only need the audio, extract it first with `extract_audio`, then come here
-- **A video frame image** -> use `images`
-- **Generating speech (TTS)** -> these tools are for processing existing audio, not synthesizing it
-- **Audio editing / mixing / effects** -> use `terminal` with ffmpeg/sox for advanced editing; the common actions are convert/transcribe/inspect
+- **Video visuals / frames / compression** -> use the `video` skill (or `media` actions `info`, `extract_frames`, `compress`, `trim`, `screenshot`)
+- **Still images** -> use the `images` skill
+- **Speaking text aloud (TTS)** -> these tools process existing audio, they do not synthesize speech
+- **Advanced editing / mixing / effects** -> use `bash` with ffmpeg/sox directly
 
-### Processing Workflow
-1. **Inspect first** -> get audio info (duration, codec, bitrate) before converting or transcribing. Long files change your transcription strategy.
-2. **Choose the operation:**
-   - Properties -> `action: audio_info` (or `ffprobe` via terminal)
-   - Convert format -> `action: convert` (set output_path, format, codec, bitrate)
-   - Speech to text -> `action: transcribe`
-   - Audio from a video -> `video` skill `extract_audio` first, then process here
-3. **Transcription strategy** -> for long audio, the first pass may be slow; consider converting to a standard format (wav/mp3) first if the source is unusual, then transcribe.
-4. **Verify** -> after convert, re-check `audio_info` on the output; after transcribe, spot-check the transcript against the audio length.
-5. **Output** -> write transcripts to a file with `file_write` so the user can review; do not just dump a long transcript into chat.
+### Tools
 
-### Tool Selection
-- `media` tool (registered): `action: audio_info` / `convert` / `transcribe` (and `extract_audio` when the source is a video) - primary path for audio files
-- `terminal` + `ffmpeg`/`ffprobe`: fallback only if the `media` tool is unavailable; the tool wraps ffmpeg
-- `video` skill: `extract_audio` when the source is a video
-- `file_write`: save transcripts and converted audio paths
+- `media` tool (bundled, primary path):
+  - `action: audio_info` + `file_path` — JSON metadata for the audio stream (duration, codec, sample rate, channels, bitrate)
+  - `action: transcribe` + `file_path` — local Whisper transcription; returns JSON with `text`, `language`, `duration_sec` (requires the `openai-whisper` Python package)
+  - `action: extract_audio` + `file_path`, optional `output_path`, `format` (`mp3` default, `aac`, `wav`, `ogg`, `flac`) — rip the audio track from a video/audio container
+  - `action: convert` is video-oriented (`codec` is a video codec, `bitrate` is video bitrate); use it for containers, not for audio-only transcodes
+- `bash` + `ffmpeg`/`ffprobe` — fallback and the right tool for audio-only format conversion (`ffmpeg -i in.wav -c:a libmp3lame -b:a 128k out.mp3`, or `-ar 16000 -ac 1` to normalize for transcription). The `media` tool resolves ffmpeg/ffprobe itself: PATH, then the `static-ffmpeg` pip package, then an auto-download to the cache directory — no manual install is needed for `media` actions.
+- `file_write` — save transcripts and paths; `file_read` / `grep` — review or search saved transcripts.
+
+### Workflow
+1. **Inspect first** — call `media` with `action: audio_info` and `file_path`. Duration, codec, and channels decide the strategy.
+2. **Extract from video** (if needed) — `media` `action: extract_audio` with `format: mp3|wav|...`, then run the audio operation on the extracted file.
+3. **Convert format** — use `bash` + ffmpeg for audio codecs/bitrates; write to a new `output_path` and never overwrite the source.
+4. **Transcribe** — `media` `action: transcribe` with `file_path`. If the tool reports the `openai-whisper` import error, install it once with `python -m pip install openai-whisper` (pulls torch; large download) or convert/normalize first and retry. For long audio, split it into segments before transcribing.
+5. **Verify** — after conversion, run `audio_info` on the output; after transcription, spot-check the text against the audio duration.
+6. **Save output** — write long transcripts to a file with `file_write` and summarize in chat instead of pasting thousands of words.
 
 ### Best Practices
-- `audio_info` first - duration and codec decide your path
-- For transcription, normalize to a common format (16kHz mono wav often transcribes best) if the source is unusual
-- Save transcripts to files; long transcripts flood the chat and are hard for the user to reuse
-- When converting for size, pick a sensible bitrate (128-192 kbps for mp3 is a good default for speech)
-- Keep the original; write conversions to a new path
+- For transcription, 16 kHz mono wav usually works best: `ffmpeg -i input -ar 16000 -ac 1 output.wav`.
+- For speech mp3s, 128–192 kbps is a good size/quality default.
+- Keep the original file; write conversions to a new path.
+- For unusual codecs where transcription fails, convert to wav/mp3 first and retry.
 
 ### Common Pitfalls
-- **Transcribing a very long file in one pass** -> may time out or lose accuracy; split or segment first
-- **Unusual codec with no fallback** -> if transcription fails, convert to wav/mp3 first and retry
-- **Overwriting the original** -> write conversions to a new path
-- **Dumping a long transcript into chat** -> write it to a file and summarize; the user does not need 10,000 words inline
+- **Dumping a long transcript into chat** — write it to a file and summarize.
+- **Overwriting the original** — always choose a new output path.
+- **Transcribing a very long file in one pass** — may be slow or time out; segment first.
+- **Using `media convert` expecting an audio transcode** — it targets video codecs; use ffmpeg via `bash` for audio-only conversion.
 
 ### Pairing with Other Tools
-- `terminal` (ffmpeg/ffprobe) - all audio operations
-- `video` - extract audio from a video source
-- `file_write` - save transcripts
-- `file_read` - read a saved transcript for follow-up questions
-- `grep` - search within a transcript for a term or timestamp
+- `video` — extract audio or process video frames
+- `file_write` / `file_read` / `grep` — save, read, and search transcripts

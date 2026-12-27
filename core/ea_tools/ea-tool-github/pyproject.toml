@@ -8,10 +8,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ea-tool-github"
 version = "0.5.1"
-description = "EA (Encre Agent) — system-default github tool(s)."
+description = "EA (Encre Agent) — system-default GitHub CLI (gh) tool and skill."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [
+    { name = "GitHub" },
     { name = "Dunimd Team", email = "dunimd@outlook.com" },
 ]
 keywords = [
@@ -19,6 +20,8 @@ keywords = [
     "agent",
     "tool",
     "system-default",
+    "github",
+    "gh",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -34,11 +37,6 @@ text = "Apache-2.0"
 
 [project.entry-points."ea.plugins"]
 github = "ea_tool_github.plugin:create_plugin"
-
-[project.optional-dependencies]
-all = [
-    "requests>=2.31",
-]
 
 [tool.ea]
 icon = "assets/icon.svg"

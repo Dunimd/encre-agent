@@ -41,6 +41,13 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from encre.logging_config import get_logger
+
+# Register the product profile backing module for the optional SDK facade
+# (``encre.pluginapi.memory.build_profile_system`` resolves via this registry;
+# the harness package itself carries no product imports).
+from encre.pluginapi._resolver import register_sources as _register_sdk_sources
+
+_register_sdk_sources("profile", ("encre_agent.profile.system",))
 from encre.capabilities.fs import makedirs
 
 logger = get_logger("encre.profile.system")
@@ -565,3 +572,12 @@ class EncreProfileSystem:
                 logger.info("Profile updated from session inference (%d fields)", len(inferred))
         except Exception as e:
             logger.warning("Profile inference failed: %s", e)
+
+
+def build_profile_system(memory_dir: str) -> EncreProfileSystem:
+    """Return a profile manager rooted at *memory_dir*.
+
+    Single canonical factory shared by product profile handlers and the SDK
+    facade / builtin memory tool.
+    """
+    return EncreProfileSystem(str(memory_dir))

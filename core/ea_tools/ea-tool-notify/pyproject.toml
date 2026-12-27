@@ -27,7 +27,6 @@ classifiers = [
 ]
 dependencies = [
     "encre-harness>=0.5.1",
-    "plyer>=2.1",
 ]
 
 [project.license]

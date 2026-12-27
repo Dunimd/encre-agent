@@ -1,0 +1,34 @@
+# `desktop/renderer/src/core/scope.ts`
+
+| Field | Value |
+|---|---|
+| Size | 365 lines |
+| Source | [scope.ts](../../../../desktop/renderer/src/core/scope.ts) |
+
+## Exports
+
+| Symbol | Kind | Declaration | Visibility |
+|---|---|---|---|
+| `SurfaceScope` | type | `export type SurfaceScope = "app" \| "session" \| "panel" \| "ephemeral";` | PUBLIC |
+| `SurfaceMode` | type | `export type SurfaceMode = "detach" \| "self";` | PUBLIC |
+| `SurfaceOptions` | interface | `export interface SurfaceOptions {` | PUBLIC |
+| `activeContentRoot` | function | `export function activeContentRoot(): HTMLElement {` | PUBLIC |
+| `isContentSurfaceRoot` | function | `export function isContentSurfaceRoot(el: Element \| null): boolean {` | PUBLIC |
+| `surfaceRoot` | function | `export function surfaceRoot(scope: SurfaceScope): HTMLElement {` | PUBLIC |
+| `currentSurfaceSession` | function | `export function currentSurfaceSession(): string {` | PUBLIC |
+| `currentSurfacePanel` | function | `export function currentSurfacePanel(): string {` | PUBLIC |
+| `defaultSurfaceScope` | function | `export function defaultSurfaceScope(): "session" \| "panel" {` | PUBLIC |
+| `setSurfaceSession` | function | `export function setSurfaceSession(sid: string): void {` | PUBLIC |
+| `setSurfacePanel` | function | `export function setSurfacePanel(id: string \| null): void {` | PUBLIC |
+| `hasSurface` | function | `export function hasSurface(el: Element): boolean {` | PUBLIC |
+| `registerSurface` | function | `export function registerSurface(el: HTMLElement, opts?: SurfaceOptions & { scope?: SurfaceScope }): void {` | PUBLIC |
+| `unregisterSurface` | function | `export function unregisterSurface(el: HTMLElement): void {` | PUBLIC |
+| `swapSession` | function | `export function swapSession(oldSid: string, newSid: string, live: (sid: string) => boolean = () => false): void {` | PUBLIC |
+| `swapPanel` | function | `export function swapPanel(oldPanel: string, newPanel: string): void {` | PUBLIC |
+| `closeEphemeralSurfaces` | function | `export function closeEphemeralSurfaces(): void {` | PUBLIC |
+| `evictScope` | function | `export function evictScope(scope: SurfaceScope, key: string): void {` | PUBLIC |
+| `surfaceCount` | function | `export function surfaceCount(scope?: SurfaceScope): number {` | PUBLIC |
+
+## INTERNAL — non-exported functions
+
+`fallbackRoot`, `isViewShown`, `_shelves`, `_detach`, `_reattach`, `_discard`, `_find`

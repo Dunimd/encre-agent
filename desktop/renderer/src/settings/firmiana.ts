@@ -701,23 +701,30 @@ export function renderFirmianaPanelImpl(this: any): void {
 
     panel.innerHTML = `
       <section class="firmiana-settings-scene" aria-hidden="true">
+        <div class="firmiana-scene-glass"></div>
         <svg viewBox="0 0 900 172" preserveAspectRatio="xMidYMid slice">
-          <g fill="none" stroke="currentColor" stroke-width="1" opacity=".28">
-            <path d="M-40 139C95 62 167 166 292 92s201-31 292 12 182 22 356-67"/>
-            <path d="M-30 153C101 78 177 178 302 105s198-30 286 12 181 24 350-57"/>
-            <path d="M-20 166C110 94 184 190 312 119s194-29 280 11 181 25 342-47"/>
-            <path d="M492-20c-38 46-35 88 8 126s47 76 8 116"/>
-            <path d="M514-20c-38 46-35 88 8 126s47 76 8 116"/>
-            <path d="M536-20c-38 46-35 88 8 126s47 76 8 116"/>
+          <g class="firmiana-scene-currents" fill="none" stroke="currentColor" stroke-linecap="round">
+            <path d="M-40 138C96 64 170 166 294 94s200-30 290 12 180 22 356-64"/>
+            <path d="M-30 152C102 80 180 178 304 107s197-29 284 12 179 24 350-54"/>
+            <path d="M-20 165C110 96 188 190 314 121s193-28 278 11 179 25 342-44"/>
+            <path d="M46 112C166 72 246 122 352 90s188-18 268 4" opacity=".5"/>
           </g>
-          <g fill="currentColor" opacity=".42">
-            <circle cx="724" cy="45" r="2"/><circle cx="746" cy="67" r="1.4"/>
-            <circle cx="694" cy="76" r="1.2"/><circle cx="152" cy="42" r="1.5"/>
+          <g class="firmiana-scene-arcs" fill="none" stroke="currentColor" stroke-linecap="round">
+            <path d="M498-18c-36 44-33 85 8 121s44 73 7 86"/>
+            <path d="M520-18c-36 44-33 85 8 121s44 73 7 86"/>
+            <path d="M542-18c-36 44-33 85 8 121s44 73 7 86"/>
+            <path d="M564-18c-34 42-31 81 8 115s42 70 8 84" opacity=".55"/>
           </g>
-          <g transform="translate(742 88)" opacity=".38">
-            <circle r="31" fill="none" stroke="currentColor"/>
-            <circle r="22" fill="none" stroke="currentColor" stroke-dasharray="2 7"/>
-            <circle r="5" fill="none" stroke="currentColor"/>
+          <g class="firmiana-scene-orbit" transform="translate(742 86)" fill="none" stroke="currentColor">
+            <circle r="32"/>
+            <circle r="22" class="firmiana-scene-orbit-dash"/>
+            <circle r="5" class="firmiana-scene-orbit-core"/>
+            <path d="M-45 14a46 46 0 0 1 70-52" class="firmiana-scene-orbit-arc"/>
+          </g>
+          <g class="firmiana-scene-motes" fill="currentColor">
+            <circle cx="700" cy="46" r="1.8"/><circle cx="728" cy="66" r="1.2"/>
+            <circle cx="678" cy="78" r="1.4"/><circle cx="162" cy="44" r="1.5"/>
+            <circle cx="610" cy="98" r="1.1"/>
           </g>
         </svg>
       </section>

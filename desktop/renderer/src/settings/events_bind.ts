@@ -25,7 +25,7 @@ import { getState, setSettings, setCustomCommands, setTheme, setThemePreference,
 import { send } from "../core/ws.js";
 import { waitForModelValidation, onWechatScanResult, refreshAllData } from "../core/stream.js";
 import { setModelConfigs, setMcpServers, setProviders, setSkillsList, setSubAgents } from "../core/state.js";
-import { findPluginByProvide } from "../core/plugin_info.js";
+import { findPluginByProvide, mcpServerEditable, PLUGIN_STATES_CHANGED } from "../core/plugin_info.js";
 import type { ModelConfigMeta, MCPServerConfig, SkillInfo, ModelCatalog, McpCatalog, McpProviderEntry, ProviderEntry, ProfileData, CustomCommand, UsageStatsSessionEntry } from "../core/types.js";
 import { defaultSearchFilter } from "../core/types.js";
 import { scheduleRender } from "../core/render_scheduler.js";
@@ -38,7 +38,6 @@ import {
   serializeTargetModelSelection,
 } from "./model-selection.js";
 import { t, initLocale, setLocale, getLocale, getIntlLocale, clearLocaleCache, onLocaleChange, LOCALES, type Locale } from "../features/i18n.js";
-import { applyServerCommands } from "../ui/slash-commands.js";
 import { renderMarkdown } from "../chat/chat.js";
 import { platformIconHtml, searchEngineIconSrc } from "../ui/icons.js";
 import { formatShortcut } from "../ui/shortcut-display.js";
@@ -189,20 +188,9 @@ export function initSettingsDomEvents(this: any): void {
       }
     });
 
-    // Skills panel: toggle switches (change event)
-    this.panels.skills.addEventListener("change", (e) => {
-      const cb = (e.target as HTMLElement).closest(".skill-toggle") as HTMLInputElement | null;
-      if (cb) {
-        const checked = new Set<string>();
-        this.panels.skills.querySelectorAll(".skill-toggle").forEach((el) => {
-          if ((el as HTMLInputElement).checked) {
-            checked.add((el as HTMLInputElement).getAttribute("data-skill") || "");
-          }
-        });
-        send({ type: "update_skills", enabled_skills: Array.from(checked) });
-      }
-
-    });
+    // Skill enablement belongs to the plugin lifecycle (installed + enabled +
+    // activated) and is controlled in the plugin market; no second per-skill
+    // toggle list lives in Settings.
 
     // ── Provider panel: edit, delete ────────────────────────────────
     // Models are enabled/disabled and edited inside the provider dialog;
@@ -290,21 +278,33 @@ export function initSettingsDomEvents(this: any): void {
       this.renderModel();
     });
 
-    // ── MCP panel: create, edit, delete, toggle ─────────────────────
-    this.panels.mcp.addEventListener("click", (e) => {
+    // ── Connector panel: IM/MCP mode switch + MCP create/edit/delete/toggle ──
+    this.panels.gateway.addEventListener("click", (e) => {
       const target = e.target as HTMLElement;
+
+      const modeBtn = target.closest("[data-connector-mode]");
+      if (modeBtn) {
+        const mode = modeBtn.getAttribute("data-connector-mode");
+        if ((mode === "im" || mode === "mcp") && !this._panelEditorActive("gateway")) {
+          this.setConnectorMode(mode);
+          if (mode === "im") send({ type: "get_gateway_status" });
+          this.renderGateway();
+        }
+        return;
+      }
 
       const deleteBtn = target.closest("[data-action='delete-mcp']");
       if (deleteBtn) {
         const idx = parseInt(deleteBtn.getAttribute("data-idx") || "0");
         const current = [...(getState().mcpServers || [])];
         const srv = current[idx];
+        if (srv && !mcpServerEditable(srv.name)) return;
         const name = srv?.name || t("settings.mcpServer");
         Dialog.confirm(t("settings.confirmDeleteMcpTitle"), t("settings.confirmDeleteMcp", { name }), { scope: "panel" }).then((ok) => {
           if (ok) {
             current.splice(idx, 1);
             setMcpServers(current);
-            const pluginName = findPluginByProvide("mcp", srv?.name || "");
+            const pluginName = findPluginByProvide("connectors", srv?.name || "", "mcp");
             if (pluginName)
               send({ type: "plugin_uninstall", name: pluginName });
           }
@@ -315,6 +315,8 @@ export function initSettingsDomEvents(this: any): void {
       const editBtn = target.closest("[data-action='edit-mcp']");
       if (editBtn) {
         const idx = parseInt(editBtn.getAttribute("data-idx") || "0");
+        const srv = (getState().mcpServers || [])[idx];
+        if (srv && !mcpServerEditable(srv.name)) return;
         this._renderMcpImportDialog(idx);
         return;
       }
@@ -326,24 +328,28 @@ export function initSettingsDomEvents(this: any): void {
       }
     });
 
-    this.panels.mcp.addEventListener("change", (e) => {
+    this.panels.gateway.addEventListener("change", (e) => {
       const cb = (e.target as HTMLInputElement).closest(".mcp-enable-toggle") as HTMLInputElement | null;
       if (cb) {
         const idx = parseInt(cb.getAttribute("data-idx") || "0");
         const current = [...(getState().mcpServers || [])];
         const srv = current[idx];
+        if (srv && !mcpServerEditable(srv.name)) {
+          cb.checked = srv.disabled !== true;
+          return;
+        }
         if (srv) {
           // Toggling persists the server's `disabled` flag inside its plugin
           // package through the unified pipeline so the row stays listed
           // while the loader skips it.
           const serverPayload: Record<string, unknown> = { ...(srv as unknown as Record<string, unknown>), disabled: !cb.checked };
           delete serverPayload.name;
-          send({ type: "plugin_install_mcp", name: srv.name, server: serverPayload });
+          send({ type: "plugin_install_connector", connector_kind: "mcp", name: srv.name, config: serverPayload });
         }
       }
     });
 
-    // ── Agent panel: create, edit, delete ────────────────────────────
+    // ── Agent panel: add from plugin market, remove plugin package ──
     this.panels.agent.addEventListener("click", (e) => {
       const target = e.target as HTMLElement;
 
@@ -353,25 +359,13 @@ export function initSettingsDomEvents(this: any): void {
         return;
       }
 
-      const editBtn = target.closest("[data-action='edit']");
-      if (editBtn && this.panels.agent.contains(editBtn)) {
-        const idx = parseInt(editBtn.getAttribute("data-index") || "0");
-        const agents = getState().subAgents || [];
-        if (idx >= 0 && idx < agents.length) {
-          this.showAgentCreate(agents[idx]);
-        }
-        return;
-      }
-
       const deleteBtn = target.closest("[data-action='delete']");
       if (deleteBtn && this.panels.agent.contains(deleteBtn)) {
-        const idx = parseInt(deleteBtn.getAttribute("data-index") || "0");
-        const agents = getState().subAgents || [];
-        if (idx < 0 || idx >= agents.length) return;
-        const name = agents[idx].name;
+        const name = deleteBtn.getAttribute("data-name") || "";
+        if (!name) return;
         Dialog.confirm(t("settings.confirmDeleteSubAgent", { name }), t("settings.confirmDeleteSubAgentTitle"), { scope: "panel" }).then((confirmed) => {
           if (!confirmed) return;
-          const updated = agents.filter((_, i) => i !== idx);
+          const updated = (getState().subAgents || []).filter((a: any) => a.name !== name);
           setSubAgents(updated);
           const pluginName = findPluginByProvide("agents", name);
           if (pluginName)
@@ -385,6 +379,15 @@ export function initSettingsDomEvents(this: any): void {
       const app = document.getElementById("app");
       if (!app?.classList.contains("settings-mode")) return;
       this.refreshCurrentPanel();
+    });
+
+    // A plugin lifecycle change immediately re-gates the shared skill and
+    // sub-agent catalogues; the follow-up config snapshot supplies fresh data.
+    window.addEventListener(PLUGIN_STATES_CHANGED, () => {
+      const app = document.getElementById("app");
+      if (!app?.classList.contains("settings-mode")) return;
+      if (this.currentPanel === "skills" && this.panels.skills) this.renderSkills();
+      if (this.currentPanel === "agent" && this.panels.agent) this.renderAgent();
     });
 
     // Auto-refresh the skills + commands panel when either list is replaced
@@ -443,7 +446,7 @@ export function initSettingsDomEvents(this: any): void {
       }
     }, ["workspaces"]);
 
-    // Auto-refresh MCP panel when mcpServers change (reference check so an
+    // Auto-refresh MCP mode when mcpServers change (reference check so an
     // empty snapshot still replaces the loading state with the empty state).
     let lastMcpRef = getState().mcpServers;
     subscribe(() => {
@@ -452,7 +455,9 @@ export function initSettingsDomEvents(this: any): void {
       const cur = getState().mcpServers;
       if (cur !== lastMcpRef) {
         lastMcpRef = cur;
-        if (this.currentPanel === "mcp" && this.panels.mcp) this.renderMcpList();
+        if (this.currentPanel === "gateway" && this.gatewayMode === "mcp" && this.panels.gateway) {
+          this.renderMcpList();
+        }
       }
     }, ["mcpServers"]);
 
@@ -543,7 +548,7 @@ export function initSettingsDomEvents(this: any): void {
       if (cur !== lastGatewayStatus || arrivedNow !== lastGatewayArrived) {
         lastGatewayStatus = cur;
         lastGatewayArrived = arrivedNow;
-        if (this.currentPanel === "gateway" && this.panels.gateway) {
+        if (this.currentPanel === "gateway" && this.gatewayMode !== "mcp" && this.panels.gateway) {
           scheduleRender("settings:gateway", () => this.renderGateway(), 60);
         }
       }
@@ -626,10 +631,8 @@ export function initSettingsDomEvents(this: any): void {
               }
             : { ...getState().settings,
                 adapter_weixin_enabled: true,
-                adapter_weixin_app_id: creds.ilink_bot_id || "",
                 adapter_weixin_account_id: creds.ilink_bot_id || "",
                 adapter_weixin_token: creds.bot_token || "",
-                adapter_weixin_api_url: creds.baseurl || "",
                 adapter_weixin_base_url: creds.baseurl || "",
               };
           setSettings(current as any);

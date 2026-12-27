@@ -161,7 +161,7 @@ class EncreLoop(
             if self.backend is not None and self.backend.supports_tool_calling():
                 try:
                     tools = self.discovery.get_active_tools_payload(
-                        self.session.id, fmt="openai", profile=self._model_profile()
+                        fmt="openai", profile=self._model_profile()
                     )
                 except Exception:
                     tools = None
@@ -433,10 +433,16 @@ class EncreLoop(
         )
 
         _loop_token = set_active_loop(self)
+        self._turn_active = True
         # Inject the workspace path into the bash tool so the Rust
         # sandbox_execute can apply Landlock (Linux) or path isolation
         # (other platforms) automatically.
-        _ws = getattr(self.config, "workspace", "") or ""
+        # General mode has no workspace: its confinement root is the session
+        # files directory, so shells and sub-agents operate inside the same
+        # session folder the user sees in the files panel.
+        from encre.capabilities.process.sandbox import confinement_workspace
+
+        _ws = confinement_workspace(self)
         _bash_ws_token = set_bash_workspace(_ws if _ws else None)
         # Build the device catalog on first run (lazy init, uses disk cache).
         if self._device_context_manager is not None:
@@ -494,6 +500,10 @@ class EncreLoop(
                 self._transition_loop(LoopRunState.IDLE, {"reason": "teardown"})
             reset_bash_workspace(_bash_ws_token)
             reset_active_loop(_loop_token)
+            self._turn_active = False
+            _bg_mgr = getattr(self, "_bg_sub_agents", None)
+            if _bg_mgr is not None:
+                _bg_mgr.after_turn()
             # Settle the turn trace span on every teardown path (normal
             # completion, GeneratorExit, exception, hard cancel).
             self._emit_event("turn_trace_ended", {"end_time_ns": time.time_ns()})

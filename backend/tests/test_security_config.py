@@ -35,19 +35,23 @@ retries, summary, flush, reset, disabled mode) and the logging setup helpers,
 so that a regression in any of these safety primitives is caught in one suite.
 """
 
-import os
-import tempfile
+import pytest
 
 from encre.config import EncreConfig
 from encre.logging_config import get_logger, setup_logging
-
-# Redirect telemetry data to a temporary directory so the test run never
-# pollutes the real production telemetry directory.
-_test_telemetry_dir = tempfile.mkdtemp(prefix="encre_test_telemetry_")
-os.environ["ENCRE_DATA_DIR"] = _test_telemetry_dir
 from encre.ssrf import EncreSSRFGuard
 from encre.events.retry import RetryObservation
 from encre.telemetry import EncreTelemetry, ToolCallRecord, TurnRecord
+
+
+@pytest.fixture(autouse=True)
+def _isolated_data_dir(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """Scope ``ENCRE_DATA_DIR`` per test so module import never leaks globally.
+
+    Collection imports every test module before running the first test; setting
+    ``os.environ`` at module level overwrote ``ENCRE_DATA_DIR`` for all suites.
+    """
+    monkeypatch.setenv("ENCRE_DATA_DIR", str(tmp_path))
 
 
 class TestSSRFGuard:

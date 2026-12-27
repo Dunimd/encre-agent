@@ -59,6 +59,7 @@ CARD_FILE = "file"
 CARD_AGENT = "agent"
 CARD_QUESTION = "question"
 CARD_INFO = "info"
+CARD_PEER = "peer"
 CARD_HIDDEN = "hidden"
 # Generic fault card for a plugin-provided tool that failed at runtime.  The
 # card is not chosen by any tool name -- the frontend switches to it whenever a
@@ -73,6 +74,7 @@ CARDS = frozenset(
         CARD_AGENT,
         CARD_QUESTION,
         CARD_INFO,
+        CARD_PEER,
         CARD_HIDDEN,
         CARD_PLUGIN_ERROR,
     }
@@ -339,11 +341,9 @@ BUILTIN_TOOL_UI: dict[str, ToolUi] = {
     "agent": ui_dict(
         icon="subagent", label="Agent", card=CARD_AGENT, keys=("prompt", "description", "agent_name")
     ),
-    "workflow": ui_dict(icon="workflow"),
     # -- code intel -----------------------------------------------------
     "lsp": ui_dict(icon="code", label="LSP", card=CARD_ITEM, hidden=True),
     "git": ui_dict(icon="git-branch", label="Git", card=CARD_ITEM),
-    "github": ui_dict(icon="ea-tool-github/assets/icon.svg"),
     "diff": ui_dict(icon="file-diff"),
     "lint_format": ui_dict(
         icon="search-check",
@@ -394,6 +394,18 @@ BUILTIN_TOOL_UI: dict[str, ToolUi] = {
     "question": ui_dict(icon="circle-help", label="Question", card=CARD_QUESTION),
     "info": ui_dict(icon="badge-info", label="Info Card", card=CARD_INFO),
     "compact": ui_dict(icon="shrink", label="Compress"),
+    # -- sub-agent peer communication ------------------------------------
+    "send_peer_message": ui_dict(icon="message-square", label="Message", card=CARD_PEER),
+    "send_to_group": ui_dict(icon="send", label="Group Message", card=CARD_PEER),
+    "create_group": ui_dict(icon="users", label="Create Group", card=CARD_PEER),
+    "leave_group": ui_dict(icon="log-out", label="Leave Group", card=CARD_PEER),
+    "mute_peer": ui_dict(icon="bell-off", label="Mute Peer", card=CARD_PEER),
+    "list_peers": ui_dict(icon="users", label="Peers", card=CARD_PEER),
+    "terminate_sub_agent": ui_dict(icon="user-x", label="Terminate Agent", card=CARD_PEER),
+    "forbid_peer_communication": ui_dict(icon="shield-x", label="Block Communication", card=CARD_PEER),
+    "dissolve_group": ui_dict(icon="trash-2", label="Dissolve Group", card=CARD_PEER),
+    "suspend_peer_channel": ui_dict(icon="pause-circle", label="Suspend Channel", card=CARD_PEER),
+    "list_team_status": ui_dict(icon="activity", label="Team Status", card=CARD_PEER),
 }
 
 

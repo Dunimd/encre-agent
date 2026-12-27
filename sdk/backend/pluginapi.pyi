@@ -48,6 +48,18 @@ class PluginSource(Enum):
     PROJECT: str
     USER: str
 
+class PluginKind(Enum):
+    SKILL: str
+    CONNECTOR: str
+    TOOL: str
+    CORE: str
+
+class ConnectorKind(Enum):
+    IM: str
+    MCP: str
+
+def connector_entry(kind: ConnectorKind | str, name: str, **fields: Any) -> dict[str, Any]: ...
+
 class PluginManifest:
     """Declarative plugin metadata (``[tool.ea]`` or a class attribute)."""
 
@@ -84,14 +96,19 @@ class PluginManifest:
     pkg_dir: str
     provides_context: list[str]
     provides_ui: list[str]
-    provides_gateways: list[str]
     provides_memory: list[str]
-    provides_mcp: list[dict[str, Any]]
+    provides_connectors: list[dict[str, Any]]
     provides_agent: list[dict[str, Any]]
     tools_meta: list[dict[str, Any]]
     danger_levels: dict[str, str]
     resources: dict[str, Any]
     ui_permissions: dict[str, Any]
+    requires_bins: list[str]
+    binaries: list[dict[str, Any]]
+    bootstrap: list[dict[str, Any]]
+    bin_probes: dict[str, Any]
+    env: dict[str, str]
+    auth: dict[str, Any]
     hidden: bool
 
     def __init__(
@@ -129,14 +146,19 @@ class PluginManifest:
         pkg_dir: str = ...,
         provides_context: list[str] | None = ...,
         provides_ui: list[str] | None = ...,
-        provides_gateways: list[str] | None = ...,
         provides_memory: list[str] | None = ...,
-        provides_mcp: list[dict[str, Any]] | None = ...,
+        provides_connectors: list[dict[str, Any]] | None = ...,
         provides_agent: list[dict[str, Any]] | None = ...,
         tools_meta: list[dict[str, Any]] | None = ...,
         danger_levels: dict[str, str] | None = ...,
         resources: dict[str, Any] | None = ...,
         ui_permissions: dict[str, Any] | None = ...,
+        requires_bins: list[str] | None = ...,
+        binaries: list[dict[str, Any]] | None = ...,
+        bootstrap: list[dict[str, Any]] | None = ...,
+        bin_probes: dict[str, Any] | None = ...,
+        env: dict[str, str] | None = ...,
+        auth: dict[str, Any] | None = ...,
         hidden: bool = ...,
     ) -> None: ...
 
@@ -442,6 +464,12 @@ class SkillPlugin(EncrePlugin):
     icon: str
     description: str
     category: str
+    requires_bins: list[str]
+    bootstrap: list[dict[str, Any]]
+    bin_probes: dict[str, Any]
+    env: dict[str, str]
+    auth: dict[str, Any]
+    resources: dict[str, Any]
 
     def __init__(self, manifest: PluginManifest | None = ...) -> None: ...
     @classmethod
@@ -575,6 +603,7 @@ orchestration: Any
 git_policy: Any
 plugin_manage: Any
 gateway: Any
+ssh: Any
 skills: Any
 
 class EncreTool:

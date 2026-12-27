@@ -11,7 +11,7 @@ A Slack gateway adapter with these responsibilities:
 - **Slash commands** — handle Slack slash commands, matching the invoking user via a `contextvars.ContextVar` so concurrent commands on the same channel resolve to the correct `response_url`.
 - **Threaded conversations** — support replies in threads, including fetching upstream thread context for agent grounding.
 
-The adapter depends on `slack-bolt` / `slack-sdk` / `aiohttp`, imported lazily so the plugin is discoverable even before the dependencies are installed; `check_slack_requirements` triggers their lazy installation and rebinds the module globals on success.
+The adapter depends on `slack-bolt` / `slack-sdk` / `aiohttp`, declared as plugin dependencies and imported directly at module load time.
 
 ## How to use
 
@@ -19,7 +19,7 @@ Enable the Slack connector in the gateway config and supply the bot token and ap
 
 ## Configuration
 
-Required environment variables: `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`. Optional dependency group `all`: `slack_bolt>=1.18`, `slack_sdk>=3.27`, `aiohttp>=3.9`.
+Configure the connector fields (`token` for the bot token, `app_token` for the app-level Socket Mode token) or the equivalent environment variables: `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`. Optional dependency group `all`: `slack_bolt>=1.18`, `slack_sdk>=3.27`, `aiohttp>=3.9`.
 
 ## Requirements
 

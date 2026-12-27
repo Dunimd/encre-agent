@@ -35,12 +35,21 @@ the caller to know about the internal ``_EmailConnectorPlugin`` class.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .adapter import (
     MAX_MESSAGE_LENGTH,
     _build_adapter,
-    _check_requirements,
+    _dependencies_available,
+    validate_email_config,
 )
 
 #: Declarative connector-card definition consumed by the desktop renderer.
@@ -50,26 +59,9 @@ from .adapter import (
 #: renderer's ``ADAPTER_DEFS`` table.
 EMAIL_UI = {
     "name": "Email",
-    "desc": (
-        "Send and receive emails via SMTP/IMAP, with auto-reply and "
-        "processing support"
-    ),
+    "desc": ("Send and receive emails via SMTP/IMAP, with auto-reply and processing support"),
     "docs": "",
     "qr": False,
-    "auth": {
-        "permissions": [
-            {
-                "icon": "mail",
-                "labelKey": "connector.permEmail",
-                "descKey": "connector.permEmailDesc",
-            },
-            {
-                "icon": "key-round",
-                "labelKey": "connector.permCfg",
-                "descKey": "connector.permCfgDesc",
-            },
-        ],
-    },
     "fields": [
         {
             "key": "smtp_host",
@@ -84,16 +76,16 @@ EMAIL_UI = {
             "placeholderKey": "placeholderSmtpPort",
         },
         {
-            "key": "smtp_user",
-            "labelKey": "fieldSmtpUser",
+            "key": "address",
+            "labelKey": "fieldEmailAddress",
             "type": "text",
-            "placeholderKey": "placeholderSmtpUser",
+            "placeholderKey": "placeholderEmailAddress",
         },
         {
-            "key": "smtp_pass",
-            "labelKey": "fieldSmtpPass",
+            "key": "password",
+            "labelKey": "fieldPassword",
             "type": "password",
-            "placeholderKey": "placeholderSmtpPass",
+            "placeholderKey": "placeholderEmailPassword",
         },
         {
             "key": "imap_host",
@@ -118,8 +110,9 @@ EMAIL_ADAPTER_SPEC = GatewayAdapterSpec(
     label="Email",
     platform=Platform.EMAIL,
     adapter_factory=_build_adapter,
-    check_fn=_check_requirements,
-    required_env=["EMAIL_ADDRESS", "EMAIL_PASSWORD", "EMAIL_SMTP_HOST"],
+    check_fn=_dependencies_available,
+    validate_config=validate_email_config,
+    required_env=["EMAIL_ADDRESS", "EMAIL_PASSWORD", "EMAIL_IMAP_HOST", "EMAIL_SMTP_HOST"],
     max_message_length=MAX_MESSAGE_LENGTH,
     emoji="📧",
     plugin_name="ea-connector-email",
@@ -151,16 +144,16 @@ class _EmailConnectorPlugin(EncrePlugin):
 
     * A ``manifest`` (class-level ``PluginManifest``) that describes the
       plugin's identity, capabilities, dependency graph, and safety
-      classification, including the ``provides_gateways`` declaration and
-      the ``gateways:register`` permission the S8 surface gates on.
+      classification, including the ``provides_connectors`` declaration and
+      the ``connectors:register`` permission the S8 surface gates on.
     * An ``on_activate`` hook that registers :data:`EMAIL_ADAPTER_SPEC` so
       the gateway runner bridges it into the platform registry.
 
     The adapter itself is standard-library only (``imaplib`` / ``smtplib``),
     so no optional dependency extras are required. The environment probe
     :func:`~.adapter.check_email_requirements` stays available on the
-    package surface for setup UIs that want a credential-completeness
-    verdict beyond :func:`_check_requirements`.
+    package surface, while :func:`~.adapter.validate_email_config` checks
+    connector UI fields in ``config.extra`` with environment fallbacks.
     """
 
     manifest = PluginManifest(
@@ -177,9 +170,10 @@ class _EmailConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["email"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "email")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

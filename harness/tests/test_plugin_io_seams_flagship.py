@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -123,18 +124,15 @@ def test_all_non_connector_root_plugin_sources_pass_strict_sdk_guard() -> None:
 
 
 def test_all_bundled_skills_scripts_pass_unified_standalone_script_rule() -> None:
-    """Built-in /skills/ scripts obey the exact standalone rule applied to third parties."""
+    """Bundled skill CLI scripts go through the single sdk_guard bundled scanner."""
     if not EA_TOOLS.is_dir():
         pytest.skip("core/ea_tools checkout not present")
-    offenders: list[str] = []
-    checked = 0
-    for path in sorted(EA_TOOLS.rglob("*.py")):
-        pos = path.as_posix()
-        if "__pycache__" in pos or "/skills/" not in pos:
-            continue
-        checked += 1
-        for v in sdk_guard.scan_source(path, strict=True, standalone_script=True):
-            offenders.append(str(v))
+    checked = sum(
+        1
+        for path in EA_TOOLS.rglob("*.py")
+        if "__pycache__" not in path.parts and sdk_guard.is_bundled_skill_cli_script(path, EA_TOOLS)
+    )
+    offenders = [str(v) for v in sdk_guard.scan_bundled_skill_scripts(EA_TOOLS, strict=True)]
     assert checked > 50
     assert offenders == []
 
@@ -334,15 +332,21 @@ def test_translation_libre_detects_via_loopback_seam(local_http_server: int, mon
 
 @pytest.mark.asyncio
 async def test_notify_and_deploy_via_seams(monkeypatch: pytest.MonkeyPatch) -> None:
-    nmod = _load_plugin_tool("ea-tool-notify/ea_tool_notify/tool.py")
+    notify_root = EA_TOOLS / "ea-tool-notify"
+    if str(notify_root) not in sys.path:
+        sys.path.insert(0, str(notify_root))
+    from ea_tool_notify import handlers as notify_handlers
+    from ea_tool_notify.backends import webhook as webhook_backend
 
     class _Resp:
         status = 500
         body = b"boom"
 
-    monkeypatch.setattr(nmod, "request_sync", lambda *a, **kw: _Resp())
-    slack = await nmod._notify_execute(action="slack", webhook_url="https://example.com/hook", message="m")
-    assert slack.startswith("Slack webhook failed: 500")
+    monkeypatch.setattr(webhook_backend, "request_sync", lambda *a, **kw: _Resp())
+    webhook_out = await notify_handlers.execute_notify(
+        action="webhook", url="https://example.com/hook", message="m", body="{}"
+    )
+    assert webhook_out.startswith("Webhook failed. Status: 500")
 
     dmod = _load_plugin_tool("ea-tool-deploy/ea_tool_deploy/tool.py")
 

@@ -1,0 +1,50 @@
+# `harness/encre/loop/runner.py`
+
+**Purpose** — The agent loop runner: assembles the loop from mixins and drives the
+
+| Field | Value |
+|---|---|
+| Package | `harness.encre.loop` |
+| Size | 795 lines |
+| Tag | — |
+| `__all__` | — |
+| Source | [runner.py](../../../harness/encre/loop/runner.py) |
+
+## Exposed / public API
+
+| Symbol | Kind | Signature | Purpose | Visibility |
+|---|---|---|---|---|
+| `EncreLoop` | class | `class EncreLoop` | Turn-by-turn conversational agent loop with full recovery and tooling. | PUBLIC |
+
+## Module constants
+
+| Name | Value |
+|---|---|
+| `_MAIN_SESSION_HARD_TURN_CAP` | `int(os.environ.get('ENCRE_MAX_TURNS_HARD_CAP', '100000'))` |
+
+## Classes
+
+### `EncreLoop` (_LoopWiringMixin, LoopControlMixin, LoopSupportMixin, PhasePromptMixin, PhaseCompactMixin, PhaseModelMixin, PhaseRecoveryMixin, PhaseEndOfTurnMixin, PhaseToolsMixin, PhaseExecuteMixin)
+
+Visibility: **PUBLIC** · Turn-by-turn conversational agent loop with full recovery and tooling.
+
+| Member | Signature | Purpose | Visibility |
+|---|---|---|---|
+| `current_context_usage` | `def current_context_usage() -> dict[str, Any] \| None` | Recompute the per-request context composition on demand. | PUBLIC |
+| `run` | `async def run(prompt: str, system_prompt: str \| None=None, custom_instructions: str='', slash_command_mode: str='', slash_commands: list[dict[str, Any]] \| None=None, output_schema: dict \| type \| None=None) -> AsyncGenerator[AgentEvent]` | Acquire the durable session execution claim, run one turn, renew its lease and settle the fence. | PUBLIC |
+| `_run_owned` | `async def _run_owned(prompt: str, system_prompt: str \| None=None, custom_instructions: str='', slash_command_mode: str='', slash_commands: list[dict[str, Any]] \| None=None) -> AsyncGenerator[AgentEvent]` | Run body executed while the caller owns the per-loop run lease; installs the memory project scope for the run. | INTERNAL |
+| `_run_impl` | `async def _run_impl(prompt: str, system_prompt: str \| None=None, custom_instructions: str='', slash_command_mode: str='', slash_commands: list[dict[str, Any]] \| None=None) -> AsyncGenerator[AgentEvent]` | Execute one agent turn; the pluggable phase-pipeline driver. | INTERNAL |
+| `delegate` | `async def delegate(prompt: str, system_prompt: str='', max_turns: int=0, max_tokens: int=0, model: str='', api_key: str='', base_url: str='', tool_policy: str='all', progress_callback: Any=None, event_callback: Any=None, session_id: str \| None=None, cache_context: Any=None, permission_mode: str='', model_index: int \| None=None, mode: Any=None, isolated: bool=False) -> dict[str, Any]` | Submit a `DelegationRequest` to the single delegation engine. | PUBLIC |
+
+## Notes
+
+- `run()` acquires the durable claim from `ExecutionKernel` before touching run-scoped state. Another process or loop cannot own the same session concurrently; stale owners are rejected by the fencing token.
+- The active run renews its lease and settles `completed`, `failed` or `cancelled` through the same claim. A lost fence is logged and cannot overwrite the new owner.
+- Each run installs a fresh cancellation event (`_cancel_event`) and rebinds the mode driver to it, so a cancel that arrives for run N can never pre-cancel run N+1.
+- Session sidecars (idempotency journal, trajectory log) are bound at run start from `session.store_key` through `StorePort`; a resumed session keeps writing to its own directory instead of a guessed `data/sessions/<id>` path.
+- The run body executes inside `project_scope(loop._memory_project)`, so concurrent sessions in different workspaces keep independent memory recall scope.
+- Before `_run_impl`, `_run_owned` sets the bash workspace ContextVar from `sandbox.confinement_workspace(self)`: general mode always binds the session files directory (sub-agents use the parent's via `loop.files_session_id`), and workspace mode binds the configured workspace when it exists. Shells therefore never receive an empty confinement root in general mode.
+
+## Split modules
+
+Implementation methods/helpers live in [runner_misc.md](runner_misc.md) and are composed into the class above (re-exported where noted).

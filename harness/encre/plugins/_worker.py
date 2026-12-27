@@ -413,6 +413,8 @@ def _resolve_plugin_module(module_path: str, module_file: str, pkg_root: Path) -
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
+    # Mirror CPython's import-completion marker for guard frame attribution.
+    spec._initializing = False
     return module
 
 
@@ -526,7 +528,8 @@ class _WorkerContext:
         target = bucket if bucket is not None else []
 
         class _Api:
-            def register(self, item: Any) -> Any:
+            def register(self, *args: Any) -> Any:
+                item: Any = args[0] if len(args) == 1 else (args[-1] if args else None)
                 if unsupported:
                     if unsupported not in owner._unsupported:
                         owner._unsupported.append(unsupported)

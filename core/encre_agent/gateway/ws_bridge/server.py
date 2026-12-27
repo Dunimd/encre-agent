@@ -286,6 +286,7 @@ class WsBridgeServer:
         """
         self._running = True
         import websockets
+
         self._server = await websockets.serve(
             self._handle_connection,
             host=self._host,
@@ -500,7 +501,8 @@ class WsBridgeServer:
                         session_id = await self._runner.resolve_session(conn.name, source)
                     channel_name = conn.name
                 result = await router.submit(
-                    channel_name, prompt,
+                    channel_name,
+                    prompt,
                     session_id=session_id,
                     system_prompt=system_prompt,
                 )
@@ -573,7 +575,8 @@ class WsBridgeServer:
                         session_id = await self._runner.resolve_session(conn.name, source)
                     channel_name = conn.name
                 async for event in router.submit_stream(
-                    channel_name, prompt,
+                    channel_name,
+                    prompt,
                     session_id=session_id,
                     system_prompt=system_prompt,
                 ):
@@ -581,9 +584,9 @@ class WsBridgeServer:
                         text_len += len(event.text)
                         await self._send(ws, GatewayMessage.text_delta(event.text, session_id=session_id or "", request_id=request_id))
                     elif isinstance(event, ToolResult):
-                        await self._send(ws, GatewayMessage.tool_result(
-                            event.id or "", event.content or "", event.is_error, request_id=request_id
-                        ))
+                        await self._send(
+                            ws, GatewayMessage.tool_result(event.id or "", event.content or "", event.is_error, request_id=request_id)
+                        )
                     elif isinstance(event, Finish):
                         usage = None
                         if event.usage:
@@ -595,7 +598,12 @@ class WsBridgeServer:
                             logger.warning("[ws-bridge] %s finish with error: %s (text_len=%d)", conn.name, event.error, text_len)
                         else:
                             logger.info("[ws-bridge] %s finish reason=%s text_len=%d", conn.name, event.reason, text_len)
-                        await self._send(ws, GatewayMessage.finish(event.reason, usage, event.error or "", request_id=request_id, context_usage=context_usage))
+                        await self._send(
+                            ws,
+                            GatewayMessage.finish(
+                                event.reason, usage, event.error or "", request_id=request_id, context_usage=context_usage
+                            ),
+                        )
         except Exception as e:
             logger.error("[ws-bridge] %s submit_stream error: %s %s", conn.name, type(e).__name__, e)
             await self._send(ws, GatewayMessage.error(str(e), request_id=request_id))

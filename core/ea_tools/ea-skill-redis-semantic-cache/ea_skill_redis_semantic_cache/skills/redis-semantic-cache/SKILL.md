@@ -9,6 +9,15 @@ Semantic caching for LLM responses with Redis Cloud's LangCache service. Stores 
 
 > LangCache is currently in **preview** on Redis Cloud. Features and behavior may change.
 
+This is a guidance-only skill: it bundles no scripts and installs no CLI. Talk to LangCache with the `langcache` Python SDK (`pip install langcache`) or the REST API.
+
+## Prerequisites
+
+- A Redis Cloud LangCache cache instance: server host, cache id, and API key.
+- Export them as `LANGCACHE_HOST` (host only, no scheme), `LANGCACHE_CACHE_ID`, and `LANGCACHE_API_KEY` — or pass the values explicitly to `LangCache(...)`.
+- The `langcache` Python SDK is not installed automatically; install it with `pip install langcache` when you need the SDK path (the REST path needs no install).
+- Never print or commit the API key. If credentials are missing, report the gap instead of fabricating a result.
+
 ## When to apply
 
 - Wrapping an LLM call (OpenAI, Anthropic, etc.) with a cache layer to cut cost and latency.
@@ -29,9 +38,9 @@ from langcache import LangCache
 import os
 
 lang_cache = LangCache(
-    server_url=f"https://{os.getenv('HOST')}",
-    cache_id=os.getenv("CACHE_ID"),
-    api_key=os.getenv("API_KEY"),
+    server_url=f"https://{os.getenv('LANGCACHE_HOST')}",
+    cache_id=os.getenv("LANGCACHE_CACHE_ID"),
+    api_key=os.getenv("LANGCACHE_API_KEY"),
 )
 
 result = lang_cache.search(prompt="What is Redis?", similarity_threshold=0.9)
@@ -42,7 +51,7 @@ else:
     lang_cache.set(prompt="What is Redis?", response=response)
 ```
 
-The same operations are available via REST (`POST /v1/caches/{cacheId}/entries/search` and `POST /v1/caches/{cacheId}/entries`) when an SDK isn't an option.
+The same operations are available via REST (`POST /v1/caches/{cacheId}/entries/search` and `POST /v1/caches/{cacheId}/entries` with `Authorization: Bearer $LANGCACHE_API_KEY`) when an SDK isn't an option.
 
 See [references/langcache-usage.md](references/langcache-usage.md) for full SDK + REST samples and attribute-based storage.
 

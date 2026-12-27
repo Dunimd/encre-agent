@@ -1,0 +1,30 @@
+# `desktop/renderer/src/settings/settings.ts`
+
+| Field | Value |
+|---|---|
+| Size | 2712 lines |
+| Source | [settings.ts](../../../../desktop/renderer/src/settings/settings.ts) |
+
+## Exports
+
+| Symbol | Kind | Declaration | Visibility |
+|---|---|---|---|
+| `APP_VERSION` | const | `export const APP_VERSION = "0.5.1";` | PUBLIC |
+| `PanelId` | type | `export type PanelId = "account" \| "general" \| "flow" \| "usage" \| "shortcuts" \| "storage" \| "workspace" \| "model" \| "gateway" \| "librar…` | PUBLIC |
+| `setDevModeEnabled` | function | `export function setDevModeEnabled(enabled: boolean): void {` | PUBLIC |
+| `AssistKind` | type | `export type AssistKind = "terminal" \| "editor" \| "review" \| "browser";` | PUBLIC |
+| `DEFAULT_TERM_WORD_SEPARATORS` | const | `export const DEFAULT_TERM_WORD_SEPARATORS = " ()[]{}\",`";` \| PUBLIC \|
+| `Settings` | class | `export class Settings {` | PUBLIC |
+
+## INTERNAL — non-exported functions
+
+`isDevModeEnabled`
+
+## Plugin-only rules/contributions (sync)
+
+- `renderRules()` is a read-only table of plugin-contributed rules (`globalRules` filtered by `pluginProvides('rules', …)` / `pluginProviderReady`); add/edit/delete rule dialogs and `save_global_rule` / `delete_global_rule` / `get_global_rule_content` sends were removed.
+- `Settings` owns the merged Connector panel mode (`gatewayMode: "im" | "mcp"`, selected before paint through `setConnectorMode(mode)`). The standalone MCP panel id, sidebar entry, inline-editor scope and renderer switch are removed; MCP setup now lives in `#panel-gateway` behind the shared IM/MCP header toggle.
+- `renderMcpList()` renders the MCP mode into `#panel-gateway`: the shared `connectorHeaderHtml("mcp")` (title + MCP-only plus button left of the `.seg` IM/MCP switch) is followed directly by the card list or empty state — the old `MCP Servers` subheading is gone. Each editable MCP server reuses `connectorCardHtml` (unified connector icon, name + enabled/disabled status dot, trailing enable toggle, edit/detail button and delete button); the edit dialog itself is unchanged. Servers are wrapped in `.connector-list`; rows are filtered through `mcpServerEditable(srv.name)`: MCP servers contributed by a normal plugin package are hidden from the Connector MCP list (they belong to the owning plugin), while legacy manual entries and product-generated `ea-connector-mcp-*` packages stay editable.
+- Saving a manual MCP server sends the unified `{ type: "plugin_install_connector", connector_kind: "mcp", name, config }` message; a rename uninstalls the previous package found via `findPluginByProvide("connectors", existing.name, "mcp")`. `openMcpServerConfig(name)` selects MCP mode and switches to the `gateway` panel before opening the editor; new MCP creation scopes its inline editor to `gateway`.
+- `renderSkills()` lists only `pluginSkillsCatalog(state.skillsList)`; the second per-skill `enabledSkills` toggle list and legacy "custom skill" copy are gone — skill enablement is the installed/enabled/activated plugin lifecycle in the market.
+- `renderAgent()` lists only `pluginAgentsCatalog(state.subAgents)` and exposes plugin-package removal; its old hand-written edit/create form is removed and creation goes through `openPluginAdd("agent", …)`.

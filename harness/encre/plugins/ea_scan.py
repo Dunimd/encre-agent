@@ -74,6 +74,7 @@ from typing import Any
 from encre.capabilities.fs import copy_tree, remove_tree
 from encre.logging_config import get_logger
 from encre.plugins import _trust_store
+from encre.plugins.types import PLUGIN_PACKAGE_PREFIXES
 from encre.storage.io import read_text, write_text
 
 logger = get_logger("encre.plugins.ea_scan")
@@ -88,6 +89,12 @@ _EA_TOOLS_DIRNAME = "ea_tools"
 
 #: Accepted names for the entry-point group that maps a package to its plugin.
 _ENTRY_POINT_GROUP = "ea.plugins"
+
+#: Product-generated packages retired because the capability is implemented
+#: in-process (the legacy ``ea-plugin-mcp-exa`` wrapper around built-in web
+#: search, which talks to Exa inside :mod:`encre.search.manager`).  Stale copies
+#: must never be scanned/registered as a user plugin again.
+_RETIRED_INTERNAL_PACKAGE_NAMES = frozenset({"ea-plugin-mcp-exa"})
 
 #: Version tag mixed into the deployment fingerprint.  Bumping it invalidates
 #: every existing ``.bundled.stamp`` and forces one redeploy, which is how a
@@ -132,6 +139,9 @@ class EaPackageInfo:
     tool_ea: dict[str, Any] = field(default_factory=dict)
     #: Raw ``[tool.ea] tier`` before ledger-based normalisation (informational).
     declared_tier: str = ""
+    #: Co-creators (second author onwards) from ``project.authors[1:]`` or
+    #: ``[tool.ea] co_authors``.
+    co_authors: list[str] = field(default_factory=list)
 
 
 def packaged_skills(pkg: EaPackageInfo) -> list[str]:
@@ -622,15 +632,33 @@ def iter_ea_packages() -> Iterator[EaPackageInfo]:
     if not root.is_dir():
         return
     bundled = bundled_deployed_names()
+    from encre.builtin_plugins import is_builtin_plugin_name
 
     for pkg_dir in sorted(root.iterdir()):
-        # ea-tool-/ea-skill-: bundled or zip-installed packages;
-        # ea-plugin-: central-repository wheels unpacked by the market
-        # installer (encre.market_catalog), laid out like any EA package.
-        if not pkg_dir.is_dir() or not pkg_dir.name.startswith(
-                ("ea-tool-", "ea-skill-", "ea-rule-", "ea-plugin-", "ea-connector-")):
+        # Prefix decides the plugin kind: ea-skill-* (pure skills),
+        # ea-connector-* (IM/MCP/sub-agent connectors), ea-tool-* (agent
+        # tools) and ea-plugin-* (core plugins, including central-repository
+        # wheels unpacked by the market installer).
+        if not pkg_dir.is_dir() or not pkg_dir.name.startswith(PLUGIN_PACKAGE_PREFIXES):
             continue
-        data = _parse_pyproject(pkg_dir / "pyproject.toml")
+        # Harness-shipped built-ins (file read/write/edit, terminal, search,
+        # manage, memory) register in-process and are never part of the EA
+        # package scan; a stale/leftover directory with the same name under the
+        # data root must not be treated as a user package.
+        if is_builtin_plugin_name(pkg_dir.name):
+            logger.debug("Skipping built-in plugin directory %s (not an EA package)", pkg_dir)
+            continue
+        if pkg_dir.name.lower() in _RETIRED_INTERNAL_PACKAGE_NAMES:
+            logger.debug("Skipping retired internal capability package %s", pkg_dir.name)
+            continue
+        pyproject = pkg_dir / "pyproject.toml"
+        if not pyproject.is_file():
+            logger.debug("Skipping EA package directory %s: no pyproject.toml", pkg_dir.name)
+            continue
+        data = _parse_pyproject(pyproject)
+        if not data:
+            logger.debug("Skipping EA package directory %s: unreadable pyproject.toml", pkg_dir.name)
+            continue
         module_name = _derive_module_name(pkg_dir, data)
         if module_name is None:
             logger.warning(f"Could not resolve module name for EA package {pkg_dir.name}")
@@ -640,14 +668,33 @@ def iter_ea_packages() -> Iterator[EaPackageInfo]:
 
         project = data.get("project", {}) if isinstance(data, dict) else {}
         name = project.get("name", pkg_dir.name) if isinstance(project, dict) else pkg_dir.name
+        if is_builtin_plugin_name(str(name)):
+            logger.debug("Skipping built-in plugin package %s (not an EA package)", name)
+            continue
+        if str(name).lower() in _RETIRED_INTERNAL_PACKAGE_NAMES:
+            logger.debug("Skipping retired internal capability package %s", name)
+            continue
         version = project.get("version", "0.0.0") if isinstance(project, dict) else "0.0.0"
         description = project.get("description", "") if isinstance(project, dict) else ""
         authors = project.get("authors") if isinstance(project, dict) else []
         author = ""
+        co_authors: list[str] = []
         if isinstance(authors, list) and authors:
             first = authors[0]
             if isinstance(first, dict):
                 author = first.get("name", "") or (first.get("email") or "")
+            for extra in authors[1:]:
+                extra_name = ""
+                if isinstance(extra, dict):
+                    extra_name = str(extra.get("name") or extra.get("email") or "").strip()
+                elif isinstance(extra, str):
+                    extra_name = extra.strip()
+                if extra_name:
+                    co_authors.append(extra_name)
+        tool_ea = _extract_tool_ea(data)
+        declared_co_authors = tool_ea.get("co_authors")
+        if isinstance(declared_co_authors, list):
+            co_authors = [str(item).strip() for item in declared_co_authors if str(item).strip()]
 
         eps = project.get("entry-points", {}).get(_ENTRY_POINT_GROUP) if isinstance(project, dict) else None
         factory_target = ""
@@ -677,6 +724,7 @@ def iter_ea_packages() -> Iterator[EaPackageInfo]:
             factory_target=factory_target or f"{module_name}:create_plugin",
             pkg_dir=pkg_dir,
             skills_dir=skills_dir if skills_dir.is_dir() else None,
-            tool_ea=_extract_tool_ea(data),
+            tool_ea=tool_ea,
             declared_tier=declared_tier,
+            co_authors=co_authors,
         )

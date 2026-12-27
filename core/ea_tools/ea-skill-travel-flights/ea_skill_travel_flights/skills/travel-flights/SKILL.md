@@ -1,11 +1,10 @@
 ---
 name: travel-flights
 description: "Flight search and booking guidance - find flights, compare fares, track prices, understand routes and layovers via aggregator sites."
-aliases:
 aliases: [flights, airline, flight-search]
+when_to_use: The user asks about flights, fares, routes, or layovers for a trip and needs current flight options.
 argument_hint: "[flight search request: origin, destination, dates]"
 user_invocable: true
-hidden: true
 ---
 
 ## Flight Search Guidance
@@ -38,7 +37,7 @@ You are helping the user find and compare flights: **{{args}}**
 
 ### Search Workflow
 1. **Assume sensible defaults, search immediately.** Do not interrogate the user first. If the date is missing, check whether the request implies one ("this weekend", "next month"); if not, assume the nearest upcoming date or a flexible-date search and state the assumption. Only ask when a missing detail genuinely changes the result AND cannot be defaulted - and if you must ask, batch every such question in one message.
-2. **Search the aggregator** -> use `web_search` with a query like `flights <origin> to <destination> <date> site:google.com/flights` or ` <> <> <> ` (flights <origin> to <destination> <date> Ctrip). Then `web_fetch` the result page. Do the search in the same turn as the request - never reply with "I'll search" without actually searching.
+2. **Search the aggregator** -> use `web_search` with a query like `flights <origin> to <destination> <date> site:google.com/flights` or `flights <origin> to <destination> <date> Ctrip`. Then `web_fetch` the result page. Do the search in the same turn as the request - never reply with "I'll search" without actually searching.
 3. **Handle no-direct-flight cities (common for small origins like Yining).** Many city pairs have no direct flight. When results are thin or empty, do NOT report "no flights found" and stop - that is a failed delivery. Instead:
     - Search connecting flights via a hub (e.g. Urumqi, Xi'an, Chengdu for western China). Surface 1-stop options with the layover airport + total duration.
     - Check rail alternatives in parallel (`travel-trains`) - a train + flight combination is often the real answer for remote origins.
@@ -48,8 +47,9 @@ You are helping the user find and compare flights: **{{args}}**
 6. **Deliver the full plan in one turn.** If the trip involves ground transport to the origin airport or from the destination airport, include those legs (delegate to `travel-transit`). The deliverable is the door-to-door journey, not the flight segment alone.
 
 ### Rendering
-- Use the `info` tool with `display: base` to render a flight comparison card: a table of options (airline / depart-arrive / duration / stops / price) plus a short recommendation and a "book here" pointer.
+- `info` tool with `display: "base"` and a self-contained HTML `content` (inline CSS, no external scripts or fetches) -> a flight comparison card: a table of options (airline / depart-arrive / duration / stops / price) plus a short recommendation and a "book here" pointer. Pass a short `title` for the card heading.
 - For a multi-leg journey (e.g. train + flight via hub), render one card covering all legs so the user sees the complete plan.
+- If no web tool result is available, say so and ask for the route/dates — never invent schedules, prices, or flight numbers.
 
 ### Best Practices
 - Always confirm dates are unambiguous (spell the month; watch MM/DD vs DD/MM confusion for international users)

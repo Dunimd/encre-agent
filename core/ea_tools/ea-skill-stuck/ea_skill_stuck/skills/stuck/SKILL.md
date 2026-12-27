@@ -1,11 +1,10 @@
 ---
 name: stuck
-description: Self-diagnosis for stuck or looping agents - detect patterns, identify root cause, and apply recovery strategies
+description: Self-diagnosis for stuck or looping agents - detect patterns, identify root cause, and apply recovery strategies.
 aliases: [unstuck, recover, diagnose-loop, self-fix]
-when_to_use: ""
+when_to_use: The agent is looping, repeating failing actions, or not making progress on a task and needs a self-diagnosis and escape strategy.
 argument_hint: "[description of what the agent is stuck on]"
 user_invocable: true
-hidden: true
 context: inline
 ---
 
@@ -27,7 +26,7 @@ Analyze the recent message history (last 10-20 turns) for these stuck patterns:
 ### B. Fix-Revert Cycle
 - Is the agent making a change, then reverting it, then remaking it?
 - Are edits oscillating between two or more approaches?
-- Check: do consecutive SearchReplace operations undo each other?
+- Check: do consecutive `file_edit` operations undo each other?
 
 ### C. Escalating Scope
 - Is the task scope expanding with each iteration instead of converging?

@@ -447,7 +447,7 @@ for await (const message of runner) {
 }
 ```
 
-For full implementation examples, use WebFetch:
+For full implementation examples, use web_fetch:
 
 - `https://github.com/anthropics/anthropic-sdk-typescript/blob/main/examples/tools-helpers-memory.ts`
 

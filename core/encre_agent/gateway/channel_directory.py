@@ -54,10 +54,12 @@ from encre import get_data_dir
 
 logger = logging.getLogger("encre.gateway.channel_directory")
 
-# Filesystem location of the persisted snapshot. Computed at import time because
-# :func:`encre.config.get_data_dir` is stable for a process lifetime; the runner
-# imports this module once and reuses the constant.
-DIRECTORY_PATH = Path(get_data_dir("gateway")) / "channel_directory.json"
+# Filesystem location of the persisted snapshot.  Resolved without creating
+# the directory so importing this module is side-effect free (the gateway
+# package is imported while bundled connector plugins load inside the sandbox
+# import guard, where mkdir on the host data root is forbidden); ``_save``
+# creates the parent directory on first write.
+DIRECTORY_PATH = Path(get_data_dir("gateway", ensure=False)) / "channel_directory.json"
 
 
 class ChannelDirectory:
@@ -199,6 +201,7 @@ class ChannelDirectory:
         from encre_agent.secure_io import write_json
 
         try:
+            DIRECTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
             write_json(
                 DIRECTORY_PATH,
                 {"platforms": self._platforms, "built_at": self._last_build},

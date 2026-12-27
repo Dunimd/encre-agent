@@ -44,6 +44,11 @@ from pathlib import Path
 from typing import Any
 
 from encre.pluginapi._resolver import SUBFACADE_NAMES
+from encre.plugins.types import (
+    PLUGIN_PACKAGE_PREFIXES,
+    PluginKind,
+    plugin_package_prefix,
+)
 
 
 def _surface_api_info() -> dict[str, dict[str, Any]]:
@@ -851,11 +856,11 @@ _TEMPLATE_README = """\
 
 An Encre Agent plugin generated from the `plugin_api` template.
 
-Install without building: copy this directory to `<data_root>/plugins/__DIST__/`,
-call `manage(action="plugin_restart")` to discover it, then
-`manage(action="plugin_activate", name="__DIST__")` to activate it. Discovery
-alone does not put the tools or panel into the live runtime. To build a wheel
-later:
+Install without building: copy this directory to `<data_root>/plugins/__DIST__/`
+and call `manage(action="plugin_restart")` to discover and auto-activate it — its
+tools and panel join the live runtime immediately, with no separate activate
+step. If the package is installed but inactive (for example a manual/event
+activation policy), start it with `manage(action="plugin_activate", name="__DIST__")`. To build a wheel later:
 
 ```bash
 encre-plugin build __DIST__
@@ -995,11 +1000,20 @@ _WIDGET_MARKUP: dict[str, str] = {
 
 _TEMPLATE_KINDS = ("full", "backend", "ui", "tool", "skill")
 
+#: Template shape -> plugin kind whose canonical prefix the package carries.
+_TEMPLATE_PLUGIN_KIND: dict[str, PluginKind] = {
+    "full": PluginKind.CORE,
+    "backend": PluginKind.CORE,
+    "ui": PluginKind.CORE,
+    "tool": PluginKind.TOOL,
+    "skill": PluginKind.SKILL,
+}
+
 
 def _slug_parts(name: str) -> tuple[str, str, str]:
     """Return ``(slug, dashed, underscored)`` for a user-supplied name."""
     raw = (name or "pomodoro").strip() or "pomodoro"
-    for prefix in ("ea-plugin-", "ea-tool-", "ea-skill-"):
+    for prefix in PLUGIN_PACKAGE_PREFIXES:
         if raw.startswith(prefix):
             raw = raw[len(prefix):]
             break
@@ -1012,10 +1026,12 @@ def _package_names(name: str, kind: str) -> tuple[str, str, str, str]:
 
     The import module mirrors the distribution name (``ea-plugin-pomodoro`` ->
     ``ea_plugin_pomodoro``), which is what the existing bundled packages use
-    and what the entry point / package-data table expect.
+    and what the entry point / package-data table expect.  The package prefix
+    follows the four-kind mapping: core templates use ``ea-plugin-*``, tools
+    ``ea-tool-*`` and skills ``ea-skill-*``.
     """
     slug, dashed, _ = _slug_parts(name)
-    prefix = {"tool": "ea-tool-", "skill": "ea-skill-"}.get(kind, "ea-plugin-")
+    prefix = plugin_package_prefix(_TEMPLATE_PLUGIN_KIND.get(kind, PluginKind.CORE))
     dist = f"{prefix}{dashed}"
     module = dist.replace("-", "_")
     class_name = "".join(part[:1].upper() + part[1:] for part in dashed.split("-") if part)
@@ -1170,13 +1186,15 @@ def template(name: str = "pomodoro", kind: str = "full") -> dict[str, Any]:
         "(encre-plugin init does this automatically).",
         f"Copy {dist}/ to the plugins directory, then call "
         "manage(action='plugin_restart') to discover it.",
-        f"Activate it explicitly: manage(action='plugin_activate', name='{dist}') "
-        "and check the result. Restart attempts activation but skips "
-        "activation='manual' and PENDING packages; this call is the proof the "
-        "plugin is live, and an inactive plugin contributes no tools or panel.",
-        f"Verify with manage(action='discover', query='{dist}') and check that "
-        "the tool/panel is live. If the plugin reports PENDING, approve it with "
+        "Discovery activates enabled packages automatically: check the restart "
+        "result's failed map and manage(action='plugin_list') to confirm the "
+        "plugin is active. If it stays inactive (e.g. a deferred/manual activation "
+        "policy), start it with manage(action='plugin_activate', name='<dist>'). "
+        "A PENDING "
+        "third-party package is approved with "
         "manage(action='plugin_install', name='<tool-or-package>').",
+        f"Verify with manage(action='discover', query='{dist}') — every card "
+        "returned is already installed and active, ready to call directly.",
     ]
     if shape == "ui":
         next_steps.append(f"Build the worker bundle: encre-plugin build {dist}")

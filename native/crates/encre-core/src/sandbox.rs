@@ -119,6 +119,8 @@ pub struct ResourcePolicy {
     pub memory_bytes: u64,
     /// CPU seconds for the process (0 = unlimited).
     pub cpu_seconds: u64,
+    /// Windows Job CPU rate (1..=10000, 0 = unlimited).
+    pub cpu_rate: u64,
     /// Wall-clock timeout in seconds (0 = unlimited).
     pub wall_seconds: u64,
     /// Open file descriptors (0 = unlimited).
@@ -134,6 +136,7 @@ impl Default for ResourcePolicy {
         Self {
             memory_bytes: 2 * 1024 * 1024 * 1024,
             cpu_seconds: 0,
+            cpu_rate: 0,
             wall_seconds: 120,
             nofile: 4096,
             fsize_bytes: 256 * 1024 * 1024,
@@ -341,6 +344,7 @@ impl SandboxPolicy {
             resources: ResourcePolicy {
                 memory_bytes: 0,
                 cpu_seconds: 0,
+                cpu_rate: 0,
                 wall_seconds: 120,
                 nofile: 0,
                 fsize_bytes: 0,
@@ -385,6 +389,8 @@ impl SandboxPolicy {
         !self.fs.read_paths.is_empty()
             || !self.fs.write_paths.is_empty()
             || !self.fs.exec_paths.is_empty()
+            || !self.process.allow_spawn
+            || self.privileges.drop_capabilities
             || self.process.max_processes > 0
             || self.resources.memory_bytes > 0
             || self.resources.cpu_seconds > 0
@@ -403,6 +409,266 @@ impl SandboxPolicy {
     }
 }
 
+/// Declarative resource grants a plugin declares in its manifest.
+///
+/// The CLI execution path maps an installed plugin's grants (filtered by the
+/// user's per-resource toggles) into a [`SandboxPolicy`]: network on/off,
+/// extra read/write roots, environment allow-list.  The host cannot filter
+/// outbound network by domain without a proxy, so `network` is enforced as
+/// all-or-nothing outbound access; the host list stays declarative metadata.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct SandboxGrants {
+    #[serde(default)]
+    pub network: Vec<String>,
+    #[serde(default)]
+    pub network_listen: Vec<String>,
+    #[serde(default)]
+    pub file_read: Vec<String>,
+    #[serde(default)]
+    pub file_write: Vec<String>,
+    #[serde(default)]
+    pub process_spawn: Vec<String>,
+    #[serde(default)]
+    pub environment: Vec<String>,
+}
+
+impl SandboxGrants {
+    /// Parse grants from the JSON object a plugin manifest carries.
+    pub fn from_json(raw: &str) -> Result<Self, String> {
+        if raw.trim().is_empty() {
+            return Ok(Self::default());
+        }
+        serde_json::from_str(raw).map_err(|e| format!("invalid sandbox grants: {e}"))
+    }
+
+    /// Whether a spawned program matches the `process_spawn` whitelist.
+    pub fn allows_program(&self, program: &str) -> bool {
+        let needle = normalize_program_name(program);
+        self.process_spawn.iter().any(|pattern| {
+            let pat = normalize_program_name(pattern);
+            if pat == "*" {
+                return true;
+            }
+            if let Some(prefix) = pat.strip_suffix('*') {
+                return needle.starts_with(prefix);
+            }
+            needle == pat
+        })
+    }
+}
+
+fn normalize_program_name(raw: &str) -> String {
+    let base = raw
+        .trim()
+        .trim_matches('"')
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(raw)
+        .to_ascii_lowercase();
+    for suffix in [".exe", ".cmd", ".bat"] {
+        if let Some(stripped) = base.strip_suffix(suffix) {
+            return stripped.to_string();
+        }
+    }
+    base
+}
+
+fn grant_home_dir() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    let key = std::env::var("USERPROFILE")
+        .ok()
+        .or_else(|| std::env::var("HOME").ok());
+    #[cfg(not(target_os = "windows"))]
+    let key = std::env::var("HOME").ok();
+    key.filter(|v| !v.trim().is_empty())
+}
+
+/// Resolve a grant glob (`~/.config/gh/**`, `C:\repo\**`) into the concrete
+/// root the OS sandbox can grant.  A wildcard-first pattern (`**`) has no
+/// meaningful scope — granting the home tree stalls AppContainer ACL
+/// propagation — so it is ignored; use concrete paths instead.
+fn grant_root(pattern: &str) -> Option<String> {
+    let raw = pattern.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let mut expanded = raw.replace('\\', "/");
+    let home = grant_home_dir();
+    if expanded == "~" {
+        expanded = home.clone()?;
+    } else if let Some(rest) = expanded.strip_prefix("~/") {
+        expanded = format!("{}/{}", home.clone()?, rest);
+    }
+    let mut root = std::path::PathBuf::new();
+    for comp in std::path::Path::new(&expanded).components() {
+        let text = comp.as_os_str().to_string_lossy();
+        if text.chars().any(|c| matches!(c, '*' | '?' | '[' | ']')) {
+            break;
+        }
+        root.push(comp.as_os_str());
+    }
+    if root.as_os_str().is_empty() {
+        return None;
+    }
+    // Refuse a filesystem root grant (too broad to be a useful scope).
+    if root.parent().is_none() {
+        return None;
+    }
+    Some(root.to_string_lossy().replace('\\', "/"))
+}
+
+fn find_on_path(program: &str) -> Option<std::path::PathBuf> {
+    let path = std::path::Path::new(program);
+    if path.is_absolute() && path.is_file() {
+        return Some(path.to_path_buf());
+    }
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(program);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let exe = dir.join(format!("{program}.exe"));
+            if exe.is_file() {
+                return Some(exe);
+            }
+            let cmd = dir.join(format!("{program}.cmd"));
+            if cmd.is_file() {
+                return Some(cmd);
+            }
+        }
+    }
+    None
+}
+
+impl SandboxPolicy {
+    /// Overlay a plugin's effective resource grants onto this policy.
+    ///
+    /// Shared by the CLI path (`workspace_with_grants`) and the plugin worker
+    /// path (`plugin_with_grants`) so both enforce exactly the same rules.
+    /// * non-empty `network` opens outbound TCP/UDP/DNS (all-or-nothing).
+    /// * non-empty `network_listen` opens inbound listen sockets.
+    /// * `file_read` / `file_write` globs widen the filesystem roots.
+    /// * `environment` names survive the secret scrub filter.
+    /// * when `enforce_spawn` is set, `process.allow_spawn` follows the
+    ///   `process_spawn` whitelist; the program and whitelisted helper
+    ///   directories become readable/executable for the OS sandbox.
+    fn apply_grants(
+        &mut self,
+        grants: &SandboxGrants,
+        argv0: Option<&str>,
+        enforce_spawn: bool,
+    ) {
+        if !grants.network.is_empty() {
+            self.net.outbound = true;
+            self.net.dns = true;
+        }
+        if !grants.network_listen.is_empty() {
+            self.net.inbound = true;
+        }
+        self.env.allow = grants.environment.clone();
+        if enforce_spawn {
+            self.process.allow_spawn = !grants.process_spawn.is_empty();
+        }
+
+        let mut read_roots: Vec<String> = Vec::new();
+        for pat in &grants.file_read {
+            if let Some(root) = grant_root(pat) {
+                if !self.fs.read_paths.iter().any(|p| p == &root)
+                    && !self.fs.write_paths.iter().any(|p| p == &root)
+                {
+                    read_roots.push(root);
+                }
+            }
+        }
+        for pat in &grants.file_write {
+            if let Some(root) = grant_root(pat) {
+                if !self.fs.write_paths.iter().any(|p| p == &root) {
+                    self.fs.write_paths.push(root);
+                }
+            }
+        }
+
+        // Directories that hold the executable itself and its whitelisted
+        // helpers.  Without these an AppContainer cannot start the program.
+        let mut program_names: Vec<String> = grants.process_spawn.clone();
+        if let Some(arg0) = argv0 {
+            program_names.push(arg0.to_string());
+        }
+        let mut exec_dirs: Vec<String> = Vec::new();
+        for program in program_names {
+            if program.contains('*') {
+                continue;
+            }
+            if let Some(found) = find_on_path(&program) {
+                if let Some(parent) = found.parent() {
+                    let text = parent.to_string_lossy().replace('\\', "/");
+                    if !exec_dirs.iter().any(|d| d == &text) {
+                        exec_dirs.push(text);
+                    }
+                }
+            }
+            if let Ok(canonical) = std::fs::canonicalize(&program) {
+                if let Some(parent) = canonical.parent() {
+                    let text = parent.to_string_lossy().replace('\\', "/");
+                    if !exec_dirs.iter().any(|d| d == &text) {
+                        exec_dirs.push(text);
+                    }
+                }
+            }
+        }
+        for dir in exec_dirs {
+            if !read_roots.iter().any(|p| p == &dir) {
+                read_roots.push(dir.clone());
+            }
+            if !self.fs.exec_paths.iter().any(|p| p == &dir) {
+                self.fs.exec_paths.push(dir);
+            }
+        }
+        for root in read_roots {
+            if !self.fs.read_paths.iter().any(|p| p == &root)
+                && !self.fs.write_paths.iter().any(|p| p == &root)
+            {
+                self.fs.read_paths.push(root);
+            }
+        }
+    }
+
+    /// Workspace confinement plus a plugin's granted capabilities.
+    ///
+    /// `workspace` stays the only mandatory read-write root; `argv0` is the
+    /// CLI being launched so its directory can be exposed to the OS sandbox.
+    pub fn workspace_with_grants(
+        workspace: &str,
+        grants: &SandboxGrants,
+        argv0: Option<&str>,
+    ) -> Self {
+        let mut policy = Self::workspace(workspace);
+        policy.apply_grants(grants, argv0, true);
+        policy
+    }
+
+    /// Plugin worker confinement plus the plugin's effective grants.
+    ///
+    /// Read roots cover the Python runtime/package/granted `file_read` roots;
+    /// the first write root is the plugin's private data directory, so the OS
+    /// sandbox anchors there while granted `file_write` roots widen it.
+    /// Unlike the trusted `plugin` base, worker spawning is denied unless the
+    /// manifest declares a non-empty `process_spawn` whitelist.
+    pub fn plugin_with_grants(
+        read_paths: &[String],
+        write_paths: &[String],
+        grants: &SandboxGrants,
+        argv0: Option<&str>,
+    ) -> Self {
+        let mut policy = Self::plugin(read_paths, write_paths);
+        policy.apply_grants(grants, argv0, true);
+        policy
+    }
+}
+
 /// Honest report of which controls actually took effect.
 #[derive(Debug, Clone, Default)]
 pub struct SandboxCapabilities {
@@ -412,6 +678,7 @@ pub struct SandboxCapabilities {
     pub net_outbound_block: bool,
     pub net_inbound_block: bool,
     pub process_limit: bool,
+    pub process_spawn_blocked: bool,
     pub memory_limit: bool,
     pub cpu_limit: bool,
     pub privilege_restriction: bool,
@@ -515,8 +782,8 @@ pub fn sandbox_capabilities() -> SandboxCapabilities {
         if appcontainer_available() {
             caps.isolation = "appcontainer".to_string();
             caps.fs = true;
-            caps.net_outbound_block = true;
-            caps.net_inbound_block = true;
+            caps.net_outbound_block = !policy.net.outbound;
+            caps.net_inbound_block = !policy.net.inbound;
             caps.privilege_restriction = true;
             caps.ipc_isolation = true;
             caps.device_isolation = true;
@@ -689,8 +956,6 @@ fn apply_env_policy(
 
 #[cfg(target_os = "linux")]
 const CAP_NETNS: u16 = 1 << 0;
-#[cfg(unix)]
-const CAP_RLIMIT: u16 = 1 << 1;
 #[cfg(target_os = "linux")]
 const CAP_LANDLOCK_FS: u16 = 1 << 2;
 #[cfg(target_os = "linux")]
@@ -703,6 +968,21 @@ const CAP_SBPL: u16 = 1 << 5;
 const CAP_NO_NEW_PRIVS: u16 = 1 << 6;
 #[cfg(target_os = "linux")]
 const CAP_IPCNS: u16 = 1 << 7;
+/// Individual rlimit controls (reported honestly only when `setrlimit` won).
+#[cfg(unix)]
+const CAP_RLIMIT_AS: u16 = 1 << 8;
+#[cfg(unix)]
+const CAP_RLIMIT_CPU: u16 = 1 << 9;
+#[cfg(unix)]
+const CAP_RLIMIT_NOFILE: u16 = 1 << 10;
+#[cfg(unix)]
+const CAP_RLIMIT_FSIZE: u16 = 1 << 11;
+#[cfg(unix)]
+const CAP_RLIMIT_NPROC: u16 = 1 << 12;
+#[cfg(target_os = "linux")]
+const CAP_DROP_CAPS: u16 = 1 << 13;
+#[cfg(target_os = "linux")]
+const CAP_SPAWN_BLOCKED: u16 = 1 << 14;
 
 #[cfg(unix)]
 struct StatusPipe {
@@ -751,6 +1031,10 @@ struct UnixPlan {
     ipcns: bool,
     #[cfg(target_os = "linux")]
     no_new_privs: bool,
+    #[cfg(target_os = "linux")]
+    drop_capabilities: bool,
+    #[cfg(target_os = "linux")]
+    block_spawn: bool,
     #[cfg(target_os = "linux")]
     uid_map: std::ffi::CString,
     #[cfg(target_os = "linux")]
@@ -815,10 +1099,7 @@ fn build_unix_plan(policy: &SandboxPolicy) -> Option<(UnixPlan, StatusPipe)> {
         rlimit_nproc,
         core_dumps: policy.resources.core_dumps,
         #[cfg(target_os = "linux")]
-        netns: !(policy.net.outbound
-            && policy.net.inbound
-            && policy.net.dns
-            && policy.net.unix_socket),
+        netns: !policy.net.outbound,
         #[cfg(target_os = "linux")]
         ipcns: !(policy.ipc.shm
             && policy.ipc.semaphores
@@ -826,6 +1107,10 @@ fn build_unix_plan(policy: &SandboxPolicy) -> Option<(UnixPlan, StatusPipe)> {
             && policy.ipc.named_pipes),
         #[cfg(target_os = "linux")]
         no_new_privs: policy.privileges.no_new_privs,
+        #[cfg(target_os = "linux")]
+        drop_capabilities: policy.privileges.drop_capabilities,
+        #[cfg(target_os = "linux")]
+        block_spawn: !policy.process.allow_spawn,
         #[cfg(target_os = "linux")]
         uid_map,
         #[cfg(target_os = "linux")]
@@ -839,8 +1124,11 @@ fn build_unix_plan(policy: &SandboxPolicy) -> Option<(UnixPlan, StatusPipe)> {
             !policy.net.outbound,
         ),
         #[cfg(target_os = "linux")]
-        seccomp: if policy.syscalls.deny_dangerous {
-            Some(crate::seccomp::build_plan())
+        seccomp: if policy.syscalls.deny_dangerous || !policy.process.allow_spawn {
+            Some(crate::seccomp::build_plan(
+                policy.syscalls.deny_dangerous,
+                !policy.process.allow_spawn,
+            ))
         } else {
             None
         },
@@ -879,11 +1167,12 @@ fn apply_unix_plan(plan: &UnixPlan) -> std::io::Result<()> {
                 mask |= CAP_NO_NEW_PRIVS;
             }
         }
+        if plan.drop_capabilities && drop_all_linux_capabilities() {
+            mask |= CAP_DROP_CAPS;
+        }
     }
 
-    if apply_rlimits(plan) {
-        mask |= CAP_RLIMIT;
-    }
+    mask |= apply_rlimits(plan);
 
     #[cfg(target_os = "linux")]
     {
@@ -898,6 +1187,9 @@ fn apply_unix_plan(plan: &UnixPlan) -> std::io::Result<()> {
         if let Some(seccomp) = &plan.seccomp {
             if crate::seccomp::apply(seccomp).is_ok() {
                 mask |= CAP_SECCOMP;
+                if plan.block_spawn {
+                    mask |= CAP_SPAWN_BLOCKED;
+                }
             }
         }
     }
@@ -922,39 +1214,94 @@ fn apply_unix_plan(plan: &UnixPlan) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Apply every configured rlimit and report only the ones that really took
+/// effect.  A failure on one resource must not make another look enforced.
 #[cfg(unix)]
-fn apply_rlimits(plan: &UnixPlan) -> bool {
-    let mut applied = false;
-    let mut set = |resource, value: u64| {
+fn apply_rlimits(plan: &UnixPlan) -> u16 {
+    let mut applied: u16 = 0;
+    let mut set = |resource, value: u64, bit: u16| {
         let limit = libc::rlimit {
             rlim_cur: value as libc::rlim_t,
             rlim_max: value as libc::rlim_t,
         };
         if unsafe { libc::setrlimit(resource, &limit) } == 0 {
-            applied = true;
+            applied |= bit;
         }
     };
     // libc types the RLIMIT_* constants as u32 on Linux and i32 elsewhere;
     // cast to the setrlimit argument type so the same code compiles on both.
     if plan.rlimit_as > 0 {
-        set(libc::RLIMIT_AS as _, plan.rlimit_as);
+        set(libc::RLIMIT_AS as _, plan.rlimit_as, CAP_RLIMIT_AS);
     }
     if plan.rlimit_cpu > 0 {
-        set(libc::RLIMIT_CPU as _, plan.rlimit_cpu);
+        set(libc::RLIMIT_CPU as _, plan.rlimit_cpu, CAP_RLIMIT_CPU);
     }
     if plan.rlimit_nofile > 0 {
-        set(libc::RLIMIT_NOFILE as _, plan.rlimit_nofile);
+        set(libc::RLIMIT_NOFILE as _, plan.rlimit_nofile, CAP_RLIMIT_NOFILE);
     }
     if plan.rlimit_fsize > 0 {
-        set(libc::RLIMIT_FSIZE as _, plan.rlimit_fsize);
+        set(libc::RLIMIT_FSIZE as _, plan.rlimit_fsize, CAP_RLIMIT_FSIZE);
     }
     if plan.rlimit_nproc > 0 {
-        set(libc::RLIMIT_NPROC as _, plan.rlimit_nproc);
+        set(libc::RLIMIT_NPROC as _, plan.rlimit_nproc, CAP_RLIMIT_NPROC);
     }
     if !plan.core_dumps {
-        set(libc::RLIMIT_CORE as _,0);
+        // Best-effort: core dumps disabled, not surfaced as a headline cap.
+        let limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        unsafe { libc::setrlimit(libc::RLIMIT_CORE as _, &limit) };
     }
     applied
+}
+
+/// Linux: drop the capability bounding set and clear effective/permitted/
+/// inheritable capabilities so the child cannot reacquire privileges after
+/// exec (the Docker `--cap-drop=ALL` equivalent for our user namespace).
+#[cfg(target_os = "linux")]
+fn drop_all_linux_capabilities() -> bool {
+    use std::os::raw::c_int;
+    const PR_CAPBSET_DROP: c_int = 24;
+    const LINUX_CAPABILITY_VERSION_3: u32 = 0x2008_0522;
+
+    #[repr(C)]
+    struct CapHeader {
+        version: u32,
+        pid: c_int,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct CapData {
+        effective: u32,
+        permitted: u32,
+        inheritable: u32,
+    }
+
+    let mut ok = true;
+    for cap in 0..=63u32 {
+        let rc = unsafe { libc::prctl(PR_CAPBSET_DROP, cap as libc::c_ulong, 0, 0, 0) };
+        if rc != 0 {
+            let err = std::io::Error::last_os_error().raw_os_error();
+            if err == Some(libc::EINVAL) {
+                break;
+            }
+            if err == Some(libc::EPERM) {
+                ok = false;
+                break;
+            }
+        }
+    }
+    let mut header = CapHeader {
+        version: LINUX_CAPABILITY_VERSION_3,
+        pid: 0,
+    };
+    let data = [CapData::default(); 2];
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_capset,
+            &mut header as *mut CapHeader,
+            data.as_ptr() as *const CapData,
+        )
+    };
+    ok && rc == 0
 }
 
 #[cfg(target_os = "linux")]
@@ -1051,11 +1398,23 @@ fn build_macos_profile(policy: &SandboxPolicy) -> std::ffi::CString {
     let mut rules = String::from(
         "(version 1)\n\
          (deny default)\n\
-         (allow process-fork)\n\
+         (allow process-exec)\n\
          (allow signal (target self))\n\
          (allow sysctl-read)\n\
          (allow file-read-metadata)\n",
     );
+    if policy.process.allow_spawn {
+        rules.push_str("(allow process-fork)\n");
+    }
+    if policy.net.outbound {
+        rules.push_str("(allow network-outbound)\n(allow system-socket)\n");
+    }
+    if policy.net.inbound {
+        rules.push_str(
+            "(allow network-inbound (local ip \"*:*\"))\n\
+             (allow network-bind (local ip \"*:*\"))\n",
+        );
+    }
 
     if policy.fs.readonly_system {
         for path in [
@@ -1136,11 +1495,13 @@ fn caps_from_mask(mask: u16, policy: &SandboxPolicy) -> SandboxCapabilities {
     };
     caps.fs = mask & CAP_LANDLOCK_FS != 0;
     caps.net_outbound_block = mask & CAP_NETNS != 0 || mask & CAP_LANDLOCK_NET != 0;
-    caps.net_inbound_block = caps.net_outbound_block;
-    caps.process_limit = mask & CAP_RLIMIT != 0 && policy.process.max_processes > 0;
-    caps.memory_limit = mask & CAP_RLIMIT != 0 && policy.resources.memory_bytes > 0;
-    caps.cpu_limit = mask & CAP_RLIMIT != 0 && policy.resources.cpu_seconds > 0;
-    caps.privilege_restriction = mask & CAP_NO_NEW_PRIVS != 0;
+    caps.net_inbound_block = mask & CAP_NETNS != 0;
+    caps.process_limit = mask & CAP_RLIMIT_NPROC != 0 && policy.process.max_processes > 0;
+    caps.process_spawn_blocked = mask & CAP_SPAWN_BLOCKED != 0;
+    caps.memory_limit = mask & CAP_RLIMIT_AS != 0 && policy.resources.memory_bytes > 0;
+    caps.cpu_limit = mask & CAP_RLIMIT_CPU != 0 && policy.resources.cpu_seconds > 0;
+    caps.privilege_restriction =
+        mask & CAP_NO_NEW_PRIVS != 0 || mask & CAP_DROP_CAPS != 0;
     caps.ipc_isolation = mask & CAP_IPCNS != 0;
     caps.device_isolation = caps.fs;
     caps.ui_isolation = caps.fs;
@@ -1161,8 +1522,14 @@ fn caps_from_mask(mask: u16, policy: &SandboxPolicy) -> SandboxCapabilities {
     if mask & CAP_SECCOMP != 0 {
         caps.mechanisms.push("seccomp".to_string());
     }
-    if mask & CAP_RLIMIT != 0 {
+    if mask & (CAP_RLIMIT_AS | CAP_RLIMIT_CPU | CAP_RLIMIT_NOFILE | CAP_RLIMIT_FSIZE | CAP_RLIMIT_NPROC) != 0 {
         caps.mechanisms.push("rlimit".to_string());
+    }
+    if mask & CAP_DROP_CAPS != 0 {
+        caps.mechanisms.push("cap_drop".to_string());
+    }
+    if mask & CAP_SPAWN_BLOCKED != 0 {
+        caps.mechanisms.push("seccomp_spawn".to_string());
     }
     caps.with_env(policy)
 }
@@ -1179,11 +1546,11 @@ fn caps_from_mask(mask: u16, policy: &SandboxPolicy) -> SandboxCapabilities {
         ..SandboxCapabilities::default()
     };
     caps.fs = active;
-    caps.net_outbound_block = active;
-    caps.net_inbound_block = active;
-    caps.process_limit = mask & CAP_RLIMIT != 0 && policy.process.max_processes > 0;
-    caps.memory_limit = mask & CAP_RLIMIT != 0 && policy.resources.memory_bytes > 0;
-    caps.cpu_limit = mask & CAP_RLIMIT != 0 && policy.resources.cpu_seconds > 0;
+    caps.net_outbound_block = active && !policy.net.outbound;
+    caps.net_inbound_block = active && !policy.net.inbound;
+    caps.process_limit = mask & CAP_RLIMIT_NPROC != 0 && policy.process.max_processes > 0;
+    caps.memory_limit = mask & CAP_RLIMIT_AS != 0 && policy.resources.memory_bytes > 0;
+    caps.cpu_limit = mask & CAP_RLIMIT_CPU != 0 && policy.resources.cpu_seconds > 0;
     caps.privilege_restriction = active;
     caps.ipc_isolation = active;
     caps.device_isolation = active;
@@ -1193,7 +1560,7 @@ fn caps_from_mask(mask: u16, policy: &SandboxPolicy) -> SandboxCapabilities {
     if active {
         caps.mechanisms.push("sandbox_init".to_string());
     }
-    if mask & CAP_RLIMIT != 0 {
+    if mask & (CAP_RLIMIT_AS | CAP_RLIMIT_CPU | CAP_RLIMIT_NOFILE | CAP_RLIMIT_FSIZE | CAP_RLIMIT_NPROC) != 0 {
         caps.mechanisms.push("rlimit".to_string());
     }
     caps.with_env(policy)
@@ -1616,30 +1983,34 @@ mod win {
         CloseHandle, GetLastError, LocalFree, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT,
     };
     use windows_sys::Win32::Security::Authorization::{
-        GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW, EXPLICIT_ACCESS_W,
-        GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN,
+        GetEffectiveRightsFromAclW, GetNamedSecurityInfoW, SetEntriesInAclW,
+        SetNamedSecurityInfoW, EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE,
+        SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
     };
     use windows_sys::Win32::Security::Isolation::{
         CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
     };
     use windows_sys::Win32::Security::{
-        ACL, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES,
-        SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+        ACL, CreateWellKnownSid, DeriveCapabilitySidsFromName, PSECURITY_DESCRIPTOR, PSID,
+        SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES,
+        SUB_CONTAINERS_AND_OBJECTS_INHERIT, WELL_KNOWN_SID_TYPE, WinBuiltinUsersSid, WinWorldSid,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_TRAVERSE,
     };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject,
-        JOBOBJECT_BASIC_UI_RESTRICTIONS, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
-        JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOB_OBJECT_LIMIT_PROCESS_TIME,
-        JOB_OBJECT_UILIMIT_DESKTOP, JOB_OBJECT_UILIMIT_DISPLAYSETTINGS,
-        JOB_OBJECT_UILIMIT_EXITWINDOWS, JOB_OBJECT_UILIMIT_GLOBALATOMS,
-        JOB_OBJECT_UILIMIT_HANDLES, JOB_OBJECT_UILIMIT_READCLIPBOARD,
-        JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS, JOB_OBJECT_UILIMIT_WRITECLIPBOARD,
-        JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation,
+        JOBOBJECT_BASIC_UI_RESTRICTIONS, JOBOBJECT_CPU_RATE_CONTROL_INFORMATION,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_CPU_RATE_CONTROL_ENABLE,
+        JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+        JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_JOB_MEMORY,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+        JOB_OBJECT_LIMIT_PROCESS_TIME, JOB_OBJECT_UILIMIT_DESKTOP,
+        JOB_OBJECT_UILIMIT_DISPLAYSETTINGS, JOB_OBJECT_UILIMIT_EXITWINDOWS,
+        JOB_OBJECT_UILIMIT_GLOBALATOMS, JOB_OBJECT_UILIMIT_HANDLES,
+        JOB_OBJECT_UILIMIT_READCLIPBOARD, JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS,
+        JOB_OBJECT_UILIMIT_WRITECLIPBOARD, JobObjectBasicUIRestrictions,
+        JobObjectCpuRateControlInformation, JobObjectExtendedLimitInformation,
     };
     use windows_sys::Win32::System::Pipes::CreatePipe;
     use windows_sys::Win32::System::Threading::{
@@ -1834,6 +2205,77 @@ mod win {
             guard.insert(name, sid_value);
         }
         Some(sid_value)
+    }
+
+    /// Shared read-only capability SID for runtime/library roots (Python
+    /// prefix, stdlib, harness/core trees).  Every plugin AppContainer keeps
+    /// its own profile SID for its private write root, while this capability
+    /// is granted read access to the shared runtime roots once per process
+    /// instead of re-propagating inherited ACLs over tens of thousands of
+    /// files for every distinct plugin SID.
+    fn derive_capability_sid(name: &str) -> Option<isize> {
+        let name_w = wide(name);
+        let mut group_sids: *mut PSID = std::ptr::null_mut();
+        let mut group_count: u32 = 0;
+        let mut capability_sids: *mut PSID = std::ptr::null_mut();
+        let mut capability_count: u32 = 0;
+        let ok = unsafe {
+            DeriveCapabilitySidsFromName(
+                name_w.as_ptr(),
+                &mut group_sids,
+                &mut group_count,
+                &mut capability_sids,
+                &mut capability_count,
+            )
+        };
+        if ok == 0 || capability_count == 0 || capability_sids.is_null() {
+            return None;
+        }
+        let sid = unsafe { *capability_sids } as isize;
+        if sid == 0 {
+            None
+        } else {
+            Some(sid)
+        }
+    }
+
+    fn network_capability_sid(name: &str) -> Option<isize> {
+        static INTERNET: OnceLock<Option<isize>> = OnceLock::new();
+        static PRIVATE: OnceLock<Option<isize>> = OnceLock::new();
+        match name {
+            "internetClient" => *INTERNET.get_or_init(|| derive_capability_sid(name)),
+            "privateNetworkClientServer" => *PRIVATE.get_or_init(|| derive_capability_sid(name)),
+            other => derive_capability_sid(other),
+        }
+    }
+
+    fn read_capability_sid() -> Option<isize> {
+        static CAP: OnceLock<Option<isize>> = OnceLock::new();
+        *CAP.get_or_init(|| {
+            let name_w = wide("EncreAgent.PluginRuntimeRead");
+            let mut group_sids: *mut PSID = std::ptr::null_mut();
+            let mut group_count: u32 = 0;
+            let mut capability_sids: *mut PSID = std::ptr::null_mut();
+            let mut capability_count: u32 = 0;
+            let ok = unsafe {
+                DeriveCapabilitySidsFromName(
+                    name_w.as_ptr(),
+                    &mut group_sids,
+                    &mut group_count,
+                    &mut capability_sids,
+                    &mut capability_count,
+                )
+            };
+            if ok == 0 || capability_count == 0 || capability_sids.is_null() {
+                return None;
+            }
+            let sid = unsafe { *capability_sids } as isize;
+            if sid == 0 {
+                None
+            } else {
+                Some(sid)
+            }
+        })
     }
 
     pub fn probe_appcontainer() -> bool {
@@ -2152,7 +2594,13 @@ mod win {
         }
     }
 
-    fn grant_acl(policy: &SandboxPolicy, sid: PSID) -> Result<(), String> {
+    fn grant_acl(policy: &SandboxPolicy, sid: PSID, read_sid: PSID) -> Result<(), String> {
+        static READ_ACL_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        let _read_guard = if read_sid != sid {
+            READ_ACL_LOCK.get_or_init(|| Mutex::new(())).lock().ok()
+        } else {
+            None
+        };
         let read_access = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE | FILE_TRAVERSE;
         let write_access = FILE_GENERIC_READ
             | FILE_GENERIC_WRITE
@@ -2161,10 +2609,30 @@ mod win {
 
         // Extra read roots are best-effort: a policy carries interpreter
         // prefixes and plugin grants the user cannot re-DACL, and losing one
-        // of them only hides that path from the child.
+        // of them only hides that path from the child.  Nested read roots are
+        // skipped because the parent's inherited ACE already covers them.
+        let mut read_roots: Vec<&String> = Vec::new();
         for path in &policy.fs.read_paths {
-            let _ = grant_ancestors(path, sid);
-            grant_path(path, sid, read_access, true);
+            if path.is_empty() || !std::path::Path::new(path).exists() {
+                continue;
+            }
+            let normalized = path.trim_end_matches(['\\', '/']).to_lowercase();
+            let covered = policy.fs.read_paths.iter().any(|other| {
+                if other == path || other.is_empty() {
+                    return false;
+                }
+                let other_norm = other.trim_end_matches(['\\', '/']).to_lowercase();
+                normalized.len() > other_norm.len()
+                    && normalized.starts_with(&other_norm)
+                    && normalized[other_norm.len()..].starts_with(['\\', '/'])
+            });
+            if !covered {
+                read_roots.push(path);
+            }
+        }
+        for path in read_roots {
+            let _ = grant_ancestors(path, read_sid);
+            grant_path(path, read_sid, read_access, true);
         }
 
         // The kernel already hands every AppContainer child a private scratch
@@ -2198,7 +2666,11 @@ mod win {
             match grant_ancestors(path, sid) {
                 Ok(()) => {}
                 Err(reason) if is_root => return Err(reason),
-                Err(_) => continue,
+                // A user-owned extra root can still be granted when an
+                // ancestor (e.g. C:\Users) refuses a DACL edit: the child
+                // only needs the ACE on the root itself, and traverse on the
+                // ancestors is already permitted by the inherited system ACL.
+                Err(_) => {}
             }
             if !grant_path(path, sid, write_access, true) && is_root {
                 return Err(format!(
@@ -2223,10 +2695,11 @@ mod win {
     /// non-elevated owner cannot rewrite its DACL (and PowerShell works
     /// without it).
     ///
-    /// Fails with the first ancestor that could not be granted.  An
-    /// unelevated user cannot re-DACL ``C:\\Users``, so a workspace inside
-    /// the user profile always reports here and degrades instead of
-    /// pretending to be confined.
+    /// An ancestor the current user cannot re-DACL (``C:\Users``) is accepted
+    /// only when its existing DACL already grants read/execute to the
+    /// container SID or to a group the AppContainer token carries (Everyone /
+    /// built-in Users).  Otherwise the spawn fails closed instead of launching
+    /// a shell whose working directory would silently reset to the drive root.
     fn grant_ancestors(path: &str, sid: PSID) -> Result<(), String> {
         let ancestors: Vec<String> = std::path::Path::new(path)
             .ancestors()
@@ -2235,29 +2708,129 @@ mod win {
             .filter_map(|p| p.to_str().map(|s| s.to_string()))
             .collect();
         for ancestor in ancestors {
-            if !grant_path(&ancestor, sid, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, false) {
-                return Err(format!(
-                    "cannot grant traverse on ancestor {ancestor} for AppContainer root {path} \
-                     (the current user cannot change that directory's DACL)"
-                ));
+            if grant_path(&ancestor, sid, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, false) {
+                continue;
             }
+            if ancestor_already_traversable(&ancestor, sid) {
+                continue;
+            }
+            return Err(format!(
+                "cannot grant traverse on ancestor {ancestor} for AppContainer root {path} \
+                 (the current user cannot change that directory's DACL)"
+            ));
         }
         Ok(())
     }
 
-    fn create_job(policy: &SandboxPolicy, process: HANDLE) -> isize {
+    /// Well-known SID bytes for an AppContainer token group check.
+    fn well_known_sid(kind: WELL_KNOWN_SID_TYPE) -> Option<Vec<u8>> {
+        let mut buf = vec![0u8; SECURITY_MAX_SID_SIZE as usize];
+        let mut size = SECURITY_MAX_SID_SIZE;
+        let ok = unsafe {
+            CreateWellKnownSid(
+                kind,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr() as PSID,
+                &mut size,
+            )
+        };
+        if ok == 0 {
+            None
+        } else {
+            Some(buf)
+        }
+    }
+
+    /// Access mask the DACL grants to one trustee SID.
+    fn sid_effective_rights(dacl: *const ACL, sid: PSID) -> u32 {
+        let mut trustee: TRUSTEE_W = unsafe { std::mem::zeroed() };
+        trustee.TrusteeForm = TRUSTEE_IS_SID;
+        trustee.TrusteeType = TRUSTEE_IS_UNKNOWN;
+        trustee.ptstrName = sid as *mut u16;
+        let mut rights: u32 = 0;
+        let rc = unsafe { GetEffectiveRightsFromAclW(dacl, &trustee, &mut rights) };
+        if rc == 0 {
+            rights
+        } else {
+            0
+        }
+    }
+
+    /// Whether *path*'s existing DACL already grants the container read/traverse.
+    fn ancestor_already_traversable(path: &str, sid: PSID) -> bool {
+        use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+        let path_w = wide(path);
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        let rc = unsafe {
+            GetNamedSecurityInfoW(
+                path_w.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut dacl,
+                std::ptr::null_mut(),
+                &mut descriptor,
+            )
+        };
+        if rc != 0 || dacl.is_null() {
+            if !descriptor.is_null() {
+                unsafe {
+                    LocalFree(descriptor as *mut c_void);
+                }
+            }
+            return false;
+        }
+        let needed = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+        let mut ok = (sid_effective_rights(dacl, sid) & needed) == needed;
+        if !ok {
+            for kind in [WinWorldSid, WinBuiltinUsersSid] {
+                let Some(wsid) = well_known_sid(kind) else {
+                    continue;
+                };
+                if (sid_effective_rights(dacl, wsid.as_ptr() as PSID) & needed) == needed {
+                    ok = true;
+                    break;
+                }
+            }
+        }
+        unsafe {
+            LocalFree(descriptor as *mut c_void);
+        }
+        ok
+    }
+
+    #[derive(Default, Clone, Copy)]
+    struct JobApplied {
+        handle: isize,
+        process_limit: bool,
+        memory_limit: bool,
+        cpu_limit: bool,
+        ui_isolation: bool,
+    }
+
+    fn create_job(policy: &SandboxPolicy, process: HANDLE) -> JobApplied {
         unsafe {
             let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
             if job.is_null() {
-                return 0;
+                return JobApplied::default();
             }
 
             let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
             let mut flags = JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION
                 | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            if policy.process.max_processes > 0 {
+            // `allow_spawn=false` caps the job at the current process only:
+            // ActiveProcessLimit counts this process, so any CreateProcess
+            // from inside fails until the job closes.
+            let active_limit = if !policy.process.allow_spawn {
+                1
+            } else {
+                policy.process.max_processes
+            };
+            if active_limit > 0 {
                 flags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
-                info.BasicLimitInformation.ActiveProcessLimit = policy.process.max_processes;
+                info.BasicLimitInformation.ActiveProcessLimit = active_limit;
             }
             if policy.resources.memory_bytes > 0 {
                 flags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_JOB_MEMORY;
@@ -2271,13 +2844,34 @@ mod win {
             }
             info.BasicLimitInformation.LimitFlags = flags;
 
-            SetInformationJobObject(
+            let extended_ok = SetInformationJobObject(
                 job,
                 JobObjectExtendedLimitInformation,
                 &info as *const _ as *const c_void,
                 std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            );
+            ) != 0;
+            if !policy.process.allow_spawn && !extended_ok {
+                // Fail closed: without the active-process cap the spawn
+                // restriction could not be enforced.
+                CloseHandle(job);
+                return JobApplied::default();
+            }
 
+            let mut cpu_rate_ok = false;
+            if policy.resources.cpu_rate > 0 {
+                let mut cpu: JOBOBJECT_CPU_RATE_CONTROL_INFORMATION = std::mem::zeroed();
+                cpu.ControlFlags =
+                    JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP;
+                cpu.Anonymous.CpuRate = policy.resources.cpu_rate.clamp(1, 10_000) as u32;
+                cpu_rate_ok = SetInformationJobObject(
+                    job,
+                    JobObjectCpuRateControlInformation,
+                    &cpu as *const _ as *const c_void,
+                    std::mem::size_of::<JOBOBJECT_CPU_RATE_CONTROL_INFORMATION>() as u32,
+                ) != 0;
+            }
+
+            let mut ui_ok = false;
             if !policy.ui.clipboard || !policy.ui.desktop {
                 let mut ui: JOBOBJECT_BASIC_UI_RESTRICTIONS = std::mem::zeroed();
                 ui.UIRestrictionsClass = JOB_OBJECT_UILIMIT_HANDLES
@@ -2288,19 +2882,26 @@ mod win {
                     | JOB_OBJECT_UILIMIT_GLOBALATOMS
                     | JOB_OBJECT_UILIMIT_DESKTOP
                     | JOB_OBJECT_UILIMIT_EXITWINDOWS;
-                SetInformationJobObject(
+                ui_ok = SetInformationJobObject(
                     job,
                     JobObjectBasicUIRestrictions,
                     &ui as *const _ as *const c_void,
                     std::mem::size_of::<JOBOBJECT_BASIC_UI_RESTRICTIONS>() as u32,
-                );
+                ) != 0;
             }
 
             if AssignProcessToJobObject(job, process) == 0 {
                 CloseHandle(job);
-                return 0;
+                return JobApplied::default();
             }
-            job as isize
+            JobApplied {
+                handle: job as isize,
+                process_limit: extended_ok && active_limit > 0,
+                memory_limit: extended_ok && policy.resources.memory_bytes > 0,
+                cpu_limit: (extended_ok && policy.resources.cpu_seconds > 0)
+                    || (cpu_rate_ok && policy.resources.cpu_rate > 0),
+                ui_isolation: ui_ok,
+            }
         }
     }
 
@@ -2405,6 +3006,8 @@ mod win {
             .unwrap_or_default();
 
         let mut app_sid: PSID = std::ptr::null_mut();
+        let shared_read_sid = read_capability_sid().unwrap_or(0);
+        let shared_read_psid = shared_read_sid as PSID;
         if !workspace_key.is_empty() {
             let Some(sid) = appcontainer_sid(&workspace_key) else {
                 return Err(format!(
@@ -2412,7 +3015,12 @@ mod win {
                 ));
             };
             app_sid = sid as PSID;
-            if let Err(reason) = grant_acl(policy, app_sid) {
+            let read_sid = if shared_read_psid.is_null() {
+                app_sid
+            } else {
+                shared_read_psid
+            };
+            if let Err(reason) = grant_acl(policy, app_sid, read_sid) {
                 return Err(reason);
             }
             grant_desktop_access(app_sid);
@@ -2445,10 +3053,39 @@ mod win {
             mitigation &= !MITIGATION_EXTENSION_POINT_DISABLE;
         }
 
+        let use_read_capability =
+            !app_sid.is_null() && shared_read_sid != 0 && shared_read_sid != app_sid as isize;
+        let mut capability_entries: Vec<SID_AND_ATTRIBUTES> = Vec::new();
+        if use_read_capability {
+            capability_entries.push(SID_AND_ATTRIBUTES {
+                Sid: shared_read_psid,
+                Attributes: 0x0000_0004, // SE_GROUP_ENABLED
+            });
+        }
+        if !app_sid.is_null() && policy.net.outbound {
+            if let Some(sid) = network_capability_sid("internetClient") {
+                capability_entries.push(SID_AND_ATTRIBUTES {
+                    Sid: sid as PSID,
+                    Attributes: 0x0000_0004,
+                });
+            }
+        }
+        if !app_sid.is_null() && policy.net.inbound {
+            if let Some(sid) = network_capability_sid("privateNetworkClientServer") {
+                capability_entries.push(SID_AND_ATTRIBUTES {
+                    Sid: sid as PSID,
+                    Attributes: 0x0000_0004,
+                });
+            }
+        }
         let capabilities = SECURITY_CAPABILITIES {
             AppContainerSid: app_sid,
-            Capabilities: std::ptr::null_mut(),
-            CapabilityCount: 0,
+            Capabilities: if capability_entries.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                capability_entries.as_mut_ptr()
+            },
+            CapabilityCount: capability_entries.len() as u32,
             Reserved: 0,
         };
         let handle_list: [HANDLE; 3] = [
@@ -2595,7 +3232,19 @@ mod win {
             ));
         }
 
-        let job_handle = create_job(policy, process_info.hProcess);
+        let job = create_job(policy, process_info.hProcess);
+        if !policy.process.allow_spawn && job.handle == 0 {
+            unsafe {
+                TerminateProcess(process_info.hProcess, 1);
+                CloseHandle(process_info.hThread);
+                CloseHandle(process_info.hProcess);
+            }
+            pipes.close_child_ends();
+            return Err(
+                "Sandbox Job Object unavailable: refusing to run process without spawn restriction"
+                    .to_string(),
+            );
+        }
         unsafe {
             ResumeThread(process_info.hThread);
             CloseHandle(process_info.hThread);
@@ -2610,13 +3259,17 @@ mod win {
         std::mem::forget(pipes);
 
         let mut caps = no_capabilities(policy);
-        caps.process_limit = job_handle != 0 && policy.process.max_processes > 0;
-        caps.memory_limit = job_handle != 0 && policy.resources.memory_bytes > 0;
-        caps.cpu_limit = job_handle != 0 && policy.resources.cpu_seconds > 0;
-        caps.ui_isolation = job_handle != 0;
+        caps.process_limit = job.process_limit;
+        caps.process_spawn_blocked = job.process_limit && !policy.process.allow_spawn;
+        caps.memory_limit = job.memory_limit;
+        caps.cpu_limit = job.cpu_limit;
+        caps.ui_isolation = job.ui_isolation;
         caps.syscall_filter = mitigation_ok;
-        if job_handle != 0 {
+        if job.handle != 0 {
             caps.mechanisms.push("job_object".to_string());
+            if caps.process_spawn_blocked {
+                caps.mechanisms.push("job_spawn_block".to_string());
+            }
         }
         if mitigation_ok {
             caps.mechanisms.push("mitigation_policy".to_string());
@@ -2624,14 +3277,14 @@ mod win {
         if !app_sid.is_null() {
             caps.isolation = "appcontainer".to_string();
             caps.fs = true;
-            caps.net_outbound_block = true;
-            caps.net_inbound_block = true;
+            caps.net_outbound_block = !policy.net.outbound;
+            caps.net_inbound_block = !policy.net.inbound;
             caps.privilege_restriction = true;
             caps.ipc_isolation = true;
             caps.device_isolation = true;
             caps.persistence_blocked = true;
             caps.mechanisms.push("appcontainer".to_string());
-        } else if job_handle != 0 {
+        } else if job.handle != 0 {
             caps.isolation = "job_object".to_string();
         }
 
@@ -2641,7 +3294,7 @@ mod win {
             stdin: Some(stdin),
             stdout: Some(stdout),
             stderr: Some(stderr),
-            job_handle,
+            job_handle: job.handle,
         });
 
         let stdin = child.take_stdin();

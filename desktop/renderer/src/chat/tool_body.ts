@@ -47,6 +47,7 @@ import { t } from "../features/i18n.js";
 import { renderDiffHtml } from "./diff_render.js";
 import { escapeHtml } from "./chat_markdown.js";
 import { tryParseJson } from "../core/json.js";
+import { stripToolResultEnvelopes } from "../core/tool_result_display.js";
 
 export const TOOL_BODY_SLOT = "chat.tool.body";
 
@@ -123,7 +124,8 @@ export function renderToolBody(ctx: ToolBodyContext, kind: ToolBodyKind): string
   const spec = resolveToolBody(ctx, kind);
   if (!spec) return "";
   try {
-    return spec.render(ctx.result, ctx) ?? "";
+    const clean = stripToolResultEnvelopes(ctx.result);
+    return spec.render(clean, { ...ctx, result: clean }) ?? "";
   } catch {
     return "";
   }
@@ -225,7 +227,7 @@ const _ENVELOPE_PAYLOAD_KEYS = ["result", "output", "content", "message", "data"
  * `database`) is left alone and keeps rendering as its own JSON.
  */
 export function parseExecutionEnvelope(result: string): Record<string, unknown> | null {
-  const trimmed = (result || "").trim();
+  const trimmed = stripToolResultEnvelopes(result || "").trim();
   if (!trimmed.includes("{")) return null;
   const candidates: string[] = [];
   if (trimmed.startsWith("{")) {

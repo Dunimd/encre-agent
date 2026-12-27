@@ -116,6 +116,17 @@ export interface DockSpec {
   emptyText?: () => string;
   /** Keep the square visible even with zero rows (reserved docks). */
   alwaysVisible?: boolean;
+  /** Panel-only dock: no square and no pending sources.  The host owns the
+   *  panel element (or lets the dock create an empty one) and opens/closes it
+   *  through `setDockOpen`/`toggleDock`; it shares the dock layer, the
+   *  `.dock-panel` surface and mutual exclusion with the queue panel. */
+  panelOnly?: boolean;
+  /** Existing element adopted as a panel-only dock's panel (moved into the
+   *  dock layer on registration).  Ignored by square/source docks. */
+  panelElement?: HTMLElement;
+  /** Panel-only dock: fires when the panel opens or closes, including a close
+   *  caused by another dock taking the selection. */
+  onPanelToggle?(open: boolean): void;
   /** Mode dock branch: no square/panel.  It owns the persistent bar and the
    *  MSM run-state machine.  Queue docks keep the square+panel branch. */
   modeDock?: boolean;
@@ -263,6 +274,71 @@ let contentEl: HTMLElement | null = null;
  */
 let selectedDockId: string | null = null;
 
+/** Wrap a dock panel's children in the inner content column.  The outer
+ *  `.dock-panel` height is animated from this inner element's real height by
+ *  the shared height transition (design-system.css), so no child needs to
+ *  know how the fold works. */
+function wrapDockPanel(panel: HTMLElement): void {
+  const first = panel.firstElementChild;
+  if (first && first.classList.contains("dock-panel-inner")) return;
+  const inner = document.createElement("div");
+  inner.className = "dock-panel-inner";
+  while (panel.firstChild) inner.appendChild(panel.firstChild);
+  panel.appendChild(inner);
+}
+
+/** One ResizeObserver per dock panel, observing the inner content height. */
+const panelHeightObservers = new WeakMap<HTMLElement, ResizeObserver>();
+
+function reducedMotion(): boolean {
+  return typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/** Drive a dock panel's outer height from its inner content.  This is the ONE
+ *  path for open, close, page switches, empty states and async/content-driven
+ *  resizes: the height change always rides the shared `--motion-collapse`
+ *  height transition (same source as the expanded composer), never a snap. */
+function syncDockPanelHeight(panel: HTMLElement, contentUpdate = false): void {
+  const inner = panel.querySelector<HTMLElement>(":scope > .dock-panel-inner");
+  if (!inner) return;
+  // Ancestor hidden (e.g. Firmiana mode hides docks): inner reports 0, which
+  // must not overwrite the real expanded/collapsed height.
+  if (panel.getClientRects().length === 0) return;
+  const open = !panel.classList.contains("hidden");
+  // Border-box outer height: inner content height + padding + border box
+  // chrome, so the last row is never clipped by the card frame.
+  const cs = getComputedStyle(panel);
+  const padding = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+  const border = Math.max(0, panel.offsetHeight - panel.clientHeight);
+  const chrome = border + padding;
+  const target = open ? Math.round(inner.getBoundingClientRect().height) + chrome : 0;
+  // The More panel keeps its open/close glide, but content-driven height
+  // changes while it is already open (page swaps, streamed rows, filtering)
+  // snap to the new size instead of animating down/up through intermediate
+  // frames — sub-pages are content swaps, not a collapse-and-reopen motion.
+  const snap = reducedMotion() || (contentUpdate && panel.id === "mention-dropdown" && open);
+  if (snap) {
+    panel.classList.add("ea-fold-no-anim");
+    panel.style.height = `${target}px`;
+    void panel.offsetHeight;
+    panel.classList.remove("ea-fold-no-anim");
+    return;
+  }
+  panel.style.height = `${target}px`;
+}
+
+/** Observe a panel's inner content so any content-driven height change
+ *  (sub-page swap, empty state, streamed rows) glides through the same fold. */
+function observeDockPanel(panel: HTMLElement): void {
+  const inner = panel.querySelector<HTMLElement>(":scope > .dock-panel-inner");
+  if (!inner || panelHeightObservers.has(panel)) return;
+  panel.style.height = "0px";
+  const ro = new ResizeObserver(() => syncDockPanelHeight(panel, true));
+  ro.observe(inner);
+  panelHeightObservers.set(panel, ro);
+}
+
 /** Create one dock: square + hidden panel.  Every dock (queue, mode, plugin
  *  sources) uses this exact container; there is no bespoke mode bar.  Safe
  *  to re-call with the same id. */
@@ -277,6 +353,20 @@ export function registerDock(spec: DockSpec): void {
     queuedSources.delete(spec.id);
   } else {
     dockSources.set(spec.id, []);
+  }
+
+  // Panel-only branch: an externally driven card in the dock layer, with no
+  // square and no pending sources (the "+" More panel reuses the dock surface
+  // this way instead of owning a second popup implementation).
+  if (spec.panelOnly) {
+    const panel = spec.panelElement ?? document.createElement("div");
+    panel.classList.add("dock-panel", "hidden");
+    panel.dataset.dock = spec.id;
+    wrapDockPanel(panel);
+    layer.appendChild(panel);
+    observeDockPanel(panel);
+    renderDock(spec.id);
+    return;
   }
 
   // Two branches of the SAME dock system:
@@ -372,10 +462,12 @@ export function registerDock(spec: DockSpec): void {
   panel.className = "dock-panel hidden";
   panel.dataset.dock = spec.id;
   panel.innerHTML = `
-      <div class="dock-panel-body"></div>
-      <div class="dock-panel-foot">
-        <div class="dock-source-wrap hidden"></div>
-        <span class="dock-panel-status"></span>
+      <div class="dock-panel-inner">
+        <div class="dock-panel-body"></div>
+        <div class="dock-panel-foot">
+          <div class="dock-source-wrap hidden"></div>
+          <span class="dock-panel-status"></span>
+        </div>
       </div>`;
 
   const square = document.createElement("button");
@@ -394,6 +486,7 @@ export function registerDock(spec: DockSpec): void {
   // NOT touched by this module: while a mode is active it keeps showing the
   // mode content, and with no mode it stays blank.
   layer.appendChild(panel);
+  observeDockPanel(panel);
 
   lucideIcons(square);
   renderDock(spec.id);
@@ -435,6 +528,16 @@ export function unregisterDockSource(dockId: string, sourceId: string): void {
  *  open (mutual exclusion) — or collapse back to the square. */
 export function toggleDock(dockId: string): void {
   selectedDockId = selectedDockId === dockId ? null : dockId;
+  refreshDocks();
+}
+
+/** Explicit open/close for hosts that drive a panel (the "+" More panel uses
+ *  this from its button, outside clicks and slash-command state). Mutual
+ *  exclusion with the square docks still goes through `selectedDockId`. */
+export function setDockOpen(dockId: string, open: boolean): void {
+  const next = open ? dockId : selectedDockId === dockId ? null : selectedDockId;
+  if (next === selectedDockId) return;
+  selectedDockId = next;
   refreshDocks();
 }
 
@@ -631,9 +734,13 @@ function updateBarVisibility(): void {
   if (!row || !contentEl) return;
   const anySw = !!row.querySelector<HTMLElement>(".dock-switchers .dock-sw:not(.hidden)");
   const modeBarVisible = !!row.querySelector<HTMLElement>(".dock-mode-bar:not(.hidden)");
+  // A panel-only dock has no square and no content in the bar: selecting it
+  // must not materialise an empty bar above the composer.
+  const selectedBarDock =
+    !!selectedDockId && !!docks.find((d) => d.id === selectedDockId && !d.panelOnly);
   row.classList.toggle(
     "bar-hidden",
-    !anySw && !modeBarVisible && !selectedDockId,
+    !anySw && !modeBarVisible && !selectedBarDock,
   );
   // The selected-state highlight only exists when there is an actual choice:
   // with a single visible switcher every glyph is just an icon.
@@ -644,6 +751,17 @@ function updateBarVisibility(): void {
 function renderDock(dockId: string): void {
   const dock = docks.find((d) => d.id === dockId);
   if (!dock) return;
+  if (dock.panelOnly) {
+    const panel = layer?.querySelector<HTMLElement>(`.dock-panel[data-dock="${dockId}"]`);
+    if (!panel) return;
+    const open = selectedDockId === dockId;
+    const wasOpen = !panel.classList.contains("hidden");
+    panel.classList.toggle("hidden", !open);
+    syncDockPanelHeight(panel);
+    if (open !== wasOpen) dock.onPanelToggle?.(open);
+    updateBarVisibility();
+    return;
+  }
   if (dock.modeDock) {
     renderModeDock(dock);
     return;
@@ -676,6 +794,7 @@ function renderDock(dockId: string): void {
   sw.setAttribute("aria-expanded", String(selected));
   // Panel above the bar: open exactly while this dock is selected.
   panel.classList.toggle("hidden", !selected);
+  syncDockPanelHeight(panel);
   // The status/source foot row is only meaningful when there are several
   // live sources to switch between; with one source it is pure noise, so it
   // is removed outright.

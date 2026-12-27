@@ -41,7 +41,7 @@ import { Dialog } from "../ui/dialog.js";
 import type { ConnectorAuthConfigStage } from "../ui/connector_auth.js";
 import { openConnectorAuth } from "../ui/connector_auth.js";
 import { registerSurface, unregisterSurface } from "../core/scope.js";
-import { findPluginByProvide, pluginProvides, pluginProviderReady } from "../core/plugin_info.js";
+import { findPluginByProvide, mcpServerEditable, pluginAgentsCatalog, pluginContributionReady, pluginSkillsCatalog } from "../core/plugin_info.js";
 import { createPanelEditorGuard, mountPanelEditor, serializePanelEditorControls, type PanelEditorOptions } from "../ui/panel_editor.js";
 import {
   showAdapterConfigDialogImpl,
@@ -133,14 +133,12 @@ import { t, initLocale, type Locale } from "../features/i18n.js";
 import { removeAnimated } from "../ui/animate.js";
 import { openPluginAddEditor, type PluginAddType } from "../features/plugin_add.js";
 import { EALoader } from "../features/ealoader.js";
-import { applyServerCommands } from "../ui/slash-commands.js";
 import { renderMarkdown } from "../chat/chat.js";
 import { handleMarkdownContentClick } from "../chat/chat_markdown.js";
-import { mcpMarkHtml } from "../ui/icons.js";
 import { iconButton } from "../ui/icon-button.js";
 import { formatShortcut } from "../ui/shortcut-display.js";
 import { initSettingsDomEvents } from "./events_bind.js";
-import { renderModelImpl, renderGatewayImpl } from "./model-panels.js";
+import { renderModelImpl, renderGatewayImpl, connectorHeaderHtml, connectorCardHtml } from "./model-panels.js";
 import {
   modeHintImpl,
   openDevicePermissionsEditorImpl,
@@ -158,6 +156,7 @@ import {
   escImpl,
   _maxTokensDefaultImpl,
 } from "./general.js";
+import { renderSshImpl } from "./ssh.js";
 import { renderAccountImpl } from "./account.js";
 import { renderPersonalizationImpl, applyInterfaceSizeImpl } from "./personalization.js";
 import { renderDropdownImpl, bindDropdownImpl, type DropdownOption, type DropdownVariant } from "../ui/dropdown.js";
@@ -167,6 +166,7 @@ import { modelProviderDisplayNameImpl } from "../app-model-selector.js";
 import { type AssistTileCfg } from "../session/session_inner.js";
 import { mountPluginSettingPages } from "../features/plugin_contributions.js";
 import {
+  CONNECTOR_ICON,
   emptyCenter,
   emptyTitle,
   loadingCenter,
@@ -178,6 +178,7 @@ import {
   modelFormRow,
   modelFormLabel,
   subagentGlyph,
+  statusDot,
 } from "../ui/primitives.js";
 import { CONTRIBUTIONS_CHANGED } from "../core/plugin_events.js";
 import { isDataLoading, dataArrived } from "../core/data-load.js";
@@ -204,8 +205,6 @@ import {
   switchPanelImpl,
   showSkillDetailImpl,
   showSkillListImpl,
-  showMcpCreateImpl,
-  showMcpListImpl,
   showAgentCreateImpl,
   showAgentListImpl,
   showProviderCreateImpl,
@@ -240,9 +239,9 @@ export type PanelId =
   | "skills"
   | "hooks"
   | "plugins"
-  | "mcp"
   | "git"
   | "worktrees"
+  | "ssh"
   | "agent"
   | "about"
   | "developer"
@@ -379,9 +378,9 @@ private _stopShortcutCountdown(): void {
       hooks: document.getElementById("panel-hooks")!,
       plugins: document.getElementById("panel-plugins")!,
       assist: document.getElementById("panel-assist")!,
-      mcp: document.getElementById("panel-mcp")!,
       git: document.getElementById("panel-git")!,
       worktrees: document.getElementById("panel-worktrees")!,
+      ssh: document.getElementById("panel-ssh")!,
       agent: document.getElementById("panel-agent")!,
       about: document.getElementById("panel-about")!,
       developer: document.getElementById("panel-developer")!,
@@ -469,6 +468,12 @@ private _stopShortcutCountdown(): void {
     clearHighlightsImpl();
   }
   private modelCreateActive = false;
+  /** Active Connector mode in the merged settings panel. */
+  private gatewayMode: "im" | "mcp" = "im";
+  /** Select the Connector sub-view before the panel is painted. */
+  public setConnectorMode(mode: "im" | "mcp"): void {
+    this.gatewayMode = mode;
+  }
   private refreshCurrentPanel(): void {
     refreshCurrentPanelImpl.call(this);
   }
@@ -491,12 +496,6 @@ private _stopShortcutCountdown(): void {
   }
   private showSkillList(): void {
     showSkillListImpl.call(this);
-  }
-  private showMcpCreate(editIdx?: number): void {
-    showMcpCreateImpl.call(this, editIdx);
-  }
-  private showMcpList(): void {
-    showMcpListImpl.call(this);
   }
   private showAgentCreate(existing?: import("../core/types.js").SubAgentConfig): void {
     showAgentCreateImpl.call(this, existing);
@@ -553,6 +552,11 @@ private _stopShortcutCountdown(): void {
 
   private _openNetworkProxyEditor(): void {
     openNetworkProxyEditorImpl.call(this);
+  }
+
+  private renderSsh(): void {
+    if (this._panelEditorActive("ssh")) return;
+    renderSshImpl.call(this);
   }
   /**
    * Device-permissions sub-page — the app-wide master switch and every
@@ -819,7 +823,6 @@ private _libMdText = "";
     "general",
     "model",
     "agent",
-    "mcp",
     "skills",
     "hooks",
     "gateway",
@@ -829,6 +832,7 @@ private _libMdText = "";
     "workspace",
     "git",
     "worktrees",
+    "ssh",
     "personalization",
     "storage",
   ]);
@@ -939,9 +943,6 @@ private _inlineEditorHost(): {
         case "gateway":
           this.renderGateway();
           break;
-        case "mcp":
-          this.renderMcpList();
-          break;
         case "agent":
           this.renderAgent();
           break;
@@ -962,6 +963,9 @@ private _inlineEditorHost(): {
           break;
         case "worktrees":
           this.renderWorktrees();
+          break;
+        case "ssh":
+          this.renderSsh();
           break;
       }
     }));
@@ -1277,13 +1281,12 @@ private _inlineEditorHost(): {
   private renderSkills(): void {
     if (this._panelEditorActive("skills")) return;
     const st = getState();
-    const skills: SkillInfo[] = [...st.skillsList].sort((a, b) => a.name.localeCompare(b.name, undefined, {
-      sensitivity: "base", numeric: true
-    }));
-    const enabled = new Set(st.enabledSkills);
+    // One plugin-backed catalogue for every surface: Settings, the composer's
+    // More menu and Search all consume the same installed+enabled+activated
+    // plugin skills. Legacy hand-written skills are never shown here.
+    const skills: SkillInfo[] = pluginSkillsCatalog(st.skillsList);
     let rowsHtml = "";
     for (const sk of skills) {
-      const isOn = enabled.has(sk.name);
       const isUser = sk.source === "user" || sk.source === "project";
       const canDelete = sk.source !== "bundled" && sk.source !== "managed";
       const demo = isDemoMode();
@@ -1308,10 +1311,6 @@ private _inlineEditorHost(): {
           "data-action": "delete-skill", "data-name": this.esc(sk.name)
         }, tooltip: t("settings.delete")
       }) : ""}
-            <label class="toggle-switch toggle-sm">
-              <input type="checkbox" class="skill-toggle" data-skill="${this.esc(sk.name)}" ${isOn ? "checked" : ""} />
-              <span class="toggle-slider"></span>
-            </label>
           </div>
         </div>`;
     }
@@ -1465,7 +1464,8 @@ private _inlineEditorHost(): {
         custom_slash_commands: commands
       },
     } as any);
-    applyServerCommands(commands);
+    // The backend reloads its unified command registry and returns the new
+    // `slash_commands` snapshot in the config patch; no local merge here.
     window.dispatchEvent(new CustomEvent("slash-commands-updated"));
   }
   private removeCustomCommand(name: string): void {
@@ -1582,67 +1582,52 @@ private _inlineEditorHost(): {
     openPluginAddEditor({ type, panelKey, onClosed: refresh });
   }
   private renderMcpList(): void {
-    if (this._panelEditorActive("mcp")) return;
+    if (this._panelEditorActive("gateway")) return;
     const st = getState();
     // Deterministic A→Z order regardless of plugin load timing; keep the
     // array index so edit/delete/toggle still address the right server.
-    const servers = (st.mcpServers || []).map((srv, i) => ({
+    // MCP servers contributed by a normal plugin package belong to that
+    // plugin (see mcpServerEditable) and are never listed as standalone rows.
+    const servers = (st.mcpServers || []).filter((srv) => mcpServerEditable(srv.name)).map((srv, i) => ({
       srv, i
     })).sort((x, y) => x.srv.name.localeCompare(y.srv.name, undefined, {
       sensitivity: "base", numeric: true
     }));
-    let rowsHtml = "";
+    let cardsHtml = "";
     for (let k = 0; k < servers.length; k++) {
       const { srv, i } = servers[k];
-      const isHttp = srv.type === "http";
-      const transportTag = isHttp ? t("settings.transportTagHttp") : t("settings.transportTagStdio");
       const isDisabled = srv.disabled === true;
-      const sourceLabel = srv.source === "model" ? "model" : "user";
-      rowsHtml += `        <div class="model-table-row" data-mcp-idx="${i}">
-          <div class="model-table-cell model-cell-name">
-            <span class="model-name-text">${this.esc(isDemoMode() ? demoItemName("Server", srv.name) : srv.name)}</span>
-          </div>
-          <div class="model-table-cell model-cell-provider">
-            <span class="mcp-transport-tag">${transportTag}</span>
-          </div>
-          <div class="model-table-cell model-cell-actions">
-            <button class="btn-icon" data-action="edit-mcp" data-idx="${i}" data-tooltip="${t("settings.edit")}">
-              ${lucideIcon("pencil")}
-            </button>
-            ${iconButton({
+      const statusLabel = t(isDisabled ? "settings.adapterDisabled" : "settings.adapterEnabled");
+      const actionsHtml = `
+        <label class="toggle-switch" onclick="event.stopPropagation()">
+          <input type="checkbox" class="mcp-enable-toggle" data-idx="${i}" ${isDisabled ? "" : "checked"} />
+          <span class="toggle-slider"></span>
+        </label>
+        <button type="button" class="btn-icon" data-action="edit-mcp" data-idx="${i}" data-tooltip="${t("settings.edit")}" aria-label="${t("settings.edit")}">
+          ${lucideIcon("arrow-up-right", "", "width:16px;height:16px")}
+        </button>
+        ${iconButton({
         attrs: {
           "data-action": "delete-mcp", "data-idx": String(i)
         }, tooltip: t("settings.removeServer")
-      })}            <label class="toggle-switch toggle-sm">
-              <input type="checkbox" class="mcp-enable-toggle" data-idx="${i}" ${isDisabled ? "" : "checked"} />
-              <span class="toggle-slider"></span>
-            </label>
-          </div>
-        </div>`;
+      })}`;
+      cardsHtml += connectorCardHtml({
+        iconHtml: lucideIcon(CONNECTOR_ICON),
+        name: this.esc(isDemoMode() ? demoItemName("Server", srv.name) : srv.name),
+        statusHtml: statusDot(isDisabled ? "" : "status-dot--active", `role="img" aria-label="${this.esc(statusLabel)}" data-tooltip="${this.esc(statusLabel)}"`),
+        actionsHtml,
+      });
     }
-    const tableHtml = `        <div class="model-table">
-          <div class="model-table-header">
-            <div class="model-table-cell model-cell-name">${t("settings.serverName")}</div>
-            <div class="model-table-cell model-cell-provider">${t("settings.type")}</div>
-            <div class="model-table-cell model-cell-actions">${t("settings.actions")}</div>
-          </div>
-          ${rowsHtml}
-        </div>`;
     const contentHtml = isDataLoading("config", servers.length > 0)
       ? loadingCenter()
       : servers.length === 0
-        ? emptyCenter(mcpMarkHtml("lucide") + emptyTitle(t("settings.noMcpServers")))
-        : settingsCard() + tableHtml + "</div>";
-    this.panels.mcp.innerHTML = `      <div class="settings-section-title">
-        ${mcpMarkHtml("lucide section-title-icon")} ${t("settings.mcpServers")}
-        <button type="button" class="btn-icon flex-spacer" id="btn-goto-create-mcp" data-tooltip="${t("settings.addMcpServer")}">
-          ${lucideIcon("plus")}
-        </button>
-      </div>
+        ? emptyCenter(lucideIcon(CONNECTOR_ICON, "lucide") + emptyTitle(t("settings.noMcpServers")))
+        : `<div class="connector-list">${cardsHtml}</div>`;
+    this.panels.gateway.innerHTML = `${connectorHeaderHtml("mcp")}
       ${contentHtml}`;
     if (typeof (window as any).lucide !== "undefined") {
       (window as any).lucide.createIcons({
-        root: this.panels.mcp
+        root: this.panels.gateway
       });
     }
   } // ── MCP JSON import helpers ───────────────────────────────────────────
@@ -1733,9 +1718,19 @@ private _serverConfigToJson(srv: MCPServerConfig): string {
     if (!map) return [];
     return Object.entries(map).map(([name, cfg]) => this._normalizeMcpServerConfig(name, cfg));
   } // ── MCP JSON Import Dialog ────────────────────────────────────────────
+  /** Jump straight into an MCP server's configuration editor from a plugin
+   *  detail page (its MCP rows carry a corner arrow into this panel). */
+  openMcpServerConfig(name: string): void {
+    this.setConnectorMode("mcp");
+    this.switchPanel("gateway");
+    const servers = getState().mcpServers || [];
+    const idx = servers.findIndex((srv) => srv.name === name);
+    if (idx >= 0) this._renderMcpImportDialog(idx);
+  }
+
   private _renderMcpImportDialog(editIdx?: number): void {
     if (editIdx === undefined) {
-      this.openPluginAdd("mcp", "mcp", () => this.renderMcpList());
+      this.openPluginAdd("mcp", "gateway", () => this.renderGateway());
       return;
     }
     const isEdit = editIdx !== undefined;
@@ -1897,13 +1892,13 @@ private _serverConfigToJson(srv: MCPServerConfig): string {
       // Unified plugin pipeline: each MCP server is its own standard plugin
       // package.  A rename removes the old package first so no orphan stays.
       if (isEdit && existing && existing.name !== name) {
-        const oldPlugin = findPluginByProvide("mcp", existing.name);
+        const oldPlugin = findPluginByProvide("connectors", existing.name, "mcp");
         if (oldPlugin)
           send({ type: "plugin_uninstall", name: oldPlugin });
       }
       const serverPayload: Record<string, unknown> = { ...(newServer as unknown as Record<string, unknown>) };
       delete serverPayload.name;
-      send({ type: "plugin_install_mcp", name, server: serverPayload });
+      send({ type: "plugin_install_connector", connector_kind: "mcp", name, config: serverPayload });
       // Success: close the form and hand over to the connector-auth card —
       // the big container (icons + title + green check + config-success
       // message), not a floating check over the form.  The card closes
@@ -1913,7 +1908,7 @@ private _serverConfigToJson(srv: MCPServerConfig): string {
       close();
       openConnectorAuth({
         connectorName: "MCP",
-        connectorIconHtml: mcpMarkHtml(), // Same app tile the adapter dialog shows on the right of the ">>>".
+        connectorIconHtml: lucideIcon(CONNECTOR_ICON), // Same connector mark the adapter dialog shows on the right of the ">>>".
         permissions: [],
         startAtConfig: true,
         config: {
@@ -1941,7 +1936,7 @@ private _serverConfigToJson(srv: MCPServerConfig): string {
     // by installed, enabled and activated plugins. They are read-only here --
     // adding, editing or deleting hand-written markdown rule files is gone.
     const rules = (st.globalRules || []).filter(
-      (r) => !!r.name && pluginProvides("rules", r.name) && pluginProviderReady("rules", r.name),
+      (r) => !!r.name && pluginContributionReady("rules", r.name),
     );
     let rowsHtml = "";
     for (const r of rules) {
@@ -1992,14 +1987,12 @@ private _serverConfigToJson(srv: MCPServerConfig): string {
     this.renderRules();
     this._keepPanelEditorClean(overlay);
   }
-  private renderMcp(): void {
-    this.renderMcpList();
-  }
   private renderAgent(): void {
     if (this._panelEditorActive("agent")) return;
-    const agents = (getState().subAgents || []).map((a, i) => ({
-      a, i
-    })).sort((x, y) => x.a.name.localeCompare(y.a.name, undefined, {
+    // Sub-agents are plugin contributions only; share the exact plugin-gated
+    // catalogue used by the composer picker and Search.
+    const catalog = pluginAgentsCatalog(getState().subAgents);
+    const agents = catalog.sort((a, b) => a.name.localeCompare(b.name, undefined, {
       sensitivity: "base", numeric: true
     }));
     const tableContent = `        <div class="model-table">
@@ -2008,12 +2001,11 @@ private _serverConfigToJson(srv: MCPServerConfig): string {
             <div class="model-table-cell model-cell-provider">${t("settings.description")}</div>
             <div class="model-table-cell model-cell-actions">${t("settings.actions")}</div>
           </div>
-          ${agents.map(({ a, i }) => {
-      const sourceLabel = a.source === "model" ? "model" : "user";
+          ${agents.map((a) => {
       const demo = isDemoMode();
       const agentLabel = demo ? demoItemName("Agent", a.name) : a.name;
       const agentDesc = demo ? demoDescText(a.name) : (a.description || "-");
-      return `            <div class="model-table-row">
+      return `            <div class="model-table-row" data-agent="${this.esc(a.name)}">
               <div class="model-table-cell model-cell-name">
                 <span class="model-name-text">${this.esc(agentLabel)}</span>
               </div>
@@ -2021,12 +2013,9 @@ private _serverConfigToJson(srv: MCPServerConfig): string {
                 <span class="skill-desc-text">${this.esc(agentDesc)}</span>
               </div>
               <div class="model-table-cell model-cell-actions">
-                <button class="btn-icon" data-action="edit" data-index="${i}" data-tooltip="${t("settings.edit")}">
-                  ${lucideIcon("pencil", "lucide icon-sm")}
-                </button>
                 ${iconButton({
         attrs: {
-          "data-action": "delete", "data-index": String(i)
+          "data-action": "delete", "data-name": this.esc(a.name)
         }, tooltip: t("settings.delete")
       })}              </div>            </div>`;
     }).join("")}        </div>`;
@@ -2048,115 +2037,10 @@ private _serverConfigToJson(srv: MCPServerConfig): string {
       });
     }
   }
-  private _renderAgentCreateDialog(existing?: import("../core/types.js").SubAgentConfig): void {
-    if (!existing) {
-      this.openPluginAdd("agent", "agent", () => this.renderAgent());
-      return;
-    }
-    const isEdit = !!existing;
-    // Execution model + permission mode: the same dropdown pair the market's
-    // "add plugin" agent form shows —enabled models only (ids are flat
-    // modelConfigs indexes), the permission picker mirrors the four chat modes.
-    const allModels = getState().modelConfigs || [];
-    const enabledModels = allModels.filter((m) => m.enabled !== false);
-    const modelOptions: DropdownOption[] = enabledModels.map((m) => ({
-      id: String(allModels.indexOf(m)),
-      label: isDemoMode() ? demoModelName(m.model_id) : m.name,
-      hint: modelProviderDisplayNameImpl.call(null, allModels.indexOf(m)),
-    }));
-    const initModelIndex = (() => {
-      const idx = existing?.model_index ?? getState().activeModelIndex;
-      if (allModels[idx] && allModels[idx].enabled !== false) return idx;
-      const first = allModels.findIndex((m) => m.enabled !== false);
-      return first >= 0 ? first : idx;
-    })();
-    const bodyHtml = `      ${modelFormRow(`${modelFormLabel("")}<span class="model-form-required">*</span>${t("settings.subAgentName")}</label>
-        <input type="text" id="agent-name" class="model-form-input" value="${this.esc(existing?.name || "")}" placeholder="${t("settings.subAgentNamePlaceholder")}" />
-      `)}
-      ${modelFormRow(`${modelFormLabel("")}${t("settings.description")}</label>
-        <input type="text" id="agent-description" class="model-form-input" value="${this.esc(existing?.description || "")}" placeholder="${t("settings.subAgentDescPlaceholder")}" />
-      `)}
-      <div class="model-form-row auto-model-perm-row">
-        <div class="auto-model-perm-col">
-          ${modelFormLabel("")}${t("automation.modelLabel")}</label>
-          <div class="model-form-dropdown-row">
-            ${renderDropdownImpl("agent-model-dd", modelOptions, String(initModelIndex), () => {
-    })}
-          </div>
-        </div>
-        <div class="auto-model-perm-col">
-          ${modelFormLabel("")}${t("input.permissionMode")}</label>
-          <div class="model-form-dropdown-row">
-            ${permissionPickerHtml("agent-perm", permissionModeGroup(existing?.permission_mode || "auto"))}
-          </div>
-        </div>
-      </div>
-      ${modelFormRow(`${modelFormLabel("")}<span class="model-form-required">*</span>${t("settings.systemPrompt")}</label>
-        <div class="input-wrapper input-wrapper--dialog"><textarea id="agent-system-prompt" class="setting-rich-text" placeholder="${t("settings.subAgentSystemPromptPlaceholder")}">${this.esc(existing?.system_prompt || "")}</textarea></div>
-      `)}`;
-    const title = isEdit ? t("agents.subAgentEdit", {
-      name: this.esc(existing?.name || "")
-    }) : t("agents.subAgent");
-    const { overlay, close } = this._showFormDialog(title, bodyHtml, true);
-    let selectedModelIndex = initModelIndex;
-    bindDropdownImpl("agent-model-dd", (val) => {
-      const idx = parseInt(val);
-      if (!Number.isNaN(idx)) selectedModelIndex = idx;
-    });
-    // Permission mode: the shared picker every surface uses (same four modes,
-    // icons, group normalisation and guarded "bypass" switch).
-    let selectedPermission = permissionModeGroup(existing?.permission_mode || "auto");
-    bindPermissionPicker(overlay, "agent-perm", selectedPermission, {
-      onChange: (value) => {
-        selectedPermission = permissionModeGroup(value);
-      },
-    });
-    const okBtn = overlay.querySelector("#dialog-form-ok") as HTMLButtonElement;
-    okBtn.textContent = isEdit ? t("settings.saveChanges") : t("settings.addSubAgent");
-    okBtn.addEventListener("click", () => {
-      const name = (document.getElementById("agent-name") as HTMLInputElement)?.value?.trim();
-      if (!name) {
-        Dialog.alert(t("settings.subAgentNameRequired"), "");
-        return;
-      }
-      const agents = getState().subAgents || [];
-      const description = (document.getElementById("agent-description") as HTMLInputElement)?.value?.trim() || "";
-      const systemPrompt = (document.getElementById("agent-system-prompt") as HTMLTextAreaElement)?.value || "";
-      if (!systemPrompt.trim()) {
-        Dialog.alert(t("settings.subAgentPromptRequired"), "");
-        return;
-      }
-      const newAgent = {
-        name,
-        description,
-        system_prompt: systemPrompt,
-        model_index: selectedModelIndex,
-        permission_mode: selectedPermission,
-      };
-      if (isEdit && existing) {
-        const idx = agents.findIndex(a => a.name === existing.name);
-        if (idx >= 0) {
-          agents[idx] = newAgent;
-        }
-      }
-      else {
-        agents.push(newAgent);
-      }
-      // Unified plugin pipeline: each sub-agent is its own standard plugin
-      // package.  A rename removes the old package first so no orphan stays.
-      if (isEdit && existing && existing.name !== name) {
-        const oldPlugin = findPluginByProvide("agents", existing.name);
-        if (oldPlugin)
-          send({ type: "plugin_uninstall", name: oldPlugin });
-      }
-      send({ type: "plugin_install_agent", agent: newAgent });
-      close();
-    });
-    if (typeof (window as any).lucide !== "undefined") {
-      (window as any).lucide.createIcons({
-        root: overlay
-      });
-    }
+  private _renderAgentCreateDialog(_existing?: import("../core/types.js").SubAgentConfig): void {
+    // Every sub-agent is a plugin package; creation and management belong to
+    // the plugin pipeline, never a second hand-written config form.
+    this.openPluginAdd("agent", "agent", () => this.renderAgent());
   }
   private _memoryGraphCtl: import("../components/MemoryGraph.js").MemoryGraphHandle | null = null;
 /**

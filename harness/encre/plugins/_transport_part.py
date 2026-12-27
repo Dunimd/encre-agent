@@ -97,16 +97,33 @@ def guard_policy_kwargs_for(manifest: Any, plugin_name: str = "") -> dict[str, A
             logger.debug("Could not resolve plugin data dir for '%s': %s", name, exc)
     commands: list[str] = []
     if manifest is not None:
-        resources = getattr(manifest, "resources", None)
+        raw_resources = getattr(manifest, "resources", None)
+        resources = raw_resources if isinstance(raw_resources, dict) else {}
+        network_allowed = True
+        if name:
+            # Apply the user's live plugin switches at the Python guard layer
+            # too, so LocalTransport / worker callbacks never keep a grant that
+            # was disabled on the plugin detail page.
+            from encre.plugins.options import filter_resource_grants, option_enabled
+
+            resources = filter_resource_grants(name, resources)
+            network_allowed = option_enabled(name, "resource", "network")
         if isinstance(resources, dict):
             hosts = resources.get("network")
+            network_wildcard = False
             if isinstance(hosts, (list, tuple)):
                 for host in hosts:
                     text = str(host).strip()
-                    if text and text != "*":
-                        patterns[text] = "allow"
+                    if not text:
+                        continue
+                    if text == "*":
+                        network_wildcard = True
+                        break
+                    patterns[text] = "allow"
             elif hosts == "*":
-                patterns["*"] = "allow"
+                network_wildcard = True
+            if network_wildcard:
+                patterns = {"*": "allow"}
             listen = resources.get("network_listen")
             if isinstance(listen, (list, tuple)) and listen:
                 parsed_hosts: list[str] = []
@@ -131,17 +148,29 @@ def guard_policy_kwargs_for(manifest: Any, plugin_name: str = "") -> dict[str, A
                     ):
                         roots.append(root)
             proc = resources.get("process_spawn")
+            proc_wildcard = False
             if isinstance(proc, (list, tuple)):
                 for cmd in proc:
                     text = str(cmd).strip()
-                    if text and "*" not in text:
+                    if not text:
+                        continue
+                    if text == "*":
+                        proc_wildcard = True
+                        break
+                    if "*" not in text:
                         commands.append(text)
+            if proc_wildcard:
+                commands = ["*"]
         perms = getattr(manifest, "permissions", None)
-        if isinstance(perms, (list, tuple)):
+        if network_allowed and isinstance(perms, (list, tuple)):
             for perm in perms:
                 text = str(perm).strip()
                 host = text.split(":", 1)[1].strip() if text.startswith(("network:", "net:")) else ""
-                if host and host != "*":
+                if not host:
+                    continue
+                if host == "*":
+                    patterns = {"*": "allow"}
+                elif patterns.get("*") != "allow":
                     patterns[host] = "allow"
     # Local in-process pkg_dir may be listed in roots for legacy local plugins
     # outside the host install root, but is_safe_plugin_write_root never admits
@@ -162,7 +191,7 @@ def guard_policy_kwargs_for(manifest: Any, plugin_name: str = "") -> dict[str, A
     if not roots:
         from encre.sandbox import guard
 
-        active = guard._POLICY_VAR.get()
+        active = guard.guard.policy if guard.guard.active else None
         if active is not None and active.plugin_root:
             kwargs["plugin_root"] = active.plugin_root
     if listen_hosts is not None:
@@ -192,38 +221,6 @@ def _await_on_current_loop(coro: Any, scope_factory: Any) -> Any:
     if not _has_running_loop():
         return asyncio.run(_finish())
     return _finish()
-
-
-def _wrap_callback_in_scope(handler: Any, scope_factory: Any, awaiter: Any = None) -> Any:
-    """Wrap a plugin callback so every invocation enters its sandbox scope on the caller's loop."""
-    if not callable(handler):
-        return handler
-    if _is_async_callable(handler):
-        async def _aguarded(*args: Any, **kwargs: Any) -> Any:
-            __encre_sandbox_boundary__ = True
-            _ = __encre_sandbox_boundary__
-            with scope_factory():
-                result = handler(*args, **kwargs)
-                if inspect.isawaitable(result):
-                    return await result
-                return result
-
-        _aguarded.__name__ = getattr(handler, "__name__", "_aguarded")
-        _aguarded.__qualname__ = getattr(handler, "__qualname__", _aguarded.__name__)
-        return _aguarded
-
-    def _guarded(*args: Any, **kwargs: Any) -> Any:
-        __encre_sandbox_boundary__ = True
-        _ = __encre_sandbox_boundary__
-        with scope_factory():
-            result = handler(*args, **kwargs)
-            if inspect.isawaitable(result):
-                return _await_on_current_loop(result, scope_factory)
-            return result
-
-    _guarded.__name__ = getattr(handler, "__name__", "_guarded")
-    _guarded.__qualname__ = getattr(handler, "__qualname__", _guarded.__name__)
-    return _guarded
 
 @dataclass
 class ToolMetadata:
@@ -445,6 +442,8 @@ class LocalTransport(PluginTransport):
     def get_hook_metas(self) -> list[tuple[str, dict[str, Any]]]:
         if not self._activated:
             return []
+        from encre.sandbox.guard import wrap_scoped_callback
+
         with self._guard_scope():
             out: list[tuple[str, dict[str, Any]]] = []
             for item in self._plugin.get_hooks():
@@ -454,9 +453,7 @@ class LocalTransport(PluginTransport):
                     continue
                 meta = dict(payload) if isinstance(payload, dict) else {"handler": payload}
                 raw_handler = meta.get("handler")
-                meta["handler"] = _wrap_callback_in_scope(
-                    raw_handler, self._guard_scope, self._await_result
-                )
+                meta["handler"] = wrap_scoped_callback(raw_handler, self._guard_scope)
                 out.append((event_type, meta))
             return out
 
@@ -637,15 +634,16 @@ class RemoteToolProxy:
         self._transport = transport
 
     def execute(self, **kwargs: Any) -> Any:
-        result = self._transport.execute_tool(self.name, kwargs)
-        if inspect.isawaitable(result):
-            result = LocalTransport._await_result(result)
+        """Sync entry: returns data, or a coroutine for ``await`` on a running loop."""
+        if _has_running_loop():
+            return self.aexecute(**kwargs)
+        return asyncio.run(self.aexecute(**kwargs))
+
+    async def aexecute(self, **kwargs: Any) -> Any:
+        result = await self._transport.aexecute_tool(self.name, kwargs)
         if not result.ok:
             raise RuntimeError(result.error)
         return result.data
-
-    async def aexecute(self, **kwargs: Any) -> Any:
-        return await asyncio.to_thread(self.execute, **kwargs)
 
     def to_openai_format(self) -> dict[str, Any]:
         return {

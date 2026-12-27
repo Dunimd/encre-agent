@@ -78,8 +78,56 @@ function isDiffMetaLine(line: string): boolean {
   );
 }
 
+/**
+ * Decode a git C-quoted path.  Git quotes paths that contain double quotes,
+ * control characters or non-ASCII bytes (when `core.quotepath` is on): the
+ * surrounding quotes and the backslash escapes (`\"`, `\\`, `\t`, `\NNN`
+ * octal UTF-8 bytes) are not part of the file name.  Anything that is not
+ * wrapped in quotes is returned unchanged.
+ */
+export function unquoteGitPath(raw: string): string {
+  if (raw.length < 2 || !raw.startsWith('"') || !raw.endsWith('"')) return raw;
+  const bytes: number[] = [];
+  const encoder = new TextEncoder();
+  for (let i = 1; i < raw.length - 1; i++) {
+    const ch = raw[i];
+    if (ch !== "\\") {
+      const code = raw.codePointAt(i)!;
+      const text = String.fromCodePoint(code);
+      for (const b of encoder.encode(text)) bytes.push(b);
+      if (code > 0xffff) i++;
+      continue;
+    }
+    const next = raw[++i];
+    if (next === undefined) break;
+    switch (next) {
+      case "a": bytes.push(7); break;
+      case "b": bytes.push(8); break;
+      case "f": bytes.push(12); break;
+      case "n": bytes.push(10); break;
+      case "r": bytes.push(13); break;
+      case "t": bytes.push(9); break;
+      case "v": bytes.push(11); break;
+      case "\\": bytes.push(92); break;
+      case '"': bytes.push(34); break;
+      default: {
+        if (next >= "0" && next <= "7") {
+          let oct = next;
+          while (oct.length < 3 && i + 1 < raw.length - 1 && raw[i + 1] >= "0" && raw[i + 1] <= "7") {
+            oct += raw[++i];
+          }
+          bytes.push(parseInt(oct, 8) & 0xff);
+        } else {
+          for (const b of encoder.encode(next)) bytes.push(b);
+        }
+      }
+    }
+  }
+  return new TextDecoder("utf-8").decode(new Uint8Array(bytes));
+}
+
 /** A parsed logical diff line (after stripping the +/-/ space prefix). */
-interface DiffLine {
+export interface DiffLine {
   kind: "add" | "del" | "ctx" | "hunk" | "meta";
   text: string;
   ln: number;    // new-file line number for add/ctx lines
@@ -164,11 +212,13 @@ export function expandDiffToFullFile(
 }
 
 /** Parse raw unified-diff text into logical lines + file metadata. */
-function parseDiff(diffText: string, maxLines = MAX_RENDER_LINES): {
+export function parseDiff(diffText: string, maxLines = MAX_RENDER_LINES): {
   fileName: string;
   lines: DiffLine[];
   /** Source lines dropped by the *maxLines* budget (0 when fully parsed). */
   truncated: number;
+  /** Rename/copy source and destination recorded in the git metadata. */
+  renamed: { from: string; to: string } | null;
 } {
   const lines = diffText.split("\n");
   let fileName = "";
@@ -176,6 +226,8 @@ function parseDiff(diffText: string, maxLines = MAX_RENDER_LINES): {
   let truncated = 0;
   let newLn = 0;
   let oldLn = 0;
+  let renameFrom = "";
+  let renameTo = "";
   // Diffs from the native `compute_diff` carry no `diff --git` / `@@` headers
   // at all — every line is already prefixed content. Starting in a hunk for
   // that shape is what keeps the leading unchanged lines from being dropped;
@@ -221,6 +273,10 @@ function parseDiff(diffText: string, maxLines = MAX_RENDER_LINES): {
         if (m && m[1] !== "/dev/null") fileName = m[1];
       }
     } else if (isDiffMetaLine(line)) {
+      if (line.startsWith("rename from ")) renameFrom = unquoteGitPath(line.slice(12));
+      else if (line.startsWith("rename to ")) renameTo = unquoteGitPath(line.slice(10));
+      else if (line.startsWith("copy from ")) renameFrom = unquoteGitPath(line.slice(10));
+      else if (line.startsWith("copy to ")) renameTo = unquoteGitPath(line.slice(8));
       continue;
     } else if (line.startsWith("@@")) {
       inHunk = true;
@@ -245,7 +301,7 @@ function parseDiff(diffText: string, maxLines = MAX_RENDER_LINES): {
       out.push({ kind: "ctx", text, ln: newLn, oldLn });
     }
   }
-  return { fileName, lines: out, truncated };
+  return { fileName, lines: out, truncated, renamed: renameFrom || renameTo ? { from: renameFrom, to: renameTo } : null };
 }
 
 /** Split a line into word tokens (runs of non-space + whitespace kept). */
@@ -292,8 +348,13 @@ export function renderDiffHtml(
     : (optsOrFallback ?? {});
 
   const maxLines = opts.maxLines ?? MAX_RENDER_LINES;
-  const { fileName, lines, truncated: parseTruncated } = parseDiff(diffText, maxLines);
+  const { fileName, lines, truncated: parseTruncated, renamed } = parseDiff(diffText, maxLines);
   const fileLabel = opts.fileName || fileName || opts.fileNameFallback || "";
+  // A rename/copy carries no hunks of its own when the content is unchanged,
+  // so its notice row is rendered even when `lines` is empty.
+  const renameRow = renamed
+    ? `<div class="diff-row diff-row-rename"><span class="diff-ln">&nbsp;</span><span class="diff-content">${escapeHtml(renamed.from)} → ${escapeHtml(renamed.to)}</span></div>`
+    : "";
 
   // One pass for both counts and the longest content line (in visual columns).
   // The width stretches add/del rows to the widest line so the red/green
@@ -314,7 +375,7 @@ export function renderDiffHtml(
 
   // Split view: two-column (old | new) layout.
   if (opts.splitView) {
-    return renderSplitView(fileLabel, lines, adds, dels, opts, maxTextLen, parseTruncated);
+    return renderSplitView(fileLabel, lines, adds, dels, opts, maxTextLen, parseTruncated, renameRow);
   }
 
   // Inline view (default)
@@ -322,7 +383,7 @@ export function renderDiffHtml(
   // Lines already dropped by the parse budget count as hidden too, so the
   // truncation notice stays honest when the parse (not the render) stopped.
   let truncated = parseTruncated;
-  const bodyRows: string[] = [];
+  const bodyRows: string[] = renameRow ? [renameRow] : [];
   // Track the previous rendered line numbers on both sides so hunk gaps
   // (e.g. jumping from line 64 to line 213) get a visible separator row
   // instead of silently continuing.
@@ -426,6 +487,7 @@ function renderSplitView(
   opts: DiffRenderOptions,
   maxTextLen = 0,
   parseTruncated = 0,
+  renameRow = "",
 ): string {
   const maxLines = opts.maxLines ?? MAX_RENDER_LINES;
   let contentCount = 0;
@@ -517,6 +579,7 @@ function renderSplitView(
     }
   }
   flushQueues();
+  if (renameRow) leftRows.unshift(renameRow);
 
   if (truncated > 0) {
     const notice = opts.truncatedNotice

@@ -36,7 +36,15 @@ class.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .adapter import (
     HomeAssistantAdapter,
@@ -52,26 +60,9 @@ from .adapter import (
 #: renderer's ``ADAPTER_DEFS`` table.
 HOMEASSISTANT_UI = {
     "name": "Home Assistant",
-    "desc": (
-        "Connect to the Home Assistant smart home platform to control "
-        "devices and query state"
-    ),
+    "desc": ("Connect to the Home Assistant smart home platform to control devices and query state"),
     "docs": "https://www.home-assistant.io/docs/authentication/",
     "qr": False,
-    "auth": {
-        "permissions": [
-            {
-                "icon": "zap",
-                "label": "Control connected devices",
-                "desc": "Turn on/off and manage devices in your home automation",
-            },
-            {
-                "icon": "key-round",
-                "labelKey": "connector.permCfg",
-                "descKey": "connector.permCfgDesc",
-            },
-        ],
-    },
     "fields": [
         {
             "key": "server_url",
@@ -130,8 +121,8 @@ class _HomeAssistantConnectorPlugin(EncrePlugin):
 
     * A ``manifest`` (class-level ``PluginManifest``) that describes the
       plugin's identity, capabilities, dependency graph, and safety
-      classification, including the ``provides_gateways`` declaration and
-      the ``gateways:register`` permission the S8 surface gates on.
+      classification, including the ``provides_connectors`` declaration and
+      the ``connectors:register`` permission the S8 surface gates on.
     * An ``on_activate`` hook that registers
       :data:`HOMEASSISTANT_ADAPTER_SPEC` so the gateway runner bridges it
       into the platform registry.
@@ -147,9 +138,7 @@ class _HomeAssistantConnectorPlugin(EncrePlugin):
         display_name="Home Assistant",
         icon="home",
         version="0.5.1",
-        description=(
-            "EA (Encre Agent) system-default connector: Home Assistant."
-        ),
+        description=("EA (Encre Agent) system-default connector: Home Assistant."),
         author="Dunimd Team <dunimd@outlook.com>",
         license="Apache-2.0",
         homepage="https://github.com/mf2023/Encre",
@@ -158,9 +147,10 @@ class _HomeAssistantConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["homeassistant"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "homeassistant")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

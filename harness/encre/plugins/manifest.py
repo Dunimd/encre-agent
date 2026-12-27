@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from encre.logging_config import get_logger
-from encre.plugins.types import EncrePlugin, PluginManifest, PluginSource
+from encre.plugins.types import EncrePlugin, PluginManifest, PluginSource, connector_entry
 
 logger = get_logger("encre.plugins")
 
@@ -115,7 +115,17 @@ def load_manifest(path: Path) -> PluginManifest | None:
     # Required-field gate: identity, provenance and activation semantics
     # must all be stated explicitly — an empty-ish manifest is rejected so
     # the plugin market never shows half-baked entries.
-    required = ("description", "icon", "author", "license", "tags", "tier", "engines", "activation", "permissions")
+    required = (
+        "description",
+        "icon",
+        "author",
+        "license",
+        "tags",
+        "tier",
+        "engines",
+        "activation",
+        "permissions",
+    )
     missing = [k for k in required if k not in raw]
     if missing:
         logger.warning("Manifest %s missing required field(s): %s", path, ", ".join(missing))
@@ -123,20 +133,42 @@ def load_manifest(path: Path) -> PluginManifest | None:
 
     contributes = raw.get("contributes") or {}
     provides_skills = [
-        s.get("name", Path(str(s.get("path", ""))).stem) if isinstance(s, dict) else Path(str(s)).stem
+        s.get("name", Path(str(s.get("path", ""))).stem)
+        if isinstance(s, dict)
+        else Path(str(s)).stem
         for s in contributes.get("skills", [])
     ]
-    provides_tools = [t.get("name", "?") if isinstance(t, dict) else str(t) for t in contributes.get("tools", [])]
+    provides_tools = [
+        t.get("name", "?") if isinstance(t, dict) else str(t) for t in contributes.get("tools", [])
+    ]
     provides_backends = list((contributes.get("backends") or {}).keys())
 
-    tools_meta = [entry for entry in (contributes.get("tools_meta") or []) if isinstance(entry, dict) and entry.get("name")]
+    tools_meta = [
+        entry
+        for entry in (contributes.get("tools_meta") or [])
+        if isinstance(entry, dict) and entry.get("name")
+    ]
 
-    # MCP / agent contributions: ``contributes.mcp_servers`` entries are
-    # MCP server configs ({"name", "command"|"url", ...}) and
-    # ``contributes.agents`` entries are sub-agent definitions
-    # (``SubAgentConfig`` dict shape).  Both are declarative — no plugin
-    # code is required to provide an MCP server or a sub-agent.
-    provides_mcp = [dict(e) for e in (contributes.get("mcp_servers") or []) if isinstance(e, dict)]
+    # Connector / agent contributions.  ``contributes.connectors`` is the one
+    # declarative list for every connector subtype: each entry carries
+    # ``kind`` (``"im"`` or ``"mcp"``) and ``name`` (for MCP the remaining
+    # fields are the server config).  ``contributes.agents`` entries are
+    # sub-agent definitions (``SubAgentConfig`` dict shape).  Both are
+    # declarative — no plugin code is required.
+    provides_connectors: list[dict[str, Any]] = []
+    for raw_entry in contributes.get("connectors") or []:
+        if not isinstance(raw_entry, dict):
+            continue
+        try:
+            provides_connectors.append(
+                connector_entry(
+                    raw_entry.get("kind", ""),
+                    raw_entry.get("name", ""),
+                    **{k: v for k, v in raw_entry.items() if k not in ("kind", "name")},
+                )
+            )
+        except ValueError as exc:
+            logger.warning("Manifest %s has invalid connector entry: %s", path, exc)
     provides_agent = [dict(e) for e in (contributes.get("agents") or []) if isinstance(e, dict)]
     # ``contributes.rules`` entries are either ``{name, path}`` (markdown file
     # relative to the package) or ``{name, content}`` inline rule documents.
@@ -161,7 +193,9 @@ def load_manifest(path: Path) -> PluginManifest | None:
             "timeout": e.get("timeout", 5),
         }
         for e in (contributes.get("hooks") or [])
-        if isinstance(e, dict) and str(e.get("event", "")).strip() and str(e.get("handler", "")).strip()
+        if isinstance(e, dict)
+        and str(e.get("event", "")).strip()
+        and str(e.get("handler", "")).strip()
     ]
 
     # Per-tool danger levels (``tool_name`` -> safe|high|critical) and the
@@ -169,13 +203,15 @@ def load_manifest(path: Path) -> PluginManifest | None:
     # plugin would have no way to reach ``context.resources`` at all: the
     # engine denies everything it has not been granted.
     danger_levels = {
-        str(k): str(v)
-        for k, v in (raw.get("danger_levels") or {}).items()
-        if isinstance(v, str)
+        str(k): str(v) for k, v in (raw.get("danger_levels") or {}).items() if isinstance(v, str)
     }
     resources = raw.get("resources") if isinstance(raw.get("resources"), dict) else {}
-    ui_permissions = raw.get("ui_permissions") if isinstance(raw.get("ui_permissions"), dict) else {}
-    resource_limits = raw.get("resource_limits") if isinstance(raw.get("resource_limits"), dict) else {}
+    ui_permissions = (
+        raw.get("ui_permissions") if isinstance(raw.get("ui_permissions"), dict) else {}
+    )
+    resource_limits = (
+        raw.get("resource_limits") if isinstance(raw.get("resource_limits"), dict) else {}
+    )
     transport = str(raw.get("transport") or "local")
     factory = str(raw.get("factory", "") or "")
     pkg_dir = str(raw.get("pkg_dir", "") or path.resolve().parent)
@@ -187,6 +223,7 @@ def load_manifest(path: Path) -> PluginManifest | None:
         icon=str(raw.get("icon", "")),
         hidden=bool(raw.get("hidden", False)),
         author=str(raw.get("author", "")),
+        co_authors=[str(a).strip() for a in (raw.get("co_authors") or []) if str(a).strip()],
         license=str(raw.get("license", "")),
         homepage=str(raw.get("homepage", "")),
         email=str(raw.get("email", "")),
@@ -205,7 +242,7 @@ def load_manifest(path: Path) -> PluginManifest | None:
         engines={k: str(v) for k, v in (raw.get("engines") or {}).items() if k in _ENGINE_KEYS},
         contributes=contributes,
         tools_meta=tools_meta,
-        provides_mcp=provides_mcp,
+        provides_connectors=provides_connectors,
         provides_agent=provides_agent,
         provides_rules=provides_rules,
         provides_hooks=provides_hooks,
@@ -221,6 +258,16 @@ def load_manifest(path: Path) -> PluginManifest | None:
         danger_levels=danger_levels,
         resources=resources,
         ui_permissions=ui_permissions,
+        requires_bins=[str(b).strip() for b in (raw.get("requires_bins") or []) if str(b).strip()],
+        binaries=[dict(item) for item in (raw.get("binaries") or []) if isinstance(item, dict)],
+        bootstrap=[dict(item) for item in (raw.get("bootstrap") or []) if isinstance(item, dict)],
+        bin_probes={
+            str(k).strip(): v
+            for k, v in (raw.get("bin_probes") or {}).items()
+            if str(k).strip() and isinstance(v, (str, list, dict))
+        },
+        env={str(k): str(v) for k, v in (raw.get("env") or {}).items() if str(k).strip()},
+        auth=dict(raw.get("auth") or {}) if isinstance(raw.get("auth"), dict) else {},
     )
     return manifest
 

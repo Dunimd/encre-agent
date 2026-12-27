@@ -5,7 +5,7 @@
  * The Encre project belongs to the Dunimd Team.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
+ * You may not use this file except in compliance with the License.
  *
  *     http://www.apache.org/licenses/LICENSE-2.0
  *
@@ -19,94 +19,100 @@
  * Non-compliance may result in service termination or legal liability.
  */
 
-/* Theme skin "song" (松烟) — pine-forest light: the whole surface ramp
- * carries real sage pigment (Qoder-style tinted paper), text ink is
- * green-black in the same hue, and the accent is a pine green. Dark mode
- * stays on the neutral charcoal ladder (only a whisper of sage) with the
- * pressed pine green as accent. One file per skin; the mode ("light" /
+/* Theme skin "song" (晨光 / Daybreak) — first light through the forest:
+ * misty warm-grey chassis, moss-shadow controls and text, and an
+ * olive-to-moss accent blended only between neighbouring natural greens.
+ * The content paper itself is a global white / #0e0e0e invariant owned by
+ * tokens.css and never set here; the skin styles the chassis, controls,
+ * text, status tones and glass. One file per skin; the mode ("light" /
  * "dark") stays on [data-theme], the skin on [data-skin]. */
 
-/* ═══ 松烟 · 浅（灰绿纸面 / 绿墨 / 松针绿）═══ */
+/* ═══ 晨光 · 浅（晨雾白 / 苔绿）═══ */
 html[data-skin="song"]:not([data-theme="dark"]) {
-  --paper-primary: #ffffff;
-  --surface-chassis: #e7ece8;
-  --surface-secondary: #f2f6f3;
+  --surface-chassis: #f2f3ed;
+  --surface-secondary: #f7f8f4;
   --surface-input: #ffffff;
-  --surface-tertiary: #dbe3de;
-  --text-primary: #1c2921;
-  --text-secondary: #5c6b61;
-  --text-tertiary: #78877d;
-  --text-muted: #86958b;
-  --tool-text: #3e4e44;
-  --accent: #2e7d3f;
-  --accent-hover: #20622e;
-  --accent-light: rgba(46, 125, 63, 0.12);
-  --accent-contrast: #ffffff;
-  --success: #208368;
-  --error: #ce2c31;
-  --warning: #ab6400;
-  --info-accent: #3a5bc7;
-  --focus-ring-accent: rgba(46, 125, 63, 0.55);
-  --focus-ring-halo-accent: rgba(46, 125, 63, 0.22);
+  --surface-tertiary: #ecefe7;
+  --text-primary: #1d2519;
+  --text-secondary: #4f5a47;
+  --text-tertiary: #5d6854;
+  --text-muted: #7d8775;
+  --tool-text: #4f5a47;
+  --accent: #4c6a3e;
+  --accent-from: #4e6b41;
+  --accent-to: #48663a;
+  --accent-hover: #425f35;
+  --accent-light: rgba(76, 106, 62, 0.12);
+  --accent-contrast: #f8faf6;
+  --success: #4a6b43;
+  --error: #9d4c43;
+  --warning: #8b642c;
+  --info-accent: #4e6675;
+  --focus-ring-accent: rgba(76, 106, 62, 0.55);
+  --focus-ring-halo-accent: rgba(76, 106, 62, 0.22);
   --page: var(--surface-chassis);
-  --border: #ccd6cf;
-  --border-light: #d8e0da;
-  --card-border: #ccd6cf;
+  --border: #dce2d5;
+  --border-light: #e8ece3;
+  --card-border: #e3e8dd;
   --card-fill: rgba(255, 255, 255, 0.66);
-  --border-control: #c0cbc3;
-  --checkbox-border: #a8b5ab;
-  --selection-bg: rgba(46, 125, 63, 0.18);
-  --seg-track: #dde5df;
-  --seg-inactive-text: #5c6b61;
-  --seg-hover-text: #1c2921;
-  --seg-active-text-color: #1c2921;
+  --border-control: #cbd4c2;
+  --checkbox-border: #b8c2ae;
+  --selection-bg: rgba(76, 106, 62, 0.16);
+  --seg-track: #ecefe7;
+  --seg-pill: #ffffff;
+  --seg-inactive-text: #4f5a47;
+  --seg-hover-text: #1d2519;
+  --seg-active-text-color: #1d2519;
   --elev-sm: 0 1px 2px hsl(220 15% 8% / 0.06), 0 1px 1px hsl(220 15% 8% / 0.04);
   --elev-md: 0 2px 4px hsl(220 15% 8% / 0.05), 0 8px 24px -8px hsl(220 15% 8% / 0.12);
   --elev-lg: 0 4px 8px hsl(220 15% 8% / 0.04), 0 20px 48px -16px hsl(220 15% 8% / 0.18);
   --elev-xl: 0 8px 16px hsl(220 15% 8% / 0.05), 0 32px 80px -24px hsl(220 15% 8% / 0.24);
-  /* ONE tint for every pane. Tiered densities were what made neighbouring
-     surfaces come out a different shade; the backdrop is blurred, so a single
-     value stays readable everywhere. */
-  --glass-tint: rgba(244, 247, 245, 0.45);
+  /* ONE tint for every pane: morning haze lightened towards paper, so glass
+     keeps a faint green-warm cast instead of collapsing into neutral grey. */
+  --glass-tint: rgba(249, 250, 248, 0.56);
 }
 
-/* ═══ 松烟 · 深（松烟调黑：色相干净的深绿阶）═══ */
+/* ═══ 晨光 · 深（林影炭黑 / 柔苔绿）═══ */
 html[data-skin="song"][data-theme="dark"] {
-  --paper-primary: #0e0e0e;
-  --surface-chassis: #171918;
-  --surface-secondary: #1e201f;
-  --surface-input: #1e201f;
-  --surface-tertiary: #262827;
-  --text-primary: #eeeeee;
-  --text-secondary: #b4b4b4;
-  --text-tertiary: #8a8a8a;
-  --text-muted: #6e6e6e;
-  --tool-text: #eeeeee;
-  --accent: #2ea043;
-  --accent-hover: #278a3a;
-  --accent-light: rgba(46, 160, 67, 0.14);
-  --accent-contrast: #ffffff;
-  --success: #6fbf9a;
-  --error: #e08c82;
-  --warning: #d9b36c;
-  --info-accent: #93a9d6;
-  --focus-ring-accent: rgba(46, 160, 67, 0.60);
-  --focus-ring-halo-accent: rgba(46, 160, 67, 0.24);
+  --surface-chassis: #151613;
+  --surface-secondary: #292b27;
+  --surface-input: #292b27;
+  --surface-tertiary: #33362f;
+  --text-primary: #eef0e8;
+  --text-secondary: #b6bbae;
+  --text-tertiary: #909686;
+  --text-muted: #767d6d;
+  --tool-text: #eef0e8;
+  --accent: #84a47a;
+  --accent-from: #8aaa80;
+  --accent-to: #7da271;
+  --accent-hover: #91ad88;
+  --accent-light: rgba(132, 164, 122, 0.16);
+  --accent-contrast: #0d180c;
+  --success: #88a97f;
+  --error: #c69588;
+  --warning: #c8a572;
+  --info-accent: #91a5b4;
+  --focus-ring-accent: rgba(132, 164, 122, 0.55);
+  --focus-ring-halo-accent: rgba(132, 164, 122, 0.24);
   --page: var(--surface-chassis);
-  --border: #383a39;
-  --border-light: #303231;
-  --card-border: #383a39;
-  --card-fill: rgba(255, 255, 255, 0.035);
-  --border-control: #454746;
-  --checkbox-border: #5c5e5d;
-  --selection-bg: rgba(46, 160, 67, 0.20);
-  --seg-track: #242625;
-  --seg-inactive-text: #b4b4b4;
-  --seg-hover-text: #eeeeee;
-  --seg-active-text-color: #eeeeee;
+  --border: #343a32;
+  --border-light: #292e27;
+  --card-border: #343a32;
+  --card-fill: rgba(255, 255, 255, 0.03);
+  --border-control: #434b40;
+  --checkbox-border: #596353;
+  --selection-bg: rgba(132, 164, 122, 0.18);
+  --seg-track: #292b27;
+  --seg-pill: #353b33;
+  --seg-inactive-text: #b6bbae;
+  --seg-hover-text: #eef0e8;
+  --seg-active-text-color: #eef0e8;
   --elev-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
   --elev-md: 0 2px 6px rgba(0, 0, 0, 0.35), 0 10px 28px -10px rgba(0, 0, 0, 0.55);
   --elev-lg: 0 4px 10px rgba(0, 0, 0, 0.35), 0 22px 52px -16px rgba(0, 0, 0, 0.65);
   --elev-xl: 0 10px 24px rgba(0, 0, 0, 0.40), 0 36px 88px -24px rgba(0, 0, 0, 0.75);
-  --glass-tint: rgba(23, 25, 24, 0.52);
+  /* Dark glass carries the moss accent as a faint tint, like light bleeding
+     through frosted glass, so it never settles into a dead grey slab. */
+  --glass-tint: rgba(52, 61, 48, 0.56);
 }

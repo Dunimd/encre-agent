@@ -8,12 +8,12 @@ A travel-research skill for weather planning. It gives the destination forecast 
 
 ## How to use
 
-Trigger it when the user asks about weather for a trip. Get the forecast for the destination and dates, then add seasonal guidance and packing recommendations so the plan accounts for the real conditions.
+Trigger it when the user asks about weather for a trip. Get the forecast for the destination and dates with `web_fetch` / `web_search` (or `rest_client` with an optional API key), then render seasonal guidance and packing recommendations in an `info` card (`display: "base"`, self-contained HTML).
 
 ## Configuration
 
-None required; relies on the agent's web search and fetch tools.
+No API key required; relies on the agent's `web_search`, `web_fetch`, and `info` tools. An optional OpenWeatherMap / WeatherAPI / QWeather key can be used through `rest_client`. Forecasts come from fetched data — never fabricated.
 
 ## Requirements
 
-Bundled with Encre Agent; no extra setup.
+Bundled with Encre Agent; no extra setup, no CLI, no package install.

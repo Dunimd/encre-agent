@@ -4,7 +4,7 @@ Official GSAP skill for GSAP plugins — registration, ScrollToPlugin, ScrollSmo
 
 ## What it does
 
-The skill covers the full plugin surface and how to register it. Every GSAP plugin is **free**, including for commercial use — since Webflow's acquisition of GSAP, no plugin requires a membership, license key, or auth token (this includes formerly Club-only plugins like SplitText and MorphSVG). Register each plugin once with `gsap.registerPlugin()` so GSAP (and bundlers) include it. ScrollTrigger has its own skill (`gsap-scrolltrigger`).
+The skill is a single self-contained reference covering the full plugin surface and how to register it: ScrollToPlugin, ScrollSmoother, Flip, Draggable, InertiaPlugin, Observer, SplitText, ScrambleText, DrawSVGPlugin, MorphSVGPlugin, MotionPathPlugin, MotionPathHelper, CustomEase, EasePack, CustomWiggle, CustomBounce, Physics2DPlugin, PhysicsPropsPlugin, GSDevTools, and PixiPlugin. Every GSAP plugin is **free**, including for commercial use — no plugin requires a membership, license key, or auth token (this includes formerly Club-only plugins like SplitText and MorphSVG). Register each plugin once with `gsap.registerPlugin()` so GSAP (and bundlers) include it. ScrollTrigger has its own skill (`gsap-scrolltrigger`).
 
 ## How to use
 
@@ -12,8 +12,8 @@ Trigger it when using or reviewing code that uses GSAP plugins: registering plug
 
 ## Configuration
 
-None required; GSAP plugins are installed as npm packages.
+None required; all plugins ship inside the public `gsap` npm package (`npm install gsap`).
 
 ## Requirements
 
-Bundled with Encre Agent; the specific GSAP plugin packages must be installed.
+Bundled with Encre Agent; the project must have `gsap` installed.

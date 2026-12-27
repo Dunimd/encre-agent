@@ -45,6 +45,7 @@ class _TerminalPlugin(EncrePlugin):
         name="ea-tool-terminal",
         display_name="Terminal",
         icon="terminal",
+        hidden=True,
         version="0.5.1",
         description="Built-in terminal, background shell and process control tools.",
         author="Dunimd Team <dunimd@outlook.com>",

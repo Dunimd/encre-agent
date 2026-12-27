@@ -1,0 +1,72 @@
+# `harness/encre/pluginapi/runtime.py`
+
+**Purpose** — Event-loop and workspace context SDK facade.
+
+| Field | Value |
+|---|---|
+| Package | `harness.encre.pluginapi` |
+| Size | 77 lines |
+| Tag | FROZEN PLUGIN API |
+| `__all__` | 43 names (dynamic: `sorted(_EXPORTS)`) |
+| Source | [runtime.py](../../../harness/encre/pluginapi/runtime.py) |
+
+## How it works
+
+`install_facade(globals(), _EXPORTS, __all__)` registers lazy resolvers for every name in
+`_EXPORTS`; `encre.pluginapi.<name>` is the only surface plugins may import. Each entry maps
+a public name to the module that actually defines it (harness module `encre.*` or product
+module `encre_agent.*`).
+
+## Exports
+
+| Name | Defined in |
+|---|---|
+| `BROWSER_DEFAULT_KEY` | `encre.tools.runtime` |
+| `MAX_SUB_AGENT_DEPTH` | `encre.tools.runtime` |
+| `browser_cdp_ws_urls` | `encre.tools.runtime` |
+| `browser_search_engine_url` | `encre.tools.runtime` |
+| `browser_session_id` | `encre.tools.runtime` |
+| `browser_sessions` | `encre.tools.runtime` |
+| `clear_bash_abort_event` | `encre.tools.runtime` |
+| `clear_cdp_url` | `encre.tools.runtime` |
+| `current_workspace` | `encre.pluginapi.runtime (defined here)` |
+| `configure_browser_engine_requester` | `encre.tools.runtime` |
+| `get_bash_abort_event` | `encre.tools.runtime` |
+| `get_browser_search_engine_url` | `encre.tools.runtime` |
+| `get_browser_session` | `encre.tools.runtime` |
+| `get_browser_session_id` | `encre.tools.runtime` |
+| `get_cdp_url` | `encre.tools.runtime` |
+| `get_current_tool_call_id` | `encre.tools.runtime` |
+| `get_engine_requester` | `encre.tools.runtime` |
+| `get_loop_cancel_event` | `encre.tools.runtime` |
+| `get_lsp_manager` | `encre.tools.runtime` |
+| `get_progress_emitter` | `encre.tools.base` |
+| `get_scheduler` | `encre.tools.runtime` |
+| `get_search_manager` | `encre.tools.runtime` |
+| `get_session_id` | `encre.tools.runtime` |
+| `get_workspace` | `encre.pluginapi.runtime (defined here)` |
+| `pop_pending_tool_images` | `encre.tools.runtime` |
+| `reset_current_tool_call_id` | `encre.tools.runtime` |
+| `reset_progress_emitter` | `encre.tools.runtime` |
+| `resolve_loop` | `encre.tools.runtime` |
+| `set_bash_abort_event` | `encre.tools.runtime` |
+| `set_browser_session_id` | `encre.tools.runtime` |
+| `set_cdp_url` | `encre.tools.runtime` |
+| `set_current_tool_call_id` | `encre.tools.runtime` |
+| `set_engine_requester` | `encre.tools.runtime` |
+| `set_lsp_manager` | `encre.tools.runtime` |
+| `set_pending_tool_images` | `encre.tools.runtime` |
+| `set_progress_emitter` | `encre.tools.runtime` |
+| `set_scheduler` | `encre.tools.runtime` |
+| `set_search_engine_url` | `encre.tools.runtime` |
+| `set_search_manager` | `encre.tools.runtime` |
+| `ensure` | `encre.pluginapi.runtime (defined here)` |
+| `ensure_and_bind` | `encre.pluginapi.runtime (defined here)` |
+| `feature_missing` | `encre.pluginapi.runtime (defined here)` |
+| `register_env_passthrough` | `encre.pluginapi.runtime (defined here)` |
+
+## Notes
+
+Also re-exports `_current_workspace`, `_get_progress_emitter`,
+`_get_workspace` and `_resolve_loop` so the built-in terminal/memory/manage
+tools no longer import `encre.tools.runtime` directly.

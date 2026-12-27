@@ -31,14 +31,16 @@ through the `PlatformEntry` registered for the Signal platform.
 
 Transport shape: Encre does not speak the Signal protocol itself. A separate
 `signal-cli` process runs in HTTP mode (`signal-cli daemon --http
-127.0.0.1:8080`) and this adapter talks to it over two HTTP surfaces:
+127.0.0.1:8080`) and this adapter talks to the official HTTP surfaces:
 
-* inbound -- a long-lived SSE stream on `GET /api/v1/events` owned by
-  `SignalAdapter._sse_listener`, which parses envelopes and turns each one
-  into a `MessageEvent`;
+* inbound -- a long-lived SSE stream on `GET /api/v1/events?account=...` owned
+  by `SignalAdapter._sse_listener`, which parses ``id:``, ``event: receive``
+  and ``data:`` frames (resuming with ``Last-Event-ID`` and de-duplicating
+  replayed envelopes) and turns each one into a `MessageEvent`;
 * outbound -- JSON-RPC 2.0 calls on `POST /api/v1/rpc` made through the single
-  helper `SignalAdapter._rpc` for `send`, `sendTyping`, `sendReaction`,
-  `getAttachment`, `getContact` and `listContacts`.
+  helper `SignalAdapter._rpc` for `send` (text, attachments, quotes and edits
+  via ``editTimestamp``), `sendTyping`, `sendReaction`, `getAttachment`,
+  `listContacts`.
 
 Data flow through the adapter:
 
@@ -47,9 +49,9 @@ Data flow through the adapter:
   -> agent execution. Responses return the other way: the agent's reply is
   dispatched by `GatewayStreamConsumer` through this adapter's
   `send`/`send_image`/`send_document` methods, which return `SendResult`
-  values. Because Signal has no edit API for sent messages, every
-  `SendResult.message_id` here is `None` and the stream consumer stays on its
-  non-edit fallback path.
+  values. ``send`` returns the delivered message timestamp as ``message_id``;
+  progressive updates then use signal-cli's official ``editTimestamp`` send
+  parameter through `edit_message`.
 
 Module-level helpers own the signal-cli-specific parsing that does not belong
 on the adapter: magic-byte sniffing for attachment extensions, E.164 / ACI-PNI
@@ -544,11 +546,13 @@ class SignalAdapter(BasePlatformAdapter):
 
     Attributes:
         platform: The `Platform` discriminator for this adapter.
-        SUPPORTS_MESSAGE_EDITING: Always False -- see the note above the flag.
+        SUPPORTS_MESSAGE_EDITING: True -- outbound messages are edited through
+            signal-cli's ``editTimestamp`` send parameter.
         http_url: Base URL of the signal-cli HTTP daemon, trailing slash removed.
         account: Account identity used for every RPC ``params["account"]``.
         ignore_stories: When True, story envelopes are dropped at the top of
             `_handle_envelope`.
+        ignore_attachments: When True, inbound attachments are not downloaded.
         group_allow_from: Group ids permitted to trigger processing; empty
             means group messages are disabled entirely.
         require_mention: When True, group messages are ignored unless they
@@ -572,10 +576,10 @@ class SignalAdapter(BasePlatformAdapter):
     """
 
     platform = Platform.SIGNAL
-    # Signal offers no way to rewrite a message once it has been sent, so the
-    # flag is explicit: streaming then hides the visible cursor instead of
-    # leaving a stale tofu square behind in chat clients after a failed edit.
-    SUPPORTS_MESSAGE_EDITING = False
+    # signal-cli's send RPC accepts editTimestamp to rewrite a previously sent
+    # message; edit_message below uses it, so progressive streaming edits are
+    # enabled instead of falling back to send-once behaviour.
+    SUPPORTS_MESSAGE_EDITING = True
 
     def __init__(self, config: PlatformConfig):
         """Initialise adapter state from platform config and environment.
@@ -592,8 +596,10 @@ class SignalAdapter(BasePlatformAdapter):
 
         Args:
             config: Platform configuration. ``config.extra`` may carry
-                ``http_url``, ``account``, ``ignore_stories`` and
-                ``require_mention``.
+                ``http_url``, ``account``, ``ignore_stories``,
+                ``ignore_attachments`` and ``require_mention``. Missing
+                ``http_url`` / ``account`` fall back to ``SIGNAL_HTTP_URL`` /
+                ``SIGNAL_ACCOUNT``, mirroring `validate_signal_config`.
 
         Raises:
             Nothing directly; a misconfigured daemon surfaces later as a
@@ -602,9 +608,10 @@ class SignalAdapter(BasePlatformAdapter):
         super().__init__(config, Platform.SIGNAL)
 
         extra = config.extra or {}
-        self.http_url = extra.get("http_url", "http://127.0.0.1:8080").rstrip("/")
-        self.account = extra.get("account", "")
+        self.http_url = (extra.get("http_url") or os.getenv("SIGNAL_HTTP_URL") or "http://127.0.0.1:8080").rstrip("/")
+        self.account = (extra.get("account") or os.getenv("SIGNAL_ACCOUNT") or "").strip()
         self.ignore_stories = extra.get("ignore_stories", True)
+        self.ignore_attachments = bool(extra.get("ignore_attachments", False))
 
         # Group policy derives from the mere presence of a group allowlist,
         # so an unset variable means "no group traffic at all".
@@ -680,6 +687,19 @@ class SignalAdapter(BasePlatformAdapter):
         self._recipient_uuid_by_number: Dict[str, str] = {}
         self._recipient_number_by_uuid: Dict[str, str] = {}
         self._recipient_cache_lock = asyncio.Lock()
+        # Last SSE event id received from signal-cli; sent back as the
+        # Last-Event-ID header on reconnect so the daemon replays missed events.
+        self._last_event_id: Optional[str] = None
+        # Bounded de-duplication cache for inbound envelope keys. Reconnect
+        # replay (unknown Last-Event-ID) and repeated daemon deliveries would
+        # otherwise run the same user message twice.
+        self._seen_envelope_keys: "OrderedDict[str, None]" = OrderedDict()
+        self._max_seen_envelopes = 1024
+        # Bounded map of Signal message timestamp -> (author, text), filled
+        # from inbound and outbound messages, so outbound replies can build
+        # signal-cli quote parameters (quoteTimestamp/quoteAuthor/quoteMessage).
+        self._message_context: "OrderedDict[int, Tuple[str, str]]" = OrderedDict()
+        self._max_message_context = 512
 
         logger.info(
             "Signal adapter initialized: url=%s account=%s groups=%s",
@@ -780,10 +800,14 @@ class SignalAdapter(BasePlatformAdapter):
                 pass
 
         # Every typing task is an endless refresh loop; cancel each one so none
-        # can fire sendTyping once the client below is closed.
-        for task in self._typing_tasks.values():
-            task.cancel()
+        # can fire sendTyping once the client below is closed, then wait for
+        # them to unwind before closing the shared HTTP client.
+        typing_tasks = list(self._typing_tasks.values())
         self._typing_tasks.clear()
+        for task in typing_tasks:
+            task.cancel()
+        if typing_tasks:
+            await asyncio.gather(*typing_tasks, return_exceptions=True)
 
         if self.client:
             await self.client.aclose()
@@ -796,88 +820,107 @@ class SignalAdapter(BasePlatformAdapter):
     # ------------------------------------------------------------------
 
     async def _sse_listener(self) -> None:
-        """Consume the daemon's SSE stream and turn frames into envelopes.
+        """Consume the daemon's SSE stream and turn events into envelopes.
 
-        Runs forever while `_running` is true. Each iteration opens a streaming
-        ``GET /api/v1/events`` connection, feeds every ``data:`` line through
-        ``json.loads`` and into `_handle_envelope`, and reconnects with
-        exponential backoff whenever the transport fails.
+        Runs while `_running` is true. Each iteration opens a streaming
+        ``GET /api/v1/events?account=...`` connection and parses the event
+        stream framing signal-cli emits: ``id:``, ``event: receive``,
+        ``data:`` (no space after the colon), ``:`` keepalive comments and a
+        blank line terminating each event. Because the daemon advertises
+        ``id:`` values and honours ``Last-Event-ID`` on reconnect, the last
+        id seen is echoed back so missed events are replayed; the envelope
+        de-duplication cache in `_handle_envelope` drops any replay that was
+        already processed.
 
         The account is URL-quoted with ``safe=''`` because E.164 numbers
-        contain ``+``, which would otherwise be parsed as a form separator.
+        contain ``+``. In multi-account mode the daemon filters the stream by
+        the ``account`` query parameter; in single-account mode it is ignored.
 
         Returns:
             None. Only returns once ``_running`` flips false or the task is
             cancelled.
 
         Note:
-            The stream is consumed line by line from a rolling buffer because
-            httpx chunks do not respect SSE event boundaries. Signal keepalive
-            comments (lines starting with ``:``) carry no payload but do prove
-            the socket is alive, so they refresh `_last_sse_activity` too.
+            Any complete frame (comment or event) refreshes
+            `_last_sse_activity`; signal-cli emits a keepalive comment every
+            15 seconds by default, so prolonged silence means a stalled socket.
         """
         url = f"{self.http_url}/api/v1/events?account={quote(self.account, safe='')}"
         backoff = SSE_RETRY_DELAY_INITIAL
 
         while self._running:
             try:
+                headers = {"Accept": "text/event-stream"}
+                if self._last_event_id:
+                    headers["Last-Event-ID"] = self._last_event_id
                 logger.debug("Signal SSE: connecting to %s", url)
                 # timeout=None is required: this stream is open for hours and
                 # any read timeout would tear it down mid-idle.
-                async with self.client.stream(
-                    "GET",
-                    url,
-                    headers={"Accept": "text/event-stream"},
-                    timeout=None,
-                ) as response:
+                async with self.client.stream("GET", url, headers=headers, timeout=None) as response:
+                    response.raise_for_status()
                     self._sse_response = response
-                    backoff = SSE_RETRY_DELAY_INITIAL  # Reset on successful connection
+                    backoff = SSE_RETRY_DELAY_INITIAL
                     self._last_sse_activity = time.time()
                     logger.info("Signal SSE: connected")
 
                     buffer = ""
+                    data_lines: List[str] = []
+                    event_type = ""
+                    event_id: Optional[str] = None
+
                     async for chunk in response.aiter_text():
                         if not self._running:
                             break
+                        if chunk:
+                            self._last_sse_activity = time.time()
                         buffer += chunk
                         while "\n" in buffer:
                             line, buffer = buffer.split("\n", 1)
-                            line = line.strip()
+                            if line.endswith("\r"):
+                                line = line[:-1]
                             if not line:
-                                # Blank lines only delimit SSE events; they
-                                # carry no payload of their own.
+                                # Blank line dispatches the accumulated event.
+                                if data_lines:
+                                    data_str = "\n".join(data_lines)
+                                    if event_id:
+                                        self._last_event_id = event_id
+                                    if event_type in ("", "message", "receive"):
+                                        await self._dispatch_sse_data(data_str)
+                                data_lines = []
+                                event_type = ""
+                                event_id = None
                                 continue
-                            # SSE keepalive comments (":") prove the connection
-                            # is alive -- update activity so the health monitor
-                            # doesn't report false idle warnings.
                             if line.startswith(":"):
-                                self._last_sse_activity = time.time()
+                                # Keepalive comment; activity already refreshed.
                                 continue
-                            # Only "data:" lines carry an envelope payload.
-                            if line.startswith("data:"):
-                                data_str = line[5:].strip()
-                                if not data_str:
-                                    continue
-                                self._last_sse_activity = time.time()
-                                try:
-                                    data = json.loads(data_str)
-                                    await self._handle_envelope(data)
-                                except json.JSONDecodeError:
-                                    # Never fatal: one malformed frame must not
-                                    # kill the listener for the rest of the run.
-                                    logger.debug("Signal SSE: invalid JSON: %s", data_str[:100])
-                                except Exception:
-                                    logger.exception("Signal SSE: error handling event")
+                            field, _, value = line.partition(":")
+                            if value.startswith(" "):
+                                value = value[1:]
+                            if field == "data":
+                                data_lines.append(value)
+                            elif field == "event":
+                                event_type = value
+                            elif field == "id" and "\x00" not in value:
+                                event_id = value
 
             except asyncio.CancelledError:
                 # Cancellation is the normal exit path from disconnect().
                 break
+            except httpx.HTTPStatusError as e:
+                if self._running:
+                    logger.warning(
+                        "Signal SSE: daemon returned HTTP %d (reconnecting in %.0fs)",
+                        e.response.status_code,
+                        backoff,
+                    )
             except httpx.HTTPError as e:
                 if self._running:
                     logger.warning("Signal SSE: HTTP error: %s (reconnecting in %.0fs)", e, backoff)
             except Exception as e:
                 if self._running:
                     logger.warning("Signal SSE: error: %s (reconnecting in %.0fs)", e, backoff)
+            finally:
+                self._sse_response = None
 
             if self._running:
                 # Add 20% jitter to prevent thundering herd on reconnection
@@ -887,7 +930,27 @@ class SignalAdapter(BasePlatformAdapter):
                 # outage never parks the adapter for longer than a minute.
                 backoff = min(backoff * 2, SSE_RETRY_DELAY_MAX)
 
-        self._sse_response = None
+    async def _dispatch_sse_data(self, data_str: str) -> None:
+        """Decode one SSE ``data`` payload and hand it to the envelope parser.
+
+        Args:
+            data_str: Joined ``data:`` lines of one SSE event.
+
+        Returns:
+            None. Malformed JSON is logged at DEBUG and skipped so one bad
+            frame cannot kill the listener for the rest of the run.
+        """
+        if not data_str.strip():
+            return
+        try:
+            payload = json.loads(data_str)
+        except json.JSONDecodeError:
+            logger.debug("Signal SSE: invalid JSON: %s", data_str[:100])
+            return
+        try:
+            await self._handle_envelope(payload)
+        except Exception:
+            logger.exception("Signal SSE: error handling event")
 
     # ------------------------------------------------------------------
     # Health Monitor
@@ -896,15 +959,13 @@ class SignalAdapter(BasePlatformAdapter):
     async def _health_monitor(self) -> None:
         """Watch stream freshness and force a reconnect once it goes stale.
 
-        Complements the listener's own retry loop. The listener only notices
-        trouble when the socket actually errors, which a silently dropped
-        connection never does. This task instead watches `_last_sse_activity`
-        and distinguishes "quiet but healthy" from "half-dead":
-
-        * daemon answers 200 -> the stream is merely idle, so activity is
-          reset and no warning repeats;
-        * daemon answers non-200 or the probe raises -> the connection is
-          dead, so `_force_reconnect` is triggered.
+        Complements the listener's own retry loop, which only notices trouble
+        when the socket actually errors. signal-cli writes an SSE keepalive
+        comment every 15 seconds by default, so silence beyond
+        `HEALTH_CHECK_STALE_THRESHOLD` means the stream is stalled even when
+        the daemon still answers ``/api/v1/check`` on a fresh connection. The
+        daemon is probed for diagnostics and the stalled stream is always
+        closed so the listener reconnects and replays via ``Last-Event-ID``.
 
         Returns:
             None. Exits when `_running` is cleared.
@@ -915,42 +976,44 @@ class SignalAdapter(BasePlatformAdapter):
                 break
 
             elapsed = time.time() - self._last_sse_activity
-            if elapsed > HEALTH_CHECK_STALE_THRESHOLD:
-                logger.warning("Signal: SSE idle for %.0fs, checking daemon health", elapsed)
-                try:
-                    resp = await self.client.get(f"{self.http_url}/api/v1/check", timeout=10.0)
-                    if resp.status_code == 200:
-                        # Daemon is alive but SSE is idle -- update activity to
-                        # avoid repeated warnings (connection may just be quiet)
-                        self._last_sse_activity = time.time()
-                        logger.debug("Signal: daemon healthy, SSE idle")
-                    else:
-                        logger.warning("Signal: health check failed (%d), forcing reconnect", resp.status_code)
-                        self._force_reconnect()
-                except Exception as e:
-                    logger.warning("Signal: health check error: %s, forcing reconnect", e)
-                    self._force_reconnect()
+            if elapsed <= HEALTH_CHECK_STALE_THRESHOLD:
+                continue
+            logger.warning("Signal: SSE silent for %.0fs, probing daemon health", elapsed)
+            try:
+                resp = await self.client.get(f"{self.http_url}/api/v1/check", timeout=10.0)
+                if resp.status_code == 200:
+                    logger.warning("Signal: daemon healthy but SSE stream stalled; forcing reconnect")
+                else:
+                    logger.warning("Signal: health check failed (%d), forcing reconnect", resp.status_code)
+            except Exception as e:
+                logger.warning("Signal: health check error: %s, forcing reconnect", e)
+            self._force_reconnect()
+            # Reset so the monitor does not probe again every cycle while the
+            # listener is still waiting in its reconnect backoff.
+            self._last_sse_activity = time.time()
 
     def _force_reconnect(self) -> None:
         """Force SSE reconnection by closing the current response.
 
         Closing the open stream from outside is the only reliable way to make
         the listener's ``async with`` block exit and fall through to its
-        backoff branch. Awaiting the close synchronously would deadlock, so
+        reconnect branch. Awaiting the close synchronously would deadlock, so
         the close runs as a fire-and-forget task tracked in the base class's
         ``_background_tasks`` set so it is not garbage collected mid-flight.
 
         Returns:
             None.
         """
-        if self._sse_response and not self._sse_response.is_stream_consumed:
-            try:
-                task = asyncio.create_task(self._sse_response.aclose())
-                self._background_tasks.add(task)
-                task.add_done_callback(self._background_tasks.discard)
-            except Exception:
-                pass
-            self._sse_response = None
+        response = self._sse_response
+        self._sse_response = None
+        if response is None:
+            return
+        try:
+            task = asyncio.create_task(response.aclose())
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
+        except Exception:
+            logger.debug("Signal: failed to schedule SSE close", exc_info=True)
 
     # ------------------------------------------------------------------
     # Message Handling
@@ -983,9 +1046,16 @@ class SignalAdapter(BasePlatformAdapter):
             logged and skipped rather than propagated so one bad attachment
             cannot lose the rest of the message.
         """
-        # Unwrap nested envelope if present. Some signal-cli versions wrap the
-        # payload one level deeper than others, so the fallback keeps both.
-        envelope_data = envelope.get("envelope", envelope)
+        # signal-cli wraps every received item as {"account": ..., "envelope":
+        # {...}} (or {"account": ..., "exception": {...}} when receive failed).
+        envelope_data = envelope.get("envelope")
+        if not isinstance(envelope_data, dict):
+            if envelope.get("exception"):
+                logger.warning("Signal: daemon reported receive error: %s", envelope.get("exception"))
+                return
+            if "dataMessage" not in envelope and "syncMessage" not in envelope:
+                return
+            envelope_data = envelope
 
         # Handle syncMessage: extract "Note to Self" messages (sent to own account)
         # while still filtering other sync events (read receipts, typing, etc.)
@@ -1055,10 +1125,19 @@ class SignalAdapter(BasePlatformAdapter):
                 logger.debug("Signal: group %s not in allowlist", group_id[:8] if group_id else "?")
                 return
 
+        # message ts is the dataMessage timestamp (fallback to the envelope
+        # timestamp); it identifies the message for echo filtering, reactions,
+        # reply quotes and reconnect-replay de-duplication.
+        ts_ms = data_message.get("timestamp") or envelope_data.get("timestamp", 0)
+
         # Build chat info. The "group:" prefix is load-bearing: every send
         # method in this class splits on it to choose groupId vs recipient.
         chat_id = sender if not is_group else f"group:{group_id}"
         chat_type = "group" if is_group else "dm"
+
+        if ts_ms and self._is_duplicate_envelope(f"{chat_id}:{sender}:{ts_ms}"):
+            logger.debug("Signal: skipping duplicate envelope %s from %s", ts_ms, redact_phone(sender))
+            return
 
         # Render mentions into @identifiers so the agent never sees the raw
         # U+FFFC placeholder character.
@@ -1117,7 +1196,7 @@ class SignalAdapter(BasePlatformAdapter):
         media_urls = []
         media_types = []
 
-        if attachments_data and not getattr(self, "ignore_attachments", False):
+        if attachments_data and not self.ignore_attachments:
             for att in attachments_data:
                 att_id = att.get("id")
                 att_size = att.get("size", 0)
@@ -1127,7 +1206,7 @@ class SignalAdapter(BasePlatformAdapter):
                     logger.warning("Signal: attachment too large (%d bytes), skipping", att_size)
                     continue
                 try:
-                    cached_path, ext = await self._fetch_attachment(att_id)
+                    cached_path, ext = await self._fetch_attachment(att_id, sender, group_id)
                     if cached_path:
                         # Prefer Signal's own contentType, falling back to the
                         # extension-derived mapping.
@@ -1180,9 +1259,8 @@ class SignalAdapter(BasePlatformAdapter):
                 # WhatsApp/Slack/BlueBubbles/Mattermost).
                 msg_type = MessageType.DOCUMENT
 
-        # Parse timestamp from envelope data (milliseconds since epoch). The
+        # Parse timestamp from the message data (milliseconds since epoch). The
         # daemon omits it on some event types, so the fallback is "now".
-        ts_ms = envelope_data.get("timestamp", 0)
         if ts_ms:
             try:
                 timestamp = datetime.fromtimestamp(ts_ms / 1000, tz=timezone.utc)
@@ -1190,6 +1268,9 @@ class SignalAdapter(BasePlatformAdapter):
                 timestamp = datetime.now(tz=timezone.utc)
         else:
             timestamp = datetime.now(tz=timezone.utc)
+
+        if ts_ms:
+            self._remember_message_context(ts_ms, sender, text or "")
 
         # Build and dispatch event.
         # Store raw envelope data in raw_message so on_processing_start/complete
@@ -1201,6 +1282,7 @@ class SignalAdapter(BasePlatformAdapter):
             media_urls=media_urls,
             media_types=media_types,
             timestamp=timestamp,
+            message_id=str(ts_ms) if ts_ms else None,
             raw_message={
                 "sender": sender,
                 "timestamp_ms": ts_ms,
@@ -1216,6 +1298,54 @@ class SignalAdapter(BasePlatformAdapter):
         logger.debug("Signal: message from %s in %s: %s", redact_phone(sender), chat_id[:20], (text or "")[:50])
 
         await self.handle_message(event)
+
+    def _is_duplicate_envelope(self, key: str) -> bool:
+        """Return True when *key* was already processed, else remember it.
+
+        signal-cli replays buffered SSE events when a client reconnects with
+        an unknown ``Last-Event-ID`` (e.g. after a daemon restart) and may also
+        redeliver envelopes. Recording ``chat:sender:timestamp`` keys in a
+        bounded insertion-ordered map keeps a replayed user message from
+        starting a second agent turn.
+
+        Args:
+            key: Stable envelope identity string.
+
+        Returns:
+            True for a repeated key, False the first time it is seen.
+        """
+        if key in self._seen_envelope_keys:
+            self._seen_envelope_keys.move_to_end(key)
+            return True
+        self._seen_envelope_keys[key] = None
+        while len(self._seen_envelope_keys) > self._max_seen_envelopes:
+            self._seen_envelope_keys.popitem(last=False)
+        return False
+
+    def _remember_message_context(self, timestamp: Any, author: str, text: str) -> None:
+        """Remember author and body text for a Signal message timestamp.
+
+        signal-cli replies quote a message by ``quoteTimestamp`` plus the
+        original ``quoteAuthor`` and ``quoteMessage``; keeping a bounded map
+        lets `send` and `edit_message` build those parameters from a
+        ``reply_to`` message id.
+
+        Args:
+            timestamp: Signal message timestamp in milliseconds.
+            author: Sender identifier of the message (own account for outbound).
+            text: Plain body text of the message.
+
+        Returns:
+            None.
+        """
+        try:
+            ts = int(timestamp)
+        except (TypeError, ValueError):
+            return
+        self._message_context.pop(ts, None)
+        self._message_context[ts] = (author or "", text or "")
+        while len(self._message_context) > self._max_message_context:
+            self._message_context.popitem(last=False)
 
     def _remember_recipient_identifiers(self, number: Optional[str], service_id: Optional[str]) -> None:
         """Cache any number-to-UUID mapping observed from Signal envelopes.
@@ -1332,13 +1462,11 @@ class SignalAdapter(BasePlatformAdapter):
             self._sent_message_timestamps.popitem(last=False)
 
     def _extract_contact_uuid(self, contact: Any, phone_number: str) -> Optional[str]:
-        """Best-effort extraction of a Signal service ID from listContacts output.
+        """Extract a Signal service ID from official ``listContacts`` output.
 
-        The daemon's contact shape varies between versions and between
-        Android and desktop backends: the service ID may sit at the top level,
-        under ``profile``, and may be spelled ``uuid`` or ``serviceId``. The
-        number must also actually match the requested contact, otherwise a
-        neighbouring entry would be attributed to the wrong chat.
+        ``listContacts`` returns objects with a top-level ``number`` and
+        ``uuid`` (ACI). The number must match the requested contact so a
+        neighbouring entry is never attributed to the wrong chat.
 
         Args:
             contact: One element of the ``listContacts`` result.
@@ -1351,18 +1479,9 @@ class SignalAdapter(BasePlatformAdapter):
         if not isinstance(contact, dict):
             return None
 
-        number = contact.get("number")
-        recipient = contact.get("recipient")
-        service_id = contact.get("uuid") or contact.get("serviceId")
-        if not service_id:
-            profile = contact.get("profile")
-            if isinstance(profile, dict):
-                service_id = profile.get("serviceId") or profile.get("uuid")
-
-        if service_id and _is_signal_service_id(service_id):
-            matches_number = number == phone_number or recipient == phone_number
-            if matches_number:
-                return service_id
+        service_id = contact.get("uuid")
+        if service_id and _is_signal_service_id(service_id) and contact.get("number") == phone_number:
+            return service_id
         return None
 
     async def _resolve_recipient(self, chat_id: str) -> str:
@@ -1418,18 +1537,17 @@ class SignalAdapter(BasePlatformAdapter):
     # Attachment Handling
     # ------------------------------------------------------------------
 
-    async def _fetch_attachment(self, attachment_id: str) -> tuple:
+    async def _fetch_attachment(self, attachment_id: str, sender: str, group_id: Optional[str] = None) -> tuple:
         """Fetch an attachment via JSON-RPC and cache it. Returns (path, ext).
 
-        The daemon hands the whole file back as one base64 string, so this
-        method owns the entire decode-and-store path: base64 decode, magic-byte
-        extension guess, optional AAC remux, and routing into the correct cache
-        helper. The returned path is what ends up in
-        ``MessageEvent.media_urls`` and is later handed to the document- or
-        audio-context injection in the gateway.
+        signal-cli requires ``getAttachment`` to identify the conversation the
+        attachment arrived in: ``groupId`` for groups, ``recipient`` (the
+        sender) for direct chats.
 
         Args:
             attachment_id: The attachment ``id`` from the dataMessage.
+            sender: The envelope sender identifier.
+            group_id: Signal group id when the attachment came from a group.
 
         Returns:
             ``(cached_path, extension)`` on success, or ``(None, "")`` when
@@ -1442,13 +1560,15 @@ class SignalAdapter(BasePlatformAdapter):
             `_handle_envelope` catches it so one bad attachment does not
             discard the rest of the message.
         """
-        result = await self._rpc(
-            "getAttachment",
-            {
-                "account": self.account,
-                "id": attachment_id,
-            },
-        )
+        params: Dict[str, Any] = {
+            "account": self.account,
+            "id": attachment_id,
+        }
+        if group_id:
+            params["groupId"] = group_id
+        else:
+            params["recipient"] = [sender]
+        result = await self._rpc("getAttachment", params)
 
         if not result:
             return None, ""
@@ -1702,25 +1822,139 @@ class SignalAdapter(BasePlatformAdapter):
         Converts agent markdown into signal-cli body ranges, addresses the
         chat, posts the ``send`` RPC, and records the resulting timestamp so
         the self-sync echo of this message is suppressed on the way back in.
+        When ``reply_to`` names a known Signal message timestamp, the official
+        ``quoteTimestamp`` / ``quoteAuthor`` / ``quoteMessage`` parameters are
+        attached so the message renders as a Signal quote reply. Rate-limit
+        failures from the daemon are retried after the server's retry window.
 
         Args:
             chat_id: ``group:<id>`` for group chats, otherwise a direct chat
                 id which is first run through `_resolve_recipient`.
             content: Markdown text produced by the agent.
-            reply_to: Ignored. Signal reply threading is not available through
-                the daemon's send RPC.
+            reply_to: Signal message timestamp (as a string) to quote-reply to.
             metadata: Reserved for parity with other adapters; unused here.
 
         Returns:
-            `SendResult`. ``message_id`` is always ``None`` because Signal has
-            no editable message identifier; the stream consumer therefore stays
-            on its non-edit fallback path. ``success=False`` when the RPC
-            failed or every recipient outcome was a failure.
+            `SendResult`. ``message_id`` is the delivered message timestamp as
+            a string, which `edit_message` later uses with ``editTimestamp``.
+            ``success=False`` when the RPC failed or every recipient outcome
+            was a failure.
         """
         await self._stop_typing_indicator(chat_id)
 
         plain_text, text_styles = self._markdown_to_signal(content)
+        extra_params: Dict[str, Any] = {}
+        if reply_to:
+            quote_params = self._build_quote_params(chat_id, reply_to)
+            if quote_params:
+                extra_params.update(quote_params)
 
+        logger.info("[Signal] Sending response (%d chars) to %s", len(plain_text), chat_id)
+        result, error, _retry_after = await self._dispatch_text_send(chat_id, plain_text, text_styles, extra_params)
+        if result is None:
+            return SendResult(success=False, error=error or "RPC send failed")
+        self._track_sent_timestamp(result)
+        ts = result.get("timestamp") if isinstance(result, dict) else None
+        if ts:
+            self._remember_message_context(ts, self.account, plain_text)
+        return SendResult(success=True, message_id=str(ts) if ts else None)
+
+    async def edit_message(self, chat_id: str, message_id: str, content: str, *, finalize: bool = False) -> SendResult:
+        """Edit a previously sent Signal message in place.
+
+        signal-cli has no separate edit RPC: editing re-uses ``send`` with the
+        ``editTimestamp`` parameter pointing at the original message
+        timestamp. Signal clients render the new body in place. ``finalize``
+        is accepted for the shared stream-consumer contract and ignored,
+        because every edit is a complete final body for Signal.
+
+        Args:
+            chat_id: Chat the message lives in.
+            message_id: Signal timestamp of the message to edit.
+            content: New markdown text.
+            finalize: Accepted for signature parity; unused.
+
+        Returns:
+            `SendResult` whose ``message_id`` is the (unchanged) timestamp.
+        """
+        try:
+            edit_ts = int(str(message_id).strip())
+        except (TypeError, ValueError):
+            return SendResult(success=False, error="Signal message id must be a timestamp")
+
+        plain_text, text_styles = self._markdown_to_signal(content)
+        result, error, _retry_after = await self._dispatch_text_send(
+            chat_id,
+            plain_text,
+            text_styles,
+            {"editTimestamp": edit_ts},
+        )
+        if result is None:
+            return SendResult(success=False, error=error or "RPC edit failed")
+        edited_ts = result.get("timestamp") if isinstance(result, dict) else None
+        if edited_ts:
+            self._remember_message_context(edited_ts, self.account, plain_text)
+        return SendResult(success=True, message_id=str(edited_ts or edit_ts))
+
+    def _build_quote_params(self, chat_id: str, reply_to: str) -> Optional[Dict[str, Any]]:
+        """Build signal-cli quote parameters for a ``reply_to`` message id.
+
+        signal-cli requires ``quoteAuthor`` whenever ``quoteTimestamp`` is
+        sent. The author and quoted text come from the remembered message
+        context; direct chats can fall back to the chat id as author, while a
+        group reply to an unknown message skips the quote rather than guessing
+        an author.
+
+        Args:
+            chat_id: Target chat id.
+            reply_to: Signal message timestamp as a string.
+
+        Returns:
+            A params dict with ``quoteTimestamp`` / ``quoteAuthor`` /
+            ``quoteMessage``, or ``None`` when a quote cannot be built.
+        """
+        try:
+            ts = int(str(reply_to).strip())
+        except (TypeError, ValueError):
+            return None
+        context = self._message_context.get(ts)
+        if context:
+            author, quoted_text = context
+        elif not chat_id.startswith("group:"):
+            author, quoted_text = chat_id, ""
+        elif str(ts) in self._sent_message_timestamps:
+            author, quoted_text = self.account, ""
+        else:
+            return None
+        if not author:
+            return None
+        return {
+            "quoteTimestamp": ts,
+            "quoteAuthor": author,
+            "quoteMessage": quoted_text,
+        }
+
+    async def _dispatch_text_send(
+        self,
+        chat_id: str,
+        plain_text: str,
+        text_styles: List[str],
+        extra_params: Optional[Dict[str, Any]] = None,
+    ) -> tuple:
+        """Post one text ``send`` RPC with rate-limit retry.
+
+        Args:
+            chat_id: ``group:<id>`` or a direct chat id.
+            plain_text: Body with markdown already lowered.
+            text_styles: ``start:length:STYLE`` entries for signal-cli.
+            extra_params: Optional quote / edit parameters merged into the
+                ``send`` params.
+
+        Returns:
+            ``(result, error, retry_after)``. On success ``result`` is the
+            decoded RPC result and the other two are ``None``; on failure
+            ``result`` is ``None`` and ``error`` describes the failure.
+        """
         params: Dict[str, Any] = {
             "account": self.account,
             "message": plain_text,
@@ -1738,20 +1972,31 @@ class SignalAdapter(BasePlatformAdapter):
             params["groupId"] = chat_id[6:]
         else:
             params["recipient"] = [await self._resolve_recipient(chat_id)]
+        if extra_params:
+            params.update(extra_params)
 
-        logger.info("[Signal] Sending response (%d chars) to %s", len(plain_text), chat_id)
-        result = await self._rpc("send", params)
-
-        if result is not None:
+        for attempt in range(1, SIGNAL_RATE_LIMIT_MAX_ATTEMPTS + 1):
+            try:
+                result = await self._rpc("send", params, raise_on_rate_limit=True)
+            except SignalRateLimitError as e:
+                if attempt >= SIGNAL_RATE_LIMIT_MAX_ATTEMPTS:
+                    return None, "Rate limited by Signal", e.retry_after
+                delay = e.retry_after if e.retry_after and e.retry_after > 0 else 4.0
+                logger.warning(
+                    "Signal: send rate limited; retrying in %.0fs (attempt %d/%d)",
+                    delay,
+                    attempt,
+                    SIGNAL_RATE_LIMIT_MAX_ATTEMPTS,
+                )
+                await asyncio.sleep(min(delay, 60.0))
+                continue
+            if result is None:
+                return None, "RPC send failed", None
             success, err_msg = self._validate_send_result(result)
             if not success:
-                return SendResult(success=False, error=err_msg, raw=result)
-            self._track_sent_timestamp(result)
-            # Signal has no editable message identifier. Returning None keeps the
-            # stream consumer on the non-edit fallback path instead of pretending
-            # future edits can remove an in-progress cursor from the chat thread.
-            return SendResult(success=True, message_id=None)
-        return SendResult(success=False, error="RPC send failed")
+                return None, err_msg, None
+            return result, None, None
+        return None, "RPC send failed", None
 
     def _track_sent_timestamp(self, rpc_result) -> None:
         """Record outbound message timestamp for echo-back filtering.
@@ -2190,6 +2435,11 @@ class SignalAdapter(BasePlatformAdapter):
             params["groupId"] = chat_id[6:]
         else:
             params["recipient"] = [await self._resolve_recipient(chat_id)]
+        reply_to = kwargs.get("reply_to")
+        if reply_to:
+            quote_params = self._build_quote_params(chat_id, reply_to)
+            if quote_params:
+                params.update(quote_params)
 
         result = await self._rpc("send", params)
         if result is not None:
@@ -2197,7 +2447,8 @@ class SignalAdapter(BasePlatformAdapter):
             if not success:
                 return SendResult(success=False, error=err_msg, raw=result)
             self._track_sent_timestamp(result)
-            return SendResult(success=True)
+            ts = result.get("timestamp") if isinstance(result, dict) else None
+            return SendResult(success=True, message_id=str(ts) if ts else None)
         return SendResult(success=False, error="RPC send with attachment failed")
 
     async def _send_attachment(
@@ -2206,6 +2457,7 @@ class SignalAdapter(BasePlatformAdapter):
         file_path: str,
         media_label: str,
         caption: Optional[str] = None,
+        reply_to: Optional[str] = None,
     ) -> SendResult:
         """Send any file as a Signal attachment via RPC.
 
@@ -2223,6 +2475,7 @@ class SignalAdapter(BasePlatformAdapter):
             media_label: Human-readable label such as ``"File"`` or
                 ``"Audio"``, used only in error messages.
             caption: Optional message body sent alongside the attachment.
+            reply_to: Optional Signal message timestamp to quote-reply to.
 
         Returns:
             `SendResult`.
@@ -2247,6 +2500,10 @@ class SignalAdapter(BasePlatformAdapter):
             params["groupId"] = chat_id[6:]
         else:
             params["recipient"] = [await self._resolve_recipient(chat_id)]
+        if reply_to:
+            quote_params = self._build_quote_params(chat_id, reply_to)
+            if quote_params:
+                params.update(quote_params)
 
         result = await self._rpc("send", params)
         if result is not None:
@@ -2254,7 +2511,8 @@ class SignalAdapter(BasePlatformAdapter):
             if not success:
                 return SendResult(success=False, error=err_msg, raw=result)
             self._track_sent_timestamp(result)
-            return SendResult(success=True)
+            ts = result.get("timestamp") if isinstance(result, dict) else None
+            return SendResult(success=True, message_id=str(ts) if ts else None)
         return SendResult(success=False, error=f"RPC send {media_label.lower()} failed")
 
     async def send_document(
@@ -2277,7 +2535,7 @@ class SignalAdapter(BasePlatformAdapter):
         Returns:
             `SendResult`.
         """
-        return await self._send_attachment(chat_id, file_path, "File", caption)
+        return await self._send_attachment(chat_id, file_path, "File", caption, reply_to=kwargs.get("reply_to"))
 
     async def send_image_file(
         self,
@@ -2296,13 +2554,13 @@ class SignalAdapter(BasePlatformAdapter):
             chat_id: Target chat id.
             image_path: Local path to the image.
             caption: Optional caption.
-            reply_to: Ignored; Signal reply threading is unavailable.
+            reply_to: Optional Signal message timestamp to quote-reply to.
             **kwargs: Absorbed for base-class signature parity.
 
         Returns:
             `SendResult`.
         """
-        return await self._send_attachment(chat_id, image_path, "Image", caption)
+        return await self._send_attachment(chat_id, image_path, "Image", caption, reply_to=reply_to)
 
     async def send_voice(
         self,
@@ -2321,13 +2579,13 @@ class SignalAdapter(BasePlatformAdapter):
             chat_id: Target chat id.
             audio_path: Local path to the audio file.
             caption: Optional caption.
-            reply_to: Ignored; Signal reply threading is unavailable.
+            reply_to: Optional Signal message timestamp to quote-reply to.
             **kwargs: Absorbed for base-class signature parity.
 
         Returns:
             `SendResult`.
         """
-        return await self._send_attachment(chat_id, audio_path, "Audio", caption)
+        return await self._send_attachment(chat_id, audio_path, "Audio", caption, reply_to=reply_to)
 
     async def send_video(
         self,
@@ -2343,13 +2601,13 @@ class SignalAdapter(BasePlatformAdapter):
             chat_id: Target chat id.
             video_path: Local path to the video file.
             caption: Optional caption.
-            reply_to: Ignored; Signal reply threading is unavailable.
+            reply_to: Optional Signal message timestamp to quote-reply to.
             **kwargs: Absorbed for base-class signature parity.
 
         Returns:
             `SendResult`.
         """
-        return await self._send_attachment(chat_id, video_path, "Video", caption)
+        return await self._send_attachment(chat_id, video_path, "Video", caption, reply_to=reply_to)
 
     # ------------------------------------------------------------------
     # Typing Indicators
@@ -2633,9 +2891,9 @@ class SignalAdapter(BasePlatformAdapter):
         """Get information about a chat/contact.
 
         Groups are answered locally because the group id is all we reliably
-        know about them at this layer. Direct chats attempt a ``getContact``
-        lookup so a stored name can replace the raw number; any failure
-        falls back to the identifier itself rather than erroring.
+        know about them at this layer. Direct chats attempt a ``listContacts``
+        lookup filtered by the chat id so a stored name can replace the raw
+        number; any failure falls back to the identifier itself.
 
         Args:
             chat_id: ``group:<id>`` for groups, otherwise a direct chat id.
@@ -2651,19 +2909,21 @@ class SignalAdapter(BasePlatformAdapter):
                 "chat_id": chat_id,
             }
 
-        # Try to resolve contact name. The RPC returns None on failure, in
-        # which case the raw identifier is used as the display name.
+        # Resolve the contact via the official listContacts RPC filtered by the
+        # chat identifier; any failure falls back to the raw identifier.
         result = await self._rpc(
-            "getContact",
+            "listContacts",
             {
                 "account": self.account,
-                "contactAddress": chat_id,
+                "recipient": [chat_id],
             },
         )
 
         name = chat_id
-        if result and isinstance(result, dict):
-            name = result.get("name") or result.get("profileName") or chat_id
+        if isinstance(result, list) and result:
+            first = result[0]
+            if isinstance(first, dict):
+                name = first.get("name") or first.get("nickName") or chat_id
 
         return {
             "name": name,

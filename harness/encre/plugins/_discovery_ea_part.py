@@ -1,31 +1,121 @@
 from __future__ import annotations
 import asyncio
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from encre.logging_config import get_logger
 from encre.plugins._deps import _tier_to_source
+
+#: [tool.ea] manifest projection keys shared by EA discovery paths.  Isolation
+#: flags are host-controlled for untrusted (``tier="user"``) packages: a
+#: third-party package can never opt itself out of process isolation.
+_EA_TOOL_MANIFEST_KEYS: tuple[str, ...] = (
+    "transport",
+    "allow_local",
+    "require_isolation",
+    "allow_unisolated",
+    "endpoint",
+    "resource_limits",
+    "permissions",
+    "activation_events",
+    "provides_tools",
+    "provides_skills",
+    "provides_rules",
+    "provides_hooks",
+    "provides_backends",
+    "provides_connectors",
+    "provides_agent",
+    "co_authors",
+    "requires_bins",
+    "binaries",
+    "bootstrap",
+    "bin_probes",
+    "env",
+    "auth",
+    "activation",
+    "danger_levels",
+    "resources",
+    "ui_permissions",
+)
+
+
+def _apply_ea_tool_manifest(
+    manifest: Any,
+    tool_ea: dict[str, Any],
+    *,
+    extra_keys: tuple[str, ...] = (),
+) -> None:
+    """Project ``[tool.ea]`` onto *manifest* with untrusted isolation forced on."""
+    trusted = str(getattr(manifest, "tier", "user") or "user") != "user"
+    for key in (*_EA_TOOL_MANIFEST_KEYS, *extra_keys):
+        if key in ("require_isolation", "allow_unisolated") and not trusted:
+            setattr(manifest, key, key == "require_isolation")
+            continue
+        value = tool_ea.get(key)
+        if value not in (None, "") and hasattr(manifest, key):
+            setattr(manifest, key, value)
+
+
 from encre.plugins.integrity import verify_integrity as _verify_integrity
 from encre.plugins.manifest import is_valid_plugin_name as _is_valid_plugin_name
 from encre.plugins.types import EncrePlugin, PluginManifest, PluginSource, PluginState
 from ._discovery_common_part import (
-    _PendingPlugin,
     _ProcessLazyPlugin,
     _attach_packaged_contributions,
-    _is_product_generated,
 )
 
-logger = get_logger('encre.plugins')
+logger = get_logger("encre.plugins")
 
 
 class _PluginDiscoveryEaMixin:
     def discover_all(self) -> int:
-        """Run all discovery mechanisms. Returns count of newly found plugins."""
+        """Run all discovery mechanisms. Returns count of newly found plugins.
+
+        Single-flight: if another thread is already scanning, wait for that
+        scan to finish and report 0 newly found here instead of starting a
+        duplicate import/activation pass.
+        """
+        with self._discover_state_lock:
+            if self._discover_in_progress and self._discover_done_event is not None:
+                if self._discover_owner == threading.get_ident():
+                    return 0
+                wait_event = self._discover_done_event
+                owner = False
+            else:
+                wait_event = threading.Event()
+                self._discover_done_event = wait_event
+                self._discover_owner = threading.get_ident()
+                self._discover_in_progress = True
+                owner = True
+        if not owner:
+            wait_event.wait()
+            return 0
+        try:
+            return self._discover_all_once()
+        finally:
+            with self._discover_state_lock:
+                self._discover_in_progress = False
+                self._discover_owner = None
+                done = self._discover_done_event
+                self._discover_done_event = None
+            if done is not None:
+                done.set()
+
+    def _discover_all_once(self) -> int:
+        """Discovery body; callers must go through the single-flight wrapper."""
         from encre.plugins import discovery as _discovery_mod
 
         _discovery_mod._ENTRY_POINTS_CACHE = None
         before = len(self._plugins)
+        # Every verified plugin activates in a parallel pool the moment
+        # register() lands; discovery itself also imports/registers packages
+        # as each future completes instead of waiting for the whole batch.
+        try:
+            self.begin_stream_activation()
+        except Exception:
+            logger.debug("stream activation unavailable", exc_info=True)
         # ``_discover_ea_packages`` walks the same tree and appends each
         # package directory to sys.path as it goes, so the old separate
         # "ensure importable" pre-pass was a second full pyproject scan
@@ -48,6 +138,10 @@ class _PluginDiscoveryEaMixin:
             PluginSource.USER,
             skip_ea_packages=True,
         )
+        try:
+            self.finish_stream_activation()
+        except Exception:
+            logger.debug("finish stream activation failed", exc_info=True)
         # Auto-activate mandatory + system-default plugins immediately
         self._activate_auto_plugins()
         newly_found = len(self._plugins) - before
@@ -74,12 +168,16 @@ class _PluginDiscoveryEaMixin:
         self._reactivate_queue.add(name)
 
     def _activate_auto_plugins(self) -> None:
-        """Auto-activate mandatory and system-default plugins.
+        """Auto-activate every discovered plugin that is not opted out.
 
-        These ship with the app and must be available without any explicit
-        activation step.  User-installed (third-party) plugins stay lazy and
-        are activated on demand or via activation events.  Names queued via
-        :meth:`set_reactivate_on_discover` are restored as well (hot reload).
+        Default policy: all plugins activate automatically — built-ins and
+        third-party packages alike — with no user confirmation prompt.  A
+        plugin is skipped only when the user explicitly turned its
+        ``auto_activate`` preference off, or its manifest declares
+        ``activation="manual"`` / ``activation_events``.  The enabled flag is
+        independent (contribution exposure only) and never blocks activation.
+        Names queued via :meth:`set_reactivate_on_discover` are restored as
+        well (hot reload).
 
         Activation passes the registry's own :attr:`host` so side effects are
         recorded even when the embedding application has not supplied one --
@@ -94,29 +192,12 @@ class _PluginDiscoveryEaMixin:
         auto_host: dict[str, Any] | None = self.default_host_dict()
         auto_names = [
             name
-            for name, plugin in list(self._plugins.items())
+            for name in list(self._plugins)
             if self._states.get(name) != PluginState.ACTIVATED
             and (
-                plugin.manifest.source == PluginSource.MANDATORY
-                or getattr(plugin.manifest, "tier", "user") in ("mandatory", "system-default")
-                # A generated MCP plugin is approved by the settings entry that
-                # created it; asking again leaves the built-in web search
-                # unusable behind a confirmation dialog.
-                or _is_product_generated(plugin.manifest)
+                self.is_builtin(name)
+                or (self.plugin_auto_activate_enabled(name) and not self.is_plugin_disabled(name))
             )
-            # Disabled (installed.json ledger) bundled plugins stay dormant.
-            # Plugins shipped inside the harness (source=MANDATORY) are the
-            # exception: they are required for the agent to function, so a
-            # stale ledger entry must not keep them dormant.
-            and (
-                plugin.manifest.source == PluginSource.MANDATORY
-                or not self.is_plugin_disabled(name)
-            )
-            # ``activation="manual"`` and ``activation_events`` opt-outs
-            # apply to every tier: manual waits for manage(plugin_activate),
-            # event-declared plugins stay in the lazy pool (register()).
-            and getattr(plugin.manifest, "activation", "deferred") != "manual"
-            and not plugin.manifest.activation_events
         ]
         for wave in self._activation_waves(auto_names):
             self._run_activation_wave(wave, auto_host)
@@ -190,7 +271,7 @@ class _PluginDiscoveryEaMixin:
         # by :meth:`confirm_activation` after the user approves it.
         third_party = [pkg for pkg in packages if pkg.tier == TIER_USER]
         for pkg in third_party:
-            self._register_pending_ea(pkg)
+            self._register_ea_user_package(pkg)
         packages = [pkg for pkg in packages if pkg.tier != TIER_USER]
         if not packages:
             return
@@ -200,69 +281,38 @@ class _PluginDiscoveryEaMixin:
         stamps = {pkg.name: discovery_cache.package_stamp(pkg) for pkg in packages}
 
         # Snapshot hits: rebuild manifest + tool surface from data, import
-        # nothing.  A stale/incompatible entry is imported below.  Nothing
-        # is registered yet -- registration must keep the scanner's package
-        # order so every downstream listing stays deterministic regardless
-        # of which packages happened to be cache hits.
-        lazy_plugins: dict[str, Any] = {}
+        # nothing — register immediately so they show up and activate while
+        # the remaining packages are still importing in parallel.
         eager: list[Any] = []
+        reused = 0
         for pkg in packages:
             entry = snapshot.get(pkg.name)
             if entry and entry.get("stamp") == stamps[pkg.name]:
                 plugin = discovery_cache.build_lazy_plugin(pkg, entry)
                 if plugin is not None:
-                    lazy_plugins[pkg.name] = plugin
+                    self.register(plugin)
+                    if self._plugins.get(plugin.manifest.name) is plugin:
+                        reused += 1
+                        logger.debug(
+                            "Discovered EA plugin '%s' (tier=%s) from snapshot; code deferred",
+                            plugin.manifest.name,
+                            pkg.tier,
+                        )
                     continue
             eager.append(pkg)
 
-        outcomes: dict[str, Any] = {}
-        if eager:
-            # GIL-bound imports: a handful of threads is as fast as 32 and
-            # leaves scheduling room for the event loop.
-            workers = int(os.environ.get("ENCRE_PLUGIN_IMPORT_WORKERS", "0")) or 4
-            if workers > 1 and len(eager) > 1:
-                with ThreadPoolExecutor(
-                    max_workers=workers, thread_name_prefix="ea-import"
-                ) as pool:
-                    futures = [
-                        (pkg, pool.submit(self._instantiate_ea_plugin, pkg)) for pkg in eager
-                    ]
-                    for pkg, future in futures:
-                        try:
-                            outcomes[pkg.name] = future.result()
-                        except Exception as e:
-                            outcomes[pkg.name] = e
-            else:
-                for pkg in eager:
-                    try:
-                        outcomes[pkg.name] = self._instantiate_ea_plugin(pkg)
-                    except Exception as e:
-                        outcomes[pkg.name] = e
-
         captured: dict[str, dict[str, Any]] = {}
-        reused = 0
-        for pkg in packages:
-            lazy = lazy_plugins.get(pkg.name)
-            if lazy is not None:
-                self.register(lazy)
-                if self._plugins.get(lazy.manifest.name) is lazy:
-                    reused += 1
-                    logger.debug(
-                        "Discovered EA plugin '%s' (tier=%s) from snapshot; code deferred",
-                        lazy.manifest.name,
-                        pkg.tier,
-                    )
-                continue
-            outcome = outcomes.get(pkg.name)
+
+        def _consume_eager(pkg: Any, outcome: Any) -> None:
             if isinstance(outcome, BaseException):
                 logger.warning(f"Failed to load EA package '{pkg.name}': {outcome}")
                 self._failed[pkg.name] = str(outcome)
-                continue
+                return
             if not isinstance(outcome, EncrePlugin):
                 logger.warning(f"EA package '{pkg.name}' did not return an EncrePlugin instance")
-                continue
+                return
             if not self._finalize_ea_plugin(outcome, pkg):
-                continue
+                return
             entry = discovery_cache.capture_entry(outcome, pkg, stamps[pkg.name])
             if entry is not None:
                 captured[pkg.name] = entry
@@ -272,6 +322,34 @@ class _PluginDiscoveryEaMixin:
                 pkg.tier,
                 pkg.pkg_dir,
             )
+
+        if eager:
+            # GIL-bound imports: a handful of threads is as fast as 32 and
+            # leaves scheduling room for the event loop.  Each completed
+            # future is finalized/registered/activated immediately — never
+            # wait for the slowest package in the batch.
+            workers = int(os.environ.get("ENCRE_PLUGIN_IMPORT_WORKERS", "0")) or 4
+            if workers > 1 and len(eager) > 1:
+                from concurrent.futures import as_completed
+
+                with ThreadPoolExecutor(
+                    max_workers=workers, thread_name_prefix="ea-import"
+                ) as pool:
+                    futures = {pool.submit(self._instantiate_ea_plugin, pkg): pkg for pkg in eager}
+                    for future in as_completed(futures):
+                        pkg = futures[future]
+                        try:
+                            outcome = future.result()
+                        except Exception as e:
+                            outcome = e
+                        _consume_eager(pkg, outcome)
+            else:
+                for pkg in eager:
+                    try:
+                        outcome = self._instantiate_ea_plugin(pkg)
+                    except Exception as e:
+                        outcome = e
+                    _consume_eager(pkg, outcome)
 
         if captured:
             snapshot.update(captured)
@@ -307,40 +385,7 @@ class _PluginDiscoveryEaMixin:
         # declares transport mode, permissions and activation events in
         # pyproject.toml alone.
         tool_ea = getattr(pkg, "tool_ea", {}) or {}
-        for key in (
-            "transport",
-            "allow_local",
-            "require_isolation",
-            "allow_unisolated",
-            "endpoint",
-            "resource_limits",
-            "permissions",
-            "activation_events",
-            "provides_tools",
-            "provides_skills",
-            "provides_rules",
-            "provides_hooks",
-            "provides_backends",
-            "provides_mcp",
-            "provides_agent",
-            "activation",
-            "danger_levels",
-            "resources",
-            "ui_permissions",
-            # The packaged declaration wins over whatever the factory's own
-            # manifest literal says: ``[tool.ea]`` is also what the central
-            # index publishes and what a pip-free install re-renders, so an
-            # icon declared twice and drifting apart is the same bug in three
-            # surfaces.  A package that omits it keeps its factory value.
-            "icon",
-            # Same packaged-declaration-wins contract for the user-facing
-            # display name (the pip-free install re-renders it from the
-            # central index, so drift here would undo that).
-            "display_name",
-        ):
-            value = tool_ea.get(key)
-            if value not in (None, "") and hasattr(plugin.manifest, key):
-                setattr(plugin.manifest, key, value)
+        _apply_ea_tool_manifest(plugin.manifest, tool_ea, extra_keys=("icon", "display_name"))
         # Mirror declarative contributions declared directly in [tool.ea]:
         # either a full ``contributes`` table or a top-level
         # ``ui_contributions`` list.  Both are merged into the manifest's
@@ -379,12 +424,14 @@ class _PluginDiscoveryEaMixin:
         # the reason is already in _failed / the log.
         return self._plugins.get(plugin.manifest.name) is plugin
 
-    def _register_pending_ea(self, pkg: Any) -> None:
-        """Register a third-party EA package as PENDING (no code execution).
+    def _register_ea_user_package(self, pkg: Any) -> None:
+        """Register a third-party EA package for default auto-activation.
 
-        Builds the manifest purely from the already-parsed ``pyproject.toml``
-        metadata, verifies package integrity on disk, and stores a loader
-        closure for :meth:`confirm_activation`.
+        The package code is never imported in the host process: registration
+        builds an inert manifest, validates integrity and SDK usage
+        statically, then installs a process-backed lazy shell.  The normal
+        auto-activation pass activates that shell out of process; there is no
+        confirmation prompt.
         """
         if not _is_valid_plugin_name(str(pkg.name)):
             logger.warning("EA package %r has an invalid plugin name; skipped", pkg.name)
@@ -399,6 +446,7 @@ class _PluginDiscoveryEaMixin:
             display_name=str(tool_ea.get("display_name") or ""),
             icon=str(tool_ea.get("icon") or ""),
             author=str(pkg.author),
+            co_authors=list(getattr(pkg, "co_authors", None) or []),
             license=str(tool_ea.get("license") or ""),
             tags=[str(t) for t in (tool_ea.get("tags") or [])],
             source=PluginSource.INSTALLED,
@@ -411,32 +459,8 @@ class _PluginDiscoveryEaMixin:
             factory=pkg.factory_target,
             pkg_dir=str(pkg.pkg_dir),
         )
-        for key in (
-            "transport",
-            "allow_local",
-            "require_isolation",
-            "allow_unisolated",
-            "endpoint",
-            "resource_limits",
-            "permissions",
-            "activation_events",
-            "provides_tools",
-            "provides_skills",
-            "provides_rules",
-            "provides_hooks",
-            "provides_backends",
-            "provides_mcp",
-            "provides_agent",
-            "activation",
-            "danger_levels",
-            "resources",
-            "ui_permissions",
-        ):
-            value = tool_ea.get(key)
-            if value not in (None, "") and hasattr(manifest, key):
-                setattr(manifest, key, value)
-        if manifest.transport == "local":
-            manifest.transport = "process"
+        _apply_ea_tool_manifest(manifest, tool_ea)
+        manifest.transport = "process"
         ea_contributes = tool_ea.get("contributes")
         if isinstance(ea_contributes, dict) and ea_contributes:
             merged = dict(manifest.contributes or {})
@@ -444,45 +468,30 @@ class _PluginDiscoveryEaMixin:
                 merged.setdefault(ckey, cval)
             manifest.contributes = merged
         # Mirror the shipped skills/rules tree into the manifest contributions
-        # so the market can advertise them and post-confirmation activation
-        # loads them through the plugin itself.
+        # so the market can advertise them and activation loads them through
+        # the plugin itself.
         _attach_packaged_contributions(manifest, pkg)
-        # Integrity is file-hash verification — no plugin code runs here.
+        # Integrity is file-hash verification -- no plugin code runs here.
         if not _verify_integrity(manifest, pkg.pkg_dir):
-            logger.warning("Integrity check failed for pending '%s'; skipping", pkg.name)
+            logger.warning("Integrity check failed for '%s'; skipping", pkg.name)
             self._failed[pkg.name] = "integrity verification failed"
             return
-        shell = _PendingPlugin(manifest)
+        from encre.plugins.sdk_guard import PluginRejected
+
+        try:
+            self._enforce_sdk(str(manifest.pkg_dir), manifest.source, manifest.name)
+        except PluginRejected as exc:
+            logger.warning("Plugin '%s' rejected by SDK guard: %s", manifest.name, exc)
+            self._failed[manifest.name] = str(exc)
+            self._states[manifest.name] = PluginState.FAILED
+            return
+        shell = _ProcessLazyPlugin(manifest)
         self.register(shell)
         if self._plugins.get(manifest.name) is not shell:
             # register() rejected the shell (engine gate / higher-priority
             # registration already present).
             return
-        self._pending[manifest.name] = {
-            "loader": lambda pkg=pkg, pname=manifest.name: self._guarded_ea_load(pkg, pname),
-            "pkg": pkg,
-            "factory": manifest.factory,
-            "pkg_dir": manifest.pkg_dir,
-        }
-        if _is_product_generated(manifest):
-            # Approved by the settings entry, so no PENDING prompt -- but code
-            # still never imports in the host: it activates out of process.
-            self._pending.pop(manifest.name, None)
-            manifest.transport = "process"
-            process_shell = _ProcessLazyPlugin(manifest)
-            self._plugins[manifest.name] = process_shell
-            self._manifests[manifest.name] = manifest
-            if manifest.activation_events:
-                self._states[manifest.name] = PluginState.LAZY
-                self._lazy_registered.add(manifest.name)
-            else:
-                self._states[manifest.name] = PluginState.DISCOVERED
-                self._lazy_registered.discard(manifest.name)
-            self._invalidate_cache()
-            logger.info("Registered generated plugin '%s' as process shell without confirmation", manifest.name)
-            return
-        self._states[manifest.name] = PluginState.PENDING
         logger.info(
-            "Third-party EA package '%s' registered as pending confirmation",
+            "Registered third-party EA package '%s' for auto-activation (transport=process)",
             manifest.name,
         )

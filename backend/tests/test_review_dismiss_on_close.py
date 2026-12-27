@@ -30,8 +30,8 @@ whenever the session LEAVES goal/spec. The authoritative "what mode is the
 session actually in" answer after a disk reload lives in the
 ``session.metadata["slash_command_mode"]`` mirror (the same slot
 ``session_ready`` and ``mode_changed`` replay from), while
-``agent.config.slash_command_mode`` starts at the clone default and only catches
-up after the next run echo. A close that happens before that echo reads the
+The loop's runtime run mode starts at the clone default and only catches
+up after ``session_ready`` replays the metadata mirror. A close that happens before that echo reads the
 stale empty config, skips ``_dismiss_pending_review``, and leaves the pending
 record on disk -- so switching sessions would rebuild the review card the user
 had just closed.
@@ -133,9 +133,10 @@ def test_verify_close_after_reload_dismisses_pending_review():
     loop.set_mode("goal")
     loop.session.metadata["reviews"] = [_pending_review("goal")]
     # Simulate the disk reload: session_ready resumed the session with a
-    # fresh clone of the default config, so the in-memory config string is
-    # empty again -- only metadata carries the truth.
-    loop.config.slash_command_mode = ""
+    # fresh clone of the default config, so the in-memory run mode is empty
+    # again -- only the persisted metadata mirror carries the previous mode.
+    loop.set_mode("")
+    loop.session.metadata["slash_command_mode"] = "goal"
 
     asyncio.run(handler._apply_mode(None, info, ""))
 
@@ -174,7 +175,8 @@ def test_verify_close_without_pending_review_leaves_history_intact():
     handler = _StubHandler()
 
     loop.set_mode("goal")
-    loop.config.slash_command_mode = ""  # reload drift, like the first test
+    loop.set_mode("")  # reload reset of runtime mode, like the first test
+    loop.session.metadata["slash_command_mode"] = "goal"
     loop.session.metadata["reviews"] = [
         {**_pending_review("goal"), "status": "approved"},
     ]

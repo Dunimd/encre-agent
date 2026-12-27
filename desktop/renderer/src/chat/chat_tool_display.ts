@@ -27,6 +27,7 @@ import { metaFor } from "./tool_meta.js";
 import { tryParseJson } from "../core/json.js";
 import { renderDiffBody, renderToolBody, isCollapsedPlaceholder, parseExecutionEnvelope } from "./tool_body.js";
 import { TransitionHelper } from "../ui/transition-helper.js";
+import { subAgentTaskDividers } from "./timeline.js";
 
 // === Tool call text helpers =======================================================
 //
@@ -327,6 +328,14 @@ export function getAgentName(tc: ToolCallState): string {
   return (configuredName && configuredName.trim()) || "Agent";
 }
 
+/** Workflow/team calls are ordinary agent calls in the transcript, but their
+ *  detail lives in the right-hand sidebar instead of the breadcrumb view. */
+export function isOrchestrationToolCall(tc: ToolCallState): boolean {
+  if (tc.name !== "agent") return false;
+  const mode = String((tc.params as Record<string, unknown> | undefined)?.mode || "").toLowerCase();
+  return mode === "workflow" || mode === "team";
+}
+
 /** Normalizes an agent/tool name into a human-friendly display label. */
 export function formatAgentLabel(rawName: string): string {
   // The backend supplies the agent name in English; preserve it as-is and
@@ -335,6 +344,19 @@ export function formatAgentLabel(rawName: string): string {
   const name = (rawName || "").trim();
   if (!name) return "Agent";
   return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** Breadcrumb label for a sub-agent view: agent name plus the focused task
+ *  name when the run is a parallel multi-task `agent` call. Single source of
+ *  truth for every breadcrumb entry (manual click, auto-open, resume sync). */
+export function subAgentCrumbName(tc: ToolCallState, taskIndex?: number): string {
+  const agentName = formatAgentLabel(getAgentName(tc));
+  const dividers = subAgentTaskDividers(tc.subAgentMessages ?? []);
+  const selected = taskIndex === undefined
+    ? dividers[0]
+    : dividers.find((task) => task.index === taskIndex);
+  const taskName = selected?.name ?? "";
+  return taskName ? `${agentName} · ${taskName}` : agentName;
 }
 
 export function parseOption(raw: string): { label: string; desc: string } {

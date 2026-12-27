@@ -91,9 +91,13 @@ plugin_api_tool = build_tool(
         "working interactive pomodoro (backend + sidebar panel, no build "
         "step), 'backend', 'ui', 'tool' or 'skill'. Write the returned files "
         "with file_write, copy the package to paths.plugins_dir, call "
-        "manage(action='plugin_restart') to discover it, then "
-        "manage(action='plugin_activate', name='<dist>') to activate it. "
-        "Discovery alone leaves the plugin inactive and contributes nothing."
+        "manage(action='plugin_restart') to discover and auto-activate it; its tools "
+        "join your tool list immediately and are callable directly (no activate "
+        "step; if the package is installed but inactive, activate it explicitly with "
+        "manage(action='plugin_activate', name='<dist>'), which returns "
+        "already_active for an already-active plugin). Third-party packages "
+        "awaiting confirmation are approved with "
+        "manage(action='plugin_install', name='<dist>')."
     ),
     input_schema={
         "type": "object",

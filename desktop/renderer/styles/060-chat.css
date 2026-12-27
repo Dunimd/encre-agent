@@ -490,12 +490,27 @@
   pointer-events: auto;
 }
 
+/* ── Assistant feedback (赞 / 踩) ─────────────────────────────────────
+   Dedicated saturated green/red instead of --success / --error: the default
+   "ink" skin maps those semantic tokens to grey, so the active rating was
+   invisible there.  Only the icon colour changes — no pill, no fill, no
+   background — so the button keeps its normal icon-button look. */
+:root {
+  --fb-up: #1f8a4c;
+  --fb-down: #d13b33;
+}
+
+[data-theme="dark"] {
+  --fb-up: #4ecf87;
+  --fb-down: #f07a72;
+}
+
 .assistant-actions .assistant-feedback-btn.is-active[data-rating="up"] {
-  color: var(--success);
+  color: var(--fb-up);
 }
 
 .assistant-actions .assistant-feedback-btn.is-active[data-rating="down"] {
-  color: var(--error);
+  color: var(--fb-down);
 }
 
 /* ── msg-text shared markdown base ───────────────────────────────── */

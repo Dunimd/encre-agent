@@ -4,7 +4,7 @@ import threading
 from pathlib import Path
 from typing import Any
 from encre.logging_config import get_logger
-from encre.plugins.types import EncrePlugin, PluginManifest
+from encre.plugins.types import EncrePlugin, PluginManifest, PLUGIN_PACKAGE_PREFIXES, connector_is
 
 logger = get_logger("encre.plugins")
 
@@ -17,7 +17,7 @@ _EA_ENTRY_POINT_GROUP = "ea.plugins"
 _IMPORT_LOCK = threading.RLock()
 
 
-_EA_PACKAGE_DIR_PREFIXES = ("ea-tool-", "ea-skill-", "ea-plugin-", "ea-connector-")
+_EA_PACKAGE_DIR_PREFIXES = PLUGIN_PACKAGE_PREFIXES
 
 
 def _attach_packaged_contributions(manifest: PluginManifest, pkg: Any) -> None:
@@ -33,8 +33,9 @@ def _attach_packaged_contributions(manifest: PluginManifest, pkg: Any) -> None:
 
     packaged = packaged_skills(pkg)
     if packaged:
-        manifest.provides_skills = list(dict.fromkeys(
-            [*(manifest.provides_skills or []), *packaged]))
+        manifest.provides_skills = list(
+            dict.fromkeys([*(manifest.provides_skills or []), *packaged])
+        )
     elif not manifest.provides_skills:
         manifest.provides_skills = []
 
@@ -42,10 +43,7 @@ def _attach_packaged_contributions(manifest: PluginManifest, pkg: Any) -> None:
     skill_entries = packaged_skill_entries(pkg)
     if skill_entries:
         existing = list(contributes.get("skills") or [])
-        seen_paths = {
-            str(e.get("path", "")) if isinstance(e, dict) else str(e)
-            for e in existing
-        }
+        seen_paths = {str(e.get("path", "")) if isinstance(e, dict) else str(e) for e in existing}
         for entry in skill_entries:
             if entry["path"] not in seen_paths:
                 existing.append(entry)
@@ -56,8 +54,7 @@ def _attach_packaged_contributions(manifest: PluginManifest, pkg: Any) -> None:
     if rule_entries:
         existing_rules = list(contributes.get("rules") or [])
         seen_rules = {
-            str(e.get("path", "")) if isinstance(e, dict) else str(e)
-            for e in existing_rules
+            str(e.get("path", "")) if isinstance(e, dict) else str(e) for e in existing_rules
         }
         for entry in rule_entries:
             if entry["path"] not in seen_rules:
@@ -78,39 +75,24 @@ def _attach_packaged_contributions(manifest: PluginManifest, pkg: Any) -> None:
         manifest.provides_rules = list(dict.fromkeys(n for n in all_rule_names if n))
 
 
-class _PendingPlugin(EncrePlugin):
-    """Inert shell for a third-party plugin awaiting user confirmation.
-
-    Carries only the statically-derived manifest (from ``pyproject.toml``
-    or distribution metadata) — no plugin code is imported or executed
-    while a plugin is in the PENDING state (dynamic authorisation).
-    """
-
-    def __init__(self, manifest: PluginManifest) -> None:
-        self.manifest = manifest
-
-    def get_tools(self) -> list[Any]:
-        return []
-
-    def get_skills(self) -> list[Any]:
-        return []
-
-    def get_rules(self) -> list[dict[str, Any]]:
-        return []
-
-
 class _StaticToolDescriptor:
     """Inert tool metadata for an out-of-process shell (never executes in host)."""
 
-    def __init__(self, name: str, description: str = "", input_schema: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self, name: str, description: str = "", input_schema: dict[str, Any] | None = None
+    ) -> None:
         self.name = name
         self.description = description
-        self.input_schema = input_schema if isinstance(input_schema, dict) else {"type": "object", "properties": {}}
+        self.input_schema = (
+            input_schema if isinstance(input_schema, dict) else {"type": "object", "properties": {}}
+        )
         self.category = "general"
         self.intents = ["general"]
 
     def execute(self, **kwargs: Any) -> Any:
-        raise RuntimeError(f"Tool '{self.name}' belongs to an out-of-process plugin; activate it first")
+        raise RuntimeError(
+            f"Tool '{self.name}' belongs to an out-of-process plugin; activate it first"
+        )
 
 
 class _ProcessLazyPlugin(EncrePlugin):
@@ -140,7 +122,11 @@ class _ProcessLazyPlugin(EncrePlugin):
         return [
             _StaticToolDescriptor(
                 name,
-                str(descriptions.get(name, {}).get("description", "") or self.manifest.description or name),
+                str(
+                    descriptions.get(name, {}).get("description", "")
+                    or self.manifest.description
+                    or name
+                ),
                 descriptions.get(name, {}).get("input_schema"),
             )
             for name in names
@@ -161,28 +147,31 @@ class _ProcessLazyPlugin(EncrePlugin):
         return None
 
 
-_STATIC_LITERAL_FIELDS = frozenset({
-    "name",
-    "version",
-    "description",
-    "display_name",
-    "icon",
-    "author",
-    "license",
-    "provides_tools",
-    "provides_skills",
-    "provides_hooks",
-    "provides_backends",
-    "provides_mcp",
-    "provides_agent",
-    "permissions",
-    "tags",
-    "activation",
-    "activation_events",
-    "engines",
-    "contributes",
-    "danger_levels",
-})
+_STATIC_LITERAL_FIELDS = frozenset(
+    {
+        "name",
+        "version",
+        "description",
+        "display_name",
+        "icon",
+        "author",
+        "co_authors",
+        "license",
+        "provides_tools",
+        "provides_skills",
+        "provides_hooks",
+        "provides_backends",
+        "provides_connectors",
+        "provides_agent",
+        "permissions",
+        "tags",
+        "activation",
+        "activation_events",
+        "engines",
+        "contributes",
+        "danger_levels",
+    }
+)
 
 
 def _static_plugin_meta(py_file: Path) -> dict[str, Any]:
@@ -206,9 +195,9 @@ def _static_plugin_meta(py_file: Path) -> dict[str, Any]:
         if not isinstance(node, ast.Call):
             continue
         func = node.func
-        is_manifest_call = (
-            isinstance(func, ast.Name) and func.id == "PluginManifest"
-        ) or (isinstance(func, ast.Attribute) and func.attr == "PluginManifest")
+        is_manifest_call = (isinstance(func, ast.Name) and func.id == "PluginManifest") or (
+            isinstance(func, ast.Attribute) and func.attr == "PluginManifest"
+        )
         if not is_manifest_call:
             continue
         for kw in node.keywords:
@@ -221,13 +210,17 @@ def _static_plugin_meta(py_file: Path) -> dict[str, Any]:
 
 
 def _is_product_generated(manifest: Any) -> bool:
-    """True for a plugin the product itself wrote for a user-configured MCP server.
+    """True for a standalone connector package written for a configured connector.
 
-    ``encre`` generates these packages when a server is added in settings
-    (``kind = "mcp"``, ``tags = ["mcp", "source:model", "generated"]``).  The
-    user already approved the server by configuring it, so a second activation
-    dialog would be a bug -- the built-in web search is exactly such a plugin,
-    and it must be usable out of the box.
+    ``encre`` generates these packages when an IM or MCP connector is added
+    through the unified connector pipeline (for example
+    ``tags = ["connector", "mcp", "source:user", "generated"]`` and one
+    ``provides_connectors`` descriptor with its ``kind``).  The user already
+    approved the connector by configuring it, so a second activation dialog
+    would be a bug.  Connectors embedded in a normal plugin stay part of that
+    plugin package: the built-in web search talks to Exa inside
+    :class:`encre.search.manager.EncreSearchManager` and is not a plugin.
     """
     tags = {str(tag).strip().lower() for tag in (getattr(manifest, "tags", None) or [])}
-    return "generated" in tags and bool(getattr(manifest, "provides_mcp", None))
+    connectors = getattr(manifest, "provides_connectors", None) or []
+    return "generated" in tags and any(connector_is(entry) for entry in connectors)

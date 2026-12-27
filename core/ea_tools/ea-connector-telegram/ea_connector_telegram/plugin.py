@@ -28,8 +28,8 @@ from __future__ import annotations
 This module wires the Telegram platform adapter into Encre's plugin system.
 It declares the ``_TelegramConnectorPlugin`` plugin (a subclass of
 ``EncrePlugin``) whose manifest carries the connector's identity, the
-``provides_gateways=["telegram"]`` declaration, and the
-``gateways:register`` permission required for activation. On activation the
+``provides_connectors=[connector_entry(ConnectorKind.IM, "telegram")]`` declaration, and the
+``connectors:register`` permission required for activation. On activation the
 plugin's ``on_activate`` hook publishes ``TELEGRAM_ADAPTER_SPEC`` through
 ``context.gateway_adapters.register`` so the gateway runner can bridge it
 into the platform registry.
@@ -39,7 +39,15 @@ returns a configured plugin instance without the caller needing to know about
 the internal ``_TelegramConnectorPlugin`` class.
 """
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .adapter import (
     _build_adapter,
@@ -65,20 +73,6 @@ TELEGRAM_ADAPTER_SPEC = GatewayAdapterSpec(
         "desc": "Connect to the Telegram Bot API to automatically handle commands and conversations in channels and direct messages",
         "docs": "https://core.telegram.org/bots#how-do-i-create-a-bot",
         "qr": False,
-        "auth": {
-            "permissions": [
-                {
-                    "icon": "message-circle",
-                    "labelKey": "connector.permMsg",
-                    "descKey": "connector.permMsgDesc",
-                },
-                {
-                    "icon": "key-round",
-                    "labelKey": "connector.permCfg",
-                    "descKey": "connector.permCfgDesc",
-                },
-            ],
-        },
         "fields": [
             {"key": "token", "labelKey": "fieldBotToken", "type": "password", "placeholderKey": "placeholderBotToken"},
         ],
@@ -109,8 +103,8 @@ class _TelegramConnectorPlugin(EncrePlugin):
 
     * ``manifest``: a class-level ``PluginManifest`` describing the plugin's
       identity, capabilities, dependency graph, and safety classification,
-      including the ``provides_gateways`` declaration and the
-      ``gateways:register`` permission the S8 surface gates on.
+      including the ``provides_connectors`` declaration and the
+      ``connectors:register`` permission the S8 surface gates on.
     * ``on_activate``: registers ``TELEGRAM_ADAPTER_SPEC`` so the gateway
       runner bridges it into the platform registry.
 
@@ -132,9 +126,10 @@ class _TelegramConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["telegram"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "telegram")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"process_spawn": ["*"], "network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

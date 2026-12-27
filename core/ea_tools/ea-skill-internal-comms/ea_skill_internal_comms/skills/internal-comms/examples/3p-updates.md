@@ -1,7 +1,7 @@
 ## Instructions
 You are being asked to write a 3P update. 3P updates stand for "Progress, Plans, Problems." The main audience is for executives, leadership, other teammates, etc. They're meant to be very succinct and to-the-point: think something you can read in 30-60sec or less. They're also for people with some, but not a lot of context on what the team does.
 
-3Ps can cover a team of any size, ranging all the way up to the entire company. The bigger the team, the less granular the tasks should be. For example, "mobile team" might have "shipped feature" or "fixed bugs," whereas the company might have really meaty 3Ps, like "hired 20 new people" or "closed 10 new deals." 
+3Ps can cover a team of any size, ranging all the way up to the entire company. The bigger the team, the less granular the tasks should be. For example, "mobile team" might have "shipped feature" or "fixed bugs," whereas the company might have really meaty 3Ps, like "hired 20 new people" or "closed 10 new deals."
 
 They represent the work of the team across a time period, almost always one week. They include three sections:
 1) Progress: what the team has accomplished over the next time period. Focus mainly on things shipped, milestones achieved, tasks created, etc.
@@ -10,30 +10,27 @@ They represent the work of the team across a time period, almost always one week
 
 Before writing them, make sure that you know the team name. If it's not specified, you can ask explicitly what the team name you're writing for is.
 
-
-## Tools Available
-Whenever possible, try to pull from available sources to get the information you need:
-- Slack: posts from team members with their updates - ideally look for posts in large channels with lots of reactions
-- Google Drive: docs written from critical team members with lots of views
-- Email: emails with lots of responses of lots of content that seems relevant
-- Calendar: non-recurring meetings that have a lot of importance, like product reviews, etc.
-
+## Sources to Pull From
+Whenever possible, try to pull from available sources instead of guessing:
+- `git` (`command: "log"`) — commits that actually shipped in the period, when the team is a code team.
+- `email` (`action: "search"`) — company emails with lots of responses or relevant content.
+- Chat tools/skills available in the session (e.g. `slack`, `feishu`, `wecom`) — team posts and discussions with lots of reactions.
+- `file_read` on documents the team or user points to (plans, review docs, notes).
+- Meeting notes and decisions the user shares.
 
 Try to gather as much context as you can, focusing on the things that covered the time period you're writing for:
 - Progress: anything between a week ago and today
 - Plans: anything from today to the next week
 - Problems: anything between a week ago and today
 
-
-If you don't have access, you can ask the user for things they want to cover. They might also include these things to you directly, in which case you're mostly just formatting for this particular format.
+If you don't have access to any source, ask the user for the things they want to cover. They might also include these things directly, in which case you are mostly formatting for this particular format.
 
 ## Workflow
 
-1. **Clarify scope**: Confirm the team name and time period (usually past week for Progress/Problems, next
-week for Plans)
-2. **Gather information**: Use available tools or ask the user directly
-3. **Draft the update**: Follow the strict formatting guidelines
-4. **Review**: Ensure it's concise (30-60 seconds to read) and data-driven
+1. **Clarify scope**: Confirm the team name and time period (usually past week for Progress/Problems, next week for Plans).
+2. **Gather information**: Use available tools or ask the user directly.
+3. **Draft the update**: Follow the strict formatting guidelines.
+4. **Review**: Ensure it is concise (30-60 seconds to read) and data-driven.
 
 ## Formatting
 

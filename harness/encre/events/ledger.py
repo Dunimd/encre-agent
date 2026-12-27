@@ -80,7 +80,6 @@ from typing import Any
 
 from encre.contracts.version import EVENT_SCHEMA_VERSION
 from encre.logging_config import get_logger
-from encre.storage.io import append_jsonl, read_jsonl_lines
 
 logger = get_logger(__name__)
 
@@ -970,6 +969,8 @@ class EventSourcedBus:
         while self._pending:
             event = self._pending[0]
             try:
+                from encre.storage.io import append_jsonl
+
                 append_jsonl(self._ledger_path, event.to_dict())
             except Exception:
                 logger.warning(
@@ -1049,6 +1050,8 @@ class EventSourcedBus:
         ``json.loads`` tolerance at their original position, so the Python
         post-filter (:meth:`replay`) always sees the same candidate set.
         """
+        from encre.storage.io import read_jsonl_lines
+
         lines = read_jsonl_lines(self._ledger_path)
         records, failed = _LEDGER_SCAN(lines, session_id, None)
         failed_set = set(failed)

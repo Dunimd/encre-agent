@@ -52,9 +52,8 @@ class _DevicePlugin(EncrePlugin):
         engines={"encre": ">=0.5"},
         tags=["system-default", "system"],
         provides_tools=['device'],
-        provides_skills=["tool-device"],
         activation_events=[],
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
     )
 
     def get_tools(self) -> list:

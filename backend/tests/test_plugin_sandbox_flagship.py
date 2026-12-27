@@ -132,6 +132,10 @@ def test_process_transport_fail_closed_when_native_reports_unconfined(
 
     proc = _UnconfinedProc()
     monkeypatch.setattr(transport_mod, "_spawn_native_worker", lambda *a, **k: proc)
+    # Non-ASCII temp paths (e.g. a non-ASCII Windows user profile) legitimately
+    # skip the native path before spawning; this test exercises the native
+    # branch itself, so pin the path precondition independently of the host.
+    monkeypatch.setattr(transport_mod, "_IS_WINDOWS", False)
     bare_calls: list = []
     monkeypatch.setattr(
         transport_mod, "create_popen", lambda *a, **k: bare_calls.append((a, k)) or SimpleNamespace()
@@ -197,7 +201,8 @@ def test_real_spawn_confined_python_print_ok(tmp_path: Path) -> None:
             str(workdir),
             env,
             None,
-            [sys.prefix, str(workdir)],
+            # A venv interpreter must also read its base installation.
+            list(dict.fromkeys([sys.prefix, sys.base_prefix, str(workdir)])),
             [str(workdir)],
         )
         assert level and level != "none"
@@ -211,6 +216,16 @@ def test_real_spawn_confined_python_print_ok(tmp_path: Path) -> None:
                 out += session.drain_stdout(65536, 100)
                 break
         code = session.wait(10000)
+        if code in (103, -1073741515):
+            # AppContainer itself works (system binaries run fine), but an
+            # unelevated user cannot add an AppContainer ACE to an interpreter
+            # installed under an admin-owned directory (e.g. C:\Python314):
+            # the child then dies before entering Python.  Host limitation,
+            # not a transport defect.
+            pytest.skip(
+                f"confined Python cannot start on this host (exit {code}): "
+                "interpreter install-dir ACL is not grantable by this user"
+            )
         assert code == 0, f"confined child exit code {code}, stdout={out!r}"
         assert b"ok" in out
     finally:
@@ -425,3 +440,195 @@ def test_local_transport_awaits_async_tools(tmp_path: Path) -> None:
 
     r2 = asyncio.run(_caller())
     assert r2.ok is True and r2.data == 20
+
+
+def test_resource_options_drive_manifest_and_guard_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Disabling a plugin resource switch removes it from the canonical
+    effective manifest and from the live Python guard policy."""
+    from encre.plugins._transport_part import guard_policy_kwargs_for
+    from encre.plugins.options import (
+        manifest_with_resource_options,
+        set_option_enabled,
+    )
+
+    monkeypatch.setattr("encre.paths._INJECTED_ROOT", None)
+    monkeypatch.setenv("ENCRE_DATA_DIR", str(tmp_path / "data"))
+    manifest = SimpleNamespace(
+        name="switch-demo",
+        pkg_dir=str(tmp_path / "pkg"),
+        permissions=["network:permission.example"],
+        resources={
+            "network": ["declared.example"],
+            "process_spawn": ["gh"],
+            "environment": ["GITHUB_TOKEN"],
+        },
+    )
+    assert manifest_with_resource_options(manifest) is manifest
+
+    # Idempotent write reports no change; a real flip reports True.
+    assert set_option_enabled("switch-demo", "resource", "network", False) is True
+    assert set_option_enabled("switch-demo", "resource", "network", False) is False
+    assert set_option_enabled("switch-demo", "resource", "process_spawn", False) is True
+
+    effective = manifest_with_resource_options(manifest)
+    assert effective is not manifest
+    assert effective.resources == {"environment": ["GITHUB_TOKEN"]}
+    assert manifest.resources["network"] == ["declared.example"]
+
+    kwargs = guard_policy_kwargs_for(manifest, "switch-demo")
+    assert "declared.example" not in kwargs["network_patterns"]
+    assert "permission.example" not in kwargs["network_patterns"]
+    assert kwargs["allowed_commands"] == ()
+
+
+def test_cli_grants_require_process_spawn_and_apply_manifest_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from encre.plugins.cli_grants import resolve_cli_grants
+
+    monkeypatch.setattr("encre.paths._INJECTED_ROOT", None)
+    monkeypatch.setenv("ENCRE_DATA_DIR", str(tmp_path / "data"))
+
+    governed = SimpleNamespace(
+        name="gh-plugin",
+        tier="system-default",
+        requires_bins=["gh"],
+        env={"GH_PROMPT_DISABLED": "1"},
+        resources={"process_spawn": ["gh"], "network": ["api.github.com"]},
+    )
+    undeclared = SimpleNamespace(
+        name="legacy-plugin",
+        tier="system-default",
+        requires_bins=["legacy-cli"],
+        env={"LEGACY_MODE": "1"},
+        resources={"network": ["example.com"]},
+    )
+    user = SimpleNamespace(
+        name="user-plugin",
+        tier="user",
+        requires_bins=["user-cli"],
+        env={"LD_PRELOAD": "evil.so"},
+        resources={"process_spawn": ["user-cli"]},
+    )
+
+    class _Registry:
+        def __init__(self, manifests):
+            self._manifests = manifests
+
+        def list_all(self):
+            return list(self._manifests)
+
+        def is_plugin_disabled(self, name):
+            return False
+
+    manifests = [governed, undeclared, user]
+    monkeypatch.setattr(
+        "encre.plugins.registry.get_shared_plugin_registry_raw",
+        lambda: _Registry(manifests),
+    )
+
+    decision = resolve_cli_grants("gh pr list")
+    assert decision is not None and decision.allowed is True
+    assert decision.grants["process_spawn"] == ["gh"]
+    assert decision.env == {"GH_PROMPT_DISABLED": "1"}
+
+    undeclared_decision = resolve_cli_grants("legacy-cli run")
+    assert undeclared_decision is not None and undeclared_decision.allowed is False
+    assert undeclared_decision.grants == {}
+    assert "does not declare" in undeclared_decision.reason
+
+    user_decision = resolve_cli_grants("user-cli run")
+    assert user_decision is not None and user_decision.allowed is True
+    assert user_decision.env == {}
+
+    from encre.plugins.options import set_option_enabled
+
+    set_option_enabled("gh-plugin", "resource", "process_spawn", False)
+    denied = resolve_cli_grants("gh pr list")
+    assert denied is not None and denied.allowed is False
+    assert "disabled" in denied.reason
+
+
+def test_terminal_manager_passes_manifest_env_and_keys_sessions_by_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    from encre.capabilities.process import terminal_manager as tm
+
+    captured: dict = {}
+
+    class _FakeProc:
+        isolation = "appcontainer"
+        capabilities: dict = {}
+
+    async def _fake_spawn(argv, cwd=None, workspace=None, grants=None, env=None):
+        captured.update(argv=argv, cwd=cwd, workspace=workspace, grants=grants, env=env)
+        return _FakeProc()
+
+    monkeypatch.setattr(tm, "spawn_confined_shell", _fake_spawn)
+    manager = tm.TerminalSessionManager()
+    env = {"GH_PROMPT_DISABLED": "1"}
+    grants = {"process_spawn": ["gh"]}
+    record = asyncio.run(
+        manager._spawn("auto", str(tmp_path), str(tmp_path), grants, env)
+    )
+    assert captured["env"] == env
+    assert captured["grants"] == grants
+    assert record.isolation == "appcontainer"
+
+    with_env = manager._session_key("auto", str(tmp_path), grants, env)
+    without_env = manager._session_key("auto", str(tmp_path), grants, None)
+    assert with_env != without_env
+
+
+def test_bin_status_uses_custom_probe_and_general_bootstrap_runs_without_bins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import encre.plugins.bootstrap as bootstrap
+
+    monkeypatch.setattr("encre.paths._INJECTED_ROOT", None)
+    monkeypatch.setenv("ENCRE_DATA_DIR", str(tmp_path / "data"))
+    bootstrap.clear_bin_status_cache()
+
+    pkg = tmp_path / "pkg"
+    (pkg / "bin").mkdir(parents=True)
+    fake_bin = pkg / "bin" / ("fakecli.exe" if os.name == "nt" else "fakecli")
+    fake_bin.write_text("", encoding="utf-8")
+    manifest = SimpleNamespace(
+        name="fake-plugin",
+        tier="system-default",
+        pkg_dir=str(pkg),
+        env={},
+        requires_bins=["fakecli", "missing-cli"],
+        binaries=[],
+        bootstrap=[{"when": "always", "command": [sys.executable, "-c", "print('setup-ok')"]}],
+        bin_probes={
+            "fakecli": {
+                "command": [sys.executable, "-c", "print('fakecli version=9.8.7')"],
+                "pattern": r"version=(\d+\.\d+\.\d+)",
+            }
+        },
+    )
+    status = bootstrap.bin_status_map(manifest)
+    assert status["fakecli"] == {"installed": True, "version": "9.8.7"}
+    assert status["missing-cli"] == {"installed": False, "version": ""}
+
+    setup_manifest = SimpleNamespace(
+        name="env-setup-plugin",
+        tier="system-default",
+        pkg_dir="",
+        env={},
+        requires_bins=[],
+        binaries=[],
+        bootstrap=[{"when": "always", "command": [sys.executable, "-c", "print('setup-ok')"]}],
+    )
+    report = bootstrap.ensure_plugin_requirements(setup_manifest)
+    assert report.ok is True
+    assert any("-c" in " ".join(cmd) for cmd in report.ran)
+
+    untrusted = SimpleNamespace(**{**setup_manifest.__dict__, "tier": "user"})
+    untrusted_report = bootstrap.ensure_plugin_requirements(untrusted)
+    assert untrusted_report.ran == []

@@ -60,7 +60,11 @@ from encre.contracts.ports import PolicyPort
 from encre.logging_config import get_logger
 from encre.recovery import RecoveryEngine
 from encre.tools.fault import annotate_tool_fault
-from encre.tools.validation import _is_untrusted_source, _wrap_untrusted_result
+from encre.tools.validation import (
+    _is_untrusted_source,
+    _wrap_untrusted_result,
+    unpack_tool_result,
+)
 from encre.utils.loop_helpers import _permission_reason, _tool_retry_allowed, _apply_result_budget
 from encre.utils.types import (
     create_permission_request,
@@ -465,25 +469,24 @@ async def normalize_tool_result(
     correction = ""
 
     if isinstance(raw, dict):
-        messages = raw.get("messages")
-        sub_session_id = raw.get("session_id")
-        references = raw.get("references") or []
-        result = str(raw.get("content", ""))
+        result, messages, sub_session_id, references, failed, _err = unpack_tool_result(raw)
+        if failed:
+            tool_error = True
         if apply_handoff and raw.get("handoff"):
             from encre.loop.sub_agent import apply_sub_agent_handoff
 
             result = apply_sub_agent_handoff(result, raw.get("handoff"), sub_session_id, loop)
-    elif isinstance(raw, str):
-        result = raw
     else:
-        result = str(raw) if raw is not None else ""
+        result, messages, sub_session_id, references, failed, _err = unpack_tool_result(raw)
+        if failed:
+            tool_error = True
 
     if not tool_error:
         result = loop.safety.validate_tool_output(p["name"], result)
         if state.recovery_history:
             correction = RecoveryEngine.infer_correction(state)
     else:
-        if not result and state.final_result is not None:
+        if not result and state.final_result is not None and raw is not state.final_result:
             result = str(state.final_result)
 
     if emit_post:

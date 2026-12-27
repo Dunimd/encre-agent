@@ -164,7 +164,7 @@ def _inline_elements(text: str) -> List[Dict[str, Any]]:
         pos = 0
         # inline code is opaque — no nested styling
         for m in _INLINE_CODE_RE.finditer(s):
-            _walk_links(s[pos:m.start()], style)
+            _walk_links(s[pos : m.start()], style)
             code_style = dict(style)
             code_style["code"] = True
             emit_text(m.group(1), code_style or None)
@@ -184,7 +184,7 @@ def _inline_elements(text: str) -> List[Dict[str, Any]]:
         """
         pos = 0
         for m in _LINK_RE.finditer(s):
-            _walk_emphasis(s[pos:m.start()], style)
+            _walk_emphasis(s[pos : m.start()], style)
             link_el: Dict[str, Any] = {"type": "link", "url": m.group(2), "text": m.group(1)}
             if style:
                 link_el["style"] = dict(style)
@@ -210,11 +210,11 @@ def _inline_elements(text: str) -> List[Dict[str, Any]]:
         for rx, key in ((_BOLD_RE, "bold"), (_STRIKE_RE, "strike"), (_ITALIC_RE, "italic")):
             m = rx.search(s)
             if m:
-                _walk_emphasis(s[:m.start()], style)
+                _walk_emphasis(s[: m.start()], style)
                 inner_style = dict(style)
                 inner_style[key] = True
                 _walk_emphasis(m.group(1), inner_style)
-                _walk_emphasis(s[m.end():], style)
+                _walk_emphasis(s[m.end() :], style)
                 return
         emit_text(s, dict(style) if style else None)
 
@@ -331,9 +331,7 @@ def _list_block(items: List[Tuple[int, bool, str]]) -> Block:
             elements.append(cur)
             cur_key = key
         assert cur is not None
-        cur["elements"].append(
-            {"type": "rich_text_section", "elements": _inline_elements(text)}
-        )
+        cur["elements"].append({"type": "rich_text_section", "elements": _inline_elements(text)})
     return {"type": "rich_text", "elements": elements}
 
 
@@ -409,9 +407,7 @@ def _rich_text_cell(text: str) -> Dict[str, Any]:
     """
     return {
         "type": "rich_text",
-        "elements": [
-            {"type": "rich_text_section", "elements": _inline_elements(text)}
-        ],
+        "elements": [{"type": "rich_text_section", "elements": _inline_elements(text)}],
     }
 
 

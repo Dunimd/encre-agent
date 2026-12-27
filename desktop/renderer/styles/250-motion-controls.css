@@ -35,10 +35,12 @@
    real height (interpolate-size, hover-gated so streaming auto-expand stays
    instant); chevrons/arrows rotate on the same step; and bodies that toggle
    via display (agent / artifacts / review files · no height to interpolate)
-   get the same feel from a one-shot fade-and-settle, compositor-only, also
-   hover-gated. The gate is deliberate: a class toggle the user clicked
-   animates, a class toggle the streaming loop performed does not · exactly
-   the contract the strip bodies already follow. ══ */
+   get the same feel from a one-shot fade-and-settle, compositor-only. The
+   animation is armed by the same click-driven `.anim` class as foldable strip
+   bodies — NEVER by `:hover`: replaying a translateY entrance whenever the
+   pointer enters an already-expanded card makes the card bounce under the
+   cursor, and when the pointer sits near its edge the translate moves the
+   hit-box out from under it, dropping `:hover` and looping the bounce. ══ */
 
 
 
@@ -49,9 +51,9 @@
   
 }
 
-.agent-wrap:hover.expanded .agent-body,
-.artifacts-card:hover.expanded .artifacts-body,
-.review-file:hover.expanded .review-file-body {
+.agent-wrap.anim.expanded .agent-body,
+.artifacts-card.anim.expanded .artifacts-body,
+.review-file.anim.expanded .review-file-body {
   animation: ea-motion-in var(--motion-enter) both;
 }
 
@@ -121,7 +123,7 @@
 .ai-header,
 .chat-view .timeline-notice-info,
 .si-editor-wrap,
-.si-review-tree-file,
+.rv-tree-file,
 .si-office-ppt-thumb,
 .si-office-ppt-nav button {
   transition: var(--transition-control);

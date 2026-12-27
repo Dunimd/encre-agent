@@ -4,7 +4,7 @@ Official GSAP skill for Vue, Svelte, and other non-React frameworks — lifecycl
 
 ## What it does
 
-The skill covers using GSAP inside component frameworks that have a mount/unmount lifecycle. The core principles: run GSAP in `onMounted`/`onMount` after the component is in the DOM, and clean up in `onUnmounted`/`onDestroy`. It documents scoping selectors to the component root (so animations don't leak), ScrollTrigger cleanup, and when to create vs. kill animations. Runnable examples live in `examples/vue/` (Vite + Vue 3).
+The skill covers using GSAP inside component frameworks that have a mount/unmount lifecycle. The core principles: run GSAP in `onMounted`/`onMount` after the component is in the DOM, and clean up in `onUnmounted`/`onDestroy`. It includes runnable snippets for Vue 3 (`<script setup>`), Nuxt (client-only registration and a lazy plugin-loading composable), and Svelte, plus scoping selectors to the component root, ScrollTrigger cleanup, and when to create vs. kill animations.
 
 ## How to use
 

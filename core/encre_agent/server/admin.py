@@ -68,6 +68,8 @@ import time
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from encre.capabilities.process import create_subprocess_run
+
 from encre_agent.server.session_manager import (
     ZOMBIE_SILENCE_SECONDS,
     SessionManager,
@@ -562,19 +564,21 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
         if _ws_err:
             return _json_response({"error": _ws_err}, 400)
         # ``filter`` selects staged/working/all; ``file`` narrows to a single path.
+        # ``old_file`` is the HEAD-side path of a rename/copy entry: sending
+        # both sides lets git pair them into a rename diff.
         filter_type = query.get("filter", ["all"])[0]
         file_path = query.get("file", [None])[0]
+        old_path = query.get("old_file", [None])[0]
         try:
             from encre import EncreGitRepo
 
             repo = EncreGitRepo(workspace=workspace)
-            output = repo.get_diff_ex(filter_type=filter_type, file_path=file_path)
+            output = repo.get_diff_ex(filter_type=filter_type, file_path=file_path, old_path=old_path)
             return _json_response({"output": output})
         except Exception as e:
             return _json_response({"error": str(e)})
 
     if base_path == "/git/commit":
-        import subprocess
 
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
@@ -587,7 +591,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
         if not message:
             return _json_response({"error": "message required"}, 400)
         try:
-            result = subprocess.run(
+            result = create_subprocess_run(
                 ["git", "commit", "-m", message],
                 capture_output=True,
                 text=True,
@@ -603,7 +607,6 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"error": str(e)})
 
     if base_path == "/git/push":
-        import subprocess
 
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
@@ -611,7 +614,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"error": _ws_err}, 400)
         try:
             # When no upstream tracking is set, auto-configure origin/HEAD.
-            check = subprocess.run(
+            check = create_subprocess_run(
                 ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
                 capture_output=True,
                 text=True,
@@ -621,7 +624,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
                 timeout=15,
             )
             if check.returncode != 0:
-                branch = subprocess.run(
+                branch = create_subprocess_run(
                     ["git", "branch", "--show-current"],
                     capture_output=True,
                     text=True,
@@ -631,13 +634,13 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
                     timeout=10,
                 ).stdout.strip()
                 if branch:
-                    subprocess.run(
+                    create_subprocess_run(
                         ["git", "push", "--set-upstream", "origin", branch],
                         capture_output=True,
                         cwd=workspace,
                         timeout=60,
                     )
-            result = subprocess.run(
+            result = create_subprocess_run(
                 ["git", "push"],
                 capture_output=True,
                 text=True,
@@ -653,7 +656,6 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"error": str(e)})
 
     if base_path == "/git/pull":
-        import subprocess
 
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
@@ -661,7 +663,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"error": _ws_err}, 400)
         try:
             # When no upstream tracking is set, auto-configure origin/HEAD.
-            check = subprocess.run(
+            check = create_subprocess_run(
                 ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
                 capture_output=True,
                 text=True,
@@ -672,7 +674,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             )
             if check.returncode != 0:
                 # No upstream: wire the branch to origin/HEAD explicitly.
-                branch = subprocess.run(
+                branch = create_subprocess_run(
                     ["git", "branch", "--show-current"],
                     capture_output=True,
                     text=True,
@@ -682,13 +684,13 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
                     timeout=10,
                 ).stdout.strip()
                 if branch:
-                    subprocess.run(
+                    create_subprocess_run(
                         ["git", "branch", "--set-upstream-to", f"origin/{branch}", branch],
                         capture_output=True,
                         cwd=workspace,
                         timeout=15,
                     )
-            result = subprocess.run(
+            result = create_subprocess_run(
                 ["git", "pull"],
                 capture_output=True,
                 text=True,
@@ -704,14 +706,13 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"error": str(e)})
 
     if base_path == "/git/behind":
-        import subprocess
 
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
         if _ws_err:
             return _json_response({"error": _ws_err}, 400)
         try:
-            branch_res = subprocess.run(
+            branch_res = create_subprocess_run(
                 ["git", "branch", "--show-current"],
                 capture_output=True,
                 text=True,
@@ -726,7 +727,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             # Run ls-remote before fetch so a branch that never existed
             # remotely fails fast, instead of spending the fetch timeout on
             # nothing.
-            remote_res = subprocess.run(
+            remote_res = create_subprocess_run(
                 ["git", "ls-remote", "--heads", "origin", branch],
                 capture_output=True,
                 text=True,
@@ -737,7 +738,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             )
             if remote_res.returncode != 0 or not remote_res.stdout.strip():
                 return _json_response({"behind": -1, "error": "no remote"})
-            subprocess.run(
+            create_subprocess_run(
                 ["git", "fetch", "origin", branch],
                 capture_output=True,
                 text=True,
@@ -746,7 +747,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
                 cwd=workspace,
                 timeout=30,
             )
-            behind_res = subprocess.run(
+            behind_res = create_subprocess_run(
                 ["git", "rev-list", "--count", f"HEAD..origin/{branch}"],
                 capture_output=True,
                 text=True,
@@ -761,7 +762,6 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"behind": -1, "error": str(e)})
 
     if base_path == "/git/pr":
-        import subprocess
 
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
@@ -769,7 +769,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"error": _ws_err}, 400)
         try:
             # Push first so the remote branch is created.
-            push_res = subprocess.run(
+            push_res = create_subprocess_run(
                 ["git", "push"],
                 capture_output=True,
                 text=True,
@@ -779,7 +779,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
                 timeout=60,
             )
             # Resolve the origin URL and the current branch to build a compare link.
-            url_res = subprocess.run(
+            url_res = create_subprocess_run(
                 ["git", "remote", "get-url", "origin"],
                 capture_output=True,
                 text=True,
@@ -788,7 +788,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
                 cwd=workspace,
                 timeout=10,
             )
-            branch_res = subprocess.run(
+            branch_res = create_subprocess_run(
                 ["git", "branch", "--show-current"],
                 capture_output=True,
                 text=True,
@@ -821,7 +821,6 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"error": str(e)})
 
     if base_path == "/git/worktree/list":
-        import subprocess
 
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
@@ -833,7 +832,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             # ``branch <ref>`` / ``detached`` / ``bare`` lines, blank-line
             # separated.  We parse it into dicts so the UI can render each
             # worktree as a row without re-parsing git's human format.
-            result = subprocess.run(
+            result = create_subprocess_run(
                 ["git", "worktree", "list", "--porcelain"],
                 capture_output=True,
                 text=True,
@@ -872,7 +871,6 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"error": str(e)})
 
     if base_path == "/git/worktree/add":
-        import subprocess
 
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
@@ -890,7 +888,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             if branch and branch.strip():
                 cmd += ["-b", branch.strip()]
             cmd.append(wt_path.strip())
-            result = subprocess.run(
+            result = create_subprocess_run(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -906,7 +904,6 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"error": str(e)})
 
     if base_path == "/git/worktree/remove":
-        import subprocess
 
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
@@ -924,7 +921,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             if force:
                 cmd.append("--force")
             cmd.append(wt_path.strip())
-            result = subprocess.run(
+            result = create_subprocess_run(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -946,7 +943,7 @@ def _workspace_error(workspace: str | None) -> str | None:
     """Minimal sanity checks for the user-supplied workspace path.
 
     Every git route takes its working directory from a query string, i.e. it
-    is caller-controlled and goes straight into ``subprocess.run(cwd=...)``.
+    is caller-controlled and goes straight into ``create_subprocess_run(cwd=...)``.
     The checks here are deliberately minimal but non-negotiable: an empty
     value would make git run in the server's own directory, and a NUL byte
     would fail with a cryptic encoding error rather than a clear one.

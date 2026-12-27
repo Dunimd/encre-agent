@@ -33,6 +33,10 @@
 
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 
+// Directory stream listeners keyed by stream id, so cancelling a stream also
+// detaches its ipcRenderer listener (no leaked handlers on navigation/close).
+const directoryStreamHandlers = new Map<string, (_event: any, payload: any) => void>();
+
 // Boot-time appearance handshake (locale/skin). Runs synchronously BEFORE any
 // page script: the main process holds the last renderer-reported values, so
 // the pre-paint inline script and initLocale() can restore the user's language
@@ -61,6 +65,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getServerPort: (): Promise<number> => ipcRenderer.invoke("getServerPort"),
 
   pickFiles: (): Promise<string[]> => ipcRenderer.invoke("pickFiles"),
+  pickAttachments: (): Promise<string[]> => ipcRenderer.invoke("pickAttachments"),
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke("pickFolder"),
   pickDirectory: (): Promise<string | null> => ipcRenderer.invoke("pickDirectory"),
   getDownloadsPath: (): Promise<string> => ipcRenderer.invoke("getDownloadsPath"),
@@ -86,6 +91,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   writeFile: (filePath: string, data: string): Promise<boolean> =>
     ipcRenderer.invoke("writeFile", filePath, data),
 
+  writeFileBase64: (filePath: string, data: string): Promise<boolean> =>
+    ipcRenderer.invoke("writeFileBase64", filePath, data),
+
   // File clipboard (cross-application copy/paste via Windows CF_HDROP)
   copyFilesToClipboard: (filePaths: string[]): Promise<boolean> =>
     ipcRenderer.invoke("clipboard:copy-files", filePaths),
@@ -107,8 +115,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("fs:move", sourcePath, targetDir),
   revealPath: (targetPath: string): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke("fs:reveal", targetPath),
-  openPath: (targetPath: string): Promise<{ success: boolean; error?: string }> =>
-    ipcRenderer.invoke("fs:open-path", targetPath),
 
   getAppPath: (): Promise<string> => ipcRenderer.invoke("getAppPath"),
 
@@ -160,6 +166,36 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Files
   listDirectory: (dirPath: string): Promise<Array<{ name: string; isDirectory: boolean; isFile: boolean }>> =>
     ipcRenderer.invoke("listDirectory", dirPath),
+  // Progressive directory listing: emits small batches as the directory is
+  // read so the renderer can paint the first rows immediately. Returns the
+  // stream id, which cancelDirectoryStream stops.
+  listDirectoryStream: (
+    dirPath: string,
+    onEvent: (event: { id: string; entries: Array<{ name: string; isDirectory: boolean; isFile: boolean }>; done: boolean }) => void,
+  ): string => {
+    const id = `dir-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const handler = (_e: any, payload: any) => {
+      if (!payload || payload.id !== id) return;
+      if (payload.done) {
+        ipcRenderer.removeListener("listDirectory:stream", handler);
+        directoryStreamHandlers.delete(id);
+      }
+      onEvent(payload);
+    };
+    directoryStreamHandlers.set(id, handler);
+    ipcRenderer.on("listDirectory:stream", handler);
+    ipcRenderer.send("listDirectory:stream", id, dirPath);
+    return id;
+  },
+  cancelDirectoryStream: (id: string): void => {
+    if (!id) return;
+    const handler = directoryStreamHandlers.get(id);
+    if (handler) {
+      ipcRenderer.removeListener("listDirectory:stream", handler);
+      directoryStreamHandlers.delete(id);
+    }
+    ipcRenderer.send("listDirectory:cancel", id);
+  },
   // General-mode explorer root: <data>/sessions/<id>/files (created on demand),
   // resolved by the main process so the tree binds it synchronously.
   sessionFilesDir: (sessionId: string): Promise<string> =>
@@ -172,8 +208,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("gitStatus", repoPath),
   gitDiff: (repoPath: string, filePath?: string): Promise<{ output?: string; error?: string }> =>
     ipcRenderer.invoke("gitDiff", repoPath, filePath),
-  gitDiffEx: (repoPath: string, filter: string, filePath?: string): Promise<{ output?: string; error?: string }> =>
-    ipcRenderer.invoke("gitDiffEx", repoPath, filter, filePath),
+  gitDiffEx: (repoPath: string, filter: string, filePath?: string, oldPath?: string): Promise<{ output?: string; error?: string }> =>
+    ipcRenderer.invoke("gitDiffEx", repoPath, filter, filePath, oldPath),
   gitCommit: (repoPath: string, message: string): Promise<{ output?: string; error?: string }> =>
     ipcRenderer.invoke("gitCommit", repoPath, message),
   gitPush: (repoPath: string): Promise<{ output?: string; error?: string }> =>

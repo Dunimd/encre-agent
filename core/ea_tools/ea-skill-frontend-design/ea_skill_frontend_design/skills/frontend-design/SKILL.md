@@ -64,7 +64,10 @@ Maximalist designs need elaborate code: extensive animation, layered effects, ri
 | Check formatting | `lint_format` | `file_path` for the touched files |
 | Preview and inspect | `browser` | Open the page, check responsive breakpoints, check contrast |
 | Take a screenshot | `computer` | Capture the rendered page for review |
-| Deploy the result | `deploy` / `deploy-to-vercel` | Only if the user asks for a live URL |
+| Deploy the result | `deploy` | Only if the user asks for a live URL |
+
+If the `browser` tool (or the `lint_format` tool) is unavailable, verify statically and
+say what could not be checked — never claim a visual check that did not happen.
 
 ## Workflow
 
@@ -98,4 +101,4 @@ Maximalist designs need elaborate code: extensive animation, layered effects, ri
 
 ## Sources
 
-- Upstream: skills.sh `anthropics/skills/frontend-design`
+- Adapted from Anthropic's frontend-design skill guidance.

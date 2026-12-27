@@ -54,7 +54,7 @@ class _CronPlugin(EncrePlugin):
         provides_tools=['cron'],
         provides_skills=["tool-cron"],
         activation_events=[],
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
     )
 
     def get_tools(self) -> list:

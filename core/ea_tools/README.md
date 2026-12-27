@@ -72,7 +72,7 @@ Encre Agent Plugins is the package set that gives Encre Agent its working hands.
 |:------|:------|:------|
 | `ea-tool-*` | 47 | One or more callable tools (`provides_tools`) |
 | `ea-skill-*` | 185 | Skill instructions (`provides_skills`) |
-| `ea-connector-*` | 24 | A chat platform adapter (`provides_gateways`) |
+| `ea-connector-*` | 24 | A chat platform adapter (IM connector subtype, `provides_connectors`) |
 | **Total** | **256** | |
 
 Every package is standalone: its own `pyproject.toml`, its own `README.md`, its own entry point, its own signature.
@@ -120,7 +120,7 @@ class _WebFetchPlugin(EncrePlugin):
     )
 ```
 
-`PluginManifest` carries identity (`name`, `version`, `display_name`, `icon`, `author`, `license`, `homepage`, `tags`), provenance (`source`, `tier`, `dependencies`, `engines`), activation (`activation_events`, `permissions`) and what the plugin contributes (`provides_tools`, `provides_skills`, `provides_gateways`, `provides_hooks`, `provides_backends`, `provides_context`, `provides_ui`, `provides_memory`, `provides_mcp`, `provides_agent`).
+`PluginManifest` carries identity (`name`, `version`, `display_name`, `icon`, `author`, `license`, `homepage`, `tags`), provenance (`source`, `tier`, `dependencies`, `engines`), activation (`activation_events`, `permissions`) and what the plugin contributes (`provides_tools`, `provides_skills`, `provides_connectors`, `provides_hooks`, `provides_backends`, `provides_context`, `provides_ui`, `provides_memory`, `provides_agent`, `provides_rules`). `provides_connectors` is the unified connector surface: each entry is `{"kind": "im"|"mcp", "name": ...}`.
 
 `[tool.ea]` in `pyproject.toml` mirrors the packaging-side metadata the toolchain reads before importing anything:
 
@@ -184,7 +184,7 @@ Skills follow the same rule: every `<module>/skills/*.md` is picked up by `Encre
 | `ea-tool-env-manager` | system-default | `env_manager` |
 | `ea-tool-generate-image` | system-default | `edit_image`, `generate_image`, `image_variation` |
 | `ea-tool-git-tool` | system-default | `git` |
-| `ea-tool-github` | system-default | `github` |
+| `ea-tool-github` | system-default | `gh` CLI (`github` skill) |
 | `ea-tool-glob` | system-default | `glob` |
 | `ea-tool-grep` | system-default | `grep` |
 | `ea-tool-hash-crypto` | system-default | `hash_crypto` |
@@ -211,7 +211,6 @@ Skills follow the same rule: every `<module>/skills/*.md` is picked up by `Encre
 | `ea-tool-todo` | system-default | `todo` |
 | `ea-tool-translation` | system-default | `translation` |
 | `ea-tool-web-fetch` | system-default | `web_fetch` |
-| `ea-tool-workflow` | system-default | `workflow` |
 
 #### 🎯 185 Skill Packages
 
@@ -252,7 +251,7 @@ The rest are grouped by domain — office documents (`docx`, `pdf`, `pptx`, `xls
 | `ea-connector-sms` | SMS |
 | `ea-connector-webhook` | Webhook |
 
-A connector declares `provides_gateways=["<platform>"]` and requests the `gateways:register` permission. On activation it publishes its adapter spec through `context.gateway_adapters.register`, and the gateway runner bridges it into the platform registry.
+An IM connector declares `provides_connectors=[connector_entry(ConnectorKind.IM, "<platform>")]` and requests the unified `connectors:register` permission. On activation it publishes its adapter spec through `context.gateway_adapters.register`, and the gateway runner bridges it into the platform registry. MCP connectors use the same `provides_connectors` surface with `ConnectorKind.MCP` and the same `connectors:register` token, while their runtime config stays MCP-specific.
 
 #### 🏷️ Tiers
 
@@ -344,7 +343,7 @@ A: Both plugin wheels and the harness (`encre-harness`) require Python 3.11+ (`r
 
 **Q: How is a connector different from a tool?**
 
-A: A connector contributes a platform adapter through `provides_gateways` and needs the `gateways:register` permission. A tool contributes callable tools through `provides_tools`.
+A: A connector contributes a connector descriptor through `provides_connectors` (subtype `im` or `mcp`) and needs the unified `connectors:register` permission. A tool contributes callable tools through `provides_tools`.
 
 **Q: Can I ship a private plugin set?**
 

@@ -35,7 +35,15 @@ configured instance so callers never need to know about the internal
 ``_PhotonConnectorPlugin`` class.
 """
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .adapter import (
     _MAX_MESSAGE_LENGTH,
@@ -65,32 +73,18 @@ PHOTON_ADAPTER_SPEC = GatewayAdapterSpec(
         "name": "Photon",
         "desc": "Connect to the Photon social platform for messaging and interaction",
         "qr": False,
-        "auth": {
-            "permissions": [
-                {
-                    "icon": "message-circle",
-                    "labelKey": "connector.permMsg",
-                    "descKey": "connector.permMsgDesc",
-                },
-                {
-                    "icon": "key-round",
-                    "labelKey": "connector.permCfg",
-                    "descKey": "connector.permCfgDesc",
-                },
-            ],
-        },
         "fields": [
             {
-                "key": "api_url",
-                "labelKey": "fieldApiUrl",
+                "key": "project_id",
+                "labelKey": "fieldProjectId",
                 "type": "text",
-                "placeholderKey": "placeholderApiUrl",
+                "placeholderKey": "placeholderProjectId",
             },
             {
-                "key": "api_key",
-                "labelKey": "fieldApiKey",
+                "key": "project_secret",
+                "labelKey": "fieldProjectSecret",
                 "type": "password",
-                "placeholderKey": "placeholderApiKey",
+                "placeholderKey": "placeholderProjectSecret",
             },
         ],
     },
@@ -120,8 +114,8 @@ class _PhotonConnectorPlugin(EncrePlugin):
 
     * A ``manifest`` (class-level ``PluginManifest``) describing the plugin's
       identity, capabilities, dependency graph, and safety classification --
-      including the ``provides_gateways`` declaration and the
-      ``gateways:register`` permission the gateway-adapter surface gates on.
+      including the ``provides_connectors`` declaration and the
+      ``connectors:register`` permission the gateway-adapter surface gates on.
     * An ``on_activate`` hook that registers ``PHOTON_ADAPTER_SPEC`` so the
       gateway runner bridges it into the platform registry.
     """
@@ -140,9 +134,10 @@ class _PhotonConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["photon"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "photon")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"process_spawn": ["node", "npm"], "network_listen": ["*"], "network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

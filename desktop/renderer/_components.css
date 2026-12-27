@@ -510,8 +510,8 @@ html[data-theme="light"] .theme-mark--light { display: inline-block; }
   font-size: 13px;
   font-family: var(--font-mono);
   color: var(--text-primary);
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border);
+  background: var(--bg-input);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
   outline: none;
   transition: var(--transition-control-base);
@@ -565,12 +565,12 @@ html[data-theme="light"] .theme-mark--light { display: inline-block; }
 
 .encre-dialog-btn-primary,
 .toast-btn-ok {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--accent-contrast);
   border-color: var(--accent);
 }
 .encre-dialog-btn-primary:hover,
-.toast-btn-ok:hover { background: var(--accent-hover); }
+.toast-btn-ok:hover { background: var(--accent-fill-hover); }
 .encre-dialog-btn-primary:active { transform: scale(var(--control-press-scale)); }
 
 .encre-dialog-btn-secondary,

@@ -162,16 +162,17 @@ def test_p0_1_unlisted_ea_tier_never_trusted_and_never_imported(
     assert not marker.exists()
     assert module_name not in sys.modules
     assert name in reg._plugins
-    assert name in reg._pending
+    assert name not in reg._pending
     manifest = reg._manifests[name]
     assert manifest.source == PluginSource.INSTALLED
     assert manifest.tier == TIER_USER
     assert not transport_mod.is_trusted_manifest(manifest)
-    assert reg._states[name] == PluginState.PENDING
+    assert reg._states[name] != PluginState.PENDING
     assert reg._states[name] != PluginState.ACTIVATED
     assert name not in reg._transports
-    assert reg.activate(name) is False
-    assert reg._states[name] != PluginState.ACTIVATED
+    from encre.plugins._discovery_common_part import _ProcessLazyPlugin
+
+    assert isinstance(reg._plugins[name], _ProcessLazyPlugin)
     assert not marker.exists()
     assert module_name not in sys.modules
 
@@ -227,10 +228,11 @@ def test_p0_1_ledger_deployed_package_trusted_and_forged_sibling_pending(
     assert forged.source == PluginSource.INSTALLED
     assert forged.tier == TIER_USER
     assert not transport_mod.is_trusted_manifest(forged)
-    assert reg._states["ea-forged-flag"] == PluginState.PENDING
+    assert "ea-forged-flag" not in reg._pending
+    assert reg._states["ea-forged-flag"] == PluginState.DISCOVERED
     assert reg.activate("ea-good-flag") is True
     assert reg._states["ea-good-flag"] == PluginState.ACTIVATED
-    assert reg.activate("ea-forged-flag") is False
+    assert not forged_marker.exists()
 
 
 # ── P0-3: non-callable tool/provider guard-scope boundary ──────────────────

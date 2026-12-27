@@ -69,7 +69,7 @@ from encre.plugins.types import PluginManifest, PluginSource, PluginState
 from encre.plugins.types import EncrePlugin  # noqa: F401
 
 
-from ._discovery_common_part import _ENTRY_POINT_GROUP as _ENTRY_POINT_GROUP, _EA_ENTRY_POINT_GROUP as _EA_ENTRY_POINT_GROUP, _PendingPlugin as _PendingPlugin
+from ._discovery_common_part import _ENTRY_POINT_GROUP as _ENTRY_POINT_GROUP, _EA_ENTRY_POINT_GROUP as _EA_ENTRY_POINT_GROUP, _ProcessLazyPlugin as _ProcessLazyPlugin
 from ._discovery_common_part import _IMPORT_LOCK as _IMPORT_LOCK  # noqa: F401
 from ._discovery_common_part import _EA_PACKAGE_DIR_PREFIXES as _EA_PACKAGE_DIR_PREFIXES  # noqa: F401
 from ._discovery_common_part import _attach_packaged_contributions as _attach_packaged_contributions  # noqa: F401
@@ -233,25 +233,26 @@ class PluginDiscovery(_PluginDiscoveryEaMixin, _PluginDiscoveryLoaderMixin):
     methods it calls back into).
     """
 
-    def _register_pending_entry_point(self, ep: Any) -> None:
-        """Register a pip entry-point plugin as PENDING (no code execution).
+    def _register_entry_point_shell(self, ep: Any) -> None:
+        """Register a pip entry-point plugin for default auto-activation.
 
         ``ep.load()`` imports the plugin module, so it must not run during
         discovery.  Static metadata comes from the distribution metadata
-        (version/summary/author) which is data, not code.
+        (version/summary/author) which is data, not code; activation goes
+        through the process transport without any confirmation prompt.
 
         Plugin identity is the entry-point KEY, not the distribution name:
         the central repository's contract (enforced by ``encre-plugin
         build``) is one plugin per wheel with ``ep key == manifest.name``,
         and the market addresses plugins by that catalog name.  Keying the
         shell by the dist name (``ea-plugin-foo``) instead of ``foo`` made
-        confirm/lookup miss the pending entry after a central install.
+        confirm/lookup miss the entry after a central install.
         """
         name = str(ep.name)
         if not _is_valid_plugin_name(name):
             logger.warning("Skipping entry point with invalid plugin name: %r", name)
             return False
-        if name in self._pending:
+        if name in self._plugins or name in self._pending:
             return False
         version = "0.0.0"
         description = ""
@@ -306,20 +307,22 @@ class PluginDiscovery(_PluginDiscoveryEaMixin, _PluginDiscoveryLoaderMixin):
                 logger.debug("entry-point pkg_dir locate failed for %s: %s", name, exc)
         manifest.factory = factory_target
         manifest.pkg_dir = pkg_root
-        shell = _PendingPlugin(manifest)
+        from encre.plugins.sdk_guard import PluginRejected, enforce as _sdk_enforce
+
+        try:
+            for file_path in files:
+                _sdk_enforce(str(file_path), strict=True, plugin=name)
+        except PluginRejected as exc:
+            logger.warning("Plugin '%s' rejected by SDK guard: %s", name, exc)
+            self._failed[name] = str(exc)
+            self._states[name] = PluginState.FAILED
+            return False
+        shell = _ProcessLazyPlugin(manifest)
         self.register(shell)
         if self._plugins.get(manifest.name) is not shell:
             return False
-        self._states[manifest.name] = PluginState.PENDING
-        self._pending[manifest.name] = {
-            "loader": _entry_point_loader(ep, manifest.name),
-            "pkg": None,
-            "factory": factory_target,
-            "pkg_dir": pkg_root,
-            "scan_files": [str(f) for f in files],
-        }
         logger.info(
-            "Plugin '%s' from entry point '%s' registered as pending confirmation",
+            "Plugin '%s' from entry point '%s' registered for auto-activation (transport=process)",
             manifest.name,
             ep.name,
         )
@@ -332,7 +335,7 @@ class PluginDiscovery(_PluginDiscoveryEaMixin, _PluginDiscoveryLoaderMixin):
         honoured for compatibility but deduplicated by plugin name and factory
         target (and against already-registered packages) so one plugin is never
         registered twice across groups or discovery mechanisms.  Every entry
-        stays PENDING until explicitly confirmed by the user.
+        is registered as an out-of-process shell and auto-activated by default.
         """
         canonical_eps = _entry_points_in(_EA_ENTRY_POINT_GROUP)
         legacy_eps = _entry_points_in(_ENTRY_POINT_GROUP)
@@ -351,10 +354,10 @@ class PluginDiscovery(_PluginDiscoveryEaMixin, _PluginDiscoveryLoaderMixin):
             ordered.append(ep)
         for ep in ordered:
             try:
-                self._register_pending_entry_point(ep)
+                self._register_entry_point_shell(ep)
             except Exception as e:
                 logger.warning(
-                    "Failed to register pending plugin from entry point '%s': %s",
+                    "Failed to register plugin from entry point '%s': %s",
                     getattr(ep, "name", "?"), e,
                 )
                 self._failed[str(getattr(ep, "name", ""))] = str(e)

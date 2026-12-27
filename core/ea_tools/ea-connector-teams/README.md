@@ -12,7 +12,7 @@ Enable the Teams connector in the gateway config and register a Bot Framework ap
 
 ## Configuration
 
-No required environment variables; bot credentials are configured in the gateway platform config. Optional dependency group `all`: `aiohttp>=3.9`, `microsoft-teams-apps`.
+Configure the connector fields (`client_id`, `client_secret`, `tenant_id`) or the equivalent environment variables `TEAMS_CLIENT_ID`, `TEAMS_CLIENT_SECRET`, `TEAMS_TENANT_ID`. Optional dependency group `all`: `aiohttp>=3.9`, `microsoft-teams-apps`.
 
 ## Requirements
 

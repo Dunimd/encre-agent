@@ -173,8 +173,11 @@ def test_blacklist_does_not_flag_benign_commands(command: str) -> None:
 
 @pytest.mark.parametrize("command", MUST_BE_FLAGGED)
 def test_blacklist_is_a_hard_floor_in_bypass_mode(command: str) -> None:
+    # Pass ``terminal: powershell`` so tags are the union of host shell family
+    # and Windows shell family on every build host; without it Linux CI only
+    # consults linux/universal rules and skips cross-shell payloads.
     verdict = native.permission_check_mode(
-        "bash", json.dumps({"command": command}), "bypass", None
+        "bash", json.dumps({"command": command, "terminal": "powershell"}), "bypass", None
     )
     assert verdict.get("behavior") == "deny", (
         f"bypass allowed {command!r}: {verdict.get('reason', '')}"

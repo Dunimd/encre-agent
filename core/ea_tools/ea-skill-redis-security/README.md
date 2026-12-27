@@ -20,4 +20,4 @@ Configured via `redis.conf`: `requirepass` / ACL `user` directives, TLS settings
 
 ## Requirements
 
-Bundled with Encre Agent; applies to any Redis deployment.
+Bundled with Encre Agent; applies to any Redis deployment. Guidance-only — no CLI or extra package is installed on activation.

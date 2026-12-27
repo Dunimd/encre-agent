@@ -28,7 +28,7 @@ You are processing a structured data file: **{{args}}**
 
 - **Visualizing data** — once you have the values, use the `chart` tool or the `chart-visualization` skill.
 - **Excel `.xlsx` / `.xls` files** — binary format; use the `spreadsheet` tool or the `xlsx` skill, not text parsers.
-- **Deep statistical analysis, pivot tables, or SQL over many files** — use the `data-analysis` skill (DuckDB).
+- **Deep statistical analysis, pivot tables, or SQL over many files** — use the `data-analysis` skill.
 - **A single small config file** — `file_read` is enough; do not build a parser for 20 lines.
 - **Log files** (`.log`, `.err`) — use the `debug` skill; they are not structured.
 
@@ -38,8 +38,8 @@ You are processing a structured data file: **{{args}}**
 |------|------|------------|
 | Peek / read a small file | `file_read` | `path`, `offset`, `limit` |
 | Write converted output | `file_write` | `path`, `content` |
-| Heavy parsing, conversion, reshape | `terminal` | `command` — Python one-liners or scripts (`json`, `csv`, `pandas`) |
-| Row counts and coarse filtering | `terminal` | `command` — `wc -l`, `head`, `grep` |
+| Heavy parsing, conversion, reshape | `bash` | `command` — Python one-liners or scripts (`json`, `csv`, `pandas`) |
+| Row counts and coarse filtering | `bash` | `command` — Python or shell line tools |
 | Search a value or key inside data | `grep` | `pattern`, `path` |
 | Move data into `.xlsx` | `spreadsheet` | `action: write`, `file_path`, `data`, `sheet_name` |
 | Move data out of `.xlsx` | `spreadsheet` | `action: read`, `file_path`, `sheet_name` |
@@ -55,17 +55,19 @@ Check the extension, then peek at the first lines with `file_read` to confirm th
 For anything beyond a few hundred lines, get the shape first and only then read the payload:
 
 ```
-wc -l data.csv
+python -c "import csv,sys; r=csv.reader(open('data.csv',encoding='utf-8')); print('rows:', sum(1 for _ in r))"
 ```
+
+(On a POSIX shell `wc -l data.csv` does the same.)
 
 Reading a 50 MB file wholesale floods the context and truncates the answer. Sample, count, then slice.
 
 ### 3. Choose the operation
 
-- **Read** — `file_read` for small files; `terminal` with Python for large or deeply nested ones.
+- **Read** — `file_read` for small files; `bash` with Python for large or deeply nested ones.
 - **Convert** — parse with a typed library, then `file_write` in the target format.
 - **Validate** — check required fields, types, and schema; report every mismatch explicitly rather than fixing silently.
-- **Reshape** — `terminal` with Python (`csv`, `json`, or `pandas`) to filter, project, aggregate, or join; write the result to a new file.
+- **Reshape** — `bash` with Python (`csv`, `json`, or `pandas`) to filter, project, aggregate, or join; write the result to a new file.
 
 ### 4. Preserve types
 
@@ -86,8 +88,7 @@ python -c "import json,csv;rows=list(csv.DictReader(open('people.csv',encoding='
 ### Count rows and columns without loading everything
 
 ```
-wc -l orders.csv
-head -n 1 orders.csv
+python -c "import csv; r=csv.reader(open('orders.csv',encoding='utf-8')); h=next(r); print(len(h),'cols:',h); print('rows:', 1+sum(1 for _ in r))"
 ```
 
 ### JSONL to a JSON array
@@ -131,11 +132,20 @@ python -c "import json;d=json.load(open('config.json'));req=['name','version','e
 - **Assuming a header row** — some CSVs are headerless; row 0 is data, not keys.
 - **Trusting the extension** — `.json` that is actually JSONL, or `.csv` that is tab-separated.
 
+## Prerequisites
+
+- The built-in `bash`, `file_read`, and `file_write` tools; Python 3 with the standard
+  library (`csv`, `json`) covers every example here.
+- Optional packages: `PyYAML` for YAML, `pandas` for larger reshapes — install with
+  `python -m pip install pyyaml pandas` only when a task needs them.
+- Never claim a conversion or validation succeeded without running it; if the shell or
+  Python is unavailable, say so instead of guessing the file contents.
+
 ## Pairing with Other Tools
 
-- `chart-visualization` — render the values once they are extracted (`chart` tool).
-- `data-analysis` — DuckDB SQL, pivots, and statistics over one or many files.
-- `xlsx` / `spreadsheet` — move data into or out of Excel workbooks.
-- `terminal` — the workhorse for parsing, conversion, and reshaping.
+- `chart-visualization` skill / `chart` tool — render the values once extracted.
+- `data-analysis` skill — DuckDB SQL, pivots, and statistics over one or many files.
+- `xlsx` skill / `spreadsheet` tool — move data into or out of Excel workbooks.
+- `bash` — the workhorse for parsing, conversion, and reshaping.
 - `file_read` / `file_write` — peek at the source, write the output.
 - `grep` — find a value or key inside a large data file.

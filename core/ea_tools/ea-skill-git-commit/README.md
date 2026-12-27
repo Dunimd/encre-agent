@@ -8,7 +8,7 @@ Creates standardized, semantic git commits using the **Conventional Commits** sp
 
 - **Commit types** — `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
 - **Breaking changes** — detected and marked with `BREAKING CHANGE:` in the footer.
-- **Workflow** — analyze diff → stage files (if needed) → generate message → commit, with custom override for type/scope/description.
+- **Workflow** — analyze diff → stage files (if needed) → generate message → commit (`bash` tool running `git`), with custom override for type/scope/description.
 
 ## How to use
 
@@ -20,4 +20,4 @@ None required.
 
 ## Requirements
 
-Bundled with Encre Agent; requires a git repository.
+Bundled with Encre Agent. Requires the `git` CLI (`requires_bins = ["git"]`): on activation the plugin auto-installs it when missing — `winget install --id Git.Git --exact` (Windows), `brew install git` (macOS), or `apt-get` / `dnf` / `pacman` (Linux). Verify with `git --version`; manual fallback: install Git from <https://git-scm.com/downloads>. Also requires the workspace to be a git repository.

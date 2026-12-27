@@ -59,13 +59,36 @@ Public API:
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 from encre import get_data_dir
 
 logger = logging.getLogger("encre.gateway.delivery")
+
+#: Process-wide gateway runner used by the plugin SDK facade.  ``None`` until
+#: :class:`encre_agent.server.app.EncreServer` wires its runner, and cleared when
+#: that runner stops so a shutting-down gateway never accepts new sends.
+_ACTIVE_GATEWAY_RUNNER: Any | None = None
+
+
+def set_active_gateway_runner(runner: Any) -> None:
+    """Register the process-wide gateway runner backing the SDK connector push."""
+    global _ACTIVE_GATEWAY_RUNNER
+    _ACTIVE_GATEWAY_RUNNER = runner
+
+
+def clear_active_gateway_runner(runner: Any | None = None) -> None:
+    """Clear the active runner, only when *runner* is None or still current."""
+    global _ACTIVE_GATEWAY_RUNNER
+    if runner is None or _ACTIVE_GATEWAY_RUNNER is runner:
+        _ACTIVE_GATEWAY_RUNNER = None
+
+
+def get_active_gateway_runner() -> Any | None:
+    """Return the active gateway runner, or ``None`` before server wiring."""
+    return _ACTIVE_GATEWAY_RUNNER
 
 # Soft cap for platform output. Outputs over this threshold are saved to disk
 # in full, and the adapter receives a truncated payload with a pointer to the
@@ -139,6 +162,7 @@ class DeliveryResult:
         truncated: Whether the payload was truncated before sending.
         saved_path: Where the full untruncated output was written.
     """
+
     target: str
     success: bool
     message_id: str | None = None
@@ -211,16 +235,34 @@ class DeliveryRouter:
             logger.warning("[delivery] adapter '%s' not running", platform)
         return adapter
 
+    def _resolve_default_chat_id(self, adapter: Any) -> str | None:
+        """Resolve a bare target's chat id: home channel, then last inbound chat."""
+        config = getattr(adapter, "config", None)
+        home = getattr(config, "home_channel", None) if config is not None else None
+        chat_id = getattr(home, "chat_id", None) if home is not None else None
+        if chat_id:
+            return str(chat_id)
+        gateway_config = getattr(self._am, "_gateway_config", None)
+        homes = getattr(gateway_config, "home_channels", None) or {}
+        name = str(getattr(adapter, "name", "") or "")
+        home = homes.get(name) if isinstance(homes, dict) else None
+        chat_id = getattr(home, "chat_id", None) if home is not None else None
+        if chat_id:
+            return str(chat_id)
+        push = getattr(adapter, "default_push_chat_id", None)
+        if push:
+            return str(push)
+        return None
+
     def _resolve_chat_id(self, adapter: Any, target: DeliveryTarget) -> str | None:
         """Resolve the chat id for a target, falling back to the adapter's
-        auto-detected push target (the most recent inbound chat).
+        home channel or auto-detected push target (the most recent inbound chat).
         """
         if target.chat_id:
             return target.chat_id
-        push = getattr(adapter, "default_push_chat_id", None)
+        push = self._resolve_default_chat_id(adapter)
         if push is None:
-            logger.warning("[delivery] target '%s' has no explicit chat_id and "
-                           "adapter has no default push target", target.raw)
+            logger.warning("[delivery] target '%s' has no explicit chat_id and adapter has no default push target", target.raw)
         return push
 
     # --- Output truncation ---
@@ -262,8 +304,7 @@ class DeliveryRouter:
         if cut < 0:
             cut = 0
         payload = content[:cut] + "\n" + note
-        logger.info("[delivery] truncated %d -> %d chars, full saved to %s",
-                    len(content), len(payload), saved)
+        logger.info("[delivery] truncated %d -> %d chars, full saved to %s", len(content), len(payload), saved)
         return payload, True, saved
 
     def _save_audit(self, content: str) -> str:
@@ -316,26 +357,94 @@ class DeliveryRouter:
             target = DeliveryTarget.parse(raw)
             adapter = self._get_adapter(target.platform)
             if adapter is None:
-                results.append(DeliveryResult(target=raw, success=False,
-                                               error=f"adapter '{target.platform}' not running"))
+                results.append(DeliveryResult(target=raw, success=False, error=f"adapter '{target.platform}' not running"))
                 continue
             chat_id = self._resolve_chat_id(adapter, target)
             if not chat_id:
-                results.append(DeliveryResult(target=raw, success=False,
-                                               error="no resolvable chat_id"))
+                results.append(DeliveryResult(target=raw, success=False, error="no resolvable chat_id"))
                 continue
             payload, truncated, saved = self._maybe_truncate(content, adapter)
             try:
                 res = await adapter.send(chat_id, payload)
-                results.append(DeliveryResult(
-                    target=raw,
-                    success=bool(getattr(res, "success", False)),
-                    message_id=getattr(res, "message_id", None),
-                    error=getattr(res, "error", None) if not getattr(res, "success", False) else None,
-                    truncated=truncated,
-                    saved_path=saved,
-                ))
+                results.append(
+                    DeliveryResult(
+                        target=raw,
+                        success=bool(getattr(res, "success", False)),
+                        message_id=getattr(res, "message_id", None),
+                        error=getattr(res, "error", None) if not getattr(res, "success", False) else None,
+                        truncated=truncated,
+                        saved_path=saved,
+                    )
+                )
             except Exception as e:
                 logger.warning("[delivery] send to '%s' failed: %s", raw, e)
                 results.append(DeliveryResult(target=raw, success=False, error=str(e)))
         return results
+
+
+def list_connectors() -> list[dict[str, Any]]:
+    """List connected gateway connectors for the plugin SDK.
+
+    Returns one descriptor per live adapter: ``name`` (target prefix),
+    ``label`` (display name), ``connected`` (always ``True`` for this list) and
+    ``default_target`` (``"<name>:<chat_id>"`` when a home channel or inbound
+    chat is known, otherwise ``None``).  Empty when no gateway runner is active.
+    """
+    runner = get_active_gateway_runner()
+    if runner is None:
+        return []
+    instances = getattr(runner, "instances", {}) or {}
+    delivery = getattr(runner, "delivery", None)
+    connectors: list[dict[str, Any]] = []
+    for name, adapter in sorted(instances.items()):
+        label = str(name)
+        try:
+            from encre_agent.gateway.platform_registry import platform_registry
+
+            entry = platform_registry.get(name)
+            if entry is not None and getattr(entry, "label", None):
+                label = str(entry.label)
+        except Exception:
+            pass
+        default_chat = delivery._resolve_default_chat_id(adapter) if delivery is not None else getattr(adapter, "default_push_chat_id", None)
+        default_target = f"{name}:{default_chat}" if default_chat else None
+        connectors.append(
+            {
+                "name": name,
+                "label": label,
+                "connected": True,
+                "default_target": default_target,
+            }
+        )
+    return connectors
+
+
+async def deliver_to_connectors(
+    content: str,
+    targets: list[str] | None = None,
+    *,
+    origin: tuple[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Deliver content through the gateway's unified connector router.
+
+    Args:
+        content: Message text to send.
+        targets: Options such as ``"qqbot"`` (uses that connector's home
+            channel or most recent inbound chat) or ``"qqbot:<chat_id>"``.
+            When omitted or empty, every connected connector is targeted.
+        origin: Optional ``(platform, chat_id)`` fallback when no targets are
+            supplied and no connector instances exist.
+
+    Returns:
+        A list of serialized :class:`DeliveryResult` dicts in target order.
+    """
+    runner = get_active_gateway_runner()
+    if runner is None:
+        raise RuntimeError("gateway is not running")
+    if not targets:
+        instances = getattr(runner, "instances", {}) or {}
+        targets = sorted(instances)
+    if not targets and origin is None:
+        return []
+    results = await runner.delivery.deliver(content, list(targets) if targets else None, origin=origin)
+    return [asdict(result) for result in results]

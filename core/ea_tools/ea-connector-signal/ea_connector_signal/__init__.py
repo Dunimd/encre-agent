@@ -27,8 +27,9 @@ from __future__ import annotations
 
 This subpackage is the implementation surface of the ``ea-connector-signal``
 connector plugin.  The adapter talks to a ``signal-cli`` HTTP daemon: it
-consumes an SSE event stream for inbound envelopes, sends over the REST API,
-and refreshes decaying typing indicators on a fixed cadence.  Rate-limit
+consumes the ``/api/v1/events`` SSE stream for inbound envelopes, sends over
+the ``/api/v1/rpc`` JSON-RPC endpoint, and refreshes decaying typing indicators
+on a fixed cadence.  Rate-limit
 constants and the pacing scheduler live in
 ``ea_connector_signal.signal_rate_limit``; markdown-to-Signal body-range
 conversion lives in ``ea_connector_signal.signal_format``.

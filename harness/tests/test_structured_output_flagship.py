@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from pydantic import BaseModel
 
 from encre.backends.base import BaseBackend
 from encre.backends.google import GoogleBackend
@@ -263,13 +262,6 @@ def test_extract_and_normalize_variants() -> None:
         "answer": {"nested": 1},
     }
 
-    class OutModel(BaseModel):
-        answer: int
-        label: str
-
-    sch = normalize_output_schema(OutModel)
-    assert set(sch["required"]) == {"answer", "label"}
-
     @dataclass
     class DcOut:
         answer: int
@@ -369,8 +361,24 @@ async def test_sdk_collect_fails_closed_after_at_most_one_correction() -> None:
     assert len(backend.outputs) == 1
 
 
+def test_normalize_output_schema_accepts_pydantic_model() -> None:
+    # Pydantic is an optional output_schema input per SPEC H.1 (harness does not
+    # depend on it); CI's minimal harness venv exercises the jsonschema/dataclass
+    # path without pydantic and skips this case there.
+    BaseModel = pytest.importorskip("pydantic").BaseModel
+
+    class OutModel(BaseModel):
+        answer: int
+        label: str
+
+    sch = normalize_output_schema(OutModel)
+    assert set(sch["required"]) == {"answer", "label"}
+
+
 @pytest.mark.asyncio
 async def test_sdk_collect_pydantic_model_returns_validated_instance() -> None:
+    BaseModel = pytest.importorskip("pydantic").BaseModel
+
     class AnswerModel(BaseModel):
         answer: int
         label: str

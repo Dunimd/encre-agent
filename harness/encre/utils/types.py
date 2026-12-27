@@ -44,10 +44,9 @@ Prefer the ``create_*`` factory functions at the bottom of the module over
 constructing the dataclasses directly so call sites stay terse.
 """
 
+import time
 from dataclasses import dataclass, field
 from typing import Any, Literal, Union
-
-from encre.events.retry import RetryObservation
 
 # ── String-literal enumerations ────────────────────────────────────────
 # Why Literal unions instead of Enum: these values are (de)serialised to/from
@@ -450,6 +449,63 @@ class WorkflowCompletedEvent:
     total_duration: float = 0.0
 
 
+#: Event kind published on the backbone for every retry announcement.
+KIND_RETRY = "retry"
+
+
+@dataclass
+class RetryObservation:
+    """One retry announcement, shared by the wire projection and telemetry.
+
+    Attributes:
+        scope: Which layer is retrying -- ``"request"`` (transient HTTP error
+            inside one request), ``"network"`` (the loop re-issuing the call),
+            ``"server"`` (loop retry after a server error), ``"model"``
+            (switching to the fallback model), or ``"unknown"``.
+        attempt: Which attempt is about to run (1-indexed).
+        max_attempts: Total attempts allowed, or 0 when unbounded.
+        delay_ms: How long the caller waits before the attempt (milliseconds).
+        message: Human-readable trigger, e.g. ``HTTP 429: rate limit``.
+        status_code: HTTP status that triggered the retry, or 0.
+        error_class: The retry engine's :class:`ErrorCode` value, or ``""``.
+        error_type: Telemetry bucket (``"http_status"`` / ``"exception"``);
+            defaults to the scope when omitted.
+        error_detail: Telemetry grouping key; defaults to ``message``.
+        delay_s: Delay in seconds for telemetry; defaults to ``delay_ms``.
+        timestamp: Wall-clock creation time.
+    """
+
+    scope: str = "request"
+    attempt: int = 1
+    max_attempts: int = 0
+    delay_ms: int = 0
+    message: str = ""
+    status_code: int = 0
+    error_class: str = ""
+    error_type: str = ""
+    error_detail: str = ""
+    delay_s: float = 0.0
+    timestamp: float = field(default_factory=time.time)
+
+    def to_payload(self) -> dict[str, Any]:
+        """Return the JSON-native payload published on the event backbone."""
+        return {
+            "scope": self.scope,
+            "attempt": self.attempt,
+            "max_attempts": self.max_attempts,
+            "delay_ms": self.delay_ms,
+            "message": self.message,
+            "status_code": self.status_code,
+            "error_class": self.error_class,
+            "error_type": self.error_type or self.scope or "retry",
+            "error_detail": self.error_detail or self.message,
+            "delay_s": (
+                self.delay_s if self.delay_s else self.delay_ms / 1000.0
+            ),
+            "timestamp": self.timestamp,
+        }
+
+
 AgentEvent = TextDelta | ThinkingDelta | ToolCallStart | ToolCallDelta | ToolCallEnd | ToolProgress | ToolResult | PermissionRequest | QuestionRequest | Finish | Artifact | PlanUpdate | CompactStarting | CompactNotification | EditProposal | AssistantBoundary | WorkflowStartedEvent | WorkflowTaskEvent | WorkflowCompletedEvent | RetryObservation | SystemMessage | ModelSwitch
 
 
@@ -629,6 +685,30 @@ def create_tool_progress(
         sub_agent_messages=sub_agent_messages,
         content=content,
     )
+
+
+def create_sub_agent_task_divider(
+    index: int,
+    name: str,
+    status: str = "running",
+) -> dict[str, Any]:
+    """Build a ``task_divider`` message for a parallel sub-agent transcript.
+
+    The desktop sub-agent view groups transcript messages under these display
+    markers so each task can be focused independently. *status* uses the
+    renderer vocabulary: ``queued``, ``running``, ``done`` or ``error``.
+    """
+    return {
+        "role": "assistant",
+        "content": name,
+        "mode": "task_divider",
+        "task_index": index,
+        "task_name": name,
+        "task_status": status,
+        "tool_calls": [],
+        "segments": [],
+        "created_at": time.time(),
+    }
 
 
 def create_tool_result(

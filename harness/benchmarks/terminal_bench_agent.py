@@ -187,6 +187,7 @@ class EncreTerminalBenchAgent:
         offline: bool = False,
         backend_type: str = "",
         permission_mode: str = "bypass",
+        tb_version: str = "",
     ) -> None:
         self.model = model or os.environ.get("ENCRE_BENCHMARK_MODEL") or "offline-scripted"
         self.timeout = float(timeout)
@@ -196,6 +197,7 @@ class EncreTerminalBenchAgent:
         self.fixture_mode = bool(fixture_mode or offline)
         self.backend_type = backend_type
         self.permission_mode = permission_mode
+        self.tb_version = str(tb_version or os.environ.get("ENCRE_TB_VERSION") or "")
         self.last_result = EncreAgentResult()
 
     def name(self) -> str:
@@ -295,6 +297,7 @@ class EncreTerminalBenchAgent:
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "git_sha": git_sha,
             "model": self.model,
+            "tb_version": self.tb_version,
             "temperature": 0.0,
             "fixture_mode": fixture,
             "execution_mode": "fixture" if fixture else "real-model",
@@ -402,6 +405,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-tokens", type=int, default=8192)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--backend-type", default="", help="Override backend type")
+    parser.add_argument(
+        "--tb-version",
+        default=os.environ.get("ENCRE_TB_VERSION", ""),
+        help="Terminal-Bench release tag/version pin recorded in trajectory metadata",
+    )
     return parser
 
 
@@ -444,6 +452,7 @@ def main(argv: list[str] | None = None) -> int:
         fixture_mode=fixture,
         backend_type=args.backend_type,
         permission_mode="bypass",
+        tb_version=args.tb_version,
     )
     return asyncio.run(
         agent.run(

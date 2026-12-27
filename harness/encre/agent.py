@@ -488,9 +488,7 @@ class EncreAgent:
         try:
             from encre.improve.autonomy.governor import get_shared_autonomy_governor
 
-            governor = get_shared_autonomy_governor(
-                getattr(self.loop, "evolution_engine", None)
-            )
+            governor = get_shared_autonomy_governor(getattr(self.loop, "evolution_engine", None))
             governor.ensure_started()
         except Exception:
             logger.debug("[agent] firmiana governor start failed", exc_info=True)
@@ -943,16 +941,31 @@ class EncreAgent:
             except Exception:
                 logger.debug("Failed to register plugin backend %s", name, exc_info=True)
 
-        # Inject plugin-provided MCP servers (manifest ``provides_mcp``).
-        # Entries are merged into ``config.mcp_servers`` and reconciled on
-        # every reload so deactivating a plugin removes its servers; the
-        # caller triggers ``reconnect_mcp()`` when the set changes at runtime.
-        plugin_mcp = self.plugin_registry.get_all_mcp_servers()
+        # Inject plugin-provided MCP connectors (manifest ``provides_connectors`` with
+        # kind ``mcp``).  Entries are merged into ``config.mcp_servers`` and
+        # reconciled on every reload so deactivating a plugin removes its
+        # servers; the caller triggers ``reconnect_mcp()`` when the set changes
+        # at runtime.
+        from encre.search.config import is_internal_mcp_server_name
+
+        plugin_connectors = self.plugin_registry.get_all_connectors("mcp")
+        plugin_mcp = [
+            {key: value for key, value in entry.items() if key != "kind"}
+            for entry in plugin_connectors
+        ]
         plugin_mcp_names = {str(e.get("name", "")) for e in plugin_mcp}
+        # Drop both the servers a previous reload injected and any pre-existing
+        # config entry shadowed by a current plugin-provided server so the
+        # manifest definition always wins and the list never carries duplicate
+        # names.  Built-in web search is not involved: it calls Exa inside
+        # ``encre.search`` and never contributes an MCP server; stale persisted
+        # entries using an internal MCP name are dropped here as well.
+        stale_mcp_names = set(getattr(self, "_plugin_mcp_names", set())) | plugin_mcp_names
         self.config.mcp_servers = [
             s
             for s in self.config.mcp_servers
-            if str(s.get("name", "")) not in getattr(self, "_plugin_mcp_names", set())
+            if not is_internal_mcp_server_name(str(s.get("name", "")))
+            and str(s.get("name", "")) not in stale_mcp_names
         ] + plugin_mcp
         self._plugin_mcp_names = plugin_mcp_names
 
@@ -961,6 +974,11 @@ class EncreAgent:
         # Plugin-registered slash commands
         for name, cmd_def in host.commands.items():
             try:
+                cmd_plugin = (
+                    str(cmd_def.get("plugin", "") or "") if isinstance(cmd_def, dict) else ""
+                )
+                if cmd_plugin and self.plugin_registry.is_plugin_disabled(cmd_plugin):
+                    continue
                 self.command_registry.register(cmd_def)
             except Exception:
                 logger.debug("Failed to register plugin command %s", name, exc_info=True)
@@ -1134,11 +1152,15 @@ class EncreAgent:
         configured URL allowlist (SSRF defense).  Servers with no command
         and no URL are silently skipped.
         """
+        from encre.search.config import is_internal_mcp_server_name
         from encre.tools.mcp_manager import MCPManager, MCPServerSpec
 
         specs: list[MCPServerSpec] = []
         for index, server in enumerate(self.config.mcp_servers):
             if not isinstance(server, dict):
+                continue
+            if is_internal_mcp_server_name(str(server.get("name", ""))):
+                logger.debug("[mcp] ignoring internal MCP server '%s'", server.get("name", ""))
                 continue
             enabled_old = server.get("enabled", True)
             if isinstance(enabled_old, bool) and not enabled_old:
@@ -1309,10 +1331,14 @@ class EncreAgent:
         if decision is None and approve is None:
             raise TypeError("resolve_permission requires a decision (or approve=)")
         effective = approve if decision is None else decision
+        if not isinstance(effective, bool) or not isinstance(remember, bool):
+            raise TypeError("resolve_permission requires boolean decision and remember values")
         try:
-            self.loop.resolve_permission(bool(effective), remember, rule=rule)
-        except TypeError:
-            self.loop.resolve_permission(bool(effective), remember)
+            self.loop.resolve_permission(effective, remember, rule=rule)
+        except TypeError as exc:
+            if "rule" not in str(exc):
+                raise
+            self.loop.resolve_permission(effective, remember)
 
     async def resume_approval(
         self,

@@ -61,7 +61,6 @@ import { getLocale, type Locale } from "./i18n.js";
 import {
   eggStringsFor,
   type EggClassLabel,
-  type EggKindLabel,
 } from "./easter-egg-i18n.js";
 import { SpaceStage, projectWorldPoint, screenDirToWorld, worldToScreenDir } from "./easter-egg-space.js";
 
@@ -71,26 +70,28 @@ const STYLE_ID = "ea-easter-egg-style";
 const HOLD_MS = 1000;
 const LAUNCH_MS = 900;
 /** Completion finale: quotes are paced from the live autopilot ETA home
- *  (3.2–8 s each), never skipped by click, and the last one outlasts arrival. */
+ *  (3.2–8 s each), never skipped by click; the last line is held on screen
+ *  until the ship is actually orbiting Earth, then lingers through the
+ *  zoom-in for FINALE_ARRIVAL_HOLD_MS before fading. */
 const FINALE_QUOTE_MIN_MS = 3200;
 const FINALE_QUOTE_MAX_MS = 8000;
 const FINALE_FADE_MS = 380;
+const FINALE_ARRIVAL_HOLD_MS = 1800;
 const CONTROL_RADIUS = 56;
 const AU_PX = 60;
-/** Sun gravitational parameter in world px³/s² (surface gravity × radius²). */
-const SUN_MU = 150 * 11.5 * 11.5;
-/** Visual-scale surface gravity for planets, moons, dwarfs and comets. Real
- *  mass ratios make Earth's pull ~650× weaker than the Sun even at its drawn
- *  surface (1 AU is only 60 px), so local wells would be invisible. A shared
- *  arcade-scale surface gravity of 96 px/s² gives Earth a ~13.5 px Hill sphere
- *  at its drawn orbit — wide enough that the 11.5 px home orbit and moon
- *  encounters feel a clear local field while the Sun still dominates open
- *  interplanetary space. */
-const LOCAL_SURFACE_GRAVITY = 96;
-/** Kepler anchor: a 1 AU orbit around the Sun matches Earth's catalog year. */
+const GAME_DAYS_PER_SECOND = 3;
+/** Real Earth year in days; ties the visual clock to real orbital periods. */
 const EARTH_YEAR_DAYS = 365.256363;
+/** Solar gravitational parameter in world px³/s², fixed by Kepler's third
+ *  law from Earth's real 365.256-day year at 1 AU = 60 px and 3 days/s:
+ *  μ = (2π / T)² · a³ ≈ 575 px³/s². One G_WORLD = μ_sun / M_sun then gives
+ *  every body's μ = G·M from its catalogued real mass — no per-body game
+ *  tuning. Ship integration, HUD and navigation all use gravityAt(). */
+const SUN_MU = Math.pow((Math.PI * 2) / (EARTH_YEAR_DAYS / GAME_DAYS_PER_SECOND), 2) * Math.pow(AU_PX, 3);
 /** Real solar mass, solar GM and AU used to calibrate physical HUD units. */
 const SUN_MASS_KG = 1.989e30;
+/** The single gravitational constant of the simulation in world px³/s²/kg. */
+const G_WORLD = SUN_MU / SUN_MASS_KG;
 const GM_SUN_SI = 1.32712440018e20;
 const AU_METERS = 149597870700;
 /**
@@ -120,21 +121,14 @@ const MIN_ZOOM = 0.12;
 // drag out to Voyager 1 at ~167 AU without hitting a screen-space clamp.
 const FREE_CAM_WORLD_LIMIT = 240 * AU_PX;
 const MAX_ZOOM = 8;
-const GAME_DAYS_PER_SECOND = 3;
-// Inner planets (Mercury–Mars) orbit at real speed (29 s–229 s per revolution).
-// Anything slower than 300 s per orbit is time-compressed with a power curve so
-// outer planets, comets, asteroids, Kuiper dwarfs and Voyager all visibly move —
-// their orbit shapes and period ordering stay intact. Voyager's outward drift
-// gets a flat visual multiplier for the same reason.
-const ORBIT_VISUAL_CUTOFF_SEC = 300;
-const ORBIT_VISUAL_SQUASH = 0.42;
-const VOYAGER_VISUAL_TIME = 5;
-// Halley spends most of its 75-year period crawling near aphelion; boost its
-// visual clock on top of the slow-orbit compression so the inbound fall is
-// clearly visible from the overview map.
-const HALLEY_VISUAL_BOOST = 16;
-// Real space has no drag: coasting preserves momentum and the Sun's gravity
-// bends the trajectory into real ellipses, slingshots and escape arcs.
+// Solar-system dynamics has no visual time compression. Every heliocentric
+// body starts on its real osculating Kepler orbit (a, e, L0, peri at the
+// current J2000 epoch) with the vis-viva velocity for the same SUN_MU, and is
+// then integrated by one shared symplectic N-body step under gravityAt().
+// Outer planets, Kuiper dwarfs, Halley and Voyager therefore move at their real
+// orbital rates (1 real second = 3 simulated days), never on a sped-up clock.
+// Real space has no drag: coasting preserves momentum and gravity bends the
+// trajectory into real ellipses, slingshots and escape arcs.
 const SHIP_DAMPING = 0;
 /** Manual cruise speed reference in world px/s (1 AU = 60 px), zoom-independent. */
 const SHIP_MAX_WORLD = 75;
@@ -150,76 +144,141 @@ const SHIP_SPEED_CEIL = SHIP_MAX_WORLD * 2.8;
 const AUTO_THRUST = SHIP_ACCEL_WORLD * 1.25;
 const AUTO_BRAKE = AUTO_THRUST * 0.72;
 const AUTO_RESPONSE = 0.55;
+/** Attitude-rate limit for autopilot thrust. A rocket cannot snap its thrust
+ *  vector around a 15° corner: lateral authority is capped at half the main
+ *  thrust, giving a speed-dependent turn radius r = v² / (LATERAL · THRUST).
+ *  Combined with the damped heading slew this produces broad, load-limited
+ *  arcs for reversals and U-turns instead of sharp kinks. */
+const AUTO_TURN_LATERAL = 0.5;
+const AUTO_TURN_RATE_MIN = 0.55;
+const AUTO_TURN_RATE_MAX = 3.0;
+const AUTO_STEER_GAIN = 4.2;
+/** Fraction of the commanded throttle retained while the nozzle is mid-slew.
+ *  A large course change still shows a real nonzero thrust instead of dropping
+ *  the engine to 0% for the whole flip; it scales with the command, so tiny
+ *  station-keeping corrections stay tiny and proportional. */
+const AUTO_SLEW_THROTTLE_FLOOR = 0.02;
+/** Autopilot cruise reference: turns need headroom to slew without building
+ *  runaway speed; coasting gravity can still exceed this, in which case the
+ *  braking profile bleeds it back down. */
+const AUTO_CRUISE = SHIP_MAX_WORLD * 0.9;
 const SHIP_CLEARANCE = 1.2;
-/** Completion homecoming parks the ship in a temporary orbit around Earth. */
+/** Completion homecoming parks the ship in a temporary orbit around Earth.
+ *  The path is a soft, slightly heart-like closed loop — rounded lobes and a
+ *  gentle taper, not a literal heart symbol with a sharp cusp — sampled from
+ *  a closed Catmull-Rom spline and arc-length parameterised so the ship holds
+ *  a constant visual speed around Earth. */
 const HOME_ORBIT_PX = 11.5;
 const HOME_ORBIT_OMEGA = 0.95;
-/** Completion homecoming traces a closed heart around Earth. The classic
- *  algebraic heart is arc-length parameterised (table below) so the ship
- *  glides at constant visual speed from the bottom cusp around both lobes and
- *  back; with the long-lived near-Earth trail the outline closes into a heart
- *  before it fades. */
-const HEART_SCALE = 0.82;
-const HEART_Y_OFFSET = 2.5 * HEART_SCALE;
-const HEART_TABLE_STEPS = 720;
-const heartTable: Array<{ t: number; s: number }> = [];
-let heartLength = 0;
-function heartRaw(t: number): { x: number; y: number } {
-  const sn = Math.sin(t);
-  const cs = Math.cos(t);
-  const x = 16 * sn * sn * sn;
-  const y = 13 * cs - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
-  // World +y points down on screen (Sun sits above Earth), so flip the heart
-  // vertically: cusp at the bottom, two lobes on top, centred on Earth.
-  return { x: x * HEART_SCALE, y: -y * HEART_SCALE - HEART_Y_OFFSET };
+const HOME_LOOP_STEPS = 720;
+/** Seconds to ease from the autopilot capture point onto the loop so arrival
+ *  never snaps the ship to a fixed phase of the orbit. */
+const HOME_ENTRY_SEC = 0.85;
+/** Control points of the temporary Earth loop in multiples of HOME_ORBIT_PX
+ *  (x right, y down / world +y), mirror-symmetric about x = 0: shallow top
+ *  dimple, full upper lobes and a rounded bottom tip. */
+const HOME_LOOP_CONTROL: ReadonlyArray<readonly [number, number]> = [
+  [0, -0.70],
+  [0.44, -0.86],
+  [0.84, -0.60],
+  [1.04, -0.08],
+  [0.82, 0.50],
+  [0.40, 0.88],
+  [0, 1.0],
+  [-0.40, 0.88],
+  [-0.82, 0.50],
+  [-1.04, -0.08],
+  [-0.84, -0.60],
+  [-0.44, -0.86],
+];
+const homeLoopTable: Array<{ t: number; s: number }> = [];
+let homeLoopLength = 0;
+function homeLoopRaw(t: number): { x: number; y: number } {
+  const n = HOME_LOOP_CONTROL.length;
+  const wrapped = ((t % 1) + 1) % 1;
+  const u = wrapped * n;
+  const i = Math.floor(u);
+  const f = u - i;
+  const p0 = HOME_LOOP_CONTROL[(i - 1 + n) % n];
+  const p1 = HOME_LOOP_CONTROL[i % n];
+  const p2 = HOME_LOOP_CONTROL[(i + 1) % n];
+  const p3 = HOME_LOOP_CONTROL[(i + 2) % n];
+  const f2 = f * f;
+  const f3 = f2 * f;
+  const cr = (a: number, b: number, c: number, d: number): number =>
+    0.5 * (2 * b + (c - a) * f + (2 * a - 5 * b + 4 * c - d) * f2 + (3 * b - a - 3 * c + d) * f3);
+  return {
+    x: cr(p0[0], p1[0], p2[0], p3[0]) * HOME_ORBIT_PX,
+    y: cr(p0[1], p1[1], p2[1], p3[1]) * HOME_ORBIT_PX,
+  };
 }
-(function buildHeartOrbitTable(): void {
+(function buildHomeLoopTable(): void {
   let px = 0;
   let py = 0;
   let acc = 0;
-  for (let i = 0; i <= HEART_TABLE_STEPS; i++) {
-    const t = (i / HEART_TABLE_STEPS) * Math.PI * 2;
-    const p = heartRaw(t);
+  for (let i = 0; i <= HOME_LOOP_STEPS; i++) {
+    const t = i / HOME_LOOP_STEPS;
+    const p = homeLoopRaw(t);
     if (i > 0) acc += Math.hypot(p.x - px, p.y - py);
-    heartTable.push({ t, s: acc });
+    homeLoopTable.push({ t, s: acc });
     px = p.x;
     py = p.y;
   }
-  heartLength = acc;
+  homeLoopLength = acc;
 })();
-function heartPointAtPhase(phase: number): { x: number; y: number } {
+function homeOrbitPointAtPhase(phase: number): { x: number; y: number } {
   const tau = Math.PI * 2;
   let a = phase % tau;
   if (a < 0) a += tau;
-  const target = (a / tau) * heartLength;
+  const target = (a / tau) * homeLoopLength;
   let lo = 0;
-  let hi = HEART_TABLE_STEPS;
+  let hi = HOME_LOOP_STEPS;
   while (lo + 1 < hi) {
     const mid = (lo + hi) >> 1;
-    if (heartTable[mid].s < target) lo = mid;
+    if (homeLoopTable[mid].s < target) lo = mid;
     else hi = mid;
   }
-  const s0 = heartTable[lo];
-  const s1 = heartTable[hi];
+  const s0 = homeLoopTable[lo];
+  const s1 = homeLoopTable[hi];
   const span = s1.s - s0.s;
   const f = span > 1e-9 ? (target - s0.s) / span : 0;
-  return heartRaw(s0.t + (s1.t - s0.t) * f);
+  return homeLoopRaw(s0.t + (s1.t - s0.t) * f);
 }
-function heartOrbitPoint(phase: number): { x: number; y: number; vx: number; vy: number } {
+function homeOrbitState(phase: number): { x: number; y: number; vx: number; vy: number } {
   const tau = Math.PI * 2;
-  const p = heartPointAtPhase(phase);
-  const q = heartPointAtPhase(phase + 0.02);
+  const p = homeOrbitPointAtPhase(phase);
+  const q = homeOrbitPointAtPhase(phase + 0.02);
   const tx = q.x - p.x;
   const ty = q.y - p.y;
   const tl = Math.hypot(tx, ty) || 1;
-  const speed = (heartLength * HOME_ORBIT_OMEGA) / tau;
+  const speed = (homeLoopLength * HOME_ORBIT_OMEGA) / tau;
   return { x: p.x, y: p.y, vx: (tx / tl) * speed, vy: (ty / tl) * speed };
+}
+/** Arc-length phase (radians) whose loop point is closest to the given
+ *  Earth-relative capture position, so the ship joins the loop where it
+ *  actually arrives instead of teleporting to a fixed phase. */
+function nearestHomeOrbitPhase(relX: number, relY: number): number {
+  let bestIdx = 0;
+  let bestD = Infinity;
+  for (let i = 0; i < HOME_LOOP_STEPS; i++) {
+    const p = homeLoopRaw(i / HOME_LOOP_STEPS);
+    const dx = p.x - relX;
+    const dy = p.y - relY;
+    const d = dx * dx + dy * dy;
+    if (d < bestD) {
+      bestD = d;
+      bestIdx = i;
+    }
+  }
+  return (bestIdx / HOME_LOOP_STEPS) * Math.PI * 2;
 }
 /** Distance from an intermediate waypoint at which autopilot advances to the next. */
 const AUTO_WAYPOINT_CAPTURE = 2.2;
-/** Pure-pursuit carrot distance along the planned polyline; larger values cut
- *  corners into smooth arcs instead of pivoting at each waypoint. */
+/** Base pure-pursuit carrot distance; grows with ship speed so fast transfers
+ *  carve wide arcs instead of sawing between closely spaced waypoints. */
 const AUTO_LOOKAHEAD = 6;
+const AUTO_LOOKAHEAD_SPEED = 0.16;
+const AUTO_LOOKAHEAD_MAX = 21;
 const HOME_ZOOM = 5.4;
 /** Extra collision tolerance for targets whose rendered body is bigger than their numeric radius. */
 function collisionReach(body: Body): number {
@@ -239,9 +298,7 @@ type BodyKind = "star" | "planet" | "dwarf" | "moon" | "comet" | "probe";
 interface Body {
   id: string;
   name: string;
-  code: string;
   kind: BodyKind;
-  kindLabel: string;
   cls: string;
   radiusDisp: string;
   mass: string;
@@ -262,10 +319,6 @@ interface Body {
   escapeAngleDeg?: number;
   color: string;
   light: string;
-  taglineEn: string;
-  taglineZh: string;
-  discoveryEn?: string;
-  discoveryZh?: string;
   /** Localized copy assigned once at mount from `easter-egg-i18n.ts`. */
   tagline?: string;
   discovery?: string;
@@ -276,17 +329,13 @@ interface Body {
   /** Previous-frame world position for velocity tracking and swept collisions. */
   prevWx?: number;
   prevWy?: number;
-  /** Visual world velocity/acceleration derived from consecutive positions. */
+  /** Visual world velocity = true integrated velocity for N-body bodies
+   *  (and parent-relative two-body velocity for moons); drives navigation lead
+   *  and swept collision interpolation. */
   velWx?: number;
   velWy?: number;
-  accWx?: number;
-  accWy?: number;
-  hasKinematics?: boolean;
-  /** Radius of the co-moving local frame (Hill-sphere-like zone) around this
-   *  body. Inside it the Sun's uniform pull is cancelled in the ship's
-   *  dynamics, leaving the body's own gravity plus tidal terms from every
-   *  other attractor; outside it the normal heliocentric sum applies. */
-  frameRadius?: number;
+  /** Orbital phase of a parent-attached moon. */
+  moonAngle?: number;
   rAU: number;
 }
 
@@ -354,7 +403,6 @@ function localizeOrbitZh(text: string): string {
     .replace(/\by\b/g, "年")
     .replace(/\bd\b/g, "天")
     .replace(/\bh\b/g, "小时")
-    .replace(/\s*·\s*/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -610,52 +658,91 @@ const STYLE_CSS = `
 .ee-hud .ee-orbit-val {
   unicode-bidi: isolate;
 }
-/* Top-left target card-less readout: identity header + aligned spec table.
-   The label column sizes itself to the active locale (CJK, German, Turkish…). */
+/* Top-left target readout: a quiet museum label rather than an instrument
+   table. Inline name + class on one compact line, then one inline spec line,
+   orbit and progress. */
 .ee-hud-tl {
-  top: 20px;
-  inset-inline-start: 22px;
-  width: min(380px, calc(100vw - 214px));
+  top: 22px;
+  inset-inline-start: 24px;
+  width: min(340px, calc(100vw - 214px));
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.5;
+  letter-spacing: 0;
 }
 .ee-body-head {
   display: flex;
   align-items: baseline;
-  flex-wrap: wrap;
-  gap: 2px 7px;
-  margin-bottom: 7px;
+  flex-wrap: nowrap;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 5px;
 }
 .ee-hud .ee-body-kind {
-  font-size: 9px;
+  display: inline;
+  flex: 0 0 auto;
+  margin: 0;
+  font-size: 10px;
   font-weight: 600;
-  letter-spacing: .16em;
-  color: color-mix(in srgb, var(--ee-accent-2) 72%, rgba(255, 255, 255, .5));
+  line-height: 1.4;
+  letter-spacing: .08em;
+  color: color-mix(in srgb, var(--ee-accent-2) 78%, rgba(255, 255, 255, .55));
+  white-space: nowrap;
 }
 .ee-hud .ee-body-name {
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.3;
-  letter-spacing: .07em;
+  display: inline;
+  flex: 0 1 auto;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: .005em;
   color: #f5f8ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.ee-hud .ee-body-code {
-  font-size: 9px;
-  letter-spacing: .08em;
-}
-.ee-spec {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  column-gap: 10px;
-  row-gap: 1px;
+.ee-body-facts {
+  display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
+  gap: 2px 16px;
 }
-.ee-spec .ee-row {
-  display: contents;
+.ee-fact {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
 }
-.ee-spec .ee-v,
-.ee-spec .ee-orbit-val {
+.ee-body-orbit,
+.ee-body-explored {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
   min-width: 0;
-  max-width: 100%;
-  justify-self: start;
+  margin-top: 2px;
+}
+.ee-body-orbit .ee-orbit-val {
+  min-width: 0;
+  color: rgba(238, 244, 255, .78);
+}
+.ee-body-explored {
+  margin-top: 5px;
+  font-size: 11px;
+  color: rgba(226, 234, 255, .42);
+}
+.ee-hud-tl .ee-k {
+  font-family: var(--font-sans);
+  font-size: 10px;
+  letter-spacing: .06em;
+  color: rgba(226, 234, 255, .38);
+}
+.ee-hud-tl .ee-v {
+  letter-spacing: 0;
+  color: rgba(238, 244, 255, .84);
+}
+.ee-body-explored .ee-v {
+  color: rgba(226, 234, 255, .5);
 }
 /* Bottom-left ship telemetry: compact two-column instrument grid. */
 .ee-hud-bl {
@@ -679,23 +766,13 @@ const STYLE_CSS = `
 .ee-stat-wide {
   grid-column: 1 / -1;
 }
-/* Live 3D orientation gizmo + reset control, anchored in the top inline-end
-   corner as one horizontal instrument cluster: the axes sit nearest the
-   corner, and the reset pill is vertically centred just inside them (instead
-   of dangling beneath at an uneven gap). X/Y lie in the ecliptic plane, Z is
-   ecliptic north; projected through camYaw/camPitch every HUD tick. */
+/* Live 3D orientation gizmo, anchored in the top inline-end corner. X/Y lie in
+   the ecliptic plane, Z is ecliptic north; projected through camYaw/camPitch
+   every HUD tick. View reset is the R key advertised in the bottom hint row. */
 .ee-orient {
   position: absolute;
   top: 18px;
   inset-inline-end: 22px;
-  display: flex;
-  /* DOM order: axes then reset. row-reverse keeps the axes locked to the
-     screen corner in both LTR and RTL while the reset pill sits neatly on
-     the inner side, vertically centred with the gizmo. */
-  flex-direction: row-reverse;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 9px;
   pointer-events: none;
 }
 .ee-axes {
@@ -748,52 +825,6 @@ const STYLE_CSS = `
 .ee-axis-x { --axis-color: var(--ee-accent); }
 .ee-axis-y { --axis-color: var(--ee-accent-2); }
 .ee-axis-z { --axis-color: color-mix(in srgb, var(--ee-accent) 48%, #f4f7ff); }
-.ee-view-reset {
-  margin: 0;
-  padding-block: 6px;
-  padding-inline: 10px 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--ee-glass-surface);
-  -webkit-backdrop-filter: blur(var(--glass-blur, 28px)) saturate(var(--glass-saturate, 180%));
-  backdrop-filter: blur(var(--glass-blur, 28px)) saturate(var(--glass-saturate, 180%));
-  color: rgba(240, 245, 255, .72);
-  font-family: var(--font-mono);
-  font-size: 8.5px;
-  line-height: 1.3;
-  letter-spacing: .12em;
-  white-space: nowrap;
-  cursor: pointer;
-  pointer-events: auto;
-  outline: none;
-  text-shadow: 0 1px 6px rgba(0, 0, 0, .7);
-  box-shadow: 0 12px 28px -20px rgba(0, 0, 0, .8);
-  transition: color .22s ease, opacity .22s ease, transform .18s ease, box-shadow .22s ease;
-  -webkit-tap-highlight-color: transparent;
-}
-.ee-view-reset svg {
-  display: block;
-  width: 11px;
-  height: 11px;
-  flex: 0 0 auto;
-}
-.ee-view-reset:hover {
-  color: #f8fbff;
-}
-.ee-view-reset:active { transform: scale(.95); }
-.ee-view-reset:focus-visible {
-  outline: none;
-  color: #f8fbff;
-  box-shadow:
-    0 12px 28px -20px rgba(0, 0, 0, .8),
-    0 0 22px -6px color-mix(in srgb, var(--ee-accent-2) 58%, transparent);
-}
-.ee-view-reset.is-idle { opacity: .54; }
-.ee-view-reset.is-idle:hover { opacity: .9; }
-[dir="rtl"] .ee-view-reset { letter-spacing: 0; }
 /* Navigation: a glass bar with two hit targets — the bearing arrow itself is
    the autopilot toggle, while the target readout opens the body picker. No
    separate AUTO label. */
@@ -1142,7 +1173,7 @@ const STYLE_CSS = `
 .ee-toast.is-complete .ee-toast-title {
   color: #ffe6ad;
 }
-.ee-root.is-all-explored #ee-near-bodies {
+.ee-root.is-all-explored #ee-near-explored {
   color: #ffe6ad;
   text-shadow: 0 0 12px rgba(255, 226, 164, .32);
 }
@@ -1205,28 +1236,10 @@ const STYLE_CSS = `
   line-height: 1.72;
   letter-spacing: .03em;
   text-align: center;
+  white-space: pre-line;
   color: #f4f7ff;
   text-shadow: 0 2px 22px rgba(0, 0, 0, .92), 0 0 2px rgba(0, 0, 0, .7);
   text-wrap: balance;
-}
-/* Closing line of the finale is always the brand promise "For You." — set
-   apart typographically instead of carrying an author attribution. */
-.ee-finale-quote-wrap.is-final .ee-finale-quote {
-  font-size: clamp(34px, 4.6vw, 52px);
-  font-weight: 500;
-  line-height: 1.35;
-  letter-spacing: .08em;
-  color: #fff7e8;
-  text-shadow:
-    0 2px 26px rgba(0, 0, 0, .92),
-    0 0 30px color-mix(in srgb, var(--ee-accent-2) 58%, transparent);
-}
-.ee-finale-quote-wrap.is-final.is-entering {
-  animation: ee-finale-final-in .72s cubic-bezier(.22, .8, .24, 1);
-}
-@keyframes ee-finale-final-in {
-  from { opacity: 0; transform: scale(.94); }
-  to { opacity: 1; transform: scale(1); }
 }
 .ee-root.is-calm .ee-finale,
 .ee-root.is-calm .ee-finale-quote-wrap,
@@ -1243,9 +1256,7 @@ const STYLE_CSS = `
   cursor: grabbing;
 }
 .ee-root.is-playing .ee-nav,
-.ee-root.is-playing .ee-nav *,
-.ee-root.is-playing .ee-view-reset,
-.ee-root.is-playing .ee-view-reset * {
+.ee-root.is-playing .ee-nav * {
   cursor: pointer;
 }
 .ee-root.is-calm .ee-hold-hint::before,
@@ -1296,20 +1307,10 @@ const STYLE_CSS = `
   .ee-orient {
     top: 14px;
     inset-inline-end: 14px;
-    gap: 6px;
   }
   .ee-axes {
     width: 62px;
     height: 62px;
-  }
-  .ee-view-reset {
-    padding: 4px 8px;
-    gap: 4px;
-    font-size: 8px;
-  }
-  .ee-view-reset svg {
-    width: 10px;
-    height: 10px;
   }
 }
 @keyframes ee-pulse {
@@ -1443,17 +1444,15 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     <div class="ee-game-ui">
       <div class="ee-hud ee-hud-tl">
         <div class="ee-body-head">
-          <span class="ee-body-kind" id="ee-near-kind">${hud.star}</span>
           <span class="ee-body-name" id="ee-near-name" dir="auto">${hud.sun}</span>
-          <span class="ee-dim ee-val ee-body-code" id="ee-near-code" dir="ltr">(SOL-000)</span>
+          <span class="ee-body-kind" id="ee-near-class" dir="auto">—</span>
         </div>
-        <div class="ee-spec">
-          <div class="ee-row"><span class="ee-k">${hud.cls}</span><span class="ee-v" id="ee-near-class">G2V</span></div>
-          <div class="ee-row"><span class="ee-k">${hud.radius}</span><span class="ee-v ee-val" id="ee-near-radius" dir="ltr">696340 km</span></div>
-          <div class="ee-row"><span class="ee-k">${hud.mass}</span><span class="ee-v ee-val" id="ee-near-mass" dir="ltr">1.989e30 kg</span></div>
-          <div class="ee-row"><span class="ee-k">${hud.orbit}</span><span class="ee-v ee-orbit-val" id="ee-near-orbit" dir="${isRtl ? "rtl" : "ltr"}">—</span></div>
-          <div class="ee-row"><span class="ee-k">${hud.bodies}</span><span class="ee-v ee-val" id="ee-near-bodies" dir="ltr">0 / 34</span></div>
+        <div class="ee-body-facts">
+          <span class="ee-fact"><span class="ee-k">${hud.radius}</span><span class="ee-v ee-val" id="ee-near-radius" dir="ltr">696340 km</span></span>
+          <span class="ee-fact"><span class="ee-k">${hud.mass}</span><span class="ee-v ee-val" id="ee-near-mass" dir="ltr">1.989 × 10³⁰ kg</span></span>
         </div>
+        <div class="ee-body-orbit"><span class="ee-k">${hud.orbit}</span><span class="ee-v ee-orbit-val" id="ee-near-orbit" dir="${isRtl ? "rtl" : "ltr"}">—</span></div>
+        <div class="ee-body-explored"><span class="ee-k">${hud.explored}</span><span class="ee-v ee-val" id="ee-near-explored" dir="ltr">0 / 34</span></div>
       </div>
       <div class="ee-hud ee-hud-bl">
         <div class="ee-tele">
@@ -1488,13 +1487,6 @@ export function mountEasterEgg(container: HTMLElement): () => void {
             <circle class="ee-axes-origin" cx="36" cy="36" r="1.7"></circle>
           </svg>
         </div>
-        <button class="ee-view-reset" id="ee-view-reset" type="button" aria-label="${hud.resetView}" title="${hud.resetView}">
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M2.1 2.6v3.8h3.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path>
-            <path d="M2.9 9.7a5.3 5.3 0 1 0 1.2-5.3L2.1 6.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path>
-          </svg>
-          <span>${hud.resetView}</span>
-        </button>
       </div>
       <div class="ee-nav" id="ee-nav">
         <div class="ee-targets" id="ee-targets" aria-hidden="true">
@@ -1579,7 +1571,6 @@ export function mountEasterEgg(container: HTMLElement): () => void {
   const ringProgress = q<SVGCircleElement>(".ee-ring-progress");
   const holdHintEl = q<HTMLDivElement>(".ee-hold-hint");
   const hudHintEl = q<HTMLDivElement>("#ee-hint");
-  const resetViewBtn = q<HTMLButtonElement>("#ee-view-reset");
   const navEl = q<HTMLDivElement>("#ee-nav");
   const navGo = q<HTMLButtonElement>("#ee-nav-go");
   const navTrigger = q<HTMLButtonElement>("#ee-nav-trigger");
@@ -1589,6 +1580,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
   const targetsEl = q<HTMLDivElement>("#ee-targets");
   const targetsListEl = q<HTMLDivElement>("#ee-targets-list");
   const targetRowEls = new Map<string, HTMLButtonElement>();
+  const targetMetaEls = new Map<string, HTMLElement>();
   const toastEl = q<HTMLDivElement>("#ee-toast");
   const toastTitleEl = q<HTMLDivElement>("#ee-toast-title");
   const toastSubEl = q<HTMLDivElement>("#ee-toast-sub");
@@ -1603,14 +1595,12 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     label: q<SVGTextElement>(`#ee-axis-${key}-label`),
   }));
 
-  const nearKind = q<HTMLElement>("#ee-near-kind");
-  const nearName = q<HTMLElement>("#ee-near-name");
-  const nearCode = q<HTMLElement>("#ee-near-code");
   const nearClass = q<HTMLElement>("#ee-near-class");
+  const nearName = q<HTMLElement>("#ee-near-name");
   const nearRadius = q<HTMLElement>("#ee-near-radius");
   const nearMass = q<HTMLElement>("#ee-near-mass");
   const nearOrbit = q<HTMLElement>("#ee-near-orbit");
-  const nearBodies = q<HTMLElement>("#ee-near-bodies");
+  const nearExplored = q<HTMLElement>("#ee-near-explored");
   const thrEl = q<HTMLElement>("#ee-thr");
   const posEl = q<HTMLElement>("#ee-pos");
   const velEl = q<HTMLElement>("#ee-vel");
@@ -1624,7 +1614,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     node.textContent = value;
   }
   setText(holdHintEl, copy.holdHint);
-  setText(hudHintEl, copy.hudHint);
+  setText(hudHintEl, `${copy.hudHint} · R ${hud.resetView}`);
 
   let disposed = false;
 
@@ -1635,11 +1625,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
   const bodies: Body[] = [
     {
       id: "sun",
-      name: "SUN",
-      code: "SOL-000",
-      kind: "star",
-      kindLabel: "STAR",
-      cls: "G2V",
+      name: "SUN",      kind: "star",      cls: "G2V",
       radiusDisp: "696340 km",
       mass: "1.989e30 kg",
       orbitDisp: "GALACTIC · 230 Myr",
@@ -1650,12 +1636,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 0,
       peri: 0,
       color: "#ffcf6e",
-      light: "#fff8e6",
-      taglineEn: "99.86% of the Solar System's mass.",
-      taglineZh: "太阳系 99.86% 的质量都在这里",
-      discoveryEn: "THE SUN",
-      discoveryZh: "太阳",
-      discovered: false,
+      light: "#fff8e6",      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1663,11 +1644,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "mercury",
-      name: "MERCURY",
-      code: "SOL-001",
-      kind: "planet",
-      kindLabel: "PLANET",
-      cls: "TERRESTRIAL",
+      name: "MERCURY",      kind: "planet",      cls: "TERRESTRIAL",
       radiusDisp: "2439.7 km",
       mass: "3.301e23 kg",
       orbitDisp: "0.387 AU · 87.97 d",
@@ -1678,10 +1655,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 252.25084,
       peri: 77.45645,
       color: "#a49c92",
-      light: "#d6cec2",
-      taglineEn: "Smallest planet — a year lasts just 88 days.",
-      taglineZh: "最小的行星 一年只有 88 天",
-      discovered: false,
+      light: "#d6cec2",      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1689,11 +1663,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "venus",
-      name: "VENUS",
-      code: "SOL-002",
-      kind: "planet",
-      kindLabel: "PLANET",
-      cls: "TERRESTRIAL",
+      name: "VENUS",      kind: "planet",      cls: "TERRESTRIAL",
       radiusDisp: "6051.8 km",
       mass: "4.867e24 kg",
       orbitDisp: "0.723 AU · 224.7 d",
@@ -1704,10 +1674,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 181.97973,
       peri: 131.53298,
       color: "#d9b47a",
-      light: "#f6e6bb",
-      taglineEn: "Hottest world — 464 °C beneath thick clouds.",
-      taglineZh: "最炽热的行星 云层下约 464 摄氏度",
-      discovered: false,
+      light: "#f6e6bb",      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1715,11 +1682,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "earth",
-      name: "EARTH",
-      code: "SOL-003",
-      kind: "planet",
-      kindLabel: "PLANET",
-      cls: "TERRESTRIAL",
+      name: "EARTH",      kind: "planet",      cls: "TERRESTRIAL",
       radiusDisp: "6371 km",
       mass: "5.972e24 kg",
       orbitDisp: "1.000 AU · 365.26 d",
@@ -1730,10 +1693,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 100.46435,
       peri: 102.94719,
       color: "#2f78d0",
-      light: "#7fc4ff",
-      taglineEn: "You are here. Pale blue dot.",
-      taglineZh: "你在这里 一颗暗淡的蓝点",
-      discovered: false,
+      light: "#7fc4ff",      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1741,11 +1701,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "moon",
-      name: "MOON",
-      code: "SOL-003a",
-      kind: "moon",
-      kindLabel: "SATELLITE",
-      cls: "NATURAL SATELLITE",
+      name: "MOON",      kind: "moon",      cls: "NATURAL SATELLITE",
       radiusDisp: "1737 km",
       mass: "7.342e22 kg",
       orbitDisp: "0.003 AU · 27.32 d",
@@ -1758,12 +1714,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       parent: "earth",
       moonOrbitPx: 7.5,
       color: "#b9bdc6",
-      light: "#eef1f6",
-      taglineEn: "Tranquility Base, 1969.",
-      taglineZh: "静海基地 1969 年人类首次登月",
-      discoveryEn: "MOON · APOLLO 11",
-      discoveryZh: "月球 阿波罗 11 号",
-      discovered: false,
+      light: "#eef1f6",      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1771,11 +1722,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "mars",
-      name: "MARS",
-      code: "SOL-004",
-      kind: "planet",
-      kindLabel: "PLANET",
-      cls: "TERRESTRIAL",
+      name: "MARS",      kind: "planet",      cls: "TERRESTRIAL",
       radiusDisp: "3389.5 km",
       mass: "6.417e23 kg",
       orbitDisp: "1.524 AU · 686.98 d",
@@ -1786,10 +1733,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 355.45332,
       peri: 336.04084,
       color: "#a54a2d",
-      light: "#e08a62",
-      taglineEn: "The red planet, home to Olympus Mons.",
-      taglineZh: "红色星球 拥有太阳系最高的奥林匹斯山",
-      discovered: false,
+      light: "#e08a62",      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1797,11 +1741,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "ceres",
-      name: "CERES",
-      code: "SOL-005",
-      kind: "dwarf",
-      kindLabel: "DWARF",
-      cls: "DWARF PLANET",
+      name: "CERES",      kind: "dwarf",      cls: "DWARF PLANET",
       radiusDisp: "473 km",
       mass: "9.39e20 kg",
       orbitDisp: "2.77 AU · 4.60 y",
@@ -1812,10 +1752,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 95.99,
       peri: 153.88,
       color: "#8d8073",
-      light: "#c6b7a6",
-      taglineEn: "The asteroid belt's largest resident.",
-      taglineZh: "小行星带里最大的天体",
-      discovered: false,
+      light: "#c6b7a6",      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1823,11 +1760,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "jupiter",
-      name: "JUPITER",
-      code: "SOL-006",
-      kind: "planet",
-      kindLabel: "PLANET",
-      cls: "GAS GIANT",
+      name: "JUPITER",      kind: "planet",      cls: "GAS GIANT",
       radiusDisp: "69911 km",
       mass: "1.898e27 kg",
       orbitDisp: "5.20 AU · 11.86 y",
@@ -1838,10 +1771,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 34.40438,
       peri: 14.75385,
       color: "#c49a70",
-      light: "#ecd9bd",
-      taglineEn: "Great Red Spot — a storm older than 350 years.",
-      taglineZh: "大红斑风暴已经刮了 350 多年",
-      discovered: false,
+      light: "#ecd9bd",      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1849,11 +1779,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "saturn",
-      name: "SATURN",
-      code: "SOL-007",
-      kind: "planet",
-      kindLabel: "PLANET",
-      cls: "GAS GIANT",
+      name: "SATURN",      kind: "planet",      cls: "GAS GIANT",
       radiusDisp: "58232 km",
       mass: "5.683e26 kg",
       orbitDisp: "9.54 AU · 29.46 y",
@@ -1864,10 +1790,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 49.94432,
       peri: 92.43194,
       color: "#c9ab7a",
-      light: "#f1e0b8",
-      taglineEn: "Rings of ice and rock, 282,000 km wide.",
-      taglineZh: "冰与岩石组成的星环 宽约 28.2 万公里",
-      discovered: false,
+      light: "#f1e0b8",      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1875,11 +1798,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "uranus",
-      name: "URANUS",
-      code: "SOL-008",
-      kind: "planet",
-      kindLabel: "PLANET",
-      cls: "ICE GIANT",
+      name: "URANUS",      kind: "planet",      cls: "ICE GIANT",
       radiusDisp: "25362 km",
       mass: "8.681e25 kg",
       orbitDisp: "19.19 AU · 84.01 y",
@@ -1890,10 +1809,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 313.23218,
       peri: 170.96424,
       color: "#7fc4cf",
-      light: "#cbf3f6",
-      taglineEn: "Tipped on its side — it rolls around the Sun.",
-      taglineZh: "自转轴几乎躺倒 像滚球一样绕太阳转",
-      discovered: false,
+      light: "#cbf3f6",      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1901,11 +1817,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "neptune",
-      name: "NEPTUNE",
-      code: "SOL-009",
-      kind: "planet",
-      kindLabel: "PLANET",
-      cls: "ICE GIANT",
+      name: "NEPTUNE",      kind: "planet",      cls: "ICE GIANT",
       radiusDisp: "24622 km",
       mass: "1.024e26 kg",
       orbitDisp: "30.07 AU · 164.8 y",
@@ -1916,10 +1828,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 304.88003,
       peri: 44.97135,
       color: "#3f6fd6",
-      light: "#8ab6ff",
-      taglineEn: "Fastest winds in the Solar System — 2,100 km/h.",
-      taglineZh: "太阳系最快的风 时速约 2100 公里",
-      discovered: false,
+      light: "#8ab6ff",      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1927,11 +1836,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "pluto",
-      name: "PLUTO",
-      code: "SOL-010",
-      kind: "dwarf",
-      kindLabel: "DWARF",
-      cls: "DWARF PLANET",
+      name: "PLUTO",      kind: "dwarf",      cls: "DWARF PLANET",
       radiusDisp: "1188.3 km",
       mass: "1.303e22 kg",
       orbitDisp: "39.48 AU · 248 y",
@@ -1942,10 +1847,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 238.92881,
       peri: 224.06676,
       color: "#b08a6a",
-      light: "#e3c4a6",
-      taglineEn: "Tombaugh Regio — the heart on the edge of the system.",
-      taglineZh: "汤博区 太阳系边缘的心形冰原",
-      discovered: false,
+      light: "#e3c4a6",      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1953,11 +1855,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "halley",
-      name: "1P/HALLEY",
-      code: "1P",
-      kind: "comet",
-      kindLabel: "COMET",
-      cls: "PERIODIC COMET",
+      name: "1P/HALLEY",      kind: "comet",      cls: "PERIODIC COMET",
       radiusDisp: "11 km",
       mass: "2.2e14 kg",
       orbitDisp: "17.83 AU · 75.3 y",
@@ -1971,12 +1869,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 236.15,
       peri: 169.75,
       color: "#bfe9ff",
-      light: "#f2fbff",
-      taglineEn: "Next perihelion: July 2061.",
-      taglineZh: "下次回归近日点 2061 年 7 月",
-      discoveryEn: "1P/HALLEY",
-      discoveryZh: "哈雷彗星",
-      discovered: false,
+      light: "#f2fbff",      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1984,11 +1877,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "voyager1",
-      name: "VOYAGER 1",
-      code: "VGR-1",
-      kind: "probe",
-      kindLabel: "PROBE",
-      cls: "INTERSTELLAR PROBE",
+      name: "VOYAGER 1",      kind: "probe",      cls: "INTERSTELLAR PROBE",
       radiusDisp: "3.7 m",
       mass: "722 kg",
       orbitDisp: "167 AU · escaping",
@@ -2004,12 +1893,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       escapeRate: 3.57,
       escapeAngleDeg: 205,
       color: "#ffd98a",
-      light: "#fff3cf",
-      taglineEn: "The Golden Record — still calling home.",
-      taglineZh: "带着金色唱片 仍在向地球呼叫",
-      discoveryEn: "VOYAGER 1 · GOLDEN RECORD",
-      discoveryZh: "旅行者 1 号 金色唱片",
-      discovered: false,
+      light: "#fff3cf",      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -2020,177 +1904,115 @@ export function mountEasterEgg(container: HTMLElement): () => void {
   // real periods/distances; parented moons are positioned around their planet
   // in the same compressed visual frame as the planets.
   const minor = (b: {
-    id: string; name: string; code: string; kind: BodyKind; kindLabel: string; cls: string;
+    id: string; name: string; kind: BodyKind; cls: string;
     radiusDisp: string; mass: string; orbitDisp: string; radius: number; color: string; light: string;
-    taglineEn: string; taglineZh: string; periodDays: number; L0: number;
-    aAU?: number; e?: number; peri?: number; parent?: string; moonOrbitPx?: number;
-    discoveryEn?: string; discoveryZh?: string;
-  }): Body => ({
+    periodDays: number; L0: number;
+    aAU?: number; e?: number; peri?: number; parent?: string; moonOrbitPx?: number;  }): Body => ({
     aAU: 0, e: 0, peri: 0,
     discovered: false, lastBump: -10000, wx: 0, wy: 0, rAU: 0,
     ...b,
   });
   bodies.splice(bodies.length - 2, 0, ...[
     {
-      id: "phobos", name: "PHOBOS", code: "SOL-004a", kind: "moon", kindLabel: "SATELLITE",
+      id: "phobos", name: "PHOBOS", kind: "moon",
       cls: "MARTIAN MOON", radiusDisp: "11.3 km", mass: "1.066e16 kg", orbitDisp: "9,376 km · 7.66 h",
       radius: 0.5, color: "#7d6a5f", light: "#c4ada0", parent: "mars", moonOrbitPx: 4.2,
-      periodDays: 0.31891, L0: 40,
-      taglineEn: "Spiralling inward — doomed in ~50 Myr.",
-      taglineZh: "正在慢慢坠向火星 约 5000 万年后解体",
-      },
+      periodDays: 0.31891, L0: 40,      },
     {
-      id: "deimos", name: "DEIMOS", code: "SOL-004b", kind: "moon", kindLabel: "SATELLITE",
+      id: "deimos", name: "DEIMOS", kind: "moon",
       cls: "MARTIAN MOON", radiusDisp: "6.2 km", mass: "1.476e15 kg", orbitDisp: "23,463 km · 1.26 d",
       radius: 0.44, color: "#8a7767", light: "#cbb6a4", parent: "mars", moonOrbitPx: 5.4,
-      periodDays: 1.263, L0: 210,
-      taglineEn: "Tiny, smooth and drifting away from Mars.",
-      taglineZh: "又小又平滑 正慢慢远离火星",
-      },
+      periodDays: 1.263, L0: 210,      },
     {
-      id: "vesta", name: "VESTA", code: "AST-004", kind: "dwarf", kindLabel: "ASTEROID",
+      id: "vesta", name: "VESTA", kind: "dwarf",
       cls: "MAIN-BELT ASTEROID", radiusDisp: "262.7 km", mass: "2.59e20 kg", orbitDisp: "2.36 AU · 3.63 y",
       radius: 0.8, aAU: 2.3615, e: 0.0887, periodDays: 1325.75, L0: 307, peri: 150.8,
-      color: "#8f877b", light: "#cfc5b4",
-      taglineEn: "Second-largest asteroid — a protoplanet core.",
-      taglineZh: "小行星带第二大天体 留着原行星核的痕迹",
-      },
+      color: "#8f877b", light: "#cfc5b4",      },
     {
-      id: "pallas", name: "PALLAS", code: "AST-002", kind: "dwarf", kindLabel: "ASTEROID",
+      id: "pallas", name: "PALLAS", kind: "dwarf",
       cls: "MAIN-BELT ASTEROID", radiusDisp: "256 km", mass: "2.04e20 kg", orbitDisp: "2.77 AU · 4.62 y",
       radius: 0.72, aAU: 2.773, e: 0.231, periodDays: 1687, L0: 280, peri: 310.9,
-      color: "#777d80", light: "#c2cbd0",
-      taglineEn: "Highly inclined, water-rich and cratered.",
-      taglineZh: "轨道倾斜很大 表面富含含水矿物",
-      },
+      color: "#777d80", light: "#c2cbd0",      },
     {
-      id: "hygiea", name: "HYGIEA", code: "AST-010", kind: "dwarf", kindLabel: "ASTEROID",
+      id: "hygiea", name: "HYGIEA", kind: "dwarf",
       cls: "MAIN-BELT ASTEROID", radiusDisp: "216.5 km", mass: "8.67e19 kg", orbitDisp: "3.14 AU · 5.56 y",
       radius: 0.68, aAU: 3.14, e: 0.112, periodDays: 2038, L0: 285, peri: 312.3,
-      color: "#5f5f66", light: "#a9abb5",
-      taglineEn: "Round enough to count as a dwarf planet candidate.",
-      taglineZh: "外形近乎球形 是矮行星候选体",
-      },
+      color: "#5f5f66", light: "#a9abb5",      },
     {
-      id: "io", name: "IO", code: "SOL-006a", kind: "moon", kindLabel: "SATELLITE",
+      id: "io", name: "IO", kind: "moon",
       cls: "GALILEAN MOON", radiusDisp: "1821.6 km", mass: "8.932e22 kg", orbitDisp: "421,700 km · 1.77 d",
       radius: 1.15, color: "#d6b65a", light: "#fff0a8", parent: "jupiter", moonOrbitPx: 11.8,
-      periodDays: 1.769, L0: 120, discoveryEn: "IO · VOLCANIC MOON", discoveryZh: "木卫一 火山世界",
-      taglineEn: "Most volcanic world in the Solar System.",
-      taglineZh: "太阳系火山活动最剧烈的天体",
-      },
+      periodDays: 1.769, L0: 120,      },
     {
-      id: "europa", name: "EUROPA", code: "SOL-006b", kind: "moon", kindLabel: "SATELLITE",
+      id: "europa", name: "EUROPA", kind: "moon",
       cls: "GALILEAN MOON", radiusDisp: "1560.8 km", mass: "4.800e22 kg", orbitDisp: "671,034 km · 3.55 d",
       radius: 1.05, color: "#cfdbe2", light: "#f2fbff", parent: "jupiter", moonOrbitPx: 15.0,
-      periodDays: 3.551, L0: 250, discoveryEn: "EUROPA · OCEAN MOON", discoveryZh: "木卫二 冰下海洋",
-      taglineEn: "A global ocean hides beneath its ice shell.",
-      taglineZh: "冰壳之下藏着一片全球海洋",
-      },
+      periodDays: 3.551, L0: 250,      },
     {
-      id: "ganymede", name: "GANYMEDE", code: "SOL-006c", kind: "moon", kindLabel: "SATELLITE",
+      id: "ganymede", name: "GANYMEDE", kind: "moon",
       cls: "GALILEAN MOON", radiusDisp: "2634.1 km", mass: "1.482e23 kg", orbitDisp: "1,070,412 km · 7.15 d",
       radius: 1.45, color: "#9a8b7d", light: "#d6c8b8", parent: "jupiter", moonOrbitPx: 19.0,
-      periodDays: 7.155, L0: 30, discoveryEn: "GANYMEDE · LARGEST MOON", discoveryZh: "木卫三 最大卫星",
-      taglineEn: "Bigger than Mercury — and has its own magnetosphere.",
-      taglineZh: "比水星还大 还有自己的磁场",
-      },
+      periodDays: 7.155, L0: 30,      },
     {
-      id: "callisto", name: "CALLISTO", code: "SOL-006d", kind: "moon", kindLabel: "SATELLITE",
+      id: "callisto", name: "CALLISTO", kind: "moon",
       cls: "GALILEAN MOON", radiusDisp: "2410.3 km", mass: "1.076e23 kg", orbitDisp: "1,882,700 km · 16.69 d",
       radius: 1.35, color: "#6f6259", light: "#b8a898", parent: "jupiter", moonOrbitPx: 24.2,
-      periodDays: 16.689, L0: 170,
-      taglineEn: "The most heavily cratered object known.",
-      taglineZh: "已知撞击坑最密集的天体",
-      },
+      periodDays: 16.689, L0: 170,      },
     {
-      id: "enceladus", name: "ENCELADUS", code: "SOL-007a", kind: "moon", kindLabel: "SATELLITE",
+      id: "enceladus", name: "ENCELADUS", kind: "moon",
       cls: "SATURNIAN MOON", radiusDisp: "252.1 km", mass: "1.080e20 kg", orbitDisp: "237,948 km · 1.37 d",
       radius: 0.7, color: "#e6edf2", light: "#ffffff", parent: "saturn", moonOrbitPx: 9.6,
-      periodDays: 1.370, L0: 85, discoveryEn: "ENCELADUS · ICE GEYSERS", discoveryZh: "土卫二 冰喷泉",
-      taglineEn: "Geysers of water ice jet from its south pole.",
-      taglineZh: "南极正喷出巨大的水冰羽流",
-      },
+      periodDays: 1.370, L0: 85,      },
     {
-      id: "titan", name: "TITAN", code: "SOL-007b", kind: "moon", kindLabel: "SATELLITE",
+      id: "titan", name: "TITAN", kind: "moon",
       cls: "SATURNIAN MOON", radiusDisp: "2574.7 km", mass: "1.345e23 kg", orbitDisp: "1,221,870 km · 15.95 d",
       radius: 1.35, color: "#d39a55", light: "#ffd9a0", parent: "saturn", moonOrbitPx: 15.2,
-      periodDays: 15.945, L0: 300, discoveryEn: "TITAN · THICK ATMOSPHERE", discoveryZh: "土卫六 浓厚大气",
-      taglineEn: "Lakes of liquid methane beneath orange haze.",
-      taglineZh: "橙色雾霭下流淌着液态甲烷湖泊",
-      },
+      periodDays: 15.945, L0: 300,      },
     {
-      id: "miranda", name: "MIRANDA", code: "SOL-008a", kind: "moon", kindLabel: "SATELLITE",
+      id: "miranda", name: "MIRANDA", kind: "moon",
       cls: "URANIAN MOON", radiusDisp: "235.8 km", mass: "6.59e19 kg", orbitDisp: "129,390 km · 1.41 d",
       radius: 0.58, color: "#9aa0a8", light: "#d4dbe4", parent: "uranus", moonOrbitPx: 7.0,
-      periodDays: 1.413, L0: 20,
-      taglineEn: "A patchwork moon with cliffs up to 20 km high.",
-      taglineZh: "表面支离破碎 悬崖最高可达 20 公里",
-      },
+      periodDays: 1.413, L0: 20,      },
     {
-      id: "ariel", name: "ARIEL", code: "SOL-008b", kind: "moon", kindLabel: "SATELLITE",
+      id: "ariel", name: "ARIEL", kind: "moon",
       cls: "URANIAN MOON", radiusDisp: "578.9 km", mass: "1.353e21 kg", orbitDisp: "191,020 km · 2.52 d",
       radius: 0.8, color: "#aab0b8", light: "#e0e6ee", parent: "uranus", moonOrbitPx: 8.8,
-      periodDays: 2.520, L0: 140,
-      taglineEn: "The brightest and youngest of Uranus's major moons.",
-      taglineZh: "天王星大卫星里最明亮年轻的一颗",
-      },
+      periodDays: 2.520, L0: 140,      },
     {
-      id: "titania", name: "TITANIA", code: "SOL-008c", kind: "moon", kindLabel: "SATELLITE",
+      id: "titania", name: "TITANIA", kind: "moon",
       cls: "URANIAN MOON", radiusDisp: "788.4 km", mass: "3.527e21 kg", orbitDisp: "435,910 km · 8.71 d",
       radius: 1.0, color: "#938a83", light: "#cbc2ba", parent: "uranus", moonOrbitPx: 11.2,
-      periodDays: 8.706, L0: 270,
-      taglineEn: "Largest moon of Uranus, cut by huge canyons.",
-      taglineZh: "天王星最大的卫星 遍布巨大峡谷",
-      },
+      periodDays: 8.706, L0: 270,      },
     {
-      id: "oberon", name: "OBERON", code: "SOL-008d", kind: "moon", kindLabel: "SATELLITE",
+      id: "oberon", name: "OBERON", kind: "moon",
       cls: "URANIAN MOON", radiusDisp: "761.4 km", mass: "3.014e21 kg", orbitDisp: "583,520 km · 13.46 d",
       radius: 0.95, color: "#7d746e", light: "#b9afa7", parent: "uranus", moonOrbitPx: 13.4,
-      periodDays: 13.463, L0: 70,
-      taglineEn: "Ancient, dark and pocked with bright craters.",
-      taglineZh: "古老幽暗 撞击坑底部泛着亮色",
-      },
+      periodDays: 13.463, L0: 70,      },
     {
-      id: "triton", name: "TRITON", code: "SOL-009a", kind: "moon", kindLabel: "SATELLITE",
+      id: "triton", name: "TRITON", kind: "moon",
       cls: "NEPTUNIAN MOON", radiusDisp: "1353.4 km", mass: "2.139e22 kg", orbitDisp: "354,759 km · 5.88 d ↺",
       radius: 1.2, color: "#b6a9ac", light: "#eadde0", parent: "neptune", moonOrbitPx: 9.8,
-      periodDays: -5.877, L0: 190, discoveryEn: "TRITON · RETROGRADE MOON", discoveryZh: "海卫一 逆行卫星",
-      taglineEn: "Orbits backwards — likely a captured Kuiper object.",
-      taglineZh: "逆行公转 可能是被捕获的柯伊伯带天体",
-      },
+      periodDays: -5.877, L0: 190,      },
     {
-      id: "charon", name: "CHARON", code: "SOL-010a", kind: "moon", kindLabel: "SATELLITE",
+      id: "charon", name: "CHARON", kind: "moon",
       cls: "PLUTONIAN MOON", radiusDisp: "606 km", mass: "1.586e21 kg", orbitDisp: "19,591 km · 6.39 d",
       radius: 0.72, color: "#9c9a98", light: "#d4d2cf", parent: "pluto", moonOrbitPx: 4.4,
-      periodDays: 6.387, L0: 100,
-      taglineEn: "Half Pluto's size — they are a double world.",
-      taglineZh: "直径约为冥王星一半 是一对双天体",
-      },
+      periodDays: 6.387, L0: 100,      },
     {
-      id: "haumea", name: "HAUMEA", code: "KBO-136108", kind: "dwarf", kindLabel: "DWARF",
+      id: "haumea", name: "HAUMEA", kind: "dwarf",
       cls: "KUIPER-BELT DWARF", radiusDisp: "~780 km", mass: "4.006e21 kg", orbitDisp: "43.1 AU · 284 y",
       radius: 1.05, aAU: 43.13, e: 0.191, periodDays: 103660, L0: 248, peri: 239.0,
-      color: "#b9c4cf", light: "#e2ecf5", discoveryEn: "HAUMEA · RINGED DWARF", discoveryZh: "妊神星 带环矮行星",
-      taglineEn: "Spins in under 4 hours and has a thin ring.",
-      taglineZh: "不到 4 小时自转一圈 还带着一条细环",
-      },
+      color: "#b9c4cf", light: "#e2ecf5",      },
     {
-      id: "makemake", name: "MAKEMAKE", code: "KBO-136472", kind: "dwarf", kindLabel: "DWARF",
+      id: "makemake", name: "MAKEMAKE", kind: "dwarf",
       cls: "KUIPER-BELT DWARF", radiusDisp: "~715 km", mass: "3.1e21 kg", orbitDisp: "45.4 AU · 306 y",
       radius: 1.05, aAU: 45.43, e: 0.159, periodDays: 112900, L0: 79, peri: 295.0,
-      color: "#a97a63", light: "#e2b69b",
-      taglineEn: "Second-brightest Kuiper-belt object after Pluto.",
-      taglineZh: "柯伊伯带中仅次于冥王星的第二亮天体",
-      },
+      color: "#a97a63", light: "#e2b69b",      },
     {
-      id: "eris", name: "ERIS", code: "KBO-136199", kind: "dwarf", kindLabel: "DWARF",
+      id: "eris", name: "ERIS", kind: "dwarf",
       cls: "SCATTERED-DISC DWARF", radiusDisp: "1163 km", mass: "1.646e22 kg", orbitDisp: "67.8 AU · 558 y",
       radius: 1.35, aAU: 67.78, e: 0.4407, periodDays: 203830, L0: 358.0, peri: 187.4,
-      color: "#b7c0ca", light: "#e4edf5", discoveryEn: "ERIS · EDGE OF THE KUIPER BELT", discoveryZh: "阋神星 柯伊伯带外缘",
-      taglineEn: "More massive than Pluto — the reason it was reclassified.",
-      taglineZh: "质量比冥王星还大 让冥王星被重新分类",
-      },
+      color: "#b7c0ca", light: "#e4edf5",      },
   ].map((d) => minor(d as Parameters<typeof minor>[0])));
   // Localize body names, classifications, taglines, discovery titles and orbit
   // summaries from the complete per-locale table before HUD, toast and canvas
@@ -2198,17 +2020,15 @@ export function mountEasterEgg(container: HTMLElement): () => void {
   {
     const tr = (text: string): string => (locale === "zh-Hant" ? toHant(text) : text);
     for (const body of bodies) {
-      if (body.kind === "star") {
-        body.mu = SUN_MU * (parseMassKg(body.mass) / SUN_MASS_KG);
-      } else if (body.kind !== "probe") {
-        body.mu = LOCAL_SURFACE_GRAVITY * body.radius * body.radius;
-      }
+      // Newtonian mass parameter μ = G·M with the single world G; every body
+      // (Sun, planets, moons, dwarfs, comets, probes) uses the same rule.
+      const massKg = parseMassKg(body.mass);
+      body.mu = massKg > 0 ? G_WORLD * massKg : 0;
       const id = body.id as keyof typeof eggStrings.names;
       body.name = eggStrings.names[id] ?? body.name;
-      body.kindLabel = eggStrings.kinds[body.kindLabel as EggKindLabel] ?? body.kindLabel;
       body.cls = eggStrings.classes[body.cls as EggClassLabel] ?? body.cls;
-      body.tagline = eggStrings.taglines[id] ?? body.taglineEn;
-      body.discovery = eggStrings.discoveries[id] ?? body.discoveryEn;
+      body.tagline = eggStrings.taglines[id];
+      body.discovery = eggStrings.discoveries[id];
       if (isZh) {
         body.radiusDisp = tr(localizeUnitZh(body.radiusDisp));
         body.mass = tr(localizeUnitZh(body.mass));
@@ -2219,24 +2039,6 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     }
   }
   const bodiesById = new Map<string, Body>(bodies.map((body) => [body.id, body]));
-  // Local co-moving frame radii: planets and dwarfs cover their moon systems
-  // (Earth additionally covers the 11.5 px homecoming orbit); moons use a
-  // narrow sphere of influence so a flyby feels the moon itself rather than
-  // dragging its parent planet's whole frame along.
-  for (const body of bodies) {
-    if (body.kind === "star" || body.kind === "probe" || !(body.mu && body.mu > 0)) continue;
-    if (body.parent) {
-      body.frameRadius = Math.max(body.radius * 2.6, (body.moonOrbitPx ?? 0) * 0.42);
-    } else {
-      let maxMoonOrbit = 0;
-      for (const other of bodies) {
-        if (other.parent === body.id) maxMoonOrbit = Math.max(maxMoonOrbit, other.moonOrbitPx ?? 0);
-      }
-      let frameR = Math.max(body.radius * 6, maxMoonOrbit + 4.5);
-      if (body.id === "earth") frameR = Math.max(frameR, HOME_ORBIT_PX * 2.45);
-      body.frameRadius = Math.min(frameR, 34);
-    }
-  }
   // Navigation targets are ordered radially from the Sun outward. Moons inherit
   // their parent's heliocentric distance and sit directly after that parent,
   // ordered by their own lunar orbit radius, so the picker reads like a journey
@@ -2282,7 +2084,11 @@ export function mountEasterEgg(container: HTMLElement): () => void {
   // then parks the ship in a temporary prograde orbit around Earth until the
   // user thrusts away.
   let homeState: "idle" | "returning" | "orbiting" = "idle";
-  let homeAngle = -0.55;
+  let homeAngle = 0;
+  let homeArrivedAt = 0;
+  // Autopilot capture state, eased onto the loop over HOME_ENTRY_SEC so the
+  // hand-off never snaps to a fixed orbit phase.
+  const homeEntry = { x: 0, y: 0, vx: 0, vy: 0, blend: 0 };
   let homeAttempted = false;
   let pendingHomeToast = false;
   let targetIndex = 0;
@@ -2294,6 +2100,12 @@ export function mountEasterEgg(container: HTMLElement): () => void {
   let autoRouteSide = 1;
   let autoPath: AutoWaypoint[] = [];
   let autoPathReady = false;
+  let autoNextPlanAt = 0;
+  /** Slew-limited autopilot thrust vector (unit): the ship rotates its thrust
+   *  direction continuously instead of snapping it to each new command. */
+  let autoDirX = 1;
+  let autoDirY = 0;
+  let autoSteerReady = false;
   let zoom = DEFAULT_ZOOM;
   let zoomTarget = DEFAULT_ZOOM;
   // 3D orbital view: right-drag (or Shift+drag) yaws/pitches the ecliptic plane.
@@ -2366,113 +2178,130 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     camOrbit.sunFocus = true;
   }
 
-  /** Maps elapsed simulated days to a visually legible elapsed time for slow orbits. */
-  function orbitElapsedDays(periodDays: number, elapsedDays: number): number {
-    const realSec = Math.abs(periodDays) / GAME_DAYS_PER_SECOND;
-    if (realSec <= ORBIT_VISUAL_CUTOFF_SEC) return elapsedDays;
-    const visualSec = ORBIT_VISUAL_CUTOFF_SEC
-      * Math.pow(realSec / ORBIT_VISUAL_CUTOFF_SEC, ORBIT_VISUAL_SQUASH);
-    const elapsedSec = elapsedDays / GAME_DAYS_PER_SECOND;
-    return (elapsedSec / visualSec) * Math.abs(periodDays);
-  }
-
-  // Voyager 1 integrated state (AU, rad, AU/yr). It escapes radially but still
-// feels the Sun's inverse-square pull, so its speed decays and its path bends
-// slowly instead of sliding along a fixed straight ray.
-  const voyagerOrbit = { rAU: 167.4, angle: 205 * DEG, vr: 3.57, vt: 0.55 };
-  const SUN_GM_AU_YR = 39.478;
-
-  function updateBodyPositions(dt = 0): void {
-    // Planets, dwarfs, asteroids and comets follow heliocentric Kepler orbits.
+  /** Place every body on its real osculating heliocentric orbit at the current
+   *  epoch with the matching Kepler velocity (same SUN_MU), Voyager 1 on its
+   *  real hyperbolic escape state, and moons on parent-relative two-body
+   *  circular orbits. No visual period compression is applied. */
+  function initBodyDynamics(): void {
+    const sun = bodiesById.get("sun");
+    if (sun) {
+      sun.wx = 0;
+      sun.wy = 0;
+      sun.velWx = 0;
+      sun.velWy = 0;
+      sun.rAU = 0;
+    }
     for (const body of bodies) {
-      if (body.id === "sun") continue;
-      if (body.parent) continue;
+      if (body.id === "sun" || body.parent) continue;
       if (body.id === "voyager1") {
-        const stepYears = (dt * GAME_DAYS_PER_SECOND * VOYAGER_VISUAL_TIME) / 365.25;
-        if (stepYears > 0) {
-          const r = Math.max(1, voyagerOrbit.rAU);
-          voyagerOrbit.vr += (-SUN_GM_AU_YR / (r * r)) * stepYears;
-          voyagerOrbit.angle += (voyagerOrbit.vt / r) * stepYears;
-          voyagerOrbit.rAU = r + voyagerOrbit.vr * stepYears;
-        }
-        const rAU = voyagerOrbit.rAU;
-        const angle = voyagerOrbit.angle;
-        body.wx = Math.cos(angle) * rAU * AU_PX;
-        body.wy = Math.sin(angle) * rAU * AU_PX;
+        const rAU = body.escapeBaseAU ?? 167.4;
+        const angle = (body.escapeAngleDeg ?? 205) * DEG;
+        const rPx = rAU * AU_PX;
+        const yrToSec = GAME_DAYS_PER_SECOND / 365.25;
+        const vr = (body.escapeRate ?? 3.57) * AU_PX * yrToSec;
+        const vt = 0.55 * AU_PX * yrToSec;
+        const ca = Math.cos(angle);
+        const sa = Math.sin(angle);
+        body.wx = ca * rPx;
+        body.wy = sa * rPx;
+        body.velWx = ca * vr - sa * vt;
+        body.velWy = sa * vr + ca * vt;
         body.rAU = rAU;
         continue;
       }
-      const visualDays = body.id === "halley" ? simDays * HALLEY_VISUAL_BOOST : simDays;
-      const days = (body.epochDays ?? daysSinceJ2000) + orbitElapsedDays(body.periodDays, visualDays);
+      const days = (body.epochDays ?? daysSinceJ2000) + simDays;
       const meanDeg = (body.L0 - body.peri) + (360 * days) / body.periodDays;
       const E = solveKepler(meanDeg * DEG, body.e);
-      const xp = body.aAU * (Math.cos(E) - body.e);
-      const yp = body.aAU * Math.sqrt(1 - body.e * body.e) * Math.sin(E);
+      const cE = Math.cos(E);
+      const sE = Math.sin(E);
+      const aPx = body.aAU * AU_PX;
+      const bPx = aPx * Math.sqrt(Math.max(0, 1 - body.e * body.e));
+      const xp = aPx * (cE - body.e);
+      const yp = bPx * sE;
       const peri = body.peri * DEG;
-      const xAU = xp * Math.cos(peri) - yp * Math.sin(peri);
-      const yAU = xp * Math.sin(peri) + yp * Math.cos(peri);
-      body.wx = xAU * AU_PX;
-      body.wy = yAU * AU_PX;
-      body.rAU = Math.hypot(xAU, yAU);
+      const cp = Math.cos(peri);
+      const sp = Math.sin(peri);
+      body.wx = xp * cp - yp * sp;
+      body.wy = xp * sp + yp * cp;
+      // dE/dt = n / (1 − e cos E), with n = sqrt(SUN_MU / a³), so the
+      // initial position and velocity lie on one exact osculating ellipse
+      // governed by the same gravitational parameter as the integrator.
+      const n = Math.sqrt(SUN_MU / (aPx * aPx * aPx));
+      const dE = n / Math.max(1e-6, 1 - body.e * cE);
+      const vxp = -aPx * sE * dE;
+      const vyp = bPx * cE * dE;
+      body.velWx = vxp * cp - vyp * sp;
+      body.velWy = vxp * sp + vyp * cp;
+      body.rAU = Math.hypot(body.wx, body.wy) / AU_PX;
     }
-    // Natural satellites circle their parent in the visual frame.
-    // Real inner moons orbit in hours — at 3 simulated days per second that
-    // would whip them around several times per second. Use a compressed but
-    // order-preserving visual period (seconds) so every moon reads as a calm,
-    // legible orbit; retrograde moons (negative period) keep their direction.
-    const elapsedSec = simDays / GAME_DAYS_PER_SECOND;
+    placeMoons(0);
+    for (const body of bodies) {
+      body.prevWx = body.wx;
+      body.prevWy = body.wy;
+    }
+  }
+
+  /** Parent-attached moons follow two-body circular motion with mean motion
+   *  ω = sqrt((μ_parent + μ_moon) / r³) at the displayed moon radius, with
+   *  retrograde moons keeping the sign of their real orbital period. */
+  function placeMoons(dt: number): void {
     for (const body of bodies) {
       if (!body.parent) continue;
       const parent = bodiesById.get(body.parent);
       if (!parent) continue;
-      const realDays = Math.abs(body.periodDays);
-      const visualPeriodSec = 5.5 + 2.4 * Math.sqrt(Math.max(0.2, realDays));
-      const direction = body.periodDays < 0 ? -1 : 1;
-      const angle = body.L0 * DEG + direction * (TAU * elapsedSec) / visualPeriodSec;
-      const orbit = body.moonOrbitPx ?? 7.5;
-      body.wx = parent.wx + Math.cos(angle) * orbit;
-      body.wy = parent.wy + Math.sin(angle) * orbit;
+      const orbit = Math.max(0.5, body.moonOrbitPx ?? 7.5);
+      const dir = body.periodDays < 0 ? -1 : 1;
+      const mu = (parent.mu ?? 0) + (body.mu ?? 0);
+      const omega = dir * Math.sqrt(mu / (orbit * orbit * orbit));
+      if (body.moonAngle === undefined) body.moonAngle = body.L0 * DEG;
+      if (dt > 0) body.moonAngle += omega * dt;
+      const ca = Math.cos(body.moonAngle);
+      const sa = Math.sin(body.moonAngle);
+      body.wx = parent.wx + ca * orbit;
+      body.wy = parent.wy + sa * orbit;
+      body.velWx = (parent.velWx ?? 0) - sa * omega * orbit;
+      body.velWy = (parent.velWy ?? 0) + ca * omega * orbit;
       body.rAU = Math.hypot(body.wx, body.wy) / AU_PX;
     }
-    // Track each body's visual velocity and acceleration (finite difference
-    // from its previous-frame pose). These drive the non-inertial local frame
-    // correction: near a planet the ship must inherit the planet's own
-    // acceleration so its relative orbit is not torn apart by a uniform
-    // solar pull that the slowly-drawn planet does not share.
-    for (const body of bodies) {
-      if (body.id === "sun") {
-        body.prevWx = body.wx;
-        body.prevWy = body.wy;
-        body.hasKinematics = false;
-        continue;
-      }
-      if (dt <= 1e-4 || body.prevWx === undefined || body.prevWy === undefined) {
-        body.prevWx = body.wx;
-        body.prevWy = body.wy;
-        body.velWx = 0;
-        body.velWy = 0;
-        body.accWx = 0;
-        body.accWy = 0;
-        body.hasKinematics = false;
-        continue;
-      }
-      const nvx = (body.wx - body.prevWx) / dt;
-      const nvy = (body.wy - body.prevWy) / dt;
-      if (body.hasKinematics) {
-        const rawAx = clamp((nvx - (body.velWx ?? nvx)) / dt, -600, 600);
-        const rawAy = clamp((nvy - (body.velWy ?? nvy)) / dt, -600, 600);
-        // Light smoothing removes finite-difference jitter after frame-time
-        // hiccups while tracking orbital acceleration within a few frames.
-        body.accWx = (body.accWx ?? 0) + (rawAx - (body.accWx ?? 0)) * 0.35;
-        body.accWy = (body.accWy ?? 0) + (rawAy - (body.accWy ?? 0)) * 0.35;
-      } else {
-        body.accWx = 0;
-        body.accWy = 0;
-      }
-      body.velWx = nvx;
-      body.velWy = nvy;
-      body.hasKinematics = true;
+  }
+
+  /** Advance the whole solar system by dt seconds under the single shared
+   *  Newtonian field: symplectic velocity Verlet (half-kick, drift, re-sample
+   *  gravity at the new positions, half-kick). The ship uses the very same
+   *  gravityAt() in the same frame; planets, dwarfs, Halley and Voyager are no
+   *  longer moved on separate visual clocks. */
+  function updateBodyPositions(dt = 0): void {
+    if (dt <= 1e-6) {
+      initBodyDynamics();
+      return;
     }
+    for (const body of bodies) {
+      body.prevWx = body.wx;
+      body.prevWy = body.wy;
+    }
+    const active = bodies.filter((b) => !b.parent);
+    const ax = new Array<number>(active.length);
+    const ay = new Array<number>(active.length);
+    for (let i = 0; i < active.length; i++) {
+      const g = gravityAt(active[i].wx, active[i].wy, active[i]);
+      ax[i] = g.x;
+      ay[i] = g.y;
+    }
+    for (let i = 0; i < active.length; i++) {
+      const b = active[i];
+      b.velWx = (b.velWx ?? 0) + ax[i] * dt * 0.5;
+      b.velWy = (b.velWy ?? 0) + ay[i] * dt * 0.5;
+      b.wx += (b.velWx ?? 0) * dt;
+      b.wy += (b.velWy ?? 0) * dt;
+    }
+    for (let i = 0; i < active.length; i++) {
+      const b = active[i];
+      const g = gravityAt(b.wx, b.wy, b);
+      b.velWx = (b.velWx ?? 0) + g.x * dt * 0.5;
+      b.velWy = (b.velWy ?? 0) + g.y * dt * 0.5;
+      b.rAU = Math.hypot(b.wx, b.wy) / AU_PX;
+    }
+    placeMoons(dt);
   }
 
   updateBodyPositions();
@@ -2524,6 +2353,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
   let launchProgress = 0;
   let playStartedAt = 0;
   let thr = 0;
+  let shipThrustAx = 0;
+  let shipThrustAy = 0;
   let toastOn = false;
   let toastUntil = 0;
 
@@ -2583,16 +2414,25 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     toastEl.classList.remove("is-on");
   }
 
-  /** Estimated seconds until the autopilot settles on Earth's temporary orbit:
-   *  a bang-bang accel/brake estimate from the live radial gap to HOME_ORBIT_PX. */
+  /** Estimated seconds until the autopilot settles on Earth's temporary orbit.
+   *  Uses a speed-capped accelerate/cruise/brake profile from the live Earth
+   *  distance so cross-system returns are not underestimated by the old
+   *  bang-bang (no cruise ceiling) estimate. */
   function estimateHomeEtaSec(): number {
     if (homeState === "orbiting") return 0;
     const earth = earthBody;
     const rd = Math.hypot(ship.x - earth.wx, ship.y - earth.wy);
-    const gap = Math.max(0, Math.abs(rd - HOME_ORBIT_PX));
+    const gap = Math.max(0, rd - HOME_ORBIT_PX);
     if (gap < 0.9) return 0;
     const accel = Math.max(40, AUTO_THRUST * 0.78);
-    return Math.sqrt(2 * gap * (1 / accel + 1 / AUTO_BRAKE)) + 0.5;
+    const brake = AUTO_BRAKE;
+    const cruise = AUTO_CRUISE * 0.82;
+    const dAcc = (cruise * cruise) / (2 * accel);
+    const dBrake = (cruise * cruise) / (2 * brake);
+    if (gap <= dAcc + dBrake) {
+      return Math.sqrt(2 * gap * (1 / accel + 1 / brake)) + 0.5;
+    }
+    return cruise / accel + cruise / brake + (gap - dAcc - dBrake) / cruise + 0.8;
   }
 
   /** Each quote owns an equal slice of the live homecoming ETA, with a
@@ -2609,14 +2449,12 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     const quotes = copy.finaleQuotes;
     const clampedIndex = Math.max(0, Math.min(quotes.length - 1, index));
     const quote = quotes[clampedIndex];
-    const isFinal = clampedIndex === quotes.length - 1;
     finaleQuoteIndex = clampedIndex;
     finaleQuoteEl.textContent = quote.text;
     finaleQuoteDurationMs = computeFinaleQuoteDurationMs(clampedIndex);
     finaleQuoteStartedAt = now;
     finaleQuoteSwapping = false;
     finaleQuoteWrapEl.classList.remove("is-fading", "is-entering");
-    finaleQuoteWrapEl.classList.toggle("is-final", isFinal);
     if (!calm) {
       // Restart the entry animation for every new quotation.
       void finaleQuoteWrapEl.offsetWidth;
@@ -2630,7 +2468,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     finaleQuoteSwapping = false;
     finaleEl.classList.remove("is-on");
     finaleEl.setAttribute("aria-hidden", "true");
-    finaleQuoteWrapEl.classList.remove("is-fading", "is-entering", "is-final");
+    finaleQuoteWrapEl.classList.remove("is-fading", "is-entering");
     if (pendingHomeToast && homeState === "orbiting" && phase === "playing") {
       pendingHomeToast = false;
       showToast(copy.homeTitle, copy.homeSub, true, now, 4600);
@@ -2681,6 +2519,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     zoomTarget = MIN_ZOOM;
     setAuto(true);
     homeState = "returning";
+    homeArrivedAt = 0;
+    homeEntry.blend = 0;
     hideToast();
   }
 
@@ -2703,21 +2543,35 @@ export function mountEasterEgg(container: HTMLElement): () => void {
   function leaveHomeOrbit(): void {
     if (homeState === "idle") return;
     homeState = "idle";
+    homeArrivedAt = 0;
+    homeEntry.blend = 0;
     pendingHomeToast = false;
     root.classList.remove("is-returning");
   }
 
   function applyHomeOrbit(dt: number): void {
     const earth = earthBody;
-    const evx = dt > 1e-6 ? (earth.wx - (earth.prevWx ?? earth.wx)) / dt : 0;
-    const evy = dt > 1e-6 ? (earth.wy - (earth.prevWy ?? earth.wy)) / dt : 0;
+    const evx = earth.velWx ?? 0;
+    const evy = earth.velWy ?? 0;
     if (dt > 0) homeAngle += HOME_ORBIT_OMEGA * dt;
-    const hp = heartOrbitPoint(homeAngle);
-    ship.x = earth.wx + hp.x;
-    ship.y = earth.wy + hp.y;
-    ship.vx = evx + hp.vx;
-    ship.vy = evy + hp.vy;
-    ship.angle = Math.atan2(hp.vy, hp.vx);
+    const hp = homeOrbitState(homeAngle);
+    const prevBlend = homeEntry.blend;
+    if (prevBlend < 1) homeEntry.blend = Math.min(1, prevBlend + dt / HOME_ENTRY_SEC);
+    const smooth = (u: number): number => u * u * (3 - 2 * u);
+    const k = smooth(homeEntry.blend);
+    const dk = dt > 1e-6 ? (k - smooth(prevBlend)) / dt : 0;
+    const rx = homeEntry.x + (hp.x - homeEntry.x) * k;
+    const ry = homeEntry.y + (hp.y - homeEntry.y) * k;
+    // Exact derivative of the eased hand-off so HUD velocity and the path the
+    // ship actually flies agree while merging onto the loop.
+    const rvx = homeEntry.vx * (1 - k) + hp.vx * k + dk * (hp.x - homeEntry.x);
+    const rvy = homeEntry.vy * (1 - k) + hp.vy * k + dk * (hp.y - homeEntry.y);
+    ship.x = earth.wx + rx;
+    ship.y = earth.wy + ry;
+    ship.vx = evx + rvx;
+    ship.vy = evy + rvy;
+    // Keep the arrival attitude: a coasting/orbiting spacecraft does not spin
+    // its nose to follow the tangent velocity vector.
     thr = 0;
     ctrl.dirX = 0;
     ctrl.dirY = 0;
@@ -2728,9 +2582,19 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     const earth = earthBody;
     homeState = "orbiting";
     setAuto(false);
-    // Arc phase π is the heart's bottom cusp; starting there lets the inbound
-    // approach trail join the closed heart outline at its tip.
-    homeAngle = Math.PI;
+    const evx = earth.velWx ?? 0;
+    const evy = earth.velWy ?? 0;
+    const erx = ship.x - earth.wx;
+    const ery = ship.y - earth.wy;
+    // Join the loop at the phase nearest the actual capture point and ease
+    // onto it over HOME_ENTRY_SEC, so arrival never snaps to a fixed phase.
+    homeEntry.x = erx;
+    homeEntry.y = ery;
+    homeEntry.vx = ship.vx - evx;
+    homeEntry.vy = ship.vy - evy;
+    homeEntry.blend = 0;
+    homeAngle = nearestHomeOrbitPhase(erx, ery);
+    homeArrivedAt = now;
     pendingHomeToast = finaleOn;
     root.classList.remove("is-returning");
     exitSunOrbit();
@@ -2742,8 +2606,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     targetIndex = Math.max(0, navBodies.indexOf(earth));
     currentTarget = earth;
     refreshTargetRows();
-    // Keep the inbound approach trail: together with the temporary Earth
-    // orbit it draws a slowly fading, closed heart-like loop around Earth.
+    // Keep the inbound approach breadcrumb: together with the temporary Earth
+    // loop it draws a slowly fading, softly heart-like outline around Earth.
     applyHomeOrbit(0);
     spawnRipple(earth.wx, earth.wy, accent2Hex, 16);
     if (!finaleOn) showToast(copy.homeTitle, copy.homeSub, true, now, 4600);
@@ -2787,7 +2651,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       return;
     }
     const title = body.discovery ?? copy.landed(body.name);
-    const sub = body.tagline ?? body.taglineEn;
+    const sub = body.tagline ?? copy.landed(body.name);
     showToast(title, sub, false, now, 3000);
   }
 
@@ -2797,6 +2661,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     autoRouteSide = 1;
     autoPath = [];
     autoPathReady = false;
+    autoNextPlanAt = 0;
+    autoSteerReady = false;
     if (on) {
       leaveHomeOrbit();
       exitSunOrbit();
@@ -2809,10 +2675,16 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     navGo.setAttribute("aria-pressed", on ? "true" : "false");
   }
 
-  function fmtTargetAU(au: number): string {
-    if (au >= 100) return au.toFixed(0);
-    if (au >= 10) return au.toFixed(1);
-    return au.toFixed(2);
+  /** Every picker row shows the live ship-to-body distance, formatted by the
+   *  same helper as the bottom navigation readout so the list and the selected
+   *  target always agree as the ship (and the bodies) move. */
+  function updateTargetRowDistances(): void {
+    for (const [id, meta] of targetMetaEls) {
+      const body = bodiesById.get(id);
+      if (!body) continue;
+      const text = fmtDistanceAU(Math.hypot(ship.x - body.wx, ship.y - body.wy));
+      if (meta.textContent !== text) meta.textContent = text;
+    }
   }
 
   function refreshTargetRows(): void {
@@ -2824,6 +2696,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     const activeRow = targetRowEls.get(currentTarget.id);
     if (activeRow) targetsListEl.setAttribute("aria-activedescendant", activeRow.id);
     else targetsListEl.removeAttribute("aria-activedescendant");
+    updateTargetRowDistances();
   }
 
   function buildTargetPickerRows(): void {
@@ -2831,8 +2704,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     targetsListEl.style.setProperty("--ee-target-rows", String(rows));
     targetsListEl.replaceChildren();
     targetRowEls.clear();
+    targetMetaEls.clear();
     for (const body of navBodies) {
-      const info = navOrderInfo(body);
       const row = document.createElement("button");
       row.type = "button";
       row.className = "ee-target-row";
@@ -2851,10 +2724,11 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       name.textContent = body.name;
       const meta = document.createElement("span");
       meta.className = "ee-target-meta";
-      meta.textContent = info.au > 0 ? `${fmtTargetAU(info.au)} ${hud.au}` : "—";
+      meta.dir = "ltr";
       row.append(dot, name, meta);
       targetsListEl.appendChild(row);
       targetRowEls.set(body.id, row);
+      targetMetaEls.set(body.id, meta);
     }
     refreshTargetRows();
   }
@@ -2868,6 +2742,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       autoRouteSide = 1;
       autoPath = [];
       autoPathReady = false;
+      autoNextPlanAt = 0;
     }
     targetIndex = index;
     currentTarget = body;
@@ -2974,6 +2849,44 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     const au = worldValue / AU_PX;
     const sign = au >= 0 ? "+" : "-";
     return `${sign}${Math.abs(au).toFixed(3)}`;
+  }
+
+  const SUPERSCRIPT_DIGITS: Record<string, string> = {
+    "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴",
+    "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "-": "⁻", "+": "",
+  };
+
+  /** Turns catalog scientific notation ("5.972e24 kg") into display form
+   *  ("5.972 × 10²⁴ kg"); the raw value is returned for plain masses. */
+  function formatMassDisp(raw: string): string {
+    const m = /^(\d+(?:\.\d+)?)e([+-]?\d+)\s*(kg|千克)$/i.exec(raw.trim());
+    if (!m) return raw;
+    const exponent = m[2].replace(/^\+/, "").split("")
+      .map((ch) => SUPERSCRIPT_DIGITS[ch] ?? ch)
+      .join("");
+    return `${m[1]} × 10${exponent} ${m[3]}`;
+  }
+
+  /** Groups the integer part with the active locale's separators while keeping
+   *  Latin digits (and the catalog's precision) inside LTR run-isolates. */
+  function formatRadiusDisp(raw: string): string {
+    const m = /^(~?)([\d,]+(?:\.\d+)?)\s+(km|公里)$/.exec(raw.trim());
+    if (!m) return raw;
+    const digits = m[2].replace(/,/g, "");
+    const value = Number(digits);
+    if (!Number.isFinite(value)) return raw;
+    const fractionDigits = digits.includes(".") ? digits.split(".")[1].length : 0;
+    let grouped = digits;
+    try {
+      grouped = new Intl.NumberFormat(locale, {
+        numberingSystem: "latn",
+        minimumFractionDigits: fractionDigits,
+        maximumFractionDigits: fractionDigits,
+      }).format(value);
+    } catch {
+      // Engines without Intl numberingSystem simply keep the catalog digits.
+    }
+    return `${m[1]}${grouped} ${m[3]}`;
   }
 
   function fmtDistanceAU(worldDistance: number): string {
@@ -3156,19 +3069,27 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     const orbitText = homeState === "orbiting"
       ? copy.earthSatellite
       : matchedOrbit
-        ? `${copy.orbitOf(matchedOrbit.name)} · ${orbitDispText}`
+        ? `${matchedOrbit.name} · ${orbitDispText}`
         : formatLiveOrbit(shipOrbit);
-    setText(nearKind, nearest.kindLabel);
-    setText(nearName, nearest.name);
-    setText(nearCode, `(${nearest.code})`);
     setText(nearClass, nearest.cls);
-    setText(nearRadius, nearest.radiusDisp);
-    setText(nearMass, nearest.mass);
+    setText(nearName, nearest.name);
+    setText(nearRadius, formatRadiusDisp(nearest.radiusDisp));
+    setText(nearMass, formatMassDisp(nearest.mass));
     setText(nearOrbit, orbitText);
     nearOrbit.setAttribute("dir", isRtl ? "rtl" : "ltr");
-    setText(nearBodies, `${visited} / ${bodies.length}`);
-    const thrPct = thr > 0.02 ? Math.max(1, Math.round(thr * 100)) : 0;
-    setText(thrEl, `${thrPct}%`);
+    setText(nearExplored, `${visited} / ${bodies.length}`);
+    // THR is real engine throttle: display fractional percentages below 1 %
+    // so a small station-keeping or anti-gravity burn never reads as 0 %.
+    const thrText = thr <= 1e-9
+      ? "0%"
+      : thr * 100 >= 1
+        ? `${Math.round(thr * 100)}%`
+        : thr * 100 >= 0.1
+          ? `${(thr * 100).toFixed(1)}%`
+          : thr * 100 >= 0.01
+            ? `${(thr * 100).toFixed(2)}%`
+            : "<0.01%";
+    setText(thrEl, thrText);
     setText(posEl, `< ${fmtSignedAU(ship.x)}, ${fmtSignedAU(ship.y)} > ${hud.au}`);
     setText(velEl, `${(Math.hypot(ship.vx, ship.vy) * KM_S_PER_PX_S).toFixed(1)} ${hud.kmPerSec}`);
     setText(zoomEl, zoom >= 1 ? `${zoom.toFixed(1)}×` : `${zoom.toFixed(2)}×`);
@@ -3179,6 +3100,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     const shipDist = Math.hypot(shipDx, shipDy);
     setText(navTargetEl, currentTarget.name);
     setText(navDistEl, fmtDistanceAU(shipDist));
+    updateTargetRowDistances();
     // Bearing arrow points from the ship toward the selected body while flying;
     // in free-camera mode it points from the viewed world point instead, so it
     // guides the user's pan toward the target even when the ship is off-screen.
@@ -3194,12 +3116,6 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       navArrow.setAttribute("transform", `rotate(${degStr} 16 16)`);
     }
     updateAxes();
-    const yawNorm = Math.atan2(Math.sin(camYaw), Math.cos(camYaw));
-    const defaultView = Math.abs(yawNorm) < 1e-3
-      && Math.abs(camPitch) < 1e-3
-      && !camFree.active
-      && !camOrbit.sunFocus;
-    resetViewBtn.classList.toggle("is-idle", defaultView);
   }
 
   function startLaunch(now: number): void {
@@ -3257,6 +3173,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     exitFreeCamera();
     homeState = "idle";
     homeAttempted = false;
+    homeArrivedAt = 0;
+    homeEntry.blend = 0;
     pendingHomeToast = false;
     root.classList.remove("is-returning");
     setAuto(false);
@@ -3325,27 +3243,42 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     const minDistance = body.radius + SHIP_CLEARANCE + probeReach;
     const nx = distance > 1e-4 ? dx / distance : Math.cos(ship.angle);
     const ny = distance > 1e-4 ? dy / distance : Math.sin(ship.angle);
-    ship.x = bodyX + nx * minDistance;
-    ship.y = bodyY + ny * minDistance;
-    // Inelastic surface impact: cancel the inward normal velocity and bleed
-    // off tangential slip relative to the moving body, then rest on the
-    // surface with the body's velocity. No elastic reflection/kick backward —
-    // hitting a world stops the craft on impact instead of firing it back.
+    // Leave a small skin gap so the ship never sits exactly on the surface.
+    ship.x = bodyX + nx * (minDistance + 0.08);
+    ship.y = bodyY + ny * (minDistance + 0.08);
+    // Physical bounce instead of an inelastic "glue" collision. Reflect the
+    // inward normal velocity with restitution, keep most tangential motion
+    // (mild surface drag) and guarantee a small outward launch speed so the
+    // ship separates immediately and can never stay stuck to the body.
     let rvx = ship.vx - bodyVx;
     let rvy = ship.vy - bodyVy;
-    const normalVelocity = rvx * nx + rvy * ny;
-    const impact = Math.max(0, -normalVelocity);
-    if (normalVelocity < 0) {
-      rvx -= normalVelocity * nx;
-      rvy -= normalVelocity * ny;
+    const incomingNormal = rvx * nx + rvy * ny;
+    const impact = Math.max(0, -incomingNormal);
+    let tvx = rvx - incomingNormal * nx;
+    let tvy = rvy - incomingNormal * ny;
+    const restitution = body.kind === "star" ? 0.55 : body.kind === "probe" ? 0.5 : 0.45;
+    let normalAfter = incomingNormal < 0 ? -incomingNormal * restitution : incomingNormal;
+    const minOutward = body.kind === "star" ? 7 : 5;
+    if (normalAfter < minOutward) normalAfter = minOutward;
+    const surfaceDrag = body.kind === "star" ? 0.84 : 0.9;
+    tvx *= surfaceDrag;
+    tvy *= surfaceDrag;
+    ship.vx = bodyVx + tvx + normalAfter * nx;
+    ship.vy = bodyVy + tvy + normalAfter * ny;
+    if (autoOn) {
+      if (body === currentTarget) {
+        // Reached the requested destination: stop autopilot, then bounce off.
+        setAuto(false);
+      } else {
+        // Clipped an intermediate body: immediately invalidate the stale
+        // route so the next frame plans a fresh detour around it.
+        autoPathReady = false;
+        autoNextPlanAt = 0;
+      }
     }
-    const surfaceDamp = body.kind === "probe" ? 0.2 : 0.12;
-    ship.vx = bodyVx + rvx * surfaceDamp;
-    ship.vy = bodyVy + rvy * surfaceDamp;
     if (body.kind === "probe") {
       // Voyager 1 Easter egg: first flyby discovers the probe and plays the
       // Golden Record greeting; later rendezvous cycle through record facts.
-      if (autoOn && body === currentTarget) setAuto(false);
       if (!body.discovered) {
         body.lastBump = now;
         discover(body, { x: body.wx, y: body.wy }, now);
@@ -3373,7 +3306,6 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       }
       return;
     }
-    if (autoOn && body === currentTarget) setAuto(false);
     if (!body.discovered) {
       body.lastBump = now;
       discover(body, { x: body.wx, y: body.wy }, now);
@@ -3398,137 +3330,114 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     return Math.hypot(px - (ax + abx * t), py - (ay + aby * t));
   }
 
-  /** Total inverse-square pull from every natural body at the ship's current
-   *  position, including local-frame dynamics. Far from planets this is simply
-   *  the heliocentric sum. Inside a planet/moon co-moving frame (weighted
-   *  blend at its frame radius) the uniform pull of all *other* bodies at that
-   *  body's position is subtracted and the body's own visual acceleration is
-   *  added instead: the ship then feels the body's gravity plus the tidal
-   *  (differential) pull of the Sun and every other planet/moon, exactly as in
-   *  that body's non-inertial rest frame. Autopilot subtracts this vector from
-   *  its acceleration command so gravity bends neither planned transfers nor
-   *  local orbits unpredictably. */
-  function gravityAtShip(): { x: number; y: number; dominant: string } {
-    const n = bodies.length;
-    const pullX: number[] = new Array(n).fill(0);
-    const pullY: number[] = new Array(n).fill(0);
-    const frameW: number[] = new Array(n).fill(0);
+  /** Newtonian gravitational acceleration at any world point:
+   *  a = Σ G·M_i · (r_i − r) / |r_i − r|³. This is the single gravity field
+   *  used by ship integration, HUD readouts and flight control; no local
+   *  frame scaling, tidal fudge or per-body surface-gravity tuning lives
+   *  anywhere else. `skip` excludes the body being accelerated itself, used by
+   *  the N-body step so planets and ship share exactly this same field. */
+  function gravityAt(x: number, y: number, skip?: Body, aheadSec = 0): { x: number; y: number; dominant: string } {
     let gx = 0;
     let gy = 0;
-    let wSum = 0;
-    for (let i = 0; i < n; i++) {
-      const body = bodies[i];
-      const mu = body.mu ?? 0;
-      if (!(mu > 0)) continue;
-      const dx = body.wx - ship.x;
-      const dy = body.wy - ship.y;
-      const d2 = dx * dx + dy * dy;
-      const d = Math.sqrt(d2);
-      // Exact inverse-square pull outside the body (no softening).
-      const accel = mu / Math.max(d2, 0.04);
-      if (d > 1e-4) {
-        const ax = (dx / d) * accel;
-        const ay = (dy / d) * accel;
-        pullX[i] = ax;
-        pullY[i] = ay;
-        gx += ax;
-        gy += ay;
-        if (body.frameRadius && body.frameRadius > 0) {
-          const ratio = d / body.frameRadius;
-          if (ratio < 1) {
-            let w: number;
-            if (ratio <= 0.68) {
-              w = 1;
-            } else {
-              const t = (1 - ratio) / (1 - 0.68);
-              w = t * t * (3 - 2 * t);
-            }
-            frameW[i] = w;
-            wSum += w;
-          }
-        }
-      }
-    }
-
-    if (wSum > 0) {
-      const norm = wSum > 1 ? 1 / wSum : 1;
-      const effX = pullX.slice();
-      const effY = pullY.slice();
-      const gxTotal = gx;
-      const gyTotal = gy;
-      for (let bi = 0; bi < n; bi++) {
-        const w = frameW[bi] * norm;
-        if (w <= 0) continue;
-        const B = bodies[bi];
-        let othersX = 0;
-        let othersY = 0;
-        for (let j = 0; j < n; j++) {
-          if (j === bi) continue;
-          const other = bodies[j];
-          const mu = other.mu ?? 0;
-          if (!(mu > 0)) continue;
-          const dx = other.wx - B.wx;
-          const dy = other.wy - B.wy;
-          const d2 = dx * dx + dy * dy;
-          const d = Math.sqrt(d2);
-          if (d <= 1e-4) continue;
-          const accel = mu / Math.max(d2, 0.04);
-          const ax = (dx / d) * accel;
-          const ay = (dy / d) * accel;
-          othersX += ax;
-          othersY += ay;
-          // Remove the uniform pull of every other body from that body's
-          // contribution to the ship's effective (local-frame) field.
-          effX[j] -= w * ax;
-          effY[j] -= w * ay;
-        }
-        // The scene's planets follow visual Kepler clocks much slower than
-        // SUN_MU implies (e.g. Earth's visual centripetal acceleration is
-        // ~0.17 px/s² while the Sun's raw pull at 1 AU is 5.5 px/s²). Tidal
-        // gradients from other bodies are scaled by the same clock ratio
-        // |a_B| / |g_others(B)| so a local orbit does not get torn apart by a
-        // tide three orders of magnitude stronger than the planet's own
-        // visible curvature, while every Sun/planet/moon still contributes
-        // its proportional differential pull.
-        const accMag = Math.hypot(B.accWx ?? 0, B.accWy ?? 0);
-        const othersMag = Math.hypot(othersX, othersY);
-        const tideScale = clamp(accMag / Math.max(othersMag, 0.05), 0.06, 1);
-        const resX = gxTotal - pullX[bi] - othersX;
-        const resY = gyTotal - pullY[bi] - othersY;
-        // Blend toward the body's co-moving frame: add its visual
-        // acceleration and subtract its share of the uniform field, leaving
-        // the body's own gravity plus scaled tidal terms from all others.
-        gx += w * ((B.accWx ?? 0) - othersX + (tideScale - 1) * resX);
-        gy += w * ((B.accWy ?? 0) - othersY + (tideScale - 1) * resY);
-      }
-      // Dominant source in the local frame (ignores the cancelled uniform
-      // solar term, so Earth/Moon/Jupiter win near their own wells).
-      let strongest = -1;
-      let dominant = "";
-      for (let i = 0; i < n; i++) {
-        const body = bodies[i];
-        if (!((body.mu ?? 0) > 0)) continue;
-        const mag2 = effX[i] * effX[i] + effY[i] * effY[i];
-        if (mag2 > strongest) {
-          strongest = mag2;
-          dominant = body.name;
-        }
-      }
-      return { x: gx, y: gy, dominant };
-    }
-
     let strongest = -1;
     let dominant = "";
-    for (let i = 0; i < n; i++) {
-      const body = bodies[i];
-      if (!((body.mu ?? 0) > 0)) continue;
-      const mag2 = pullX[i] * pullX[i] + pullY[i] * pullY[i];
+    for (const body of bodies) {
+      if (body === skip) continue;
+      const mu = body.mu ?? 0;
+      if (!(mu > 0)) continue;
+      // `aheadSec > 0` propagates the same field forward along each body's
+      // current velocity for the flight forecast; all live integration still
+      // samples the exact current positions.
+      const bx = aheadSec === 0 ? body.wx : body.wx + (body.velWx ?? 0) * aheadSec;
+      const by = aheadSec === 0 ? body.wy : body.wy + (body.velWy ?? 0) * aheadSec;
+      const dx = bx - x;
+      const dy = by - y;
+      const r2 = dx * dx + dy * dy;
+      if (r2 < 1e-8) continue;
+      const invR3 = 1 / (r2 * Math.sqrt(r2));
+      const ax = mu * dx * invR3;
+      const ay = mu * dy * invR3;
+      gx += ax;
+      gy += ay;
+      const mag2 = ax * ax + ay * ay;
       if (mag2 > strongest) {
         strongest = mag2;
         dominant = body.name;
       }
     }
     return { x: gx, y: gy, dominant };
+  }
+
+  function gravityAtShip(): { x: number; y: number; dominant: string } {
+    return gravityAt(ship.x, ship.y);
+  }
+
+  const FORECAST_STEP = 0.05;
+  const FORECAST_MAX_STEPS = 480; // 24 s horizon, enough to show a full Earth loop.
+  const FORECAST_MAX_SCREEN = 520; // projected arc length cap at the current zoom.
+
+  /** Real-time flight forecast for the dashed path ahead of the ship.
+   *  It integrates the same symplectic step and shared gravity field as the
+   *  real ship, with the current control acceleration held constant:
+   *  coasting when no thrust is applied, or the arc the current input (manual
+   *  or autopilot) is carving while thrusting. Stops on the first predicted
+   *  impact or when the projected arc is long enough. */
+  function computeTrajectoryForecast(
+    thrustAx: number,
+    thrustAy: number,
+    autopilot: boolean,
+    viewZoom: number,
+  ): Array<{ x: number; y: number }> {
+    if (phase !== "playing" || calm || homeState === "orbiting") return [];
+    const out: Array<{ x: number; y: number }> = [{ x: ship.x, y: ship.y }];
+    let px = ship.x;
+    let py = ship.y;
+    let pvx = ship.vx;
+    let pvy = ship.vy;
+    let elapsed = 0;
+    let travelled = 0;
+    const drag = Math.exp(-SHIP_DAMPING * FORECAST_STEP);
+    const maxLen = clamp(FORECAST_MAX_SCREEN / Math.max(viewZoom, 0.1), 200, 5200);
+    for (let step = 0; step < FORECAST_MAX_STEPS; step++) {
+      const g0 = gravityAt(px, py, undefined, elapsed);
+      pvx += (thrustAx + g0.x) * FORECAST_STEP * 0.5;
+      pvy += (thrustAy + g0.y) * FORECAST_STEP * 0.5;
+      pvx *= drag;
+      pvy *= drag;
+      const prevX = px;
+      const prevY = py;
+      px += pvx * FORECAST_STEP;
+      py += pvy * FORECAST_STEP;
+      elapsed += FORECAST_STEP;
+      const g1 = gravityAt(px, py, undefined, elapsed);
+      pvx += (thrustAx + g1.x) * FORECAST_STEP * 0.5;
+      pvy += (thrustAy + g1.y) * FORECAST_STEP * 0.5;
+      if (!autopilot) {
+        const speed = Math.hypot(pvx, pvy);
+        if (speed > SHIP_SPEED_CEIL) {
+          const scale = SHIP_SPEED_CEIL / speed;
+          pvx *= scale;
+          pvy *= scale;
+        }
+      }
+      let impact = false;
+      for (const body of bodies) {
+        const bx = body.wx + (body.velWx ?? 0) * elapsed;
+        const by = body.wy + (body.velWy ?? 0) * elapsed;
+        const limit = body.radius + SHIP_CLEARANCE + collisionReach(body);
+        const dx = px - bx;
+        const dy = py - by;
+        if (dx * dx + dy * dy < limit * limit) {
+          impact = true;
+          break;
+        }
+      }
+      if (impact) break;
+      travelled += Math.hypot(px - prevX, py - prevY);
+      out.push({ x: px, y: py });
+      if (travelled >= maxLen) break;
+    }
+    return out;
   }
 
   /** Obstacle discs used by both path planning and the mid-flight guard.
@@ -3740,6 +3649,34 @@ export function mountEasterEgg(container: HTMLElement): () => void {
   }
 
   /**
+ * Highest closing speed from which the ship can still slow to
+ * `targetSpeed` within `distance`, accounting for both the braking thrust
+ * and the time the attitude-limited nozzle needs to swing around to brake
+ * (worst case a 180° reversal). Without the flip term the autopilot would
+ * carry cruise speed too close, overshoot while still turning around, and
+ * be unable to capture a small planet. Monotonic in v, so binary search.
+ */
+  function autoSpeedLimit(distance: number, targetSpeed: number): number {
+    const goal = Math.min(AUTO_CRUISE, Math.max(0, targetSpeed));
+    if (distance <= 0) return goal;
+    let lo = goal;
+    let hi = AUTO_CRUISE;
+    for (let i = 0; i < 18; i++) {
+      const v = (lo + hi) * 0.5;
+      const omega = clamp(
+        (AUTO_THRUST * AUTO_TURN_LATERAL) / Math.max(v, 16),
+        AUTO_TURN_RATE_MIN,
+        AUTO_TURN_RATE_MAX,
+      );
+      const flipDist = v * (Math.PI / omega);
+      const brakeDist = Math.max(0, v * v - goal * goal) / (2 * AUTO_BRAKE * 0.85);
+      if (flipDist + brakeDist <= distance) lo = v;
+      else hi = v;
+    }
+    return lo;
+  }
+
+  /**
    * Pure-pursuit follower for the stored autopilot polyline. Instead of
    * braking to a stop at every waypoint, it finds the ship's nearest point on
    * the planned path, drops waypoints already behind it, and returns a carrot
@@ -3821,6 +3758,12 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     let tx = 0;
     let ty = 0;
     let walked = 0;
+    const speedNow = Math.hypot(ship.vx, ship.vy);
+    const lookahead = clamp(
+      AUTO_LOOKAHEAD + speedNow * AUTO_LOOKAHEAD_SPEED,
+      AUTO_LOOKAHEAD,
+      AUTO_LOOKAHEAD_MAX,
+    );
     prevX = projX;
     prevY = projY;
     for (let i = 0; i < tail.length; i++) {
@@ -3831,13 +3774,13 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       if (segLen > 1e-6) {
         const ux = dx / segLen;
         const uy = dy / segLen;
-        if (walked + segLen >= AUTO_LOOKAHEAD || i === tail.length - 1) {
-          const advance = Math.min(segLen, Math.max(0, AUTO_LOOKAHEAD - walked));
+        if (walked + segLen >= lookahead || i === tail.length - 1) {
+          const advance = Math.min(segLen, Math.max(0, lookahead - walked));
           lx = prevX + ux * advance;
           ly = prevY + uy * advance;
           tx = ux;
           ty = uy;
-          if (walked + segLen >= AUTO_LOOKAHEAD) break;
+          if (walked + segLen >= lookahead) break;
         }
         walked += segLen;
       }
@@ -3898,9 +3841,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       if (turn < 0.04) continue;
       const chord = Math.min(inLen, outLen);
       const radius = Math.max(2, chord / (2 * Math.max(0.02, Math.sin(Math.min(Math.PI * 0.5, turn * 0.5)))));
-      const vCorner = Math.sqrt(AUTO_THRUST * 0.32 * radius);
-      const brakeBudget = Math.max(0, along - 2);
-      cornerSpeed = Math.min(cornerSpeed, Math.sqrt(vCorner * vCorner + 2 * AUTO_BRAKE * 0.45 * brakeBudget));
+      const vCorner = Math.sqrt(AUTO_THRUST * AUTO_TURN_LATERAL * 0.72 * radius);
+      cornerSpeed = Math.min(cornerSpeed, autoSpeedLimit(along, vCorner));
     }
 
     autoRouteBodyId = autoPath.length > 0 ? autoPath[0].bodyId : null;
@@ -3913,6 +3855,66 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       bodyId: autoPath.length > 0 ? autoPath[0].bodyId : null,
       cornerSpeed,
     };
+  }
+
+  /**
+   * Turn the velocity-tracking acceleration command into a load-limited
+   * thrust vector. The rocket's attitude rate is capped by lateral authority
+   * (`AUTO_THRUST · AUTO_TURN_LATERAL / speed`), so reversing direction while
+   * moving fast sweeps a wide arc instead of snapping the thrust around a
+   * corner; throttle eases back while the nozzle is opposed to the command
+   * so the ship is not braking and accelerating against itself mid-turn.
+   */
+  function steerAutoThrust(
+    cmdAx: number,
+    cmdAy: number,
+    dt: number,
+  ): { dirX: number; dirY: number; magnitude: number; angle: number } | null {
+    const acc = Math.hypot(cmdAx, cmdAy);
+    if (acc <= 1e-9) return null;
+    const speed = Math.hypot(ship.vx, ship.vy);
+    const desiredHeading = Math.atan2(cmdAy, cmdAx);
+    if (!autoSteerReady) {
+      // From a slow orbital drift align straight with the command so ignition
+      // is immediate; at real cruising speed start from the current velocity
+      // vector and swing around under the turn-rate limit.
+      if (speed > 12) {
+        autoDirX = ship.vx / speed;
+        autoDirY = ship.vy / speed;
+      } else {
+        autoDirX = cmdAx / acc;
+        autoDirY = cmdAy / acc;
+      }
+      autoSteerReady = true;
+    }
+    const current = Math.atan2(autoDirY, autoDirX);
+    const delta = Math.atan2(
+      Math.sin(desiredHeading - current),
+      Math.cos(desiredHeading - current),
+    );
+    const omega = clamp(
+      (AUTO_THRUST * AUTO_TURN_LATERAL) / Math.max(speed, 16),
+      AUTO_TURN_RATE_MIN,
+      AUTO_TURN_RATE_MAX,
+    );
+    const maxStep = omega * dt;
+    const step = clamp(delta * Math.min(1, AUTO_STEER_GAIN * dt), -maxStep, maxStep);
+    const heading = current + step;
+    autoDirX = Math.cos(heading);
+    autoDirY = Math.sin(heading);
+    const align = Math.max(0, Math.cos(delta));
+    // Thrust ramps with alignment so the nozzle does not fire at full power
+    // sideways while pivoting, but a controlled floor proportional to the
+    // command keeps throttle continuous (never 0 %) through an attitude flip.
+    // At steady cruise or station-keeping `base` is tiny, so the resulting
+    // throttle is the exact proportional thrust the guidance law requested.
+    const throttleScale = Math.max(align * align, AUTO_SLEW_THROTTLE_FLOOR);
+    const magnitude = clamp(
+      clamp(acc / AUTO_THRUST, 0, 1) * throttleScale,
+      0,
+      1,
+    );
+    return { dirX: autoDirX, dirY: autoDirY, magnitude, angle: heading };
   }
 
   function update(dt: number, now: number): void {
@@ -3955,19 +3957,17 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       return;
     }
 
-    // Playing
-    for (const body of bodies) {
-      body.prevWx = body.wx;
-      body.prevWy = body.wy;
-    }
+    // Playing: advance the N-body solar system first (it snapshots prevWx/
+    // prevWy for swept collisions), then sample gravity for the ship.
     simDays += dt * GAME_DAYS_PER_SECOND;
     updateBodyPositions(dt);
     zoom += (zoomTarget - zoom) * Math.min(1, dt * 9);
 
     // Inverse-square gravity from every natural body (Sun, planets, dwarfs,
     // moons, Halley) is sampled once here: it is applied to the ship after
-    // thrust below, and autopilot subtracts the same vector from its command
-    // as feed-forward so planned routes and real motion agree.
+    // thrust below, and autopilot subtracts the same vector from its desired
+    // net acceleration so its thrust command counters gravity instead of
+    // letting the engine fall to 0 % whenever velocity matches.
     const gravity = gravityAtShip();
     const gravX = gravity.x;
     const gravY = gravity.y;
@@ -3987,8 +3987,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       const ery = ship.y - earth.wy;
       const erd = Math.hypot(erx, ery);
       if (erd > 1e-4) {
-        const evx = dt > 1e-6 ? (earth.wx - (earth.prevWx ?? earth.wx)) / dt : 0;
-        const evy = dt > 1e-6 ? (earth.wy - (earth.prevWy ?? earth.wy)) / dt : 0;
+        const evx = earth.velWx ?? 0;
+        const evy = earth.velWy ?? 0;
         const radialSpeed = ((ship.vx - evx) * erx + (ship.vy - evy) * ery) / erd;
         if (Math.abs(erd - HOME_ORBIT_PX) <= 1.25 && Math.abs(radialSpeed) <= 28) {
           arriveHome(now);
@@ -3998,11 +3998,29 @@ export function mountEasterEgg(container: HTMLElement): () => void {
 
     // Target velocity drives autopilot pursuit (needed for fast inner-system
     // passes and Halley's highly eccentric, visually-boosted orbit).
-    let targetVx = 0;
-    let targetVy = 0;
-    if (dt > 1e-6) {
-      targetVx = (currentTarget.wx - (currentTarget.prevWx ?? currentTarget.wx)) / dt;
-      targetVy = (currentTarget.wy - (currentTarget.prevWy ?? currentTarget.wy)) / dt;
+    const targetVx = currentTarget.velWx ?? 0;
+    const targetVy = currentTarget.velWy ?? 0;
+
+    // Terminal contact capture. With rate-limited attitude the last few pixels
+    // around a small fast body can turn into a tight parking orbit just
+    // outside the skin (Mercury was grazed at ~3.5 px for half a minute).
+    // Once the ship is within one skin gap of the target's contact radius,
+    // count it as arrival: handleCollision stops autopilot, bounces clear and
+    // runs the normal discovery flow.
+    if (autoOn && homeState !== "returning") {
+      const arriveDist = Math.hypot(ship.x - currentTarget.wx, ship.y - currentTarget.wy);
+      const contactReach =
+        currentTarget.radius + SHIP_CLEARANCE + collisionReach(currentTarget);
+      if (arriveDist <= contactReach + 0.9) {
+        handleCollision(
+          currentTarget,
+          now,
+          targetVx,
+          targetVy,
+          currentTarget.wx,
+          currentTarget.wy,
+        );
+      }
     }
 
     let dirX = 0;
@@ -4058,7 +4076,10 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       // by a body that moved onto it, or when all waypoints are consumed and
       // the straight line to the live target is blocked again. Target velocity
       // is still fed forward and closing speed is braking-limited.
-      let needPlan = !autoPathReady;
+      // Re-plan periodically against live body positions (and immediately when
+      // a blocking body enters the next leg); a stale tangent arc around a
+      // moving planet was the main source of looped / wrong routes.
+      let needPlan = !autoPathReady || now >= autoNextPlanAt;
       if (!needPlan) {
         const lookX = autoPath.length > 0 ? autoPath[0].x : aimX;
         const lookY = autoPath.length > 0 ? autoPath[0].y : aimY;
@@ -4079,6 +4100,7 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       if (needPlan) {
         autoPath = buildAutoPath(aimX, aimY);
         autoPathReady = true;
+        autoNextPlanAt = now + 350;
         autoRouteBodyId = autoPath.length > 0 ? autoPath[0].bodyId : null;
       }
       // Pure-pursuit carrot: follow the stored polyline smoothly instead of
@@ -4094,26 +4116,40 @@ export function mountEasterEgg(container: HTMLElement): () => void {
             ? 0.4
             : aimReach * 0.45;
         const remaining = Math.max(0, pathRemaining - brakeMargin);
-        const brakeFactor = hasWaypoints ? 0.88 : 1;
-        let plannedClosing = Math.sqrt(2 * AUTO_BRAKE * brakeFactor * remaining);
+        let plannedClosing = autoSpeedLimit(remaining, 0);
         if (hasWaypoints && follow.cornerSpeed < plannedClosing) {
-          plannedClosing = Math.max(6, follow.cornerSpeed);
+          plannedClosing = Math.max(4, follow.cornerSpeed);
         }
         const desiredVx = aimVx + follow.sx * plannedClosing;
         const desiredVy = aimVy + follow.sy * plannedClosing;
-        // Feed-forward gravity cancellation: the physics step below adds
-        // gravity after thrust, so commanding (dv / response - gravity)
-        // makes the realized acceleration follow the navigation error.
+        // Physical thrust command. The integrator adds gravity once to the
+        // ship; to achieve the desired net acceleration `(desiredV − v)/τ` the
+        // engine must also supply `−g` (the same gravity vector sampled above
+        // from the shared field). Without this feed-forward term the engine
+        // dropped to 0% whenever velocity happened to match the target, and
+        // gravity immediately pulled the ship off the commanded trajectory.
         const cmdAx = (desiredVx - ship.vx) / AUTO_RESPONSE - gravX;
         const cmdAy = (desiredVy - ship.vy) / AUTO_RESPONSE - gravY;
-        const acc = Math.hypot(cmdAx, cmdAy);
-        if (acc > 0.05) {
-          dirX = cmdAx / acc;
-          dirY = cmdAy / acc;
-          magnitude = clamp(acc / AUTO_THRUST, 0.025, 1);
-          // Point the craft along its real thrust vector (including gravity
-          // compensation) so the exhaust and nose stay aligned in turns.
-          desiredAngle = Math.atan2(cmdAy, cmdAx);
+        const steer = steerAutoThrust(cmdAx, cmdAy, dt);
+        if (steer) {
+          dirX = steer.dirX;
+          dirY = steer.dirY;
+          magnitude = steer.magnitude;
+          desiredAngle = steer.angle;
+        }
+      } else if (autoOn) {
+        // At the aim point: hold station on the target's velocity. Matching
+        // velocity alone would leave gravity uncountered, so the feed-forward
+        // term keeps a real (possibly tiny, honestly displayed) anti-gravity
+        // thrust burning instead of letting the engine drop to 0 %.
+        const holdAx = (aimVx - ship.vx) / AUTO_RESPONSE - gravX;
+        const holdAy = (aimVy - ship.vy) / AUTO_RESPONSE - gravY;
+        const holdSteer = steerAutoThrust(holdAx, holdAy, dt);
+        if (holdSteer) {
+          dirX = holdSteer.dirX;
+          dirY = holdSteer.dirY;
+          magnitude = holdSteer.magnitude;
+          desiredAngle = holdSteer.angle;
         }
       }
     }
@@ -4142,8 +4178,14 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     // combined pull of the Sun, planets and moons stay smooth and stable
     // instead of drifting under plain forward-Euler stepping.
     const thrustAccel = autoOn ? AUTO_THRUST : SHIP_ACCEL_WORLD;
-    const thrustAx = magnitude > 0.02 ? thrustX * thrustAccel * magnitude : 0;
-    const thrustAy = magnitude > 0.02 ? thrustY * thrustAccel * magnitude : 0;
+    // Autopilot commands can legitimately be a small fraction of a percent
+    // (anti-gravity station keeping far from the Sun); do not deadband those
+    // away. Only manual pointer noise below 2 % is ignored.
+    const thrustOn = autoOn ? magnitude > 1e-9 : magnitude > 0.02;
+    const thrustAx = thrustOn ? thrustX * thrustAccel * magnitude : 0;
+    const thrustAy = thrustOn ? thrustY * thrustAccel * magnitude : 0;
+    shipThrustAx = thrustAx;
+    shipThrustAy = thrustAy;
     ship.vx += (thrustAx + gravX) * dt * 0.5;
     ship.vy += (thrustAy + gravY) * dt * 0.5;
 
@@ -4171,17 +4213,32 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       ship.vy *= scale;
     }
 
-    // Smooth, inertia-like heading: no instant flips when changing thrust,
-    // braking or swinging past a target.
-    if (desiredAngle === null && magnitude <= 0.02 && speed > 6) {
-      desiredAngle = Math.atan2(ship.vy, ship.vx);
+    // Smooth, inertia-like attitude. Manual thrust steers the nose directly
+    // (forward burn / retro burn follow the player's finger or keys). While
+    // coasting or flying under autopilot the nose follows the actual velocity
+    // vector instead of the autopilot's transient lateral / anti-gravity
+    // thrust command — that command can point almost sideways to the path and
+    // used to leave the rocket visibly flying backwards or crabbing after a
+    // brake or station-keeping burn. Near zero speed there is no meaningful
+    // velocity direction, so the nose falls back to the thrust nozzle (or
+    // holds its arrival attitude during the temporary Earth-satellite loop).
+    // The rate limit keeps gravity turns smooth rather than snapping/tumbling.
+    let attitudeTarget: number | null = null;
+    if (!autoOn && thrustOn) {
+      attitudeTarget = desiredAngle;
+    } else if (homeState === "orbiting") {
+      attitudeTarget = null;
+    } else if (speed > 1.5) {
+      attitudeTarget = Math.atan2(ship.vy, ship.vx);
+    } else if (desiredAngle !== null) {
+      attitudeTarget = desiredAngle;
     }
-    if (desiredAngle !== null) {
-      let diff = desiredAngle - ship.angle;
+    if (attitudeTarget !== null) {
+      let diff = attitudeTarget - ship.angle;
       while (diff > Math.PI) diff -= TAU;
       while (diff < -Math.PI) diff += TAU;
-      const maxStep = 4.8 * dt;
-      const step = clamp(diff * Math.min(1, dt * 10), -maxStep, maxStep);
+      const maxStep = 2.6 * dt;
+      const step = clamp(diff * Math.min(1, dt * 7), -maxStep, maxStep);
       ship.angle += step;
     }
 
@@ -4255,7 +4312,14 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       } else if (now - finaleQuoteStartedAt >= finaleQuoteDurationMs) {
         const next = finaleQuoteIndex + 1;
         if (next >= copy.finaleQuotes.length) {
-          hideFinale(now);
+          // Never fade the final line while the ship is still flying home:
+          // hold it until homeState reaches "orbiting", then let it linger
+          // through the zoom-in for FINALE_ARRIVAL_HOLD_MS before fading.
+          if (homeState === "returning") {
+            // keep holding the closing line
+          } else if (homeState !== "orbiting" || now - homeArrivedAt >= FINALE_ARRIVAL_HOLD_MS) {
+            hideFinale(now);
+          }
         } else {
           advanceFinaleQuote(now);
         }
@@ -4313,6 +4377,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       },
       launchAt,
       launchProgress,
+      homeOrbit: homeState === "orbiting",
+      forecast: computeTrajectoryForecast(shipThrustAx, shipThrustAy, autoOn, zoom),
     });
   }
 
@@ -4570,6 +4636,11 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       zoomTarget = clamp(zoomTarget / 1.25, MIN_ZOOM, MAX_ZOOM);
       return;
     }
+    if (key === "r" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      if (!e.repeat) resetView();
+      return;
+    }
     if (MOVE_KEYS.has(key)) {
       e.preventDefault();
       leaveHomeOrbit();
@@ -4635,9 +4706,6 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     if (phase === "playing") setTargetPicker(!targetPickerOpen);
   });
   targetsListEl.addEventListener("click", onTargetRowClick);
-  resetViewBtn.addEventListener("click", () => {
-    if (phase === "playing") resetView();
-  });
   window.addEventListener("pointermove", onPointerMove);
   window.addEventListener("pointerup", onPointerUp);
   window.addEventListener("pointercancel", onPointerCancel);

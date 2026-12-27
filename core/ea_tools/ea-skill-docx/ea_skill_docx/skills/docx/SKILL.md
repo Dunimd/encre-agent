@@ -16,6 +16,15 @@ context: inline
 
 `document` manipulates Word files through python-docx: read in formatted or plain form, report metadata, create a new file, append text and tables, preview tables, and convert to `.txt` or `.md`. It works at paragraph and table level — it is not a layout engine.
 
+## Prerequisites
+
+- The `document` tool (provided by the `ea-tool-document` plugin) must be installed and
+  active. It depends on the `python-docx` library for Python.
+- If `document` reports that python-docx is missing, install it once with
+  `python -m pip install python-docx` and verify with `python -c "import docx"`. Never
+  claim a document was read or written when the tool failed — report the missing
+  dependency instead of inventing content.
+
 ## When to Use
 
 - Extract the text of a Word document the user attached or pointed at.
@@ -140,9 +149,9 @@ context: inline
 
 ## Pairing with Other Tools
 
-- `pdf` — read or produce the PDF version of the content.
-- `spreadsheet` — move a document's tables into a real `.xlsx` when the numbers are the focus.
-- `presentation` — slide decks.
-- `file_read` — inspect the converted `.md` / `.txt` output.
-- `grep` — search across extracted text for a term.
-- `diagram` / `chart` — produce images to place in the report by hand.
+- `pdf` tool — read or produce the PDF version of the content.
+- `spreadsheet` tool — move a document's tables into a real `.xlsx` when the numbers are the focus.
+- `presentation` tool — slide decks.
+- `file_read` tool — inspect the converted `.md` / `.txt` output.
+- `grep` tool — search across extracted text for a term.
+- `diagram` / `chart` tools — produce images to place in the report by hand.

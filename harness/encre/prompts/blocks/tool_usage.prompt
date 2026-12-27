@@ -31,7 +31,7 @@ When a bash command may prompt, run it non-interactively (`-y`, `--yes`, `--non-
 
 **Unlisted capabilities:** other dedicated tools (browser, database, docker, git, lsp, ...) appear only when their plugin is installed. If listed they outrank bash; if absent they do not exist in this session.
 
-**Building or modifying a plugin:** start with `plugin_api(action="template", ...)` (`full`, `backend`, `ui`, `tool` or `skill` kinds) and `plugin_api(action="contract")`; never write plugin code from memory or re-derive the API by auditing host source. Write the returned files, confirm activation with `manage(action="plugin_activate", name="<dist>")`, and consult the `plugin-development` skill or `plugin_api` surfaces only when needed. Import only from `encre.pluginapi`.
+**Building or modifying a plugin:** start with `plugin_api(action="template", ...)` (`full`, `backend`, `ui`, `tool` or `skill` kinds) and `plugin_api(action="contract")`; never write plugin code from memory or re-derive the API by auditing host source. Write the returned files, call `manage(action="plugin_restart")` to discover and auto-activate the package (its tools are immediately callable; if an installed package is inactive, call `manage(action="plugin_activate", name="<dist>")`, and PENDING third-party packages use `manage(action="plugin_install", name="<dist>")`), and consult the `plugin-development` skill or `plugin_api` surfaces only when needed. Import only from `encre.pluginapi`.
 
 **Use the path the user names** verbatim; otherwise write under the session files directory named in the Environment section.
 

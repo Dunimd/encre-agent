@@ -1,10 +1,32 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# You may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
 """Offline flagship tests for the A2A interoperability adapter."""
 
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import subprocess
 import sys
@@ -98,6 +120,12 @@ def make_client(app, http_client: httpx.AsyncClient | None = None) -> A2AClient:
     return A2AClient("http://testserver", http_client=http_client)
 
 
+_requires_starlette = pytest.mark.skipif(
+    importlib.util.find_spec("starlette") is None,
+    reason="A2A server tests require optional starlette (install harness[a2a])",
+)
+
+
 def test_models_and_agent_card_schema():
     card = make_card()
     d = card.to_dict()
@@ -150,6 +178,7 @@ def test_lazy_package_loading_does_not_touch_core_loop():
     assert "lazy-ok" in proc.stdout
 
 
+@_requires_starlette
 def test_well_known_agent_card_and_blocking_roundtrip():
     asyncio.run(_well_known_agent_card_and_blocking_roundtrip())
 
@@ -233,6 +262,7 @@ async def _well_known_agent_card_and_blocking_roundtrip():
         assert exc_info2.value.code == -32001
 
 
+@_requires_starlette
 def test_nonblocking_send_and_tasks_get_polling():
     asyncio.run(_nonblocking_send_and_tasks_get_polling())
 
@@ -263,6 +293,7 @@ async def _nonblocking_send_and_tasks_get_polling():
         assert current["artifacts"][0]["parts"][0]["text"] == "done:job"
 
 
+@_requires_starlette
 def test_send_and_wait_auto_polling_and_timeout():
     asyncio.run(_send_and_wait_auto_polling_and_timeout())
 
@@ -302,7 +333,8 @@ async def _send_and_wait_auto_polling_and_timeout():
         task_id_seen: list[str] = []
 
         def fake_note() -> None:
-            for tid, t in app.state.a2a_tasks.items():
+            for t in app.state.a2a_tasks.list_tasks():
+                tid = t.id
                 if t.status.state == "working":
                     task_id_seen.append(tid)
 
@@ -317,6 +349,7 @@ async def _send_and_wait_auto_polling_and_timeout():
             assert canceled["status"]["state"] == "canceled"
 
 
+@_requires_starlette
 def test_message_stream_sse_events():
     asyncio.run(_message_stream_sse_events())
 
@@ -391,6 +424,7 @@ async def _message_stream_sse_events():
         assert stored["artifacts"][0]["parts"][0]["text"] == "streamed:stream me"
 
 
+@_requires_starlette
 def test_cancel_running_task():
     asyncio.run(_cancel_running_task())
 
@@ -430,6 +464,7 @@ async def _cancel_running_task():
         assert fetched["status"]["state"] == "canceled"
 
 
+@_requires_starlette
 def test_sdk_factory_default_handler_path():
     asyncio.run(_sdk_factory_default_handler_path())
 
@@ -458,6 +493,7 @@ async def _sdk_factory_default_handler_path():
     assert closed["value"] is True
 
 
+@_requires_starlette
 def test_default_transport_uses_net_seam(monkeypatch):
     asyncio.run(_default_transport_uses_net_seam(monkeypatch))
 

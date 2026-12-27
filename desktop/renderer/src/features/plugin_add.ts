@@ -22,11 +22,11 @@
 
 /**
  * The ONE add-plugin editor, shared by the market, the Plugins settings panel
- * and the Sub-Agent / Skills / MCP settings panels.
+ * and the Sub-Agent / Skills / Connector settings panels.
  *
  * Every path funnels into the standard-plugin install pipeline: a manual
  * configuration is converted by the backend into a standard EA Python plugin
- * package (`plugin_install_agent` / `plugin_install_mcp`), a plain ZIP goes
+ * package (`plugin_install_agent` / `plugin_install_connector`), a plain ZIP goes
  * through `plugin_install`, and a plugin package (.whl / .zip) installs
  * directly through the same door.
  *
@@ -337,7 +337,7 @@ export function openPluginAddEditor(opts: PluginAddEditorOptions = {}): void {
         if (k) env[k] = v;
       });
       if (Object.keys(env).length > 0) server.env = env;
-      send({ type: "plugin_install_mcp", name, server });
+      send({ type: "plugin_install_connector", connector_kind: "mcp", name, config: server });
       showToast(t("market.brand"), t("market.install"));
       closeEditor();
       return;

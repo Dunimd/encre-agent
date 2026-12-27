@@ -24,10 +24,10 @@
 import { getState, setSettings, openRoutedLink } from "../core/state.js";
 import { send } from "../core/ws.js";
 import { renderPluginSlot, PLUGIN_SLOTS } from "../plugin_sdk/slots.js";
-import { emptyCenter, emptyTitle, loadingCenter, lucideIcon, settingsCard, settingsItemRow, settingsItemControl, modelTableCell, statusDot } from "../ui/primitives.js";
+import { CONNECTOR_ICON, emptyCenter, emptyTitle, loadingCenter, lucideIcon, settingsCard, modelTableCell, statusDot } from "../ui/primitives.js";
 import { isDataLoading } from "../core/data-load.js";
 import { t } from "../features/i18n.js";
-import { isDemoMode, demoProviderName, demoItemName, demoDescText } from "../features/demo_mode.js";
+import { isDemoMode, demoProviderName, demoItemName } from "../features/demo_mode.js";
 import { platformIconHtml } from "../ui/icons.js";
 import { iconButton } from "../ui/icon-button.js";
 import type { ModelConfigMeta, ProviderConfigMeta, ProviderEntry } from "../core/types.js";
@@ -132,7 +132,60 @@ export function renderModelImpl(this: any): void {
     }
   }
 
+/** Header shared by both Connector modes: title on the left, the same shared
+ *  `.seg` mode switcher used by the header's General/Work switch on the right. */
+export function connectorHeaderHtml(mode: "im" | "mcp"): string {
+  return `
+    <div class="settings-section-title">
+      ${lucideIcon(CONNECTOR_ICON, "lucide section-title-icon")}
+      ${t("settings.gatewayManagement")}
+      <div class="settings-section-actions">
+        ${mode === "mcp" ? `<button type="button" class="btn-icon" id="btn-goto-create-mcp" data-tooltip="${t("settings.addMcpServer")}" aria-label="${t("settings.addMcpServer")}">
+          ${lucideIcon("plus")}
+        </button>` : ""}
+        <div class="seg" role="tablist" aria-label="${t("settings.gatewayManagement")}">
+          <button type="button" class="seg-item${mode === "im" ? " active" : ""}" role="tab"
+            aria-selected="${mode === "im"}" data-connector-mode="im">
+            <span>IM</span>
+          </button>
+          <button type="button" class="seg-item${mode === "mcp" ? " active" : ""}" role="tab"
+            aria-selected="${mode === "mcp"}" data-connector-mode="mcp">
+            <span>MCP</span>
+          </button>
+        </div>
+      </div>
+    </div>`;
+}
+
+export interface ConnectorCardOptions {
+  iconHtml: string;
+  name: string;
+  statusHtml?: string;
+  actionsHtml: string;
+  attrs?: string;
+}
+
+/** Shared glass connector card (IM now, MCP next): direct platform icon, name
+ *  + status, trailing controls. Intentionally carries no description line. */
+export function connectorCardHtml(opts: ConnectorCardOptions): string {
+  return `
+    <div class="connector-card"${opts.attrs || ""}>
+      <div class="connector-card-main">
+        <span class="connector-card-icon" aria-hidden="true">${opts.iconHtml}</span>
+        <span class="connector-card-title">
+          <span class="connector-card-name">${opts.name}</span>
+          ${opts.statusHtml || ""}
+        </span>
+      </div>
+      <div class="connector-card-actions">${opts.actionsHtml}</div>
+    </div>`;
+}
+
 export function renderGatewayImpl(this: any): void {
+    if (this.gatewayMode === "mcp") {
+      this.renderMcpList();
+      return;
+    }
     const st = getState();
     const s = st.settings;
     const gs = st.gatewayStatus;
@@ -141,11 +194,11 @@ export function renderGatewayImpl(this: any): void {
     let cardsHtml = "";
     // Connector cards are plugin-provided: each adapter entry in the gateway
     // status payload carries a declarative ``ui`` spec (fields/docs/qr) from
-    // its ea-connector-* plugin. The plugin's own ui.name/ui.desc are the
-    // primary label source — the renderer must never override plugin data,
-    // so uninstalling a plugin removes its name instead of leaving stale
-    // entries. Locale keys (adapterName*/adapterDesc*) only fill in for
-    // built-ins whose plugin spec lacks a name.
+    // its ea-connector-* plugin. The plugin's own ui.name is the primary label
+    // source — the renderer must never override plugin data, so uninstalling a
+    // plugin removes its name instead of leaving stale entries. The
+    // adapterName* locale keys only fill in for built-ins whose plugin spec
+    // lacks a name.
     const localeOr = (key: string, fallback: string): string => {
       const v = t(key);
       return v && v !== key ? v : fallback;
@@ -176,7 +229,7 @@ export function renderGatewayImpl(this: any): void {
     for (const stInfo of orderedAdapters) {
       const defId = stInfo.name;
       const ui = ((stInfo as any).ui ?? {}) as {
-        name?: string; desc?: string; docs?: string; qr?: boolean;
+        name?: string;
         fields?: AdapterFieldDef[];
       };
       // Only plugin connectors carry a declarative card spec.  Built-in
@@ -191,6 +244,7 @@ export function renderGatewayImpl(this: any): void {
       const enabled = !!(s[`adapter_${defId}_enabled` as keyof typeof s]);
       const statusInfo = stInfo;
       const connected = statusInfo?.connected ?? false;
+      const connErr = statusInfo?.error || null;
 
       const fieldCount = fields.length;
       const allConfigured = fields.every(f => {
@@ -213,49 +267,28 @@ export function renderGatewayImpl(this: any): void {
         statusLabel = t("settings.adapterStatusConnected");
         statusDotCls = "status-dot--active";
       } else {
-        statusLabel = t("settings.adapterStatusDisconnected");
+        // Keep the last connection error discoverable through the status
+        // dot's tooltip; the card itself shows no description line.
+        statusLabel = connErr && !isDemoMode() ? connErr : t("settings.adapterStatusDisconnected");
         statusDotCls = "status-dot--attention";
       }
 
-      // Description shows connection error, adapter description, or config hint.
-      // Demo mode masks all three — they may embed plugin text or error detail.
-      const connErr = statusInfo?.error || null;
-      const descFallback = ui.desc || "";
-      const adapterDesc = isDemoMode()
-        ? demoDescText(defId)
-        : this.esc(localeOr(`settings.adapterDesc${defId.charAt(0).toUpperCase() + defId.slice(1)}`, descFallback));
-      let descHtml: string;
-      if (connErr && enabled && allConfigured) {
-        descHtml = `<span style="color:var(--error);font-size:11px">${lucideIcon("alert-circle", "", "width:11px;height:11px;display:inline-block;vertical-align:middle;margin-right:3px")} ${isDemoMode() ? adapterDesc : this.esc(connErr)}</span>`;
-      } else if (!enabled) {
-        descHtml = `<span style="color:var(--text-muted);font-size:11px">${adapterDesc}</span>`;
-      } else if (!allConfigured) {
-        descHtml = `<span style="color:var(--text-muted);font-size:11px">${adapterDesc}</span>`;
-      } else {
-        descHtml = `<span style="color:var(--text-muted);font-size:11px">${adapterDesc}</span>`;
-      }
+      const iconHtml = platformIconHtml(defId, 22);
+      const actionsHtml = `
+        <label class="toggle-switch" onclick="event.stopPropagation()">
+          <input type="checkbox" id="adapter-enable-${defId}" ${enabled ? "checked" : ""} />
+          <span class="toggle-slider"></span>
+        </label>
+        <button type="button" class="btn-icon" id="adapter-expand-${defId}" data-adapter-expand="${defId}" data-tooltip="${t("settings.adapterConfig")}">
+          ${lucideIcon("arrow-up-right", "", "width:16px;height:16px")}
+        </button>`;
 
-      const iconHtml = platformIconHtml(defId, 22, "", "margin-right:10px");
-
-      cardsHtml += `
-        ${settingsCard(' style="margin-bottom:var(--space-3)"')}
-          ${settingsItemRow(`<div class="settings-item-info">
-              <div class="settings-item-title" style="display:flex;align-items:center">
-                ${iconHtml}
-                 ${this.esc(displayName)}
-                ${statusDot(statusDotCls, `role="img" aria-label="${this.esc(statusLabel)}" data-tooltip="${this.esc(statusLabel)}"`)}
-              </div>
-              <div class="settings-item-desc">${descHtml}</div>
-            </div>`, `${settingsItemControl(' style="gap:8px"')}
-              <label class="toggle-switch" onclick="event.stopPropagation()">
-                <input type="checkbox" id="adapter-enable-${defId}" ${enabled ? "checked" : ""} />
-                <span class="toggle-slider"></span>
-              </label>
-              <button class="btn-icon" id="adapter-expand-${defId}" data-adapter-expand="${defId}" data-tooltip="${t("settings.adapterConfig")}">
-                ${lucideIcon("arrow-up-right", "", "width:16px;height:16px")}
-              </button>
-            </div>`, ` data-adapter-toggle="${defId}"`)}
-        </div>`;
+      cardsHtml += connectorCardHtml({
+        iconHtml,
+        name: this.esc(displayName),
+        statusHtml: statusDot(statusDotCls, `role="img" aria-label="${this.esc(statusLabel)}" data-tooltip="${this.esc(statusLabel)}"`),
+        actionsHtml,
+      });
     }
 
     // Default panel: an empty adapter list still renders the section heading
@@ -267,11 +300,13 @@ export function renderGatewayImpl(this: any): void {
       const loading = !gs && isDataLoading("gateway");
       cardsHtml = loading
         ? loadingCenter()
-        : emptyCenter(lucideIcon("cable") + emptyTitle(this.esc(t("settings.connectorEmpty"))));
+        : emptyCenter(lucideIcon(CONNECTOR_ICON) + emptyTitle(this.esc(t("settings.connectorEmpty"))));
+    } else {
+      cardsHtml = `<div class="connector-list">${cardsHtml}</div>`;
     }
 
     this.panels.gateway.innerHTML = `
-      <div class="settings-section-title">${lucideIcon("cable", "lucide section-title-icon")} ${t("settings.gatewayManagement")}</div>
+      ${connectorHeaderHtml("im")}
       ${cardsHtml}`;
 
     // Bind event listeners

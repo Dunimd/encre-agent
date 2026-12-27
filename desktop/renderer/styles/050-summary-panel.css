@@ -221,16 +221,22 @@ html[dir="rtl"] .summary-panel {
 }
 
 .sp-artifact-review {
-  display: none;
+  display: inline-flex;
+  align-items: center;
   color: var(--text-muted);
   text-decoration: none;
   cursor: pointer;
   flex-shrink: 0;
+  /* Reserve the slot: reveal by paint only so the row never reflows on hover. */
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease, visibility 0s linear 0.12s;
 }
 
 .sp-artifact-item:hover .sp-artifact-review {
-  display: inline-flex;
-  align-items: center;
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.12s ease, visibility 0s linear 0s;
 }
 
 .sp-artifact-review:hover {
@@ -344,5 +350,27 @@ a.sp-ref-link {
   display: block;
   min-width: 0;
   max-width: 100%;
+}
+
+/* Sub-agents entry pinned at the bottom of References (always present). */
+.orchestration-ref-entry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.orchestration-ref-entry .lucide {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.orchestration-ref-count {
+  margin-inline-start: auto;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 

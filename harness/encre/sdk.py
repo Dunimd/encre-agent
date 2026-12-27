@@ -220,13 +220,6 @@ class EncreSDK:
             recovery=recovery,
             feedback=feedback,
         )
-        if tools is not None:
-            # Tools the embedder passed explicitly are the deployment's intended
-            # surface: pin them visible instead of forcing the model through
-            # manage(discover/activate) for something the host already chose.
-            # Optional plugins / connectors / MCP tools registered later keep
-            # the discover-then-activate gate that bounds the model context.
-            self.loop.discovery.pin_tools(self.tool_registry.list_tools())
         if register_builtins:
             # Control tools stay in the harness; capability tools ship as
             # built-in plugins and arrive through the plugin registry.
@@ -404,10 +397,14 @@ class EncreSDK:
         if decision is None and approve is None:
             raise TypeError("resolve_permission requires a decision (or approve=)")
         effective = approve if decision is None else decision
+        if not isinstance(effective, bool) or not isinstance(remember, bool):
+            raise TypeError("resolve_permission requires boolean decision and remember values")
         try:
-            self.loop.resolve_permission(bool(effective), remember, rule=rule)
-        except TypeError:
-            self.loop.resolve_permission(bool(effective), remember)
+            self.loop.resolve_permission(effective, remember, rule=rule)
+        except TypeError as exc:
+            if "rule" not in str(exc):
+                raise
+            self.loop.resolve_permission(effective, remember)
 
     async def resume_approval(
         self,

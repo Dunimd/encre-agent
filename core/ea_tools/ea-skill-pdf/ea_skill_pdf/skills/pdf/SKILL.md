@@ -30,7 +30,7 @@ context: inline
 - Editing, merging, splitting, annotating or form-filling — this tool is read-only.
 - Rendering pages to images — not supported here.
 - Office documents (`.docx`, `.xlsx`, `.pptx`) — use `document`, `spreadsheet`, `presentation`.
-- Raw `.doc`, `.odt`, `.rtf`, `.rtf` or a PDF renamed from another format.
+- Raw `.doc`, `.odt`, `.rtf`, or another non-PDF format renamed to `.pdf`.
 
 ## Tools You Use
 
@@ -104,6 +104,7 @@ Never extract wholesale. Size it with `metadata`, then read only the ranges that
 - Re-reading pages you already read.
 - Encrypted or password-protected PDFs failing with no useful hint.
 - Comparing extracted text to a known string without normalizing whitespace.
+- Treating `Error: No PDF library available` (neither `pdfplumber` nor `PyPDF2` installed) as extracted content — report the missing dependency instead.
 
 ## Anti-patterns
 

@@ -18,8 +18,8 @@ Use it for reminders, periodic reports, polling, or any task that must fire unat
 
 ## Configuration
 
-None required.
+None required. Jobs are persisted by the scheduler to `<data_root>/runtime/jobs.json`.
 
 ## Requirements
 
-Bundled with Encre Agent; no extra setup.
+Bundled with Encre Agent; no extra setup and no external CLI binary (the plugin declares no `requires_bins`/`bootstrap`).

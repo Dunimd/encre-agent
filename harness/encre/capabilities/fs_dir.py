@@ -16,7 +16,7 @@ import contextlib
 import os
 import shutil
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import encre.capabilities.fs as _fs
@@ -119,15 +119,18 @@ def open_append(
     *,
     encoding: str = "utf-8",
     newline: str | None = "",
+    root: str | os.PathLike[str] | None = None,
+    roots: Iterable[str | os.PathLike[str]] | None = None,
 ):
     """Open *path* for text append inside the mounts and return the handle.
 
     Newline translation is disabled by default so appended content is
     byte-identical on Windows, macOS and Linux.  Callers that need a
     long-lived append stream (subprocess logs) own the handle and close it
-    when the stream ends.
+    when the stream ends.  ``root``/``roots`` forward to :func:`fs.confine`
+    for dedicated trust-store files whose parent is outside default mounts.
     """
-    real = _fs.confine(path)
+    real = _fs.confine(path, root=root, roots=roots)
     parent = os.path.dirname(real)
     if parent and not os.path.isdir(parent):
         _makedirs_parent(parent)

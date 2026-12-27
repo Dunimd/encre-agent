@@ -22,7 +22,6 @@ feature package directly instead.
 
 from __future__ import annotations
 
-import importlib
 from typing import Any
 
 #: ``symbol -> (owning module, attribute)``.  Keep this sorted by module for
@@ -92,13 +91,111 @@ SOURCES: dict[str, tuple[str, str]] = {
 __all__ = sorted(SOURCES)
 
 
+def _load_module(module_path: str) -> Any:
+    """Import one declared feature module through an explicit static import.
+
+    Keeping every branch as a real ``from ... import ...`` statement makes
+    the seam legible to static analyzers and architecture checks while still
+    importing only when a symbol is first resolved.
+    """
+    if module_path == "encre.improve.evolution.config":
+        from encre.improve.evolution import config as module
+
+        return module
+    if module_path == "encre.improve.evolution.plan_do_review":
+        from encre.improve.evolution import plan_do_review as module
+
+        return module
+    if module_path == "encre.improve.feedback.learner":
+        from encre.improve.feedback import learner as module
+
+        return module
+    if module_path == "encre.improve.evolution.engine":
+        from encre.improve.evolution import engine as module
+
+        return module
+    if module_path == "encre.improve.evolution.distiller":
+        from encre.improve.evolution import distiller as module
+
+        return module
+    if module_path == "encre.improve.evolution.tool_host":
+        from encre.improve.evolution import tool_host as module
+
+        return module
+    if module_path == "encre.improve.evolution.port":
+        from encre.improve.evolution import port as module
+
+        return module
+    if module_path == "encre.improve.autonomy.governor":
+        from encre.improve.autonomy import governor as module
+
+        return module
+    if module_path == "encre.improve.autonomy.bus":
+        from encre.improve.autonomy import bus as module
+
+        return module
+    if module_path == "encre.improve.autonomy.persona":
+        from encre.improve.autonomy import persona as module
+
+        return module
+    if module_path == "encre.memdir.curator":
+        from encre.memdir import curator as module
+
+        return module
+    if module_path == "encre.memdir.layers":
+        from encre.memdir import layers as module
+
+        return module
+    if module_path == "encre.memdir.recall":
+        from encre.memdir import recall as module
+
+        return module
+    if module_path == "encre.memdir.system":
+        from encre.memdir import system as module
+
+        return module
+    if module_path == "encre.memdir.judgment":
+        from encre.memdir import judgment as module
+
+        return module
+    if module_path == "encre.memdir.arbitration":
+        from encre.memdir import arbitration as module
+
+        return module
+    if module_path == "encre.memdir.competence":
+        from encre.memdir import competence as module
+
+        return module
+    if module_path == "encre.memdir.observe":
+        from encre.memdir import observe as module
+
+        return module
+    if module_path == "encre.memdir.consolidation":
+        from encre.memdir import consolidation as module
+
+        return module
+    if module_path == "encre.memdir.groom":
+        from encre.memdir import groom as module
+
+        return module
+    if module_path == "encre.improve.evolution.answer_lessons":
+        from encre.improve.evolution import answer_lessons as module
+
+        return module
+    if module_path == "encre.device.context":
+        from encre.device import context as module
+
+        return module
+    raise ModuleNotFoundError(f"feature adapter module not declared: {module_path!r}")
+
+
 def __getattr__(name: str) -> Any:
     try:
         module_path, attribute = SOURCES[name]
     except KeyError:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
 
-    module = importlib.import_module(module_path)
+    module = _load_module(module_path)
     value = getattr(module, attribute)
     globals()[name] = value  # cache: resolve once, alias forever
     return value

@@ -9,13 +9,12 @@ argument_hint: "[the update or communication to write]"
 user_invocable: true
 hidden: true
 context: inline
+resources: examples/*.md
 ---
 
-## Internal Communications
+# Internal Communications
 
-You are writing an internal communication for: **{{args}}**
-
-This skill ships four format guides, one per communication family. Pick the right one, read it, and follow it exactly — the value of a house format is that it is the same every time.
+Write internal communications in a consistent house format. This skill ships four format guides, one per communication family — pick the right one, follow it, and keep the structure the same every time.
 
 ## When to Use
 
@@ -38,46 +37,34 @@ This skill ships four format guides, one per communication family. Pick the righ
 
 | Task | Tool | Key params |
 |------|------|------------|
-| Read a format guide | `file_read` | `path` — sibling of this document |
-| Draft the communication | `file_write` | `path`, `content` |
-| Pull recent activity for the update | `git` | `action: log` |
-| Gather metrics or status | `rest_client` | `url`, `method`, `headers` |
-| Send it out | `email` | subject, to, body |
+| Follow a format guide | bundled | The four guides ship with this skill (also under `examples/` next to this document) |
+| Draft the communication | `file_write` | `file_path`, `content` |
+| Pull recent activity for the update | `git` | `command: "log"`, `args: "--oneline -n 20"`, `repo_path` |
+| Gather metrics or ticket state | `rest_client` | `method`, `url`, `headers`, `body` |
+| Search or read mail threads | `email` | `action: "search"` / `"read"` |
+| Send it out | `email` | `action: "send"`, `to`, `subject`, `body` |
+| Read a document the user points to | `file_read` | `file_path` |
 
 ## Format Guides
 
 | File | Use for |
 |------|---------|
-| `3p-updates.md` | Progress / Plans / Problems team updates |
-| `company-newsletter.md` | Company-wide newsletters |
-| `faq-answers.md` | Answering frequently asked questions |
-| `general-comms.md` | Anything else that does not match the above |
+| `examples/3p-updates.md` | Progress / Plans / Problems team updates |
+| `examples/company-newsletter.md` | Company-wide newsletters |
+| `examples/faq-answers.md` | Answering frequently asked questions |
+| `examples/general-comms.md` | Anything else that does not match the above |
 
 ## Workflow
 
-### 1. Identify the communication type
-
-Map the request to one of the guide files above. If the type is genuinely ambiguous (for example, a leadership update that reads like a status report), read `general-comms.md` first and then the nearest specific guide.
-
-### 2. Load the guide
-
-Read the chosen file in full before writing anything. It defines the section order, the tone, and what to gather.
-
-### 3. Gather the content
-
-Do not invent status. Pull the real material:
-
-- `git log` for what actually shipped since the last update.
-- Tickets, dashboards, or APIs via `rest_client` for numbers.
-- Ask the user for anything only they know — decisions, blockers, dates.
-
-### 4. Write in the house format
-
-Follow the guide's section order and tone. Keep it scannable: short sentences, tight bullets, numbers where a number exists.
-
-### 5. Check before sending
-
-Confirm every date, owner, and number. An internal update with a wrong number is worse than no update.
+1. **Identify the communication type** — map the request to one of the guides. If it is genuinely ambiguous (e.g. a leadership update that reads like a status report), read `general-comms.md` first and then the nearest specific guide.
+2. **Load the guide** — read the chosen guide in full before writing. It defines the section order, the tone, and what to gather.
+3. **Gather the content** — never invent status. Pull the real material:
+   - `git` `command: "log"` for what actually shipped since the last update;
+   - `rest_client` for dashboards, metrics, or ticket APIs;
+   - `email` `action: "search"` for relevant threads;
+   - ask the user for anything only they know — decisions, blockers, dates.
+4. **Write in the house format** — follow the guide's section order and tone. Keep it scannable: short sentences, tight bullets, numbers where a number exists.
+5. **Check before sending** — confirm every date, owner, and number. An internal update with a wrong number is worse than no update.
 
 ## House Rules
 
@@ -144,7 +131,7 @@ Timeout config was changed without a matching retry-budget update.
 
 ## Common Pitfalls
 
-- **Picking the wrong format** — a company newsletter is not a status report; read the guide first.
+- **Picking the wrong format** — a company newsletter is not a status report; check the guide first.
 - **Inventing progress** — anything that is not in a log, a ticket, or the user's answer is not a fact.
 - **Burying the problem** — a problem reported late is a decision lost.
 - **Vague owners and dates** — "someone will look at it next week" is not an action.
@@ -153,21 +140,24 @@ Timeout config was changed without a matching retry-budget update.
 
 ## Best Practices
 
-- Reuse the previous issue as a template and update it, rather than rewriting from scratch.
+- Reuse the previous issue as a template and update it instead of rewriting from scratch.
 - Keep the same section order every week so changes are visible.
 - Put the one thing the reader must act on at the top.
 - Archive old issues in a dated folder so the history stays searchable.
+- Save the finished draft with `file_write` before sending it, so the user can review it.
 
 ## Anti-patterns
 
 - A "no update" status for work that is actually blocked.
 - Bullet walls with no ordering and no owners.
 - Celebrating milestones without stating the risk.
+- Sending mail without showing the user the draft first.
 
 ## Pairing with Other Tools
 
 - `git` — the source of truth for what shipped.
 - `rest_client` — pull live metrics and ticket state.
-- `email` — send the finished update to the list.
+- `email` — read threads for context and send the finished update after confirmation.
+- `file_read` / `file_write` — read source documents and save the draft.
 - `write-docs` — when the update grows into durable documentation.
 - `writing-guidelines` — final prose pass.

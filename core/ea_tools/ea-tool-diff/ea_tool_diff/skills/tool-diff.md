@@ -51,8 +51,8 @@ Compares two things and returns a structured result: line diffs for text and fil
 ```json
 {
   "action": "file",
-  "file1": "harness/encre/loop_skills.py.bak",
-  "file2": "harness/encre/loop_skills.py",
+  "file1": "docs/guide.md.bak",
+  "file2": "docs/guide.md",
   "context_lines": 5,
   "output_format": "unified"
 }

@@ -27,6 +27,7 @@ classifiers = [
     "License :: OSI Approved :: Apache Software License",
 ]
 dependencies = [
+    "aiohttp>=3.9",
     "encre-harness>=0.5.1",
     "encre-agent>=0.5.1",
 ]
@@ -36,11 +37,6 @@ text = "Apache-2.0"
 
 [project.entry-points."ea.plugins"]
 raft = "ea_connector_raft.plugin:create_plugin"
-
-[project.optional-dependencies]
-all = [
-    "aiohttp>=3.9",
-]
 
 [tool.ea]
 icon = "network"

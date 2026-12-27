@@ -36,7 +36,6 @@ Three utilities live here:
 
 
 import logging
-import os
 import threading
 from pathlib import Path
 from typing import Any
@@ -117,36 +116,15 @@ def release_scoped_lock(platform: str, lock_key: str) -> None:
 
 
 def _pid_exists(pid: int) -> bool:
-    """Return whether a process with *pid* is currently alive.
+    """Return whether a process with *pid* is alive.
 
-    Cross-platform: uses ``os.kill(pid, 0)`` on POSIX and ``OpenProcess`` via
-    ctypes on Windows.  PIDs that are not positive are never alive.
-
-    Args:
-        pid: The process id to probe.
-
-    Returns:
-        ``True`` when the process exists, ``False`` when it is gone or the
-        probe is not permitted.
+    Thin delegate to the harness capability seam
+    :func:`encre.capabilities.process.pid_exists` -- the single implementation
+    of the OS liveness probe.
     """
-    if pid <= 0:
-        return False
-    try:
-        if os.name == "nt":
-            # Windows path: OpenProcess with PROCESS_QUERY_INFORMATION.
-            import ctypes
-            PROCESS_QUERY_INFORMATION = 0x0400
-            kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
-            handle = kernel32.OpenProcess(PROCESS_QUERY_INFORMATION, False, pid)
-            if handle == 0:
-                return False
-            kernel32.CloseHandle(handle)
-            return True
-        else:
-            os.kill(pid, 0)
-            return True
-    except (ProcessLookupError, PermissionError, OSError, AttributeError):
-        return False
+    from encre.capabilities.process import pid_exists
+
+    return pid_exists(pid)
 
 
 def get_process_start_time(pid: int) -> float | None:
@@ -163,6 +141,7 @@ def get_process_start_time(pid: int) -> float | None:
     """
     try:
         import psutil
+
         proc = psutil.Process(pid)
         return proc.create_time()
     except (ImportError, psutil.NoSuchProcess, psutil.AccessDenied, OSError):
@@ -172,22 +151,11 @@ def get_process_start_time(pid: int) -> float | None:
 def _read_process_cmdline(pid: int) -> str | None:
     """Return the joined command line of *pid*, or ``None``.
 
-    Used by WhatsApp bridge cleanup to confirm a recycled PID is still the
-    bridge's own process before signalling it.
-
-    Args:
-        pid: The process id to inspect.
-
-    Returns:
-        The command line as a single string, or ``None`` when it cannot be
-        read.
+    Thin delegate to :func:`encre.capabilities.process.read_process_cmdline`.
     """
-    try:
-        import psutil
-        proc = psutil.Process(pid)
-        return " ".join(proc.cmdline())
-    except (ImportError, psutil.NoSuchProcess, psutil.AccessDenied, OSError):
-        return None
+    from encre.capabilities.process import read_process_cmdline
+
+    return read_process_cmdline(pid)
 
 
 # ----------------------------------------------------------------------
@@ -211,11 +179,13 @@ def read_runtime_status(runtime_path: str | Path | None = None) -> dict[str, Any
     """
     if runtime_path is None:
         from encre import get_data_dir
+
         runtime_path = get_data_dir("gateway") / "runtime.json"
     path = Path(runtime_path)
     try:
         text = path.read_text(encoding="utf-8")
         import json
+
         return json.loads(text)
     except (OSError, ValueError, ImportError):
         return None

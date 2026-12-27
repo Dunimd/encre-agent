@@ -232,9 +232,7 @@ def cache_sticker_description(
         _persist_locked(cache)
 
 
-def build_sticker_injection(
-    description: str, emoji: str = "", set_name: str = ""
-) -> str:
+def build_sticker_injection(description: str, emoji: str = "", set_name: str = "") -> str:
     """Render a cached description into the annotation injected into the prompt.
 
     Args:

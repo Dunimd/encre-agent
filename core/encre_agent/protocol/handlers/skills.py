@@ -169,6 +169,9 @@ def _read_skill_file(root: Path, rel: str) -> dict[str, Any]:
     """
     try:
         resolved_root = root.resolve()
+        # Links may use Windows separators on any platform; normalize to POSIX
+        # before resolving so ``references\\guide.md`` stays inside the skill.
+        rel = rel.replace("\\", "/")
         target = (resolved_root / rel).resolve()
         if not str(target).startswith(str(resolved_root) + os.sep):
             return {"content": "", "error": "path escapes the skill directory"}
@@ -302,7 +305,12 @@ def _active_plugin_skill_names(agent: Any) -> set[str] | None:
                 skill_name = ""
             skill_name = skill_name.strip()
             if skill_name:
-                names.add(skill_name)
+                # The skill registry normalises names to lowercase hyphenated
+                # form ("tool_x" → "tool-x"), while manifests often advertise
+                # the raw file stem. Compare in the registry's spelling so an
+                # installed plugin's skill is never filtered out by an
+                # underscore/case mismatch.
+                names.add(skill_name.lower().replace("_", "-"))
     return names
 
 
@@ -368,9 +376,15 @@ class SkillsHandlers:
             # Sessions built with ``defer_plugins=True`` attach the *shared*
             # skill registry empty; the server-side plugin warmup (or the first
             # ``ensure_plugins_loaded`` / skill install) normally fills it.
-            # Priming here runs off the event loop, is idempotent, and is cheap
-            # once loaded, so the catalogue is complete whenever the client asks.
-            if not registry.list_all():
+            # Always prime through ``shared_skill_registry`` when this is the
+            # shared registry: it also reconciles activated plugins' skills, so
+            # a plugin installed/enabled after startup appears on the very next
+            # catalogue build instead of waiting for a process restart.
+            from encre.kernel.services import shared_skill_registry_raw
+            if registry is shared_skill_registry_raw():
+                from encre import shared_skill_registry
+                registry = await asyncio.to_thread(shared_skill_registry)
+            elif not registry.list_all():
                 from encre import shared_skill_registry
                 await asyncio.to_thread(shared_skill_registry)
             # Skills are plugin contributions: list only skills declared by an
@@ -389,7 +403,7 @@ class SkillsHandlers:
                 if _is_auto_generated_skill(skill):
                     continue
                 if live_plugin_skills is not None:
-                    if name not in live_plugin_skills:
+                    if name.strip().lower().replace("_", "-") not in live_plugin_skills:
                         continue
                 elif skill.source == "bundled":
                     continue
@@ -675,7 +689,7 @@ class SkillsHandlers:
 
         Scans every registered manifest's ``provides_skills`` declaration
         (generated skill packages are standard EA Python packages named
-        ``ea-plugin-skill-<name>``).  Returns ``(plugin_name, manifest)`` or
+        ``ea-skill-<name>``).  Returns ``(plugin_name, manifest)`` or
         ``None`` when no package provides the skill.
         """
         wanted = str(skill_name).strip().lower().replace("_", "-")

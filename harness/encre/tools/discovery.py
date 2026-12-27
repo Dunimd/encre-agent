@@ -26,21 +26,15 @@
 Architecture
 ============
 
-The model sees a small **default surface** plus whatever has been activated
-for the session:
+The model sees **every registered tool**: plugin loading and activation decide
+what exists in the registry, and everything registered is immediately
+callable.  There is no per-session hidden-tool activation step -- a disabled
+or deactivated plugin contributes no tools, while every enabled/activated
+plugin's tools are on the surface from the moment they are registered.
 
-- ``BASE_TOOLS`` -- every tool shipped by the eight built-in plugin groups
-  (file I/O, shell, web search, ``manage``, Plugin API, memory).  Always
-  visible.
-- Everything else -- optional ``ea-tool-*`` plugins, connectors, the skill
-  activation tool, and connected MCP servers -- stays registered but hidden.
-  The model searches the installed inventory with ``manage(action="discover")``
-  and exposes the chosen tool or plugin for the session with
-  ``manage(action="activate")``.
-
-The BM25 index powers keyword search.  Visibility state lives here because
-this class is the single owner of the model-facing payload; registration is
-never model activation.
+The BM25 index powers ``manage(action="discover")`` keyword search over the
+same live inventory.  Discovery is read-only lookup; it never gates execution
+or exposes tools that are not already active.
 """
 
 from __future__ import annotations
@@ -49,7 +43,7 @@ import math
 import re
 from collections import Counter
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Iterable
+from typing import TYPE_CHECKING, Any
 
 from encre.tools.registry import tool_to_anthropic_format, tool_to_openai_format
 
@@ -113,13 +107,12 @@ def _bm25_scores(query_tokens: list[str], docs: list[frozenset[str]]) -> list[fl
 
 
 class ToolDiscovery:
-    """Model-facing tool surface: search, per-session visibility, activation.
+    """Model-facing tool surface: search over the live registered inventory.
 
-    ``BASE_TOOLS`` is always visible.  Optional plugins, connectors, skills and
-    MCP tools stay hidden until the session activates them through ``manage``.
-    Visibility is enforced by both the payload builder and the tool execution
-    gate; a hidden tool cannot be invoked by guessing its name.  Visible tools
-    keep their normal permission path.
+    Every tool present in the registry is visible and callable.  Plugin
+    enable/disable and lifecycle activation own availability; this class only
+    indexes, searches, and materializes the payload (with weak-model profile
+    filtering applied at payload-build time only).
     """
 
     def __init__(self, registry: ToolRegistry) -> None:
@@ -133,19 +126,7 @@ class ToolDiscovery:
         self._avgdl: float = 1.0
         self._df: Counter[str] = Counter()
         self._signature: int = -1  # changes when registry changes; triggers rebuild
-        self._payload_cache: dict[tuple[int, str, str, int], list[dict[str, Any]]] = {}
-        #: session_id -> tool names unlocked on top of ``BASE_TOOLS``.
-        self._session_tools: dict[str, set[str]] = {}
-        #: Host-injected tools, visible in every session.
-        #
-        #: An embedder that hands :class:`~encre.sdk.EncreSDK` an explicit
-        #: ``tools=[...]`` list has already decided what the model may call;
-        #: hiding those behind ``manage(activate)`` made them unreachable
-        #: ("Tool 'x' is not active in this session") even though the host
-        #: registered them on purpose.  Optional plugins, connectors, skills
-        #: and MCP tools are NOT pinned -- they keep the discover-then-activate
-        #: flow that bounds the model-facing context.
-        self._pinned: set[str] = set()
+        self._payload_cache: dict[tuple[int, str, str | int | None], list[dict[str, Any]]] = {}
 
     # -- Index lifecycle -------------------------------------------------------
 
@@ -292,107 +273,25 @@ class ToolDiscovery:
             out[cat].sort()
         return out
 
-    def get_active_tool_names(self, session_id: str) -> list[str]:
-        """Tool names the model may see this turn.
+    def get_active_tool_names(self) -> list[str]:
+        """Return every tool the model may call right now.
 
-        The default surface (``BASE_TOOLS``) plus every tool this session has
-        activated through ``manage`` or per-turn plugin pre-activation.
-
-        Args:
-            session_id: Session whose activation state applies.
+        Registration and activation are one lifecycle: tools contributed by an
+        activated/enabled plugin (or the host) are already in the registry and
+        therefore immediately visible.  Disabling or deactivating the owning
+        plugin removes its tools from the registry.
         """
         self._ensure_built()
-        known = set(self.registry.list_tools())
-        visible = set(BASE_TOOLS) | self._pinned | self._session_tools.get(session_id, set())
-        return sorted(visible & known)
+        return sorted(self.registry.list_tools())
 
-    # -- Host-pinned tools -----------------------------------------------------
+    def is_tool_visible(self, name: str) -> bool:
+        """Return whether *name* exists in the live tool registry.
 
-    def pin_tools(self, names: Iterable[str]) -> list[str]:
-        """Make host-injected tools visible in every session.
-
-        Used by the SDK for the tools an embedder passes explicitly: they are
-        part of the deployment's intended surface, not an optional capability
-        the model has to discover.  Unknown names are ignored.
-
-        Args:
-            names: Tool names to pin.
-
-        Returns:
-            The names that were newly pinned, sorted.
+        Execution uses this predicate so a name that is not currently
+        registered (for example a tool from a disabled plugin) cannot be
+        invoked.
         """
-        self._ensure_built()
-        known = self.registry.list_tools()
-        added = sorted(
-            name
-            for name in dict.fromkeys(names)
-            if name in known and name not in BASE_TOOLS and name not in self._pinned
-        )
-        if added:
-            self._pinned.update(added)
-            self._payload_cache.clear()
-        return added
-
-    # -- Per-session activation ------------------------------------------------
-
-    def activate_tools(self, session_id: str, names: Iterable[str]) -> list[str]:
-        """Make registered tools visible to one session.
-
-        Visibility only: nothing is registered or executed.  Names outside
-        ``BASE_TOOLS`` that exist in the registry are added; unknown and
-        already-visible names are ignored.
-
-        Args:
-            session_id: Session to unlock the tools for.
-            names: Tool names to expose.
-
-        Returns:
-            The names that were newly unlocked, sorted.
-        """
-        self._ensure_built()
-        known = self.registry.list_tools()
-        extra = self._session_tools.setdefault(session_id, set())
-        added = sorted(
-            name
-            for name in dict.fromkeys(names)
-            if name in known
-            and name not in BASE_TOOLS
-            and name not in self._pinned
-            and name not in extra
-        )
-        if added:
-            extra.update(added)
-            self._payload_cache.clear()
-        return added
-
-    def reset_session(self, session_id: str) -> None:
-        """Drop a session's activation state (session reset / rollback)."""
-        if self._session_tools.pop(session_id, None) is not None:
-            self._payload_cache.clear()
-
-    def is_tool_visible(self, session_id: str, name: str) -> bool:
-        """Return whether *name* is exposed to *session_id*.
-
-        Execution uses this predicate, not merely registry membership, so a
-        hidden tool cannot be invoked by guessing its name.
-        """
-        if name in BASE_TOOLS or name in self._pinned:
-            return name in self.registry.list_tools()
-        return (
-            name in self._session_tools.get(session_id, set())
-            and name in self.registry.list_tools()
-        )
-
-    def inherit_activation(self, source_session_id: str, target_session_id: str) -> list[str]:
-        """Copy one session's activated optional tools to a child session.
-
-        Sub-agents receive the parent's discovered capabilities without
-        sharing mutable visibility state.  Returns newly visible names.
-        """
-        inherited = set(self._session_tools.get(source_session_id, set()))
-        if not inherited:
-            return []
-        return self.activate_tools(target_session_id, inherited)
+        return name in self.registry.list_tools()
 
     def search_plugins(self, query: str, *, top_k: int = 5) -> list[dict[str, Any]]:
         """Search installed plugins (activated or dormant) by manifest text.
@@ -404,8 +303,10 @@ class ToolDiscovery:
         Returns:
             Cards with name, display_name, description, tools, ``installed``
             (always ``True`` -- every listed plugin is already installed),
-            active and score.  Nothing here installs anything; a dormant
-            plugin only needs activation to expose its tools.
+            enabled, active and score.  Nothing here installs anything; a
+            disabled plugin contributes no tools, and an inactive enabled plugin
+            (e.g. one whose activation was deferred) appears with
+            ``active: False`` until started with ``manage(action="plugin_activate")``.
         """
         try:
             from encre.pluginapi.plugin_manage import get_shared_plugin_registry
@@ -451,6 +352,7 @@ class ToolDiscovery:
                 "description": str(getattr(manifest, "description", "") or ""),
                 "tools": [str(t) for t in (getattr(manifest, "provides_tools", None) or [])],
                 "installed": True,
+                "enabled": not bool(registry.is_plugin_disabled(manifest.name)),
                 "active": manifest.name in active,
                 "score": round(score, 3),
             }
@@ -459,7 +361,6 @@ class ToolDiscovery:
 
     def get_active_tools_payload(
         self,
-        session_id: str,
         fmt: str = "openai",
         profile: Any = None,
     ) -> list[dict[str, Any]]:
@@ -471,13 +372,12 @@ class ToolDiscovery:
         """
         self._ensure_built()
         profile_key = profile.cache_key if profile is not None else None
-        visible_key = hash(frozenset(self._session_tools.get(session_id, set())))
-        cache_key = (self._signature, session_id, fmt, profile_key, visible_key)
+        cache_key = (self._signature, fmt, profile_key)
         cached = self._payload_cache.get(cache_key)
         if cached is not None:
             return cached
 
-        names = self.get_active_tool_names(session_id)
+        names = self.get_active_tool_names()
         if profile is not None:
             names = profile.filter_tool_names(names)
         out: list[dict[str, Any]] = []

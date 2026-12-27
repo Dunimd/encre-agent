@@ -7,7 +7,7 @@
 # The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# You may not use this file except in compliance with the License.
+# you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -23,506 +23,295 @@
 
 from __future__ import annotations
 
-"""SSH / remote command and file-transfer tool.
+"""SSH / remote command and file-management tool.
 
-This module exposes a single Encre Agent tool — :data:`ssh_tool` — that
-lets the agent drive the system ``ssh`` and ``scp`` binaries to run
-commands, move files, verify connectivity, and execute multi-line scripts
-on remote hosts.
-
-The tool is deliberately thin: it shells out to the OS-installed OpenSSH
-clients rather than depending on ``paramiko`` or ``asyncssh``. That
-choice has three consequences the rest of the code is built around:
-
-1. Credential handling is inherited from the OpenSSH ecosystem, so the
-   tool can use ``~/.ssh/config`` aliases, agents, ``known_hosts``, and
-   ``sshpass`` for password auth without re-implementing any of that.
-2. There is no persistent connection: every action opens a fresh process
-   and closes it when the command exits. The tool is therefore safe to
-   call from any task without holding file descriptors open between
-   invocations, but it does not reuse TCP/TLS handshakes across calls.
-3. Timeouts are enforced with :func:`asyncio.wait_for` around
-   ``proc.communicate()`` and are followed by a hard ``proc.kill()``.
-   The ``wait()`` after ``kill()`` is required to reap the zombie before
-   the caller can safely return control to the event loop.
-
-The tool dispatches on an ``action`` field with five modes: ``exec``,
-``upload``, ``download``, ``ping``, and ``script``. Only ``ping`` is
-declared concurrency-safe because it issues a read-only ``echo pong``;
-the other actions either mutate remote state (``upload``, ``script``) or
-are user-controlled command execution (``exec``, ``download``), so the
-tool registry serialises them through the harness scheduler.
-
-See the :data:`ssh_tool` object literal at the bottom of this module for
-the full input schema and description string that callers see.
+This module exposes the single ``ssh`` Encre Agent tool.  The transport lives
+in the harness (:mod:`encre.capabilities.ssh`, backed by ``asyncssh``); this
+plugin only validates the tool call, forwards it through the sandbox-aware
+:mod:`encre.pluginapi.ssh` facade, and formats the result.  Every call honours
+the user's SSH settings (defaults, saved host profiles, host-key policy,
+timeouts) from the canonical config store, and host aliases also fall back to
+the local OpenSSH ``~/.ssh/config`` when not overridden by Encre profiles.
 """
 
-import asyncio
-import contextlib
 import json
-import os
 from typing import Any
 
-from encre.pluginapi.encoding import decode_bytes
-from encre.pluginapi.fs import remove, temp_file
+from encre.pluginapi.ssh import (
+    SSHError,
+    ssh_config_hosts,
+    ssh_download,
+    ssh_exec,
+    ssh_host_profiles,
+    ssh_ls,
+    ssh_mkdir,
+    ssh_ping,
+    ssh_remove,
+    ssh_rename,
+    ssh_scan,
+    ssh_script,
+    ssh_stat,
+    ssh_upload,
+)
 from encre.pluginapi.tools import build_tool
 
 
-def _ssh_base_args(kwargs: dict[str, Any]) -> list[str]:
-    """Assemble the argv prefix shared by every ``ssh`` invocation.
+def _connection_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "user": str(kwargs.get("user") or ""),
+        "port": kwargs.get("port") or 0,
+        "key_file": str(kwargs.get("key_file") or ""),
+        "password": str(kwargs.get("password") or ""),
+        "known_hosts_path": str(kwargs.get("known_hosts_path") or ""),
+    }
 
-    The tool's five actions all start with the same authentication and
-    connection setup — only the trailing command differs. Centralising
-    that setup here guarantees that ``exec``, ``ping``, and ``script``
-    all use identical ``-o`` flags, identical port handling, and
-    identical ``sshpass`` wrapping, so credentials cannot silently drift
-    between code paths.
 
-    The two hardcoded ``-o`` options are intentional:
-
-    * ``StrictHostKeyChecking=no`` disables TOFU host-key verification
-      so agents do not get blocked on first contact with a fresh host.
-      This is a foot-gun for interactive use but is the right default
-      for automated execution.
-    * ``ConnectTimeout=15`` caps the connect phase at 15 s so a
-      misconfigured host cannot hang the whole tool call forever.
-
-    Args:
-        kwargs: Caller-supplied action arguments. Recognised keys are
-            ``host``, ``port``, ``user``, ``key_file``, and ``password``.
-            All values are optional and fall back to OpenSSH-friendly
-            defaults (port 22, user ``root``, no key, no password).
-
-    Returns:
-        The argv list starting with the executable (``ssh`` or
-        ``sshpass`` when a password is supplied) and ending with the
-        ``user@host`` target. Callers append the remote command to this
-        list to build the full argv.
-    """
-    host = kwargs.get("host", "")
-    port = kwargs.get("port", 22)
-    user = kwargs.get("user", "root")
-    key_file = kwargs.get("key_file", "")
-    password = kwargs.get("password", "")
-
-    args = ["ssh", "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=15"]
-
-    if port and port != 22:
-        args.extend(["-p", str(port)])
-    if key_file:
-        args.extend(["-i", key_file])
-
-    if password:
-        args = ["sshpass", "-p", password, *args]
-
-    args.append(f"{user}@{host}")
-    return args
+def _dump(value: Any) -> str:
+    return json.dumps(value, indent=2, ensure_ascii=False)
 
 
 async def _ssh_execute(**kwargs: Any) -> str:
-    """Dispatch an SSH action and return its JSON-serialised result.
-
-    This is the callable that the Encre Agent tool-dispatch layer invokes
-    once per tool call. The returned string is always JSON (or a plain
-    ``Error: ...`` line for validation failures); the caller does not
-    distinguish between "success" and "failure" at the Python level — it
-    reads the ``exit_code`` field inside the JSON, or the ``Error:``
-    prefix, to decide.
-
-    All five action branches follow the same shape:
-
-    1. Validate the required inputs and return early with a plain
-       ``Error: ...`` string on failure. This avoids spawning a
-       subprocess at all when the call is obviously wrong.
-    2. Build argv (either by calling :func:`_ssh_base_args` for
-       ``ssh``-based actions, or by constructing ``scp`` argv inline for
-       upload/download).
-    3. Import :func:`hidden_subprocess_kwargs` at call time and pass it
-       into :func:`asyncio.create_subprocess_exec` so the child process
-       does not inherit any terminal-interactive flags that would block
-       on Windows or spawn a visible console on other platforms.
-    4. Await ``proc.communicate()`` wrapped in :func:`asyncio.wait_for`
-       so the timeout is enforced by the event loop rather than by a
-       separate watchdog. On :class:`TimeoutError`, ``proc.kill()`` is
-       followed by ``await proc.wait()`` — skipping the ``wait`` would
-       leave a zombie process around and could leak the child.
-    5. Decode stdout/stderr with :func:`decode_bytes` (which handles the
-       platform's common non-UTF-8 locale encodings), merge stderr into
-       the reply for ``exec``-style actions, and serialise to JSON.
-
-    Args:
-        **kwargs: The caller-supplied tool input, matching the schema in
-            :data:`ssh_tool`. Recognised top-level keys are ``action``,
-            ``host``, ``port``, ``user``, ``key_file``, ``password``,
-            ``command``, ``local_path``, ``remote_path``, ``content``,
-            and ``timeout``.
-
-    Returns:
-        A JSON string describing the outcome, or a plain
-        ``"Error: ..."`` string when validation or environment checks
-        fail before a subprocess can be spawned.
-
-    Raises:
-        Never. All failure paths (missing host, missing command, missing
-        binary, timeout, unexpected subprocess exception) are caught and
-        turned into error strings, because the tool-dispatch layer treats
-        raised exceptions as harness-level failures rather than tool
-        failures.
-    """
-    action = kwargs.get("action", "exec")
-    host = kwargs.get("host", "")
-    if not host:
+    """Dispatch one SSH tool action and return a JSON or text result."""
+    action = str(kwargs.get("action") or "exec")
+    host = str(kwargs.get("host") or "").strip()
+    if action != "hosts" and not host:
         return "Error: 'host' is required."
 
-    # ── Execute a remote command ────────────────────────────────────
-    # The most common case. We defer importing
-    # ``hidden_subprocess_kwargs`` inside the try block so that a missing
-    # binary on PATH is reported as the more helpful "ssh not found"
-    # error rather than an ImportError about the capabilities module.
-    if action == "exec":
-        command = kwargs.get("command", "")
-        if not command:
-            return "Error: 'command' is required for exec action."
-        timeout = kwargs.get("timeout", 60)
+    conn = _connection_kwargs(kwargs)
+    timeout = int(kwargs.get("timeout") or 0)
+    try:
+        if action == "hosts":
+            return _dump({
+                "saved": ssh_host_profiles(),
+                "local_config": ssh_config_hosts(),
+            })
 
-        args = [*_ssh_base_args(kwargs), command]
-        try:
-            from encre.pluginapi.process import (
-                hidden_subprocess_kwargs as _hidden,
+        if action == "exec":
+            command = kwargs.get("command", "")
+            if not command:
+                return "Error: 'command' is required for exec action."
+            result = await ssh_exec(host, str(command), timeout=timeout, **conn)
+            return _dump({
+                "exit_code": result["exit_code"],
+                "stdout": result["stdout"].strip()
+                + (f"\n[stderr]\n{result['stderr']}" if result.get("stderr") else ""),
+            })
+
+        if action == "upload":
+            local_path = str(kwargs.get("local_path") or "")
+            remote_path = str(kwargs.get("remote_path") or "")
+            if not local_path or not remote_path:
+                return "Error: 'local_path' and 'remote_path' are required for upload."
+            result = await ssh_upload(host, local_path, remote_path, timeout=timeout, **conn)
+            kind = "Directory" if result.get("is_dir") else "File"
+            return (
+                f"{kind} uploaded: {result['local_path']} -> "
+                f"{result['user']}@{result['host']}:{result['remote_path']} "
+                f"({result['bytes']} bytes)"
             )
 
-            proc = await asyncio.create_subprocess_exec(
-                *args,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                **_hidden(),
+        if action == "download":
+            remote_path = str(kwargs.get("remote_path") or "")
+            if not remote_path:
+                return "Error: 'remote_path' is required for download."
+            result = await ssh_download(
+                host,
+                remote_path,
+                str(kwargs.get("local_path") or ""),
+                timeout=timeout,
+                **conn,
             )
-            try:
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-            except TimeoutError:
-                proc.kill()
-                await proc.wait()
-                return f"Error: SSH command timed out after {timeout}s"
-            out = decode_bytes(stdout) if stdout else ""
-            if stderr:
-                err = decode_bytes(stderr)
-                if err:
-                    out += f"\n[stderr]\n{err}"
-            exit_code = proc.returncode if proc.returncode is not None else -1
-            result = {"exit_code": exit_code, "stdout": out.strip()}
-            return json.dumps(result, indent=2)
-        except FileNotFoundError:
-            return "Error: ssh (or sshpass) not found in PATH"
-        except Exception as e:
-            return f"Error executing SSH command: {e}"
-
-    # ── Upload a local file to the remote host via SCP ─────────────
-    # SCP uses a separate argv from ssh: the port flag is ``-P`` (upper
-    # case) rather than ssh's ``-p``, and the ``user@host:path`` target
-    # is the *destination*, not the connection endpoint. The ``sshpass``
-    # wrapping follows the same shape as :func:`_ssh_base_args` so
-    # password-auth callers do not need to remember different flags per
-    # action. The hardcoded 120 s timeout covers the connect phase,
-    # transfer, and remote-write together; large files may hit this cap
-    # and callers should chunk manually for transfers above a few hundred
-    # MB.
-    elif action == "upload":
-        local_path = kwargs.get("local_path", "")
-        remote_path = kwargs.get("remote_path", "")
-        if not local_path or not remote_path:
-            return "Error: 'local_path' and 'remote_path' are required for upload."
-
-        if not os.path.isfile(local_path):
-            return f"Error: Local file not found: {local_path}"
-
-        port = kwargs.get("port", 22)
-        user = kwargs.get("user", "root")
-        key_file = kwargs.get("key_file", "")
-        password = kwargs.get("password", "")
-
-        scp_args = ["scp", "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=15"]
-        if port and port != 22:
-            scp_args.extend(["-P", str(port)])
-        if key_file:
-            scp_args.extend(["-i", key_file])
-
-        if password:
-            scp_args = ["sshpass", "-p", password, *scp_args]
-
-        scp_args.extend([local_path, f"{user}@{host}:{remote_path}"])
-
-        try:
-            from encre.pluginapi.process import (
-                hidden_subprocess_kwargs as _hidden,
+            kind = "Directory" if result.get("is_dir") else "File"
+            return (
+                f"{kind} downloaded: {result['user']}@{result['host']}:{result['remote_path']} -> "
+                f"{result['local_path']} ({result['bytes']} bytes)"
             )
 
-            proc = await asyncio.create_subprocess_exec(
-                *scp_args,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                **_hidden(),
+        if action == "ping":
+            result = await ssh_ping(host, timeout=timeout, **conn)
+            return f"SSH connection to {result['user']}@{result['host']}:{result['port']} OK"
+
+        if action == "script":
+            content = kwargs.get("content", "")
+            if not content:
+                return "Error: 'content' is required for script action."
+            result = await ssh_script(host, str(content), timeout=timeout, **conn)
+            return _dump({"exit_code": result["exit_code"], "output": result["output"].strip()})
+
+        if action == "ls":
+            result = await ssh_ls(
+                host,
+                str(kwargs.get("remote_path") or "."),
+                timeout=timeout,
+                **conn,
             )
-            try:
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
-            except TimeoutError:
-                proc.kill()
-                await proc.wait()
-                return "Error: SCP upload timed out after 120s"
-            if proc.returncode != 0:
-                err = decode_bytes(stderr) if stderr else ""
-                return f"SCP upload failed (exit {proc.returncode}): {err[:500]}"
-            return f"File uploaded: {local_path} -> {user}@{host}:{remote_path}"
-        except FileNotFoundError:
-            return "Error: scp (or sshpass) not found in PATH"
-        except Exception as e:
-            return f"Error during SCP upload: {e}"
+            return _dump(result)
 
-    # ── Download a remote file to the local filesystem via SCP ─────
-    # Same SCP argv shape as upload, but the ``user@host:path`` token is
-    # the source and the local path is the destination. When the caller
-    # omits ``local_path`` we fall back to the basename of the remote
-    # path so a single ``remote_path`` is enough to pull a file into the
-    # current working directory. This is convenient for agents that only
-    # know the remote filename.
-    elif action == "download":
-        remote_path = kwargs.get("remote_path", "")
-        local_path = kwargs.get("local_path", "")
-        if not remote_path:
-            return "Error: 'remote_path' is required for download."
-        if not local_path:
-            local_path = os.path.basename(remote_path)
+        if action == "stat":
+            remote_path = str(kwargs.get("remote_path") or "")
+            if not remote_path:
+                return "Error: 'remote_path' is required for stat action."
+            result = await ssh_stat(host, remote_path, timeout=timeout, **conn)
+            return _dump(result)
 
-        port = kwargs.get("port", 22)
-        user = kwargs.get("user", "root")
-        key_file = kwargs.get("key_file", "")
-        password = kwargs.get("password", "")
+        if action == "mkdir":
+            remote_path = str(kwargs.get("remote_path") or "")
+            if not remote_path:
+                return "Error: 'remote_path' is required for mkdir action."
+            result = await ssh_mkdir(host, remote_path, timeout=timeout, **conn)
+            return _dump(result)
 
-        scp_args = ["scp", "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=15"]
-        if port and port != 22:
-            scp_args.extend(["-P", str(port)])
-        if key_file:
-            scp_args.extend(["-i", key_file])
-
-        if password:
-            scp_args = ["sshpass", "-p", password, *scp_args]
-
-        scp_args.extend([f"{user}@{host}:{remote_path}", local_path])
-
-        try:
-            from encre.pluginapi.process import (
-                hidden_subprocess_kwargs as _hidden,
+        if action == "remove":
+            remote_path = str(kwargs.get("remote_path") or "")
+            if not remote_path:
+                return "Error: 'remote_path' is required for remove action."
+            result = await ssh_remove(
+                host,
+                remote_path,
+                recursive=bool(kwargs.get("recursive")),
+                timeout=timeout,
+                **conn,
             )
+            return _dump(result)
 
-            proc = await asyncio.create_subprocess_exec(
-                *scp_args,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                **_hidden(),
+        if action == "rename":
+            remote_path = str(kwargs.get("remote_path") or "")
+            new_path = str(kwargs.get("new_path") or "")
+            if not remote_path or not new_path:
+                return "Error: 'remote_path' and 'new_path' are required for rename action."
+            result = await ssh_rename(host, remote_path, new_path, timeout=timeout, **conn)
+            return _dump(result)
+
+        if action == "scan":
+            result = await ssh_scan(
+                host,
+                port=int(kwargs.get("port") or 22),
+                ports=str(kwargs.get("ports") or ""),
+                timeout=timeout,
+                concurrency=int(kwargs.get("concurrency") or 64),
+                max_hosts=int(kwargs.get("max_hosts") or 1024),
             )
-            try:
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
-            except TimeoutError:
-                proc.kill()
-                await proc.wait()
-                return "Error: SCP download timed out after 120s"
-            if proc.returncode != 0:
-                err = decode_bytes(stderr) if stderr else ""
-                return f"SCP download failed (exit {proc.returncode}): {err[:500]}"
-            local_abs = os.path.abspath(local_path)
-            return f"File downloaded: {user}@{host}:{remote_path} -> {local_abs}"
-        except FileNotFoundError:
-            return "Error: scp (or sshpass) not found in PATH"
-        except Exception as e:
-            return f"Error during SCP download: {e}"
+            return _dump(result)
 
-    # ── Test SSH connectivity ──────────────────────────────────────
-    # This is the only action flagged concurrency-safe on the tool
-    # object. It issues ``echo pong`` so the round-trip exercises the
-    # entire SSH handshake, auth, and command dispatch without touching
-    # any remote state. The 20 s timeout is shorter than the 15 s
-    # connect timeout plus a small buffer for the ``echo`` itself.
-    elif action == "ping":
-        args = [*_ssh_base_args(kwargs), "echo", "pong"]
-        try:
-            from encre.pluginapi.process import (
-                hidden_subprocess_kwargs as _hidden,
-            )
-
-            proc = await asyncio.create_subprocess_exec(
-                *args,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                **_hidden(),
-            )
-            try:
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=20)
-            except TimeoutError:
-                proc.kill()
-                await proc.wait()
-                return f"SSH connection to {host} timed out"
-            if proc.returncode == 0:
-                return f"SSH connection to {user}@{host}:{port} OK"
-            err = decode_bytes(stderr) if stderr else ""
-            return f"SSH connection to {host} failed (exit {proc.returncode}): {err[:300]}"
-        except FileNotFoundError:
-            return "Error: ssh not found in PATH"
-        except Exception as e:
-            return f"Error testing SSH connection: {e}"
-
-    # ── Upload a multi-line bash script and execute it remotely ────
-    # Multi-line scripts need two hops because a single ``ssh host "cmd"``
-    # call cannot preserve newlines without quoting gymnastics. The
-    # approach is:
-    #
-    #   1. Write the script to a local NamedTemporaryFile so the bytes
-    #      survive across async boundaries (the ``content.encode()``
-    #      stdin input in the cat step below reads from the string, but
-    #      the file also gives us a stable path for cleanup).
-    #   2. Push the script to a fixed remote path under ``/tmp`` via
-    #      ``ssh host "cat > path && chmod +x path"``, feeding the
-    #      content through stdin. The remote path is namespaced with
-    #      the local PID to avoid collisions when multiple agent runs
-    #      share a host.
-    #   3. Run ``bash path && rm -f path || (rm -f path; exit 1)`` —
-    #      the fallback ensures the remote temp file is deleted even
-    #      when bash exits non-zero, and propagates the original exit
-    #      status to the caller.
-    #
-    # The local temp file is always removed in a ``finally`` block
-    # regardless of outcome, and cleanup failures are swallowed because
-    # the caller cares about the remote result, not about a leftover
-    # file in the local ``$TMPDIR``.
-    elif action == "script":
-        content = kwargs.get("content", "")
-        if not content:
-            return "Error: 'content' is required for script action."
-        timeout = kwargs.get("timeout", 120)
-
-        with temp_file(mode="w", suffix=".sh", encoding="utf-8") as f:
-            f.write("#!/bin/bash\nset -e\n")
-            f.write(content)
-            f.flush()
-            script_path = f.name
-
-        try:
-            remote_path = f"/tmp/_encre_script_{os.getpid()}.sh"
-
-            from encre.pluginapi.process import (
-                hidden_subprocess_kwargs as _hidden,
-            )
-
-            cat_proc = await asyncio.create_subprocess_exec(
-                *_ssh_base_args(kwargs),
-                f"cat > {remote_path} && chmod +x {remote_path}",
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                **_hidden(),
-            )
-            _cat_stdout, _cat_stderr = await cat_proc.communicate(input=content.encode())
-
-            exec_proc = await asyncio.create_subprocess_exec(
-                *_ssh_base_args(kwargs),
-                f"bash {remote_path} && rm -f {remote_path} || (rm -f {remote_path}; exit 1)",
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                **_hidden(),
-            )
-            try:
-                stdout, stderr = await asyncio.wait_for(exec_proc.communicate(), timeout=timeout)
-            except TimeoutError:
-                exec_proc.kill()
-                await exec_proc.wait()
-                return f"Error: Remote script timed out after {timeout}s"
-            out = decode_bytes(stdout) if stdout else ""
-            if stderr:
-                err = decode_bytes(stderr)
-                if err:
-                    out += f"\n[stderr]\n{err}"
-            return json.dumps(
-                {
-                    "exit_code": exec_proc.returncode,
-                    "output": out.strip(),
-                },
-                indent=2,
-            )
-        finally:
-            with contextlib.suppress(OSError):
-                remove(script_path)
-
-    else:
-        return f"Error: Unknown action '{action}'. Available actions: exec, upload, download, ping, script."
+        return (
+            f"Error: Unknown action '{action}'. Available actions: exec, script, ping, "
+            "upload, download, ls, stat, mkdir, remove, rename, scan, hosts."
+        )
+    except SSHError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error during SSH {action}: {exc}"
 
 
 ssh_tool = build_tool(
     name="ssh",
     description=(
-        "Run commands, transfer files, or execute multi-line scripts on a remote host "
-        "via SSH/SCP using the system ssh and scp clients. "
-        "Use this for remote server operations: `exec` a single command, `upload`/"
-        "`download` files with SCP, `ping` to verify connectivity, or `script` to run "
-        "a multi-line bash script remotely. "
-        "Do NOT use this for interactive shells, port forwarding, or long-running "
-        "daemons; prefer a persistent session or dedicated tool. "
-        "Tips: prefer key-based auth via `key_file` over `password` (which requires "
-        "sshpass); tune `timeout` for slow commands. "
-        "Pitfalls: StrictHostKeyChecking is disabled and ConnectTimeout is 15s; large "
-        "SCP transfers may hit the 120s timeout."
+        "Run commands, execute scripts, transfer files/directories, manage remote paths "
+        "over SFTP, and discover SSH hosts using Encre Agent's built-in asyncssh transport. "
+        "Actions: `exec` run one command; `script` run a multi-line bash script; `ping` "
+        "verify connectivity/auth; `upload`/`download` transfer files or recursive "
+        "directories; `ls`/`stat`/`mkdir`/`remove`/`rename` manage remote paths; `scan` "
+        "probe a host, CIDR, IP range or comma-separated targets for SSH banners; `hosts` "
+        "list saved Encre profiles and local ~/.ssh/config aliases. "
+        "Host defaults, saved host profiles, timeouts and host-key verification come "
+        "from Settings -> SSH; `host` may be a hostname, IP, saved Encre profile alias, "
+        "or a local ~/.ssh/config Host alias (precedence: per-call > Encre profile > "
+        "~/.ssh/config > global defaults). "
+        "Do NOT use this for interactive shells, port forwarding, or long-running daemons. "
+        "Tips: prefer key-based auth via `key_file` over `password`; per-call arguments "
+        "override saved defaults and profiles."
     ),
     input_schema={
         "type": "object",
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["exec", "upload", "download", "ping", "script"],
-                "description": "SSH operation to perform: exec (run a remote command), upload (SCP local->remote), download (SCP remote->local), ping (test connectivity), or script (upload+run a bash script).",
+                "enum": [
+                    "exec",
+                    "script",
+                    "ping",
+                    "upload",
+                    "download",
+                    "ls",
+                    "stat",
+                    "mkdir",
+                    "remove",
+                    "rename",
+                    "scan",
+                    "hosts",
+                ],
+                "description": "SSH operation: exec, script, ping, upload, download, ls, stat, mkdir, remove, rename, scan, or hosts.",
             },
             "host": {
                 "type": "string",
-                "description": "Remote host as hostname, FQDN, or IP address.",
+                "description": "Remote host as hostname, FQDN, IP address, a saved Encre profile alias, or a local ~/.ssh/config Host alias. For scan, accepts a host, CIDR, IP range, or comma-separated targets. Not needed for hosts.",
             },
             "port": {
                 "type": "integer",
-                "description": "TCP port for the SSH service; defaults to 22.",
+                "description": "TCP port for SSH; overrides profile/config/settings default (22). For scan, default probe port when ports is absent.",
+            },
+            "ports": {
+                "type": "string",
+                "description": "Scan-only port list/ranges, e.g. '22' or '22,2222,8000-8010'.",
             },
             "user": {
                 "type": "string",
-                "description": "SSH login username; defaults to 'root' if omitted.",
+                "description": "SSH login username; overrides profile, ~/.ssh/config, and settings default.",
             },
             "key_file": {
                 "type": "string",
-                "description": "Path to a private key file passed via ssh -i; preferred over password auth.",
+                "description": "Path to a private key file; overrides profile/config/default key.",
             },
             "password": {
                 "type": "string",
-                "description": "SSH password; only used when sshpass is installed on the host system.",
+                "description": "SSH password; prefer key-based authentication when possible.",
+            },
+            "known_hosts_path": {
+                "type": "string",
+                "description": "Per-call known_hosts file path; overrides profile and settings.",
             },
             "command": {
                 "type": "string",
-                "description": "Shell command string to execute on the remote host (required for exec).",
+                "description": "Shell command string to execute remotely (exec).",
             },
             "local_path": {
                 "type": "string",
-                "description": "Local filesystem path of the file to upload or download target.",
+                "description": "Local file/directory to upload, or download destination.",
             },
             "remote_path": {
                 "type": "string",
-                "description": "Remote filesystem path of the upload destination or download source.",
+                "description": "Remote destination (upload, mkdir, rename source), source (download/stat), or path to remove/list.",
+            },
+            "new_path": {
+                "type": "string",
+                "description": "New remote path for rename.",
             },
             "content": {
                 "type": "string",
-                "description": "Bash script body to upload and execute remotely (required for script).",
+                "description": "Bash script body for script action.",
+            },
+            "recursive": {
+                "type": "boolean",
+                "description": "Allow recursive directory removal for remove; upload/download already recurse directories.",
+            },
+            "concurrency": {
+                "type": "integer",
+                "description": "Scan parallel probe limit (1-256, default 64).",
+            },
+            "max_hosts": {
+                "type": "integer",
+                "description": "Scan safety cap on expanded hosts (1-4096, default 1024).",
             },
             "timeout": {
                 "type": "integer",
-                "description": "Maximum runtime in seconds before killing the process; defaults to 60 (exec) or 120 (script).",
+                "description": "Maximum runtime or probe timeout in seconds.",
             },
         },
-        "required": ["action", "host"],
+        "required": ["action"],
     },
     execute=_ssh_execute,
     intents=["coding", "system", "general"],
-    is_concurrency_safe=lambda data: data.get("action") == "ping",
+    is_concurrency_safe=lambda data: data.get("action") in ("ping", "hosts", "scan", "ls", "stat"),
     is_destructive=True,
     category="infra",
     semantic_type="exec",

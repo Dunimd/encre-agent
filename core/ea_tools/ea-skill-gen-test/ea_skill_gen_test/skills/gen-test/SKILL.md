@@ -68,9 +68,13 @@ Match the test framework already used in the project. If none exists, use pytest
 
 ### Pairing with Other Tools
 - `file_read` - read the code under test before writing tests
-- `grep` - find existing test files to match conventions, and all call sites of the function being tested
+- `file_write` / `file_edit` - write the test file and update existing ones
+- `grep` / `glob` - find existing test files to match conventions, and all call sites of the function being tested
 - `test_run` - execute the generated tests; iterate until green
 - `lint_format` - keep generated tests consistent with project style
-- `refactor` - if gen-test finds the code untestable, hand to refactor to improve testability, then re-generate
-- `code-review` - review the generated tests for quality (behavior vs implementation coupling)
+- `refactor` skill - if gen-test finds the code untestable, improve testability, then re-generate
+- `code-review` skill - review the generated tests for quality (behavior vs implementation coupling)
+
+If `test_run` is unavailable or the suite cannot be executed here, say which tests were
+written but not executed — never claim a green run you did not observe.
 

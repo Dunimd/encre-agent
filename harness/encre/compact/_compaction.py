@@ -55,6 +55,7 @@ __all__ = [
     "_budget_fallback",
     "_build_compacted",
     "_build_post_compact_attachments",
+    "_fit_text_to_tokens",
     "_estimate_message_tokens",
     "_fit_messages_to_budget",
     "_generate_summary",
@@ -64,17 +65,19 @@ __all__ = [
     "_sanitize_tool_groups",
     "_segmented_rescue",
     "_validate_summary_sections",
+    "compact_summary_token_budget",
     "extract_user_requirements",
 ]
 
 
-COMPACT_MAX_OUTPUT_TOKENS = 16_384   # max tokens for the summary response
+COMPACT_MAX_OUTPUT_TOKENS = 16_384   # provider-side cap for the summary response
 #: Number of most recent image blocks kept as descriptive stubs instead of
 #: being collapsed to a bare ``[image]`` marker.
 ACTIVE_ARCHIVE_KEEP_IMAGES = 2
 
 
 from encre.compact._compaction_parts import (  # noqa: F401  (re-exported API)
+    COMPACT_SUMMARY_TARGET_TOKENS,
     POST_COMPACT_ATTACHMENT_MAX_FILES,
     POST_COMPACT_ATTACHMENT_PER_FILE_TOKENS,
     POST_COMPACT_ATTACHMENT_TOKEN_BUDGET,
@@ -83,8 +86,10 @@ from encre.compact._compaction_parts import (  # noqa: F401  (re-exported API)
     _budget_fallback,
     _build_compacted,
     _build_post_compact_attachments,
+    _fit_text_to_tokens,
     _keep_recent_for_window,
     _sanitize_tool_groups,
+    compact_summary_token_budget,
     extract_user_requirements,
 )
 
@@ -95,39 +100,31 @@ _COMPACT_PROMPT = """CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.
 - You already have all the context you need in the conversation above.
 - Tool calls will be REJECTED and will waste your only turn.
 
-Your task is to create a detailed summary of the conversation so far, paying close attention
-to the user's explicit requests and your previous actions. The reader of your summary cannot
-see the original messages, so the summary must be complete enough to resume the work.
+Your task is to extract the ESSENTIAL state so the work can resume in a fresh,
+much smaller context.  Be ruthless about compression: keep decisions, binding
+constraints, current task, changed files/symbols, open errors, and next step;
+drop repetition, old discussion, raw logs and large code dumps.
 
-Before writing the final summary, wrap your analysis in <analysis> tags:
-1. Walk the conversation chronologically. For each part identify the user's explicit requests
-   and intent, your approach, and the key decisions and technical concepts involved.
-2. Record the files, functions and code sections touched, quoting the important ones.
-3. Record every error and how it was fixed, plus any user feedback that asked for a different
-   approach.
-4. State precisely where the work stands at the end of the conversation.
-
-Then emit the summary inside <summary>...</summary> with these sections:
+Before writing the final summary, briefly plan (you may use <analysis> tags), then
+emit the summary inside <summary>...</summary> with these concise sections:
 
 1. Primary Request and Intent
 2. Key Technical Concepts
-3. Files and Code Sections
+3. Files and Code Sections (names/paths + one-line purpose, no large excerpts)
 4. Errors and Fixes
 5. Problem Solving
-6. All User Messages
+6. All User Messages (condensed: only still-binding instructions and latest
+   requests; NEVER quote the full history)
 7. Pending Tasks
-8. Current Work
+8. Current Work (short, exact state right before this summary)
 9. Optional Next Step
 
 Rules:
-- Be SPECIFIC: name files, functions, exact error messages, and link the important code.
-- "All User Messages" must list every message from the user (not tool results), quoted rather
-  than paraphrased. These carry the user's changing intent.
-- "Current Work" must describe exactly what was being worked on immediately before this
-  summary request, quoting the most recent messages verbatim.
-- "Optional Next Step" must follow directly from the most recent explicit request. If the task
-  was concluded, say so instead of inventing follow-up work.
-- Prioritise recent information over old information and keep the summary under 4000 words.
+- HARD LIMIT: the final <summary> must be under 1500 Chinese characters (or
+  ~800 English words).  Shorter is better when detail is not essential.
+- Be specific: file paths, function names, exact error messages, decisions.
+- Prioritise the most recent information; summarise earlier history in a few bullets.
+- Do not include raw tool outputs, full file contents, or every user message.
 """
 _ANALYSIS_BLOCK_RE = re.compile(r"<analysis>[\s\S]*?</analysis>", re.IGNORECASE)
 _SUMMARY_BLOCK_RE = re.compile(r"<summary>([\s\S]*?)</summary>", re.IGNORECASE)
@@ -325,6 +322,7 @@ async def _generate_summary(
     *,
     extra_instruction: str = "",
     enable_caching: bool = False,
+    max_tokens: int = COMPACT_MAX_OUTPUT_TOKENS,
 ) -> str | None:
     """Call the backend to produce a conversation summary.
 
@@ -362,7 +360,7 @@ async def _generate_summary(
         tools=None,        # NO tools during compact
         tool_choice="none",
         temperature=0.0,
-        max_tokens=COMPACT_MAX_OUTPUT_TOKENS,
+        max_tokens=max(512, min(COMPACT_MAX_OUTPUT_TOKENS, int(max_tokens))),
         stream=True,
         enable_caching=enable_caching,
     ):
@@ -397,6 +395,7 @@ async def _segmented_rescue(
     backend: Any,
     _failure_count: int = 0,
     max_segments: int = 3,
+    summary_budget: int = 0,
 ) -> list[dict[str, Any]] | None:
     """P1 circuit-breaker rescue: summarise in segments.
 
@@ -432,6 +431,8 @@ async def _segmented_rescue(
         max(2_000, _window - COMPACT_MAX_OUTPUT_TOKENS - 4_000)
         if _window > 0 else 0
     )
+    summary_budget = summary_budget or compact_summary_token_budget(_window)
+    seg_summary_tokens = max(512, summary_budget // max(1, min(len(boundaries) - 1, max_segments)))
     for seg_idx in range(len(boundaries) - 1):
         start = boundaries[seg_idx]
         end = boundaries[seg_idx + 1]
@@ -442,7 +443,9 @@ async def _segmented_rescue(
             seg_input = _prepare_compact_input(
                 segment, "", token_budget=_segment_budget,
             )
-            seg_summary = await _generate_summary(backend, seg_input)
+            seg_summary = await _generate_summary(
+                backend, seg_input, max_tokens=seg_summary_tokens,
+            )
             if seg_summary and len(seg_summary) >= 50:
                 segment_summaries.append(
                     f"### Segment {seg_idx + 1}\n{seg_summary.strip()}"
@@ -463,7 +466,16 @@ async def _segmented_rescue(
         "was split and summarised in segments.\n\n"
         + "\n\n".join(segment_summaries)
     )
-    return _build_compacted(messages, combined_summary, "", "", "")
+    combined_summary = _fit_text_to_tokens(combined_summary, summary_budget)
+    _tail_budget = int(_window * 0.16) if _window > 0 else 0
+    rescued = _build_compacted(
+        messages, combined_summary, "", "", "", tail_token_budget=_tail_budget,
+    )
+    if _window > 0 and count_message_tokens(rescued) > int(_window * 0.40):
+        rescued = _build_compacted(
+            messages, combined_summary, "", "", "", summary_only=True,
+        )
+    return rescued
 
 
 # ── P2 summary validation ────────────────────────────────────
@@ -544,6 +556,8 @@ _SUMMARY_SECTION_REMINDER = (
     "7. Pending Tasks\n"
     "8. Current Work\n"
     "9. Optional Next Step\n"
-    "Wrap the response in <summary>...</summary> tags.  Do NOT skip any section."
+    "Wrap the response in <summary>...</summary> tags.  Do NOT skip any section.  "
+    "Keep every section concise (total under 1500 Chinese characters / ~800 English "
+    "words); condense 'All User Messages' instead of quoting the whole history."
 )
 

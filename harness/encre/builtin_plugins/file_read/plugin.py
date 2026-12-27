@@ -38,6 +38,7 @@ class _FileReadPlugin(EncrePlugin):
         name="ea-tool-file-read",
         display_name="File Read",
         icon="file-text",
+        hidden=True,
         version="0.5.1",
         description="Built-in file read tool (ships with Encre Agent Harness).",
         author="Dunimd Team <dunimd@outlook.com>",

@@ -281,7 +281,14 @@ export function iconFor(name: string): string {
  */
 export function toolIconHtml(name: string, extraClass?: string): string {
   const icon = iconFor(name);
-  if (!icon) return "";
+  const source = toolSource(name) || "";
+  if (!icon) {
+    // A plugin tool must never render as a bare name: when neither its own
+    // declaration nor the manifest-derived catalog entry carries a glyph
+    // (catalog sync lag, older plugin package), fall back to the shared
+    // plugin default instead of returning empty markup.
+    return isPluginTool(name) ? pluginIconHtml(undefined, source, { extraClass }) : "";
+  }
   // Shared sub-agent mark: the same glyph the sub-agent panel uses, so a
   // sub-agent tool never wears a different icon than the agents it launches.
   if (icon === "subagent") return subagentGlyph();
@@ -289,7 +296,7 @@ export function toolIconHtml(name: string, extraClass?: string): string {
   if (slash > 0) {
     return pluginIconHtml(icon.slice(slash + 1), icon.slice(0, slash), { extraClass });
   }
-  return pluginIconHtml(icon, toolSource(name) || "", { extraClass });
+  return pluginIconHtml(icon, source, { extraClass });
 }
 
 /**

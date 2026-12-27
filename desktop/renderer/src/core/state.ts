@@ -34,8 +34,9 @@
 import { AppState, createEmptyState, createEmptySessionSnapshot, Message, ToolCallState, TelemetryData, UsageStatsData, TokenUsage, PlanItem, NotificationItem, AttachmentMeta, TimelineSegment, BranchMeta, SessionSnapshot, SearchFilter, defaultSearchFilter, SessionState, QueuedPrompt } from "./types.js";
 import { t } from "../features/i18n.js";
 import { isDemoMode, demoTaskName, demoWorkspaceName } from "../features/demo_mode.js";
-import { findSlashCommand } from "../ui/slash-commands.js";
-import { wireChipClose, removeChipWithSeparator, buildChip } from "../ui/chip.js";
+import { findSlashCommand, commandChipLabel } from "../ui/slash-commands.js";
+import { findSessionMode, modeChipLabel } from "../ui/session-modes.js";
+import { wireChipClose, removeChipWithSeparator, buildChip, insertChip, MODE_CHIP_SELECTOR, resourceChipSelectorForCommand } from "../ui/chip.js";
 import { buildTraySessionData, dedupeSessions } from "../chat/session-projection.js";
 import { reportUiFault } from "./ui_boundary.js";
 import {
@@ -45,6 +46,7 @@ import {
 } from "./scope.js";
 import { parseJson, parseJsonArray, tryParseJson } from "./json.js";
 import { markDataArrived } from "./data-load.js";
+import { stripToolResultEnvelopes } from "./tool_result_display.js";
 
 type Key = keyof AppState;
 type Listener = (changed: ReadonlySet<Key>) => void;
@@ -121,6 +123,14 @@ state.compactEvents = snapshot.compactEvents;
   // The spec card reads `state.spec` from the timeline; mirroring only
   // reviewCard would leave a stale spec floating over the new conversation.
   state.spec = snapshot.spec;
+  state.contextTokens = snapshot.contextTokens ?? state.contextTokens;
+  state.contextWindow = snapshot.contextWindow || state.contextWindow;
+  // Same-session refreshes (rollback/edit/branch_switched) must not blank the
+  // gauge while the follow-up context_usage frame is in flight: keep the
+  // live breakdown when the snapshot has none. Cross-session switches reset
+  // the live fields in setSessionId first, so the old session cannot leak.
+  state.contextUsageBreakdown = snapshot.contextUsageBreakdown
+    ?? (getSessionKey() === state.sessionId ? state.contextUsageBreakdown : null);
 }
 
 function syncSessionState(sessionId?: string): void {
@@ -273,16 +283,20 @@ export function setSessionId(id: string): void {
     // surfaces are left exactly where they are.
     swapSurfaceSession(oldSid, id, isSessionLive);
   }
+  const switching = id !== state.sessionId;
   state.sessionId = id;
   getOrCreateSessionSnapshot(id);
   setSurfaceSession(id);
-  // Reset session-scoped global fields so the sidebar canvas does not
-  // display stale data from a previously active session. The fields are
-  // repopulated by the next context_usage events. Per-session fields
-  // (telemetry, tokenUsage, ...) are restored by syncActiveSessionState().
-  state.contextTokens = 0;
-  state.contextWindow = 0;
-  state.contextUsageBreakdown = null;
+  if (switching) {
+    // Reset session-scoped global fields so the sidebar canvas does not
+    // display stale data from a previously active session. The fields are
+    // repopulated by the next context_usage events. Same-session refreshes
+    // (branch_switched / rollback) keep the live gauge until the fresh
+    // context_usage frame arrives.
+    state.contextTokens = 0;
+    state.contextWindow = 0;
+    state.contextUsageBreakdown = null;
+  }
   // Show the model this conversation used last time while the resume reply
   // is in flight. The backend remains authoritative — `session_ready` lands
   // moments later and overwrites this — but without the local restore the
@@ -425,7 +439,7 @@ function splitParallelTaskGroups(messages: Message[]): ParallelTaskGroup[] {
 }
 
 /**
- * Merges partial parallel-sub-agent snapshots without letting one task erase
+ * Merges partial concurrent sub-agent snapshots without letting one task erase
  * its siblings. Non-parallel calls keep the normal replace-on-update behavior.
  */
 export function mergeSubAgentMessages(existing: Message[] | undefined, incoming: Message[]): Message[] {
@@ -606,7 +620,7 @@ export function restoreMessages(rawMessages: Array<{ role: string; content: stri
     if (raw.role === "tool") {
       const target = findRestoredToolCall(raw as any, toolCallsById, latestAssistantWithToolCalls);
       if (target) {
-        const toolText = extractMessageText(raw.content);
+        const toolText = stripToolResultEnvelopes(extractMessageText(raw.content));
         target.result = toolText;
         target.isError = restoredToolError(raw as any, toolText);
         if (target.isError && !target.errorAt) target.errorAt = (raw as any).created_at || Date.now();
@@ -789,7 +803,7 @@ export function loadSessionMessages(
     if (raw.role === "tool") {
       const target = findRestoredToolCall(raw as any, toolCallsById, latestAssistantWithToolCalls);
       if (target) {
-        const toolText = extractMessageText(raw.content);
+        const toolText = stripToolResultEnvelopes(extractMessageText(raw.content));
         target.result = toolText;
         target.isError = restoredToolError(raw as any, toolText);
         if (target.isError && !target.errorAt) target.errorAt = (raw as any).created_at || Date.now();
@@ -1080,7 +1094,9 @@ export function loadSessionMessages(
   }
   snapshot.artifacts = [];
   snapshot.compactEvents = [];
-  snapshot.compactStartingEvents = [];
+  // Keep live compactStartingEvents across history reload: switching back to
+  // a session whose backend compaction is still running must keep showing
+  // "compressing"; completion/failure events clear the line.
   snapshot.retryNotice = null;
   if (totalInput > 0 || totalOutput > 0) {
     snapshot.tokenUsage = { input_tokens: totalInput, output_tokens: totalOutput, total_tokens: totalInput + totalOutput };
@@ -1684,13 +1700,22 @@ export function setSubAgentView(tc: import("./types.js").ToolCallState | null): 
   update({ subAgentView: tc });
 }
 
+type SubAgentBreadcrumbEntry = {
+  sessionId: string;
+  name: string;
+  toolCallId: string;
+  parentToolCallId: string | null;
+  /** Selected task within a multi-task agent run. */
+  taskIndex?: number;
+};
+
 /** Returns the current sub-agent breadcrumb trail. */
-export function getSubAgentBreadcrumb(): Array<{sessionId: string; name: string; toolCallId: string; parentToolCallId: string | null}> {
+export function getSubAgentBreadcrumb(): SubAgentBreadcrumbEntry[] {
   return state.subAgentBreadcrumb;
 }
 
 /** Pushes a sub-agent breadcrumb entry. */
-export function pushSubAgentBreadcrumb(entry: {sessionId: string; name: string; toolCallId: string; parentToolCallId: string | null}): void {
+export function pushSubAgentBreadcrumb(entry: SubAgentBreadcrumbEntry): void {
   const MAX_DEPTH = 4;
   // Dedupe: if a crumb with the same toolCallId already exists, replace it
   // rather than appending. This prevents the breadcrumb from accumulating
@@ -1709,7 +1734,7 @@ export function pushSubAgentBreadcrumb(entry: {sessionId: string; name: string; 
 }
 
 /** Pops the top sub-agent breadcrumb entry, or `null` if empty. */
-export function popSubAgentBreadcrumb(): {sessionId: string; name: string; toolCallId: string; parentToolCallId: string | null} | null {
+export function popSubAgentBreadcrumb(): SubAgentBreadcrumbEntry | null {
   if (state.subAgentBreadcrumb.length === 0) return null;
   const popped = state.subAgentBreadcrumb[state.subAgentBreadcrumb.length - 1];
   update({ subAgentBreadcrumb: state.subAgentBreadcrumb.slice(0, -1) });
@@ -1717,12 +1742,29 @@ export function popSubAgentBreadcrumb(): {sessionId: string; name: string; toolC
 }
 
 /** Clears the entire sub-agent breadcrumb trail. */
+/** Stable keys for per-view scroll memory (root session vs. sub-agent view). */
+export function rootScrollKey(sid: string): string {
+  return `root:${sid}`;
+}
+
+export function subScrollKey(sid: string, toolCallId: string): string {
+  return `sub:${sid}:${toolCallId}`;
+}
+
+export function viewScrollKey(st: any): string {
+  if (st.subAgentView) return subScrollKey(st.sessionId, st.subAgentView.id);
+  return rootScrollKey(st.sessionId);
+}
+
+/** Clears the entire sub-agent breadcrumb trail. */
 export function clearSubAgentBreadcrumb(): void {
   update({ subAgentBreadcrumb: [] });
 }
 
+/** Replaces the whole sub-agent breadcrumb trail. */
+
 /** Resets to a specific breadcrumb index, returning the popped entry. */
-export function resetToSubAgentBreadcrumbIndex(index: number): {sessionId: string; name: string; toolCallId: string; parentToolCallId: string | null} | null {
+export function resetToSubAgentBreadcrumbIndex(index: number): SubAgentBreadcrumbEntry | null {
   if (index < 0 || index >= state.subAgentBreadcrumb.length) return null;
   const target = state.subAgentBreadcrumb[index];
   // Truncate to [0..index] -- the user is now "at" stack[index], so the
@@ -1890,12 +1932,24 @@ export function setTokenUsage(data: TokenUsage, sessionId = state.sessionId): vo
  *  same message (local edit restore + the async ``rollback_checkout``
  *  broadcast), and blindly pushing would stack identical chips and make
  *  the next send carry the attachment more than once. */
-export function addAttachments(items: AttachmentMeta[]): void {
+/** Canonical identity for an attachment: the concrete file location, never
+ *  the display name.  Two different files both called `1.txt` stay distinct. */
+export function attachmentPathKey(path: string): string {
+  return (path || "").replace(/\\/g, "/").replace(/\/+/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
+export function addAttachments(items: AttachmentMeta[]): AttachmentMeta[] {
+  const added: AttachmentMeta[] = [];
+  const seen = new Set(state.attachments.map((a) => attachmentPathKey(a.path || "")));
   for (const item of items) {
-    if (item.path && state.attachments.some((a) => a.path === item.path)) continue;
+    const key = item.path ? attachmentPathKey(item.path) : "";
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
     state.attachments.push(item);
+    added.push(item);
   }
-  emit();
+  if (added.length > 0) emit();
+  return added;
 }
 
 /** Clears all attachments. */
@@ -1980,8 +2034,10 @@ export function addCompactStartingEvent(
   sessionId = state.sessionId,
 ): void {
   const snapshot = getOrCreateSessionSnapshot(sessionId);
+  // Only one compaction can be active per session.  Replacing instead of
+  // appending lets an optimistic local "compressing" line adopt the
+  // backend's notice id/anchor when the real compact_starting arrives.
   snapshot.compactStartingEvents = [
-    ...snapshot.compactStartingEvents,
     { timestamp: Date.now(), noticeId, anchorId },
   ];
   syncSessionState(sessionId);
@@ -2371,20 +2427,22 @@ export function restoreInputModeChip(mode: string): void {
   const input = document.getElementById("prompt-input") as HTMLElement | null;
   if (!input) return;
 
-  const old = input.querySelector(".mode-chip[data-mode]");
-  if (old) removeChipWithSeparator(old);
+  const modeDef = findSessionMode(mode);
+  const label = modeDef ? modeDef.title || modeChipLabel(mode) : modeChipLabel(mode);
+  const icon = modeDef ? (modeDef.icon || "") : "list-checks";
 
-  const cmd = findSlashCommand(mode);
-  const label = cmd ? cmd.title : mode;
-  // A plugin command with no declared icon gets no glyph; "list-checks" is
-  // only this app's own marker for a mode the command table does not know.
-  const icon = cmd ? (cmd.icon || "") : "list-checks";
-
-  const chip = buildChip({ className: "mode-chip", attrs: { "data-mode": mode }, icon, label });
-  // Draft-level close (removeInlineModeChip) — the restored chip is an
+  // Session-mode selection is still a slash command chip; data-session-mode
+  // only tells submit to send the mode payload and goal/spec mutual exclusion.
+  const chip = buildChip({
+    className: "command-chip",
+    attrs: { "data-command": modeDef?.id || mode, "data-session-mode": mode },
+    icon,
+    label,
+  });
+  // Draft-level close (removeInlineModeCommand) — the restored chip is an
   // editable draft; ending the persistent mode globally is the toolbar ×.
-  wireChipClose(chip, () => (window as any).__app?.removeInlineModeChip?.());
-  input.insertBefore(chip, input.firstChild);
+  wireChipClose(chip, () => (window as any).__app?.removeInlineModeCommand?.());
+  insertChip(input, chip, { placement: "mode", replaceSelector: MODE_CHIP_SELECTOR });
 
   if ((window as any).lucide) {
     (window as any).lucide.createIcons({ root: chip });
@@ -2407,18 +2465,26 @@ export function restoreInputCommandChip(name: string): void {
   const input = document.getElementById("prompt-input") as HTMLElement | null;
   if (!input) return;
 
-  const old = input.querySelector(".command-chip[data-command]");
-  if (old) removeChipWithSeparator(old);
+  const isResource = /^(skill|subagent|rule|connector|doc):/.test(name);
+  if (!isResource) {
+    const old = input.querySelector(".command-chip[data-command]");
+    if (old) removeChipWithSeparator(old);
+  }
 
-  const cmd = findSlashCommand(name);
-  const label = cmd ? cmd.title : name;
+  const app0 = (window as any).__app;
+  const cmd = findSlashCommand(name) || app0?.resolveCommandChipMeta?.(name);
+  const label = cmd ? commandChipLabel(cmd) : name;
   const icon = cmd ? (cmd.icon || "") : "wand-2";
 
   const chip = buildChip({ className: "command-chip", attrs: { "data-command": name }, icon, label });
   // Shared delegation — see ui/chip.ts for why the icon element cannot carry
   // the listener (lucide swaps it for an <svg>).
   wireChipClose(chip, () => (window as any).__app?.deactivateCommandChip?.());
-  input.insertBefore(chip, input.firstChild);
+  if (isResource) {
+    insertChip(input, chip, { placement: "caret", replaceSelector: resourceChipSelectorForCommand(name) });
+  } else {
+    input.insertBefore(chip, input.firstChild);
+  }
 
   if ((window as any).lucide) {
     (window as any).lucide.createIcons({ root: chip });
@@ -2428,7 +2494,7 @@ export function restoreInputCommandChip(name: string): void {
   const app = (window as any).__app;
   if (app) {
     app._activeCommand = { name, icon: cmd?.icon, title: cmd?.title };
-    app._currentChipMode = name;
+    app._currentModeCommand = name;
     app.updateChipState?.();
   }
 }
@@ -2842,26 +2908,26 @@ export function updateContextUsage(
   breakdown?: import("./types.js").ContextUsageBreakdown | null,
 ): void {
   if (!sessionId) return;
-  // Ignore events from non-active sessions so background sessions cannot
-  // overwrite the canvas panel currently shown in the sidebar.
-  if (sessionId !== state.sessionId) return;
-  // A zero-total frame with no breakdown is not a reset signal: a transient
-  // frame during run start/stop must never blank a known-good composition
-  // for the same session (only an explicit breakdown — including null —
-  // clears or replaces it).
+  // Store per-session so a background compaction's context_usage (arriving
+  // while another session is on screen) is not dropped; it is restored when
+  // switching back.  Only emit when this session is the active one.
+  const snapshot = getOrCreateSessionSnapshot(sessionId);
+  const knownBreakdown = snapshot.contextUsageBreakdown ?? state.contextUsageBreakdown;
   const incomingTotal = Number(tokens);
   if (!(Number.isFinite(incomingTotal) && incomingTotal > 0)
       && (breakdown === undefined || breakdown === null)
-      && (state.contextUsageBreakdown?.total_tokens ?? 0) > 0) {
+      && (knownBreakdown?.total_tokens ?? 0) > 0) {
     return;
   }
-  state.contextTokens = tokens;
-  state.contextWindow = window;
-  // `breakdown` arrives on some events only (mid-turn and post-rollback
-  // context_usage carry totals without composition). Missing field keeps the
-  // last known breakdown; only an explicit null clears it.
-  if (breakdown !== undefined) state.contextUsageBreakdown = breakdown ?? null;
-  emit();
+  snapshot.contextTokens = tokens;
+  snapshot.contextWindow = window;
+  if (breakdown !== undefined) snapshot.contextUsageBreakdown = breakdown ?? null;
+  if (sessionId === state.sessionId) {
+    state.contextTokens = tokens;
+    state.contextWindow = window;
+    if (breakdown !== undefined) state.contextUsageBreakdown = breakdown ?? null;
+    emit();
+  }
 }
 
 /** Sets the .gitignore content being viewed. */

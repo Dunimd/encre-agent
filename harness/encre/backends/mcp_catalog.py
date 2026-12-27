@@ -441,19 +441,10 @@ MCP_PROVIDERS: list[dict[str, Any]] = [
         "env_fields": {},
         "docs": "https://github.com/anthropics/anthropic-quickstarts/tree/main/mcp/hackernews",
     },
-    # ── Exa Search ──────────────────────────────────────────────────────
-    {
-        "id": "exa",
-        "label": "Exa (Web Search)",
-        "description": "Exa web search API -- neural search, content extraction, similar pages",
-        "config": {
-            "type": "stdio",
-            "command": "npx",
-            "args": ["-y", "mcp-exa"],
-        },
-        "env_fields": {"EXA_API_KEY": {"label": "Exa API Key", "secret": True}},
-        "docs": "https://github.com/exa-labs/exa-mcp-server",
-    },
+    # ── Exa Search is intentionally absent ──────────────────────────────
+    # Web search talks to Exa's hosted MCP endpoint inside the built-in
+    # ``web_search`` tool (``encre.search.manager.EncreSearchManager``).  It is
+    # an internal call, not an MCP server users install as a separate plugin.
     # ── Mem0 (memory layer) ─────────────────────────────────────────────
     {
         "id": "mem0",

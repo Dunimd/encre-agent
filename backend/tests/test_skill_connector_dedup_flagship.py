@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import sys
 from enum import Enum
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from encre.pluginapi.gateway import MessageEvent, SendResult
 from encre_agent.gateway.platforms.connector_common import (
     SMART_DENY_NOTICE,
     BasePlatformConnector,
@@ -33,17 +34,23 @@ from encre_agent.gateway.platforms.connector_common import (
     truncate_text_preview,
 )
 
+from encre.pluginapi.gateway import MessageEvent, SendResult
+
+EA_TOOLS_ROOT = Path(__file__).resolve().parents[2] / "core" / "ea_tools"
 CONNECTOR_ROOTS = {
-    "whatsapp": r"d:\encre\core\ea_tools\ea-connector-whatsapp",
-    "weixin": r"d:\encre\core\ea_tools\ea-connector-weixin",
-    "telegram": r"d:\encre\core\ea_tools\ea-connector-telegram",
-    "teams": r"d:\encre\core\ea_tools\ea-connector-teams",
-    "slack": r"d:\encre\core\ea_tools\ea-connector-slack",
-    "simplex": r"d:\encre\core\ea_tools\ea-connector-simplex",
-    "qqbot": r"d:\encre\core\ea_tools\ea-connector-qqbot",
-    "matrix": r"d:\encre\core\ea_tools\ea-connector-matrix",
-    "discord": r"d:\encre\core\ea_tools\ea-connector-discord",
-    "wecom": r"d:\encre\core\ea_tools\ea-connector-wecom",
+    name: str(EA_TOOLS_ROOT / f"ea-connector-{name}")
+    for name in (
+        "whatsapp",
+        "weixin",
+        "telegram",
+        "teams",
+        "slack",
+        "simplex",
+        "qqbot",
+        "matrix",
+        "discord",
+        "wecom",
+    )
 }
 
 ADAPTER_CLASS_NAMES = {
@@ -63,12 +70,53 @@ BATCH_PLATFORMS = ("whatsapp", "weixin", "telegram", "simplex", "matrix", "disco
 APPROVAL_PLATFORMS = ("telegram", "teams", "slack", "qqbot", "matrix", "discord")
 
 
-def _load_adapter_cls(monkeypatch: pytest.MonkeyPatch, name: str) -> type:
+def _try_load_adapter_cls(monkeypatch: pytest.MonkeyPatch, name: str) -> type | None:
+    """Load a connector adapter class, or return None when its optional IM SDK is absent.
+
+    Platform SDKs (teams/slack/qqbot/matrix/discord, etc.) are optional extras per
+    SPEC J.2 and are intentionally NOT installed in CI's minimal ``pip install -e ./core``
+    step.  Missing *third-party* modules skip; missing project modules
+    (``ea_connector_*`` / ``encre*``) always re-raise so real packaging bugs fail.
+    """
+    if not Path(CONNECTOR_ROOTS[name]).is_dir():
+        pytest.skip(f"connector source directory not present for {name}")
     monkeypatch.syspath_prepend(CONNECTOR_ROOTS[name])
+    importlib.invalidate_caches()
     pkg = f"ea_connector_{name}"
     sub = "whatsapp" if name == "whatsapp" else ("weixin" if name == "weixin" else "adapter")
-    mod = importlib.import_module(f"{pkg}.{sub}")
+    try:
+        mod = importlib.import_module(f"{pkg}.{sub}")
+    except ModuleNotFoundError as exc:
+        missing = exc.name or ""
+        if not missing or missing.startswith(("ea_connector", "encre")):
+            raise
+        return None
     return getattr(mod, ADAPTER_CLASS_NAMES[name])
+
+
+def _adapter_sdk_missing(cls: type) -> bool:
+    """True when the adapter module caught a missing optional SDK.
+
+    Adapters keep a real, importable class when their optional SDK is absent
+    (so inheritance checks still work) but expose ``*_AVAILABLE = False``;
+    behavior tests that exercise SDK-backed UI helpers must skip those.
+    """
+    mod = importlib.import_module(cls.__module__)
+    pkg = sys.modules.get(cls.__module__.split(".")[0])
+    for candidate in (mod, pkg):
+        if candidate is None:
+            continue
+        for attr, value in vars(candidate).items():
+            if attr.endswith("_AVAILABLE") and isinstance(value, bool) and not value:
+                return True
+    return False
+
+
+def _load_adapter_cls(monkeypatch: pytest.MonkeyPatch, name: str) -> type:
+    cls = _try_load_adapter_cls(monkeypatch, name)
+    if cls is None:
+        pytest.skip(f"optional platform SDK for connector '{name}' is not installed")
+    return cls
 
 
 class _TestPlatform(str, Enum):
@@ -96,12 +144,16 @@ def _make_event(text: str, chat_type: str = "group") -> MessageEvent:
 
 
 def test_all_connectors_inherit_common_mixin_and_batch_converged(monkeypatch: pytest.MonkeyPatch):
-    for name in CONNECTOR_ROOTS:
-        cls = _load_adapter_cls(monkeypatch, name)
+    loaded = {name: cls for name in CONNECTOR_ROOTS if (cls := _try_load_adapter_cls(monkeypatch, name)) is not None}
+    # Non-vacuous in minimal CI too: base-only connectors must always be importable.
+    for base_only in ("whatsapp", "weixin", "simplex", "wecom"):
+        assert base_only in loaded, f"base connector {base_only} failed to import in minimal env"
+    for name, cls in loaded.items():
         assert issubclass(cls, BasePlatformConnector), name
 
-    for name in BATCH_PLATFORMS:
-        cls = _load_adapter_cls(monkeypatch, name)
+    batch_loaded = [name for name in BATCH_PLATFORMS if name in loaded]
+    for name in batch_loaded:
+        cls = loaded[name]
         assert "_enqueue_text_event" not in cls.__dict__, name
         assert "_text_batch_key" not in cls.__dict__, name
         assert cls._enqueue_text_event is BasePlatformConnector._enqueue_text_event
@@ -179,8 +231,12 @@ def test_converged_batch_enqueue_behavior(monkeypatch: pytest.MonkeyPatch, name:
 def test_approval_choices_and_ui_counts(monkeypatch: pytest.MonkeyPatch, allow_permanent: bool, smart_denied: bool, expected: list[str]):
     assert approval_choices(allow_permanent, smart_denied) == expected
 
+    tested = 0
     for name in ("telegram", "teams", "slack"):
-        cls = _load_adapter_cls(monkeypatch, name)
+        cls = _try_load_adapter_cls(monkeypatch, name)
+        if cls is None or _adapter_sdk_missing(cls):
+            continue
+        tested += 1
         inst = cls.__new__(cls)
         captured: dict[str, Any] = {}
 
@@ -238,6 +294,8 @@ def test_approval_choices_and_ui_counts(monkeypatch: pytest.MonkeyPatch, allow_p
             buttons = action_block["elements"]
             assert len(buttons) == len(expected)
             assert ("style" in buttons[0]) is (expected[0] == "once")
+    if tested == 0:
+        pytest.skip("none of the approval card connectors' optional SDKs are installed")
 
 
 def test_approval_truncation_and_code_fence_helpers():
@@ -281,7 +339,9 @@ def test_markdown_pack_and_interaction_helpers():
 
 def test_allowlist_and_dm_policy_on_connectors(monkeypatch: pytest.MonkeyPatch):
     for name in ("weixin", "qqbot", "wecom"):
-        cls = _load_adapter_cls(monkeypatch, name)
+        cls = _try_load_adapter_cls(monkeypatch, name)
+        if cls is None:
+            continue
         assert "enforces_own_access_policy" not in cls.__dict__
         assert cls.enforces_own_access_policy.fget is BasePlatformConnector.enforces_own_access_policy.fget
 
@@ -299,7 +359,7 @@ def test_allowlist_and_dm_policy_on_connectors(monkeypatch: pytest.MonkeyPatch):
                 assert inst._is_dm_intake_allowed("   ") is (name == "weixin")
 
 
-def test_apply_yaml_env_fields_modes_and_precedence():
+def test_apply_yaml_env_fields_modes_and_precedence(monkeypatch: pytest.MonkeyPatch):
     env: dict[str, str] = {"MYBOOL": "preset"}
     specs = (
         ("b", "MYBOOL", "bool"),
@@ -318,15 +378,20 @@ def test_apply_yaml_env_fields_modes_and_precedence():
     assert env["MYRAW"] == "keepCase"
     assert env["MYNUM"] == "50"
 
-    # Real adapter _apply_yaml_config delegates to shared helper.
+    # Real adapter _apply_yaml_config delegates to shared helper (whichever connectors
+    # have their optional SDKs installed; path setup uses CONNECTOR_ROOTS, never sys.modules luck).
+    tested = 0
     for name in ("whatsapp", "slack", "matrix", "telegram", "discord"):
-        import importlib
-
-        pkg = f"ea_connector_{name}"
-        sub = "whatsapp" if name == "whatsapp" else "adapter"
-        mod = importlib.import_module(f"{pkg}.{sub}")
+        monkeypatch.syspath_prepend(CONNECTOR_ROOTS[name])
+        cls = _try_load_adapter_cls(monkeypatch, name)
+        if cls is None:
+            continue
+        mod = importlib.import_module(cls.__module__)
         # All 5 adapters still expose _apply_yaml_config(yaml_cfg, platform_cfg).
         assert callable(mod._apply_yaml_config)
+        tested += 1
+    if tested == 0:
+        pytest.skip("none of the yaml connectors are importable")
 
 
 def test_backoff_and_reconnect_helpers(monkeypatch: pytest.MonkeyPatch):

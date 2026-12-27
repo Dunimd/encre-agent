@@ -72,7 +72,7 @@ Encre Agent Plugins 是给 Encre Agent 装上双手的包集合。把包目录�
 |:------|:------|:------|
 | `ea-tool-*` | 47 | 一个或多个可调用工具（`provides_tools`） |
 | `ea-skill-*` | 185 | 技能说明（`provides_skills`） |
-| `ea-connector-*` | 24 | 一个聊天平台适配器（`provides_gateways`） |
+| `ea-connector-*` | 24 | 一个聊天平台适配器（IM 连接器子类型，`provides_connectors`） |
 | **合计** | **256** | |
 
 每个包都独立：自己的 `pyproject.toml`、自己的 `README.md`、自己的入口点、自己的签名。
@@ -120,7 +120,7 @@ class _WebFetchPlugin(EncrePlugin):
     )
 ```
 
-`PluginManifest` 承载身份（`name`、`version`、`display_name`、`icon`、`author`、`license`、`homepage`、`tags`）、来源（`source`、`tier`、`dependencies`、`engines`）、激活（`activation_events`、`permissions`）以及插件贡献了什么（`provides_tools`、`provides_skills`、`provides_gateways`、`provides_hooks`、`provides_backends`、`provides_context`、`provides_ui`、`provides_memory`、`provides_mcp`、`provides_agent`）。
+`PluginManifest` 承载身份（`name`、`version`、`display_name`、`icon`、`author`、`license`、`homepage`、`tags`）、来源（`source`、`tier`、`dependencies`、`engines`）、激活（`activation_events`、`permissions`）以及插件贡献了什么（`provides_tools`、`provides_skills`、`provides_connectors`、`provides_hooks`、`provides_backends`、`provides_context`、`provides_ui`、`provides_memory`、`provides_agent`、`provides_rules`）。`provides_connectors` 是统一连接器声明面，每一项统一为 `{"kind": "im"|"mcp", "name": ...}`。
 
 `pyproject.toml` 里的 `[tool.ea]` 对应打包侧元数据，工具链在导入任何代码之前就读它：
 
@@ -184,7 +184,7 @@ tier = "system-default"
 | `ea-tool-env-manager` | system-default | `env_manager` |
 | `ea-tool-generate-image` | system-default | `edit_image`、`generate_image`、`image_variation` |
 | `ea-tool-git-tool` | system-default | `git` |
-| `ea-tool-github` | system-default | `github` |
+| `ea-tool-github` | system-default | `gh` CLI（`github` 技能） |
 | `ea-tool-glob` | system-default | `glob` |
 | `ea-tool-grep` | system-default | `grep` |
 | `ea-tool-hash-crypto` | system-default | `hash_crypto` |
@@ -211,7 +211,6 @@ tier = "system-default"
 | `ea-tool-todo` | system-default | `todo` |
 | `ea-tool-translation` | system-default | `translation` |
 | `ea-tool-web-fetch` | system-default | `web_fetch` |
-| `ea-tool-workflow` | system-default | `workflow` |
 
 #### 🎯 185 个技能包
 
@@ -252,7 +251,7 @@ tier = "system-default"
 | `ea-connector-sms` | 短信 |
 | `ea-connector-webhook` | Webhook |
 
-连接器声明 `provides_gateways=["<平台>"]` 并申请 `gateways:register` 权限。激活时它把适配器规格发布到 `context.gateway_adapters.register`，网关运行器再把它接进平台注册表。
+IM 连接器声明 `provides_connectors=[connector_entry(ConnectorKind.IM, "<平台>")]` 并申请统一的 `connectors:register` 权限。激活时它把适配器规格发布到 `context.gateway_adapters.register`，网关运行器再把它接进平台注册表。MCP 连接器同样使用 `provides_connectors` 和 `ConnectorKind.MCP`，权限 token 同为 `connectors:register`，但运行时配置仍保持 MCP 子类型。
 
 #### 🏷️ 层级
 
@@ -344,7 +343,7 @@ pip install ./ea-tool-web-fetch
 
 **问：连接器与工具有什么区别？**
 
-答：连接器用 `provides_gateways` 贡献平台适配器，并需要 `gateways:register` 权限。工具用 `provides_tools` 贡献可调用工具。
+答：连接器用 `provides_connectors` 声明连接器描述项（子类型为 `im` 或 `mcp`），并需要统一的 `connectors:register` 权限。工具用 `provides_tools` 贡献可调用工具。
 
 **问：能发私有插件集吗？**
 

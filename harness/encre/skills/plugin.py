@@ -26,7 +26,13 @@ from pathlib import Path
 from typing import Any
 
 from encre.plugins.manifest import load_manifest_skills
-from encre.plugins.types import EncrePlugin, PluginManifest, PluginSource
+from encre.plugins.types import (
+    EncrePlugin,
+    PLUGIN_PACKAGE_PREFIXES,
+    PluginManifest,
+    PluginSource,
+    plugin_kind_for_name,
+)
 from encre.skills.registry import (
     load_skill_definition,
     parse_yaml_frontmatter,
@@ -65,6 +71,7 @@ class SkillPlugin(EncrePlugin):
     category: str = ""
     version: str = "0.5.1"
     author: str = "Dunimd Team <dunimd@outlook.com>"
+    co_authors: list[str] = []
     license: str = "Apache-2.0"
     homepage: str = "https://github.com/mf2023/Encre"
     source: PluginSource = PluginSource.BUNDLED
@@ -72,7 +79,23 @@ class SkillPlugin(EncrePlugin):
     dependencies: list[str] = []
     engines: dict[str, str] = {"encre": ">=0.5"}
     activation_events: list[str] = []
-    permissions: list[str] = []
+    #: Skill packages contribute through the ``skills`` surface, which the
+    #: host gates on ``skills:register`` like every other contribution.
+    permissions: list[str] = ["skills:register"]
+    #: Environment provisioning (see :mod:`encre.plugins.bootstrap`):
+    #: required executables, downloadable artifacts, environment-init steps,
+    #: custom CLI version probes and child-process environment variables.
+    requires_bins: list[str] = []
+    binaries: list[dict[str, Any]] = []
+    bootstrap: list[dict[str, Any]] = []
+    bin_probes: dict[str, Any] = {}
+    env: dict[str, str] = {}
+    #: Declarative login/credential contract (see :mod:`encre.plugins.auth`).
+    auth: dict[str, Any] = {}
+    #: Declarative resource grants declared by the package (engine payload,
+    #: see :class:`PluginManifest.resources`). A CLI-backed tool declares the
+    #: real capabilities of its external binary here.
+    resources: dict[str, Any] = {}
 
     #: Explicit overrides; ``None`` means derive from ``name``/``category``.
     skill_name: str = ""
@@ -89,12 +112,26 @@ class SkillPlugin(EncrePlugin):
 
     @classmethod
     def build_manifest(cls) -> PluginManifest:
-        """Build a :class:`PluginManifest` from declarative class attributes."""
-        skill_name = cls.skill_name or cls.name.removeprefix("ea-skill-")
-        tags = (
-            list(cls.tags)
-            if cls.tags is not None
-            else ["system-default", "skill"] + ([cls.category] if cls.category else [])
+        """Build a :class:`PluginManifest` from declarative class attributes.
+
+        The kind encoded by the package prefix (``ea-skill-*``, ``ea-tool-*``
+        or any other canonical prefix) drives the default tag and the
+        description, so a skill-carrying tool package never advertises itself
+        as a pure skill.
+        """
+        bare_name = next(
+            (cls.name[len(prefix):] for prefix in PLUGIN_PACKAGE_PREFIXES if cls.name.startswith(prefix)),
+            cls.name,
+        )
+        kind = plugin_kind_for_name(cls.name)
+        kind_label = kind.value if kind is not None else "skill"
+        skill_name = cls.skill_name or bare_name
+        tags = list(
+            dict.fromkeys(
+                ["system-default", kind_label]
+                + ([cls.category] if cls.category else [])
+                + (list(cls.tags) if cls.tags is not None else [])
+            )
         )
         provides = list(cls.provides_skills) if cls.provides_skills is not None else [skill_name]
         return PluginManifest(
@@ -102,8 +139,9 @@ class SkillPlugin(EncrePlugin):
             display_name=cls.display_name,
             icon=cls.icon,
             version=cls.version,
-            description=cls.description or f"EA (Encre Agent) system-default skill: {skill_name}.",
+            description=cls.description or f"EA (Encre Agent) system-default {kind_label}: {skill_name}.",
             author=cls.author,
+            co_authors=list(cls.co_authors),
             license=cls.license,
             homepage=cls.homepage,
             source=cls.source,
@@ -114,6 +152,13 @@ class SkillPlugin(EncrePlugin):
             provides_skills=provides,
             activation_events=list(cls.activation_events),
             permissions=list(cls.permissions),
+            requires_bins=list(cls.requires_bins),
+            binaries=[dict(item) for item in cls.binaries],
+            bootstrap=[dict(item) for item in cls.bootstrap],
+            bin_probes=dict(cls.bin_probes),
+            env=dict(cls.env),
+            auth=dict(cls.auth),
+            resources=dict(cls.resources),
         )
 
     def __init__(self, manifest: PluginManifest | None = None) -> None:
@@ -209,7 +254,14 @@ class SkillPlugin(EncrePlugin):
             manifest_skills = load_manifest_skills(self.manifest) if self.manifest.pkg_dir else []
             skills = list(manifest_skills or [])
         if not skills:
-            fallback_default = self.manifest.name.removeprefix("ea-skill-")
+            fallback_default = next(
+                (
+                    self.manifest.name[len(prefix):]
+                    for prefix in PLUGIN_PACKAGE_PREFIXES
+                    if self.manifest.name.startswith(prefix)
+                ),
+                self.manifest.name,
+            )
             for path in self.iter_skill_files():
                 rel_fallback = (
                     path.parent.name if path.parent.name != "skills" else fallback_default

@@ -131,7 +131,7 @@ Encre Agent 是一个 AI Agent 平台。你说出想要的结果，它会规划�
 | **网络与浏览器** | `web-fetch`、`browser`、`github`、`rest-client` |
 | **数据** | `database`、`spreadsheet`、`json-tool`、`hash-crypto` |
 | **文档与媒体** | `document`、`pdf`、`presentation`、`image`、`media`、`media-api`、`generate-image`、`chart`、`diagram`、`qr-code` |
-| **开发辅助** | `lsp`、`notebook`、`git-tool`、`skill`、`workflow`、`task`、`todo`、`cron`、`question`、`info`、`notify`、`agent`、`cloud-storage`、`device`、`computer-use`、`email`、`translation`、`platform-api` |
+| **开发辅助** | `lsp`、`notebook`、`git-tool`、`skill`、`task`、`todo`、`cron`、`question`、`info`、`notify`、`agent`、`cloud-storage`、`device`、`computer-use`、`email`、`translation`、`platform-api` |
 
 Harness 内另有 8 个工具包（`file_read`、`file_write`、`file_edit`、`terminal`、`web_search`、`memory`、`manage`、`plugin_api`）和 2 个循环控制工具。
 

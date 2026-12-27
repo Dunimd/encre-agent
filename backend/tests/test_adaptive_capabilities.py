@@ -301,7 +301,7 @@ class _Discovery:
         self.tool_set_name = ""
         self._payload = payload
 
-    def get_active_tools_payload(self, _session_id, fmt="openai", profile=None):
+    def get_active_tools_payload(self, fmt="openai", profile=None):
         """Return the stored payload, narrowed by the model profile if given.
 
         Mirrors the real discovery semantics: visibility filtering happens
@@ -483,6 +483,10 @@ class _Harness(PhaseModelMixin):
         self.goal_mode_active = False
         self._streaming_tool_results: dict = {}
         self._cancelled = lambda: False
+
+    def drain_background_notices(self):
+        """No background sub-agent notices in this lightweight harness."""
+        return []
 
     def _resolve_slot_budget(self) -> int:
         """Return a fixed slot budget so budget math stays deterministic."""

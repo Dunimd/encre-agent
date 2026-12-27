@@ -75,14 +75,16 @@ function optionContentHtml(o: Pick<DropdownOption, "label" | "icon" | "hint">): 
  *   pipeline and only swaps the trigger surface via this variant, so every
  *   use of the fork renders the exact same classes and structure instead of a
  *   caller patching a rendered trigger or styling its container.
+ * - `ribbon` — compact toolbar variant for the Office ribbon (same markup,
+ *   binding, placement and glass menu; only the trigger is sized down).
  */
-export type DropdownVariant = "default" | "input-selector";
+export type DropdownVariant = "default" | "input-selector" | "ribbon";
 
 /** The trigger's class list for a variant — single source for the variant hook. */
 function triggerClass(variant: DropdownVariant): string {
-  return variant === "input-selector"
-    ? "settings-dropdown-trigger input-selector"
-    : "settings-dropdown-trigger";
+  if (variant === "input-selector") return "settings-dropdown-trigger input-selector";
+  if (variant === "ribbon") return "settings-dropdown-trigger ribbon";
+  return "settings-dropdown-trigger";
 }
 
 export function renderDropdownImpl(this: any, id: string, options: DropdownOption[], currentId: string, onChange: (val: string) => void, data?: Record<string, string>, variant: DropdownVariant = "default"): string {
@@ -171,6 +173,10 @@ function paintBand(el: HTMLElement): { left: number; right: number; top: number;
   let right = window.innerWidth;
   let top = 0;
   let bottom = window.innerHeight;
+  // A viewport-fixed menu paints outside every scroll container (the Office
+  // ribbon uses this so its toolbars can keep horizontal scrolling without
+  // clipping the menus): the window is the true band.
+  if (getComputedStyle(el).position === "fixed") return { left, right, top, bottom };
   let node: HTMLElement | null = el.parentElement;
   while (node && node !== document.documentElement) {
     const cs = getComputedStyle(node);

@@ -56,11 +56,19 @@ pub fn is_sensitive_env_key(key: &str) -> bool {
 /// Build the sanitised child-process environment.
 ///
 /// The parent's environment is copied with every sensitive variable removed,
-/// then *extra* entries (plugin factory target, PYTHONPATH, ...) are applied
-/// last and unconditionally — they are host-generated, never user secrets.
-pub fn plugin_sandbox_prepare_env(extra: HashMap<String, String>) -> HashMap<String, String> {
+/// except variables explicitly whitelisted by the plugin's effective
+/// ``resource/environment`` grant (*allow*).  *extra* entries (plugin factory
+/// target, PYTHONPATH, ...) are applied last and unconditionally — they are
+/// host-generated, never user secrets.
+pub fn plugin_sandbox_prepare_env(
+    extra: HashMap<String, String>,
+    allow: &[String],
+) -> HashMap<String, String> {
     let mut env: HashMap<String, String> = std::env::vars()
-        .filter(|(key, _)| !is_sensitive_env_key(key))
+        .filter(|(key, _)| {
+            !is_sensitive_env_key(key)
+                || allow.iter().any(|allowed| allowed.eq_ignore_ascii_case(key))
+        })
         .collect();
     for (key, value) in extra {
         env.insert(key, value);

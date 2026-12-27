@@ -1,11 +1,10 @@
 ---
 name: travel-trains
 description: "Train and rail search guidance - find train tickets, schedules, fares, passes via official and aggregator sites."
-aliases:
 aliases: [trains, railway, rail-pass]
+when_to_use: The user asks about train schedules, fares, rail passes, or China 12306 bookings.
 argument_hint: "[train search request: origin, destination, date]"
 user_invocable: true
-hidden: true
 ---
 
 ## Train Search Guidance
@@ -44,14 +43,15 @@ You are helping the user find and compare train travel: **{{args}}**
 
 ### Search Workflow
 1. **Confirm params** -> origin station, destination station, date, ticket class (seat/sleeper/2nd-class/1st-class), passenger count. For China, confirm whether the user has a 12306 account (booking requires real-name ID).
-2. **Search the right source** -> China: `web_search` `12306 <Departure> <> <>` (12306 <origin> to <destination> <date>) then `web_fetch`. Europe: Trainline or the national carrier. Japan: Hyperdia/Jorudan.
+2. **Search the right source** -> China: `web_search` `12306 <origin> to <destination> <date> train tickets`, then `web_fetch` the official/aggregator page. Europe: Trainline or the national carrier. Japan: Hyperdia/Jorudan.
 3. **Parse the results** -> train number, depart/arrive station + time, duration, stops, fare + class, seat availability. Present as a table.
 4. **Compare classes** -> high-speed (G/D trains in China, Shinkansen, TGV) vs conventional (K/T/Z in China); state the time-price tradeoff.
 5. **Rail pass evaluation** -> if multi-city travel, compute whether a pass beats point-to-point: roughly compare pass-per-day cost vs typical point-to-point fare for the planned legs.
 
 ### Rendering
-- `info` tool `display: base` -> a table of train options (number / depart-arrive / duration / stops / fare / class) plus a recommendation.
+- `info` tool with `display: "base"` and a self-contained HTML `content` (inline CSS, no external scripts or fetches) -> a table of train options (number / depart-arrive / duration / stops / fare / class) plus a recommendation. Pass a short `title` for the card heading.
 - For rail-pass decisions, a card comparing "pass total cost" vs "sum of point-to-point fares".
+- If no web tool result is available, say so and ask for the stations/date — never invent schedules, fares, or seat availability.
 
 ### Best Practices
 - Always specify station names fully - many cities have multiple stations (Beijing has Beijing South / Beijing West / Beijing North; London has many terminals)

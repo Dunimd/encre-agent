@@ -23,9 +23,9 @@
 console.log("[perf] app.js eval start epoch=" + Date.now());
 
 import { connect, send, sendRetry, sendSwitchBranch, sendRollback, abortConnect } from "./core/ws.js";
-import { appendChipWithCaret, moveChipToFront, removeChipWithSeparator, wireChipClose, isChipSeparator, buildChip, ensureChipSeparator, chipLeadingSentinel, ensureChipSentinels } from "./ui/chip.js";
-import { mcpMarkHtml } from "./ui/icons.js";
-import { lucideIcon, modelFormRow, subagentGlyph, isCustomIcon } from "./ui/primitives.js";
+import { removeChipWithSeparator, wireChipClose, isChipSeparator, buildChip, ensureChipSeparator, chipLeadingSentinel, ensureChipSentinels, rememberComposerCaret, rememberedComposerRange, insertChip, pruneChipSeparators, MODE_CHIP_SELECTOR, resourceChipSelectorForCommand, pruneResourceChips, pruneExclusiveChips, chipCaretNeighbors, restoreComposerCaretAfterClose } from "./ui/chip.js";
+import { COMPOSER_CLIPBOARD_MIME, COMPOSER_CHIP_SELECTOR, serializeComposerSelection, parseComposerClipboard, type ComposerClipboardSegment, type ClipboardChipRecord } from "./ui/composer-clipboard.js";
+import { CONNECTOR_ICON, lucideIcon, modelFormRow, subagentGlyph, isCustomIcon, emptyState, emptyCenter, emptyTitle, loadingCenter } from "./ui/primitives.js";
 import { handleEvent, init as streamInit, onAutomationShowResult, setRequestedSessionId, onAutomationStreamEvent, refreshAllData, pullBootData, holdNonCriticalPlanes, releaseNonCriticalPlanes, sessionsArrived } from "./core/stream.js";
 import { installUiErrorBoundaries, reportUiFault } from "./core/ui_boundary.js";
 import { initMotionPolicy, noteMotionLoad, playEnterAnim } from "./core/motion.js";
@@ -66,6 +66,7 @@ import {
   getUnreadCount,
   openRoutedLink,
   removeAttachment,
+  attachmentPathKey,
   addSystemMessage,
 } from "./core/state.js";
 import { Chat, formatAgentLabel, getAgentName } from "./chat/chat.js";
@@ -81,7 +82,7 @@ import { Tools } from "./features/tools.js";
 import { dispatchBrowserShortcut } from "./features/browser.js";
 import { Settings, type PanelId } from "./settings/settings.js";
 import { resolveLocalAccount } from "./settings/account.js";
-import { Files, getFileIcon, getFolderIcon, attachPlaceholder, buildAttachChip } from "./features/files.js";
+import { Files, getFileIcon, getFolderIcon, sortDirectoryEntries, fetchDirectoryEntries, attachPlaceholder, buildAttachChip } from "./features/files.js";
 import { terminalIconDataUri } from "./ui/icons.js";
 import { Session, showRenameDialogForSession } from "./session/session.js";
 import { ViewManager } from "./ui/viewmanager.js";
@@ -103,11 +104,12 @@ import { applyTabTooltip } from "./ui/tab-tooltip.js";
 import { lookupShortcut, augmentTitle, formatShortcut, platformLabel } from "./ui/shortcut-display.js";
 import { scopeAllows } from "./ui/keybind-scope.js";
 import type { Message } from "./core/types.js";
-import { SLASH_COMMANDS, matchingSlashCommands, parseSlashInput, type SlashCommand } from "./ui/slash-commands.js";
-import { pluginProviderReady, pluginProvides, PLUGIN_STATES_CHANGED } from "./core/plugin_info.js";
+import { SLASH_COMMANDS, matchingSlashCommands, parseSlashInput, commandChipLabel, type SlashCommand } from "./ui/slash-commands.js";
+import { SESSION_MODES, findSessionMode, parseSessionModeInput, modeChipLabel } from "./ui/session-modes.js";
+import { pluginContributionReady, pluginAgentsCatalog, pluginSkillsCatalog, PLUGIN_STATES_CHANGED } from "./core/plugin_info.js";
 import { FLOAT_MARGIN, showAnchoredDropdown, showContextMenu, renderContextMenuItems, clearContextTargets } from "./ui/context-menu.js";
 import { pluginMenuSpecs } from "./features/plugin_contributions.js";
-import { initDocks, registerDock, registerDockSource, resetDocks, refreshDocks, getActiveDockMode, startModeTicker, setConfirmedMode, type ModeRunState } from "./features/pending-dock.js";
+import { initDocks, registerDock, registerDockSource, resetDocks, refreshDocks, setDockOpen, getActiveDockMode, startModeTicker, setConfirmedMode, type ModeRunState } from "./features/pending-dock.js";
 import type { SlashDriveConfig } from "./core/types.js";
 import { escapeHtml } from "./core/text.js";
 import { hideAnimated, showAnimated, hideViewAnimated, showViewAnimated, removeAnimated } from "./ui/animate.js";
@@ -160,9 +162,8 @@ class App {
     return document.getElementById("summary-panel") as HTMLElement;
   }
   private userToggledSidebar = false;
-  private skipNextInput = false;
   private _slashActive = false;
-  private _currentChipMode = "";
+  private _currentModeCommand = "";
   private _persistentMode = "";
   private _summaryDoneCollapsed: boolean | null = null;
   /** Session id the summary panel content currently belongs to. */
@@ -172,6 +173,13 @@ class App {
   private _summaryCtxDetail = false;
   /** Per-group collapsed state for summary reference groups. */
   private _refCollapsedState: Map<string, boolean> = new Map();
+  /** Workspace attachment browser state (workspace-mode "+" → Add attachment):
+   *  root = active workspace path, dir = directory currently listed. */
+  private _attachRoot = "";
+  private _attachDir = "";
+  private _attachSeq = 0;
+  /** Active progressive directory stream id (see listDirectoryStream). */
+  private _attachStreamId = "";
   /** Active slash *command* (distinct from a mode).  Mirrors the backend
    *  ``session.metadata["active_command"]`` slot: a sticky prompt injection
    *  that stays across turns until cleared.  ``null`` = no command active. */
@@ -313,6 +321,11 @@ class App {
     (window as any).__encreOpenSettings = (panel?: string) => {
       this.settings.open();
       if (panel) this.settings.switchPanel(panel as Parameters<Settings["switchPanel"]>[0]);
+    };
+    // Plugin detail pages hand off to one MCP server's configuration editor.
+    (window as any).__encreOpenMcpServer = (name: string) => {
+      this.settings.open();
+      this.settings.openMcpServerConfig(name);
     };
     this.tools = new Tools();
 this.settings = new Settings();
@@ -483,8 +496,9 @@ this.settings = new Settings();
   /** Open Settings at a given destination. Most callers pass a plain
    *  `PanelId`; the `"<panel>-<surface>"` form (currently `assist-browser`)
    *  drills into one auxiliary-surface card inside the Assist panel, where the
-   *  standalone Browser settings page now lives. */
-  private openSettingsPanel(panel?: string): void {
+   *  standalone Browser settings page now lives. Connector destinations may
+   *  also pass the initial IM/MCP sub-view. */
+  private openSettingsPanel(panel?: string, connectorMode?: "im" | "mcp"): void {
     // The ESD must never render the full settings UI itself: its child-mode
     // shell hides #main-content, so the panels open in a broken surface.  Any
     // request arriving here from a child window is routed to the MAIN window
@@ -501,13 +515,16 @@ this.settings = new Settings();
       this.settings.openAssistSurface(panel.slice(assistPrefix.length) as "terminal" | "editor" | "review" | "browser");
       return;
     }
+    if (panel === "gateway" && (connectorMode === "im" || connectorMode === "mcp")) {
+      this.settings.setConnectorMode(connectorMode);
+    }
     this.settings.switchPanel(panel as PanelId);
   }
 
   private initDeferred(): void {
     // Module initialization (deferred to reduce constructor time)
     window.addEventListener("open-settings-panel", ((e: CustomEvent) => {
-      this.openSettingsPanel(e.detail?.panel);
+      this.openSettingsPanel(e.detail?.panel, e.detail?.connectorMode);
     }) as EventListener);
     if (window.electronAPI) {
       window.electronAPI.onChildEvent("open-settings-panel", (panel: string) => {
@@ -625,6 +642,9 @@ this.settings = new Settings();
     // "Continue" on an interrupted turn: send the resume prompt as the user would.
     this.chat.onResume = () => this.resumeInterrupted();
     (window as any).__sessionInner = this.sessionInner;
+    (window as any).__openOrchestrationSidebar = (toolCallId?: string) => {
+      this.sessionInner.openOrchestrationTab(toolCallId);
+    };
     (window as any).__workspaceMgr = this.workspaceManager;
 
     // ESD boot: the tab strip belongs on the title row (ESD · tabs · window
@@ -1004,25 +1024,23 @@ this.settings = new Settings();
     applyI18n();
     window.addEventListener("slash-commands-updated", () => {
       this.renderSlashDropdown();
-      const chipMode = this._currentChipMode;
+      const chipMode = this._currentModeCommand;
       if (chipMode) {
-        const cmd = SLASH_COMMANDS.find(c => c.id === chipMode);
-        if (cmd) {
-          const chip = this.input.querySelector('.mode-chip[data-mode]') as HTMLElement | null;
-          if (chip) {
-            const iconEl = chip.querySelector('.chip-icon') as HTMLElement | null;
-            const labelEl = chip.querySelector('span:not(.chip-icon)') as HTMLElement | null;
-            const iconName = this.resolveIcon(cmd.icon);
-            if (iconEl) {
-              if (isCustomIcon(iconName)) {
-                iconEl.outerHTML = lucideIcon(iconName, "chip-icon", "width:12px;height:12px;");
-              } else {
-                iconEl.setAttribute('data-lucide', cmd.icon);
-              }
+        const cmd = findSessionMode(chipMode);
+        const chip = this.input.querySelector('.command-chip[data-session-mode]') as HTMLElement | null;
+        if (chip) {
+          const iconEl = chip.querySelector('.chip-icon') as HTMLElement | null;
+          const labelEl = chip.querySelector('span:not(.chip-icon)') as HTMLElement | null;
+          const iconName = this.resolveIcon(cmd ? cmd.icon : chipMode);
+          if (iconEl && cmd) {
+            if (isCustomIcon(iconName)) {
+              iconEl.outerHTML = lucideIcon(iconName, "chip-icon", "width:12px;height:12px;");
+            } else {
+              iconEl.setAttribute('data-lucide', cmd.icon);
             }
-            if (labelEl) labelEl.textContent = cmd.title;
-            if ((window as any).lucide) (window as any).lucide.createIcons({ root: chip });
           }
+          if (labelEl) labelEl.textContent = cmd ? commandChipLabel(cmd) : chipMode;
+          if ((window as any).lucide) (window as any).lucide.createIcons({ root: chip });
         }
       }
       this.chat.render();
@@ -1429,11 +1447,20 @@ this.settings = new Settings();
     this.btnStop.addEventListener("click", () => this.cancel());
 
     this.input.addEventListener("keydown", (e) => {
+      // ArrowUp/ArrowDown move the single highlighted row in the open More
+      // panel before anything else (history recall only runs when no panel
+      // is open).
+      if (!e.isComposing && (e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (this.moveMentionActive(e.key === "ArrowDown" ? 1 : -1)) {
+          e.preventDefault();
+          return;
+        }
+      }
       // ArrowUp/ArrowDown recall sent-message history when the composer is
       // empty (no text, no chips). With content present the arrows keep
       // their native multiline caret-navigation role.
       if (!e.isComposing && (e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const composerEmpty = !this.getPlainText().trim() && !this.hasModeChip() && !this.hasCommandChip();
+        const composerEmpty = !this.getPlainText().trim() && !this.hasModeCommandChip() && !this.hasCommandChip();
         if (composerEmpty) {
           const action = e.key === "ArrowUp" ? this._keybindActions["history_prev"] : this._keybindActions["history_next"];
           if (action) {
@@ -1453,37 +1480,69 @@ this.settings = new Settings();
         e.preventDefault();
         const text = this.getPlainText();
 
-        // Check slash command match (e.g. /goal →activate mode).  Runs
-        // regardless of active chips —mode and command are independent
-        // channels and may combine in one submit.
+        // Session-mode slash triggers are parsed by the mode layer first; the
+        // command registry never contains Goal/Spec.
+        const parsedMode = parseSessionModeInput(text);
+        if (parsedMode) {
+          this.activateSessionMode(parsedMode.mode.id, parsedMode.rest);
+          return;
+        }
+        // Resource triggers (skills:, subagents:, rules:, /skill, /skills ...)
+        // take precedence over built-in slash commands: they open the matching
+        // More sub-page instead of turning into a command chip.
+        const resTrigger = this.parseResourceTrigger(text);
+        if (resTrigger) {
+          if (resTrigger.kind === "attach") {
+            const rst = getState();
+            if (rst.workspaceMode === "workspace") {
+              this.openResourceTriggerPage("attach", resTrigger.query);
+              return;
+            }
+            this.clearTypedMentionDraft();
+            void this.files.promptForAttachments();
+            return;
+          }
+          // Exact resource name (or the only filtered match) becomes a chip;
+          // otherwise keep the filtered More page open instead of sending.
+          this.selectTypedResource(resTrigger.kind, resTrigger.query);
+          return;
+        }
+        // An exact typed slash command (including trailing arguments) always
+        // wins; internal spaces in the command token make it invalid.
         const parsed = parseSlashInput(text);
         if (parsed) {
           this.activateSlashCommand(parsed.command, parsed.rest);
           return;
         }
 
-        // If slash menu is active, check for matched command first
+        // Any highlighted row in the open More panel is the current selection:
+        // Enter commits it whether the panel was opened by typing `/`, by the
+        // "+" button, or by a resource / slash sub-page.
+        const activeRow = this.activeMentionRow();
+        if (activeRow && this.commitMentionRow(activeRow, text)) return;
+
+        // A resource sub-page reached by clicking More: live-filter it with
+        // what the user types and let Enter commit the highlighted row.
+        const openResPage = this.currentMoreResourcePage();
+        if (openResPage && openResPage.kind !== "attach") {
+          if (this.selectTypedResource(openResPage.kind, text)) return;
+        }
+
+        // If slash menu is active but nothing could be committed, close it
+        // instead of silently activating an unrelated highlighted row.
         if (this._slashActive) {
-          const dd = document.getElementById("mention-dropdown");
-          const bm = document.getElementById("btn-mention");
-          const matched = dd?.querySelector(".mention-match") as HTMLElement | null;
-          if (matched) {
-            const action = matched.getAttribute("data-action");
-            const cmd = SLASH_COMMANDS.find(c => c.id === action || c.name === action);
-            if (cmd) {
-              const m = text.match(/^\/[^\s]+\s+([\s\S]*)$/);
-              this.activateSlashCommand(cmd, m ? m[1] : undefined);
-              return;
-            }
-          }
-          hideAnimated(dd);
-          bm?.classList.remove("active");
+          this.setMorePanelOpen(false);
           this._slashActive = false;
           this.updatePlaceholder();
           this.resizeInput();
           this.updateSendButton();
           return;
         }
+
+        // A typed `/...` token that matched no mode, resource or command is an
+        // invalid slash invocation (e.g. `/go al` with a space inside the
+        // command name): never fall through and submit it as plain text.
+        if (/^\s*\//.test(text)) return;
 
         this.submit();
       }
@@ -1495,10 +1554,7 @@ this.settings = new Settings();
         if (this._slashActive) {
           this._slashActive = false;
           this.input.innerHTML = "";
-          const dd = document.getElementById("mention-dropdown");
-          const bm = document.getElementById("btn-mention");
-          hideAnimated(dd);
-          bm?.classList.remove("active");
+          this.setMorePanelOpen(false);
           this.updatePlaceholder();
           this.resizeInput();
           this.updateSendButton();
@@ -1509,6 +1565,69 @@ this.settings = new Settings();
     });
 
     const FAKE_SELECTOR = '[contenteditable="false"]';
+
+    // A click inside a non-editable chip can leave a collapsed caret parked
+    // inside the chip label; only a click that really lands in a text cell
+    // around chips is allowed to keep its native caret.
+    let pointerDownInComposer = false;
+
+    const settleCollapsedCaret = (sel: Selection | null): void => {
+      if (document.activeElement !== this.input) return;
+      if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
+      const range = sel.getRangeAt(0);
+      const sc = range.startContainer;
+      const inInput = sc === this.input || this.input.contains(sc);
+      if (!inInput) return;
+      const off = range.startOffset;
+      let fixed: Range | null = null;
+      if (sc === this.input) {
+        // Element offset: no text cell under the caret, Chromium would paint
+        // it flush on the chip border.  Park it in the nearest text cell.
+        const kids = this.input.childNodes;
+        const next = kids[off] ?? null;
+        const prev = kids[off - 1] ?? null;
+        const isChip = (n: Node | null | undefined) =>
+          !!n && n.nodeType === Node.ELEMENT_NODE &&
+          !!(n as Element).matches?.(FAKE_SELECTOR);
+        if (isChip(next)) {
+          const sep = chipLeadingSentinel(next as Element);
+          fixed = document.createRange();
+          fixed.setStart(sep, 0);
+        } else if (isChip(prev)) {
+          ensureChipSeparator(prev as Element);
+          const sep = (prev as Element).nextSibling as Text;
+          fixed = document.createRange();
+          fixed.setStart(sep, Math.min(1, (sep.textContent || "").length));
+        }
+      } else if (sc.nodeType === Node.TEXT_NODE) {
+        const parent = sc.parentElement;
+        if (parent && parent.matches?.(FAKE_SELECTOR)) {
+          // Caret parked INSIDE a chip (atomic selection): move past it.
+          ensureChipSeparator(parent);
+          const sep = parent.nextSibling as Text;
+          fixed = document.createRange();
+          fixed.setStart(sep, Math.min(1, (sep.textContent || "").length));
+        } else if (isChipSeparator(sc) && off === 0) {
+          let prev = sc.previousSibling;
+          while (prev && prev.nodeType === Node.TEXT_NODE && (prev.textContent || "").replace(/\u200B/g, "") === "") {
+            prev = prev.previousSibling;
+          }
+          if (prev && prev.nodeType === Node.ELEMENT_NODE && (prev as Element).matches?.(FAKE_SELECTOR)) {
+            // Caret at the very start of the separator sits flush on the chip's
+            // right border; enforce the chip's right exclusivity by moving it
+            // after the separator character.
+            fixed = document.createRange();
+            fixed.setStart(sc, (sc.textContent || "").length);
+          }
+        }
+      }
+      if (fixed) {
+        fixed.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(fixed);
+      }
+    };
+
     this.input.addEventListener("focus", () => {
       const sel = window.getSelection();
       if (!sel || !sel.rangeCount) return;
@@ -1540,6 +1659,7 @@ this.settings = new Settings();
     // Normalise the resolved position into the adjacent text offset.
     this.input.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
+      pointerDownInComposer = true;
       const doc = document as Document & {
         caretRangeFromPoint?: (x: number, y: number) => Range | null;
       };
@@ -1583,6 +1703,12 @@ this.settings = new Settings();
       if (document.activeElement === this.input) e.preventDefault();
     });
 
+    window.addEventListener("mouseup", () => {
+      if (!pointerDownInComposer) return;
+      pointerDownInComposer = false;
+      settleCollapsedCaret(window.getSelection());
+    });
+
     // Caret guard: only the two DEGENERATE caret positions are forbidden —
     // an element offset directly on a chip boundary (no text cell there) and
     // a caret parked inside a chip.  Text-node cells around chips are freely
@@ -1595,58 +1721,13 @@ this.settings = new Settings();
     this.input.addEventListener("compositionend", () => { composing = false; });
     document.addEventListener("selectionchange", () => {
       if (composing) return;
-      if (document.activeElement !== this.input) return;
-      const sel = window.getSelection();
-      if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
-      const range = sel.getRangeAt(0);
-      const sc = range.startContainer;
-      const inInput = sc === this.input || this.input.contains(sc);
-      if (!inInput) return;
-      const off = range.startOffset;
-      let fixed: Range | null = null;
-      if (sc === this.input) {
-        // Element offset: no text cell under the caret, Chromium would paint
-        // it flush on the chip border.  Park it in the nearest text cell.
-        const kids = this.input.childNodes;
-        const next = kids[off] ?? null;
-        const prev = kids[off - 1] ?? null;
-        const isChip = (n: Node | null | undefined) =>
-          !!n && n.nodeType === Node.ELEMENT_NODE &&
-          !!(n as Element).matches?.(FAKE_SELECTOR);
-        if (isChip(next)) {
-          const sep = chipLeadingSentinel(next as Element);
-          fixed = document.createRange();
-          fixed.setStart(sep, 0);
-        } else if (isChip(prev)) {
-          ensureChipSeparator(prev as Element);
-          const sep = (prev as Element).nextSibling as Text;
-          fixed = document.createRange();
-          fixed.setStart(sep, Math.min(1, (sep.textContent || "").length));
-        }
-      } else if (sc.nodeType === Node.TEXT_NODE) {
-        const parent = sc.parentElement;
-        if (parent && parent.matches?.(FAKE_SELECTOR)) {
-          // Caret parked INSIDE a chip (atomic selection): move past it.
-          ensureChipSeparator(parent);
-          const sep = parent.nextSibling as Text;
-          fixed = document.createRange();
-          fixed.setStart(sep, Math.min(1, (sep.textContent || "").length));
-        }
-      }
-      if (fixed) {
-        fixed.collapse(true);
-        sel.removeAllRanges();
-        sel.addRange(fixed);
-      }
+      const selNow = window.getSelection();
+      rememberComposerCaret(this.input);
+      settleCollapsedCaret(selNow);
     });
 
     this.input.addEventListener("input", () => {
-      if (this.skipNextInput) {
-        this.skipNextInput = false;
-        return;
-      }
-      this.detectSlashCommand();
-      this.handleManualSlashCommand();
+      this.detectResourceTrigger();
       this.repairChips();
       this.updateChipState();
       this.resizeInput();
@@ -1671,7 +1752,7 @@ this.settings = new Settings();
     //      the remaining plain text is deleted natively in one step.
     // Everything else (normal characters, prose spaces, word deletions that
     // stop inside text) stays a native deletion.
-    const CHIP_SELECTOR = ".mode-chip, .command-chip";
+    const CHIP_SELECTOR = ".command-chip, .mode-chip, [data-attach]";
     this.input.addEventListener("beforeinput", (e) => {
       const inputType = (e as InputEvent).inputType;
       if ((e as InputEvent).isComposing) return;
@@ -1715,35 +1796,63 @@ this.settings = new Settings();
       }
 
       const { startContainer, startOffset } = sel.getRangeAt(0);
-      if (isBackward) {
-        // Which node does Backspace consume?  Inside a text node with
-        // offset > 0 it consumes the character before the offset —only the
-        // separator (single-space node consumed at offset 1) counts as a
-        // chip boundary; any other character is a normal deletion.
-        let prev: Node | null;
-        if (startContainer.nodeType === Node.TEXT_NODE) {
-          if (startOffset === 0) prev = startContainer.previousSibling;
-          else if (startOffset === 1 && isChipSeparator(startContainer)) prev = startContainer.previousSibling;
-          else return;
-        } else {
-          if (startOffset === 0) return; // start of the composer
-          prev = startContainer.childNodes[startOffset - 1];
+      // Zero-width sentinels bracket every chip.  They are caret cells, not
+      // user content, so boundary resolution must skip them; otherwise
+      // Backspace on the sentinel only deletes the invisible sentinel and the
+      // chip itself can never be removed with the keyboard.
+      const ZW_RE = /\u200B/g;
+      const stripSentinel = (v: string | null | undefined): string => (v || "").replace(ZW_RE, "");
+      const skipSentinel = (node: Node | null, dir: "prev" | "next"): Node | null => {
+        let cur = node;
+        while (cur && cur.nodeType === Node.TEXT_NODE && stripSentinel(cur.textContent) === "") {
+          cur = dir === "prev" ? cur.previousSibling : cur.nextSibling;
         }
-        const chip = chipFor(prev)
-          ?? (prev && isChipSeparator(prev) ? chipFor(prev.previousSibling) : null);
-        if (!chip) return;
+        return cur;
+      };
+      const siblingAcross = (node: Node, dir: "prev" | "next"): Node | null =>
+        skipSentinel(dir === "prev" ? node.previousSibling : node.nextSibling, dir);
+      const separatorChip = (node: Node | null): Element | null =>
+        node && isChipSeparator(node) ? chipFor(siblingAcross(node, "prev")) : null;
+
+      if (isBackward) {
+        // Resolve what Backspace consumes before the caret.  Only a chip
+        // itself, its zero-width sentinel, or its single-space separator take
+        // the chip-removal path; ordinary text stays native.
+        let target: Element | null = null;
+        if (startContainer.nodeType === Node.TEXT_NODE) {
+          const beforePlain = stripSentinel((startContainer.textContent || "").slice(0, startOffset));
+          if (beforePlain.length > 0) {
+            // Caret sits after the chip separator space (possibly preceded by
+            // its sentinel): remove chip + separator together.
+            if (beforePlain === " ") target = separatorChip(startContainer);
+          } else {
+            target = chipFor(siblingAcross(startContainer, "prev"));
+          }
+        } else {
+          let prev: Node | null = startContainer.childNodes[startOffset - 1] ?? null;
+          prev = skipSentinel(prev, "prev");
+          target = chipFor(prev) ?? separatorChip(prev);
+        }
+        if (!target) return;
         e.preventDefault();
-        this.removeChipThroughClosePath(chip);
+        this.removeChipThroughClosePath(target);
       } else {
-        // Delete with the caret directly before a chip: the chip and its
-        // trailing separator are removed atomically.
-        const next = startContainer.nodeType === Node.TEXT_NODE
-          ? startContainer.nextSibling
-          : (startContainer as Element).childNodes[startOffset] ?? null;
-        const chip = chipFor(next);
-        if (!chip) return;
+        // Delete with the caret directly before a chip: remove the chip and
+        // its trailing separator atomically.
+        let target: Element | null = null;
+        if (startContainer.nodeType === Node.TEXT_NODE) {
+          const afterPlain = stripSentinel((startContainer.textContent || "").slice(startOffset));
+          if (afterPlain.length === 0) {
+            target = chipFor(siblingAcross(startContainer, "next"));
+          }
+        } else {
+          let next: Node | null = startContainer.childNodes[startOffset] ?? null;
+          next = skipSentinel(next, "next");
+          target = chipFor(next);
+        }
+        if (!target) return;
         e.preventDefault();
-        this.removeChipThroughClosePath(chip);
+        this.removeChipThroughClosePath(target);
       }
     });
 
@@ -1751,8 +1860,16 @@ this.settings = new Settings();
     this.inputExpandBtn.addEventListener("click", () => this.toggleInputExpand());
 
     // Strip all formatting on paste so the composer always contains plain text.
+    // An in-app copied selection carries the structured chip payload and is
+    // rebuilt through the same chip pipeline instead.
     this.input.addEventListener("paste", (e) => {
       e.preventDefault();
+      const rawChips = e.clipboardData?.getData(COMPOSER_CLIPBOARD_MIME) ?? "";
+      const segments = parseComposerClipboard(rawChips);
+      if (segments) {
+        this.pasteComposerSegments(segments);
+        return;
+      }
       const text = e.clipboardData?.getData("text/plain") ?? "";
       if (!text) return;
       document.execCommand("insertText", false, text);
@@ -1760,17 +1877,20 @@ this.settings = new Settings();
       // text is fully committed to layout; resizeInput re-measures on rAF.
       this.resizeInput();
     });
+    this.input.addEventListener("copy", (e) => this.handleComposerCopy(e, false));
+    this.input.addEventListener("cut", (e) => this.handleComposerCopy(e, true));
 
-    // Watch for mode-chip removal so we can clean up state when user deletes it
+    // Watch for session-mode command-chip removal so we can clean up state when
+    // the user deletes the goal/spec command chip.
     const chipObserver = new MutationObserver(() => {
-      const mode = this.getCurrentMode();
-      if (this._currentChipMode && !mode) {
-        this._currentChipMode = "";
+      const mode = this.getSessionMode();
+      if (this._currentModeCommand && !mode) {
+        this._currentModeCommand = "";
         this.updateChipState();
         this.updatePlaceholder();
         this.updateSendButton();
       } else if (mode) {
-        this._currentChipMode = mode;
+        this._currentModeCommand = mode;
       }
     });
     chipObserver.observe(this.input, { childList: true, subtree: true });
@@ -1812,71 +1932,527 @@ this.settings = new Settings();
     // there is no toolbar chip.)
   }
 
-  private detectSlashCommand(): void {
-    const text = this.getPlainText();
-    const mentionDropdown = document.getElementById("mention-dropdown");
-    const btnMention = document.getElementById("btn-mention");
-    if (!mentionDropdown || !btnMention) return;
+  private _resourceTriggerActive = false;
+  /** True only while More was opened by clicking the "+" button (not by a
+   *  typed slash trigger).  Typing ordinary text with no slash must close a
+   *  slash-triggered panel, while the manually opened More stays put. */
+  private _moreManualOpen = false;
 
-    const mainPage = mentionDropdown.querySelector('[data-page="main"]');
-    const slashPage = mentionDropdown.querySelector('[data-page="slash"]');
+  /** Resource name -> More main-page row aliases. The canonical keys are
+   *  plural (`skills`, `subagents`, `connectors`, `rules`, `library`,
+   *  `attach`); singular `skill` is intentionally not an alias. */
+  private static readonly MORE_RESOURCE_KEYS: Record<string, string[]> = {
+    skills: ["skills"],
+    agents: ["agents", "subagents"],
+    connectors: ["connectors"],
+    rules: ["rules"],
+    library: ["library", "lib", "docs"],
+    attach: ["attach", "files"],
+  };
 
-    // Clear all match highlights
-    mentionDropdown.querySelectorAll(".mention-match").forEach(el => el.classList.remove("mention-match"));
+  /** Maps a resource kind to the canonical typed trigger prefix shown in the
+   *  composer once its More sub-page is opened. */
+  private resourceTriggerName(kind: string): string {
+    const page = this.resourcePageName(kind);
+    return page === "agents" ? "subagents" : page;
+  }
 
-    // Open the slash menu on "/" regardless of active chips —a mode chip
-    // must not block picking a slash command (they are independent channels).
-    if (text.startsWith("/")) {
-      // Re-render slash dropdown to pick up any custom commands that
-      // arrived after initial render (e.g. via slash-commands-updated).
-      this.renderSlashDropdown();
-      if (mentionDropdown.classList.contains("hidden")) {
-        showAnimated(mentionDropdown);
-        this.ownEphemeral(mentionDropdown);
-        btnMention.classList.add("active");
+  /** The resource sub-page currently visible in the open More panel. */
+  private currentMoreResourcePage(): { page: HTMLElement; kind: string } | null {
+    const panel = document.getElementById("mention-dropdown");
+    if (!panel || panel.classList.contains("hidden")) return null;
+    const page = panel.querySelector<HTMLElement>(".mention-page:not(.hidden)");
+    const dp = page?.getAttribute("data-page") || "";
+    if (!page || !dp.startsWith("res-")) return null;
+    const name = dp.slice(4);
+    const kind =
+      name === "skills" ? "skill"
+      : name === "agents" ? "subagent"
+      : name === "connectors" ? "connector"
+      : name === "rules" ? "rule"
+      : name === "library" ? "doc"
+      : name === "attach" ? "attach"
+      : "";
+    return kind ? { page, kind } : null;
+  }
+
+  /** Replaces the leading typed `/token` with the resource prefix while
+   *  preserving any chips and leaving the caret right after the colon. */
+  private rewriteLeadingSlashTrigger(replacement: string): void {
+    const walker = document.createTreeWalker(this.input, NodeFilter.SHOW_TEXT, {
+      acceptNode: (node) => {
+        const parent = (node as Text).parentElement;
+        return parent?.closest?.('[contenteditable="false"]')
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    const nodes: Text[] = [];
+    let full = "";
+    let n: Node | null;
+    while ((n = walker.nextNode())) {
+      nodes.push(n as Text);
+      full += (n as Text).textContent || "";
+    }
+    const m = /^\s*\/[^\s]*/.exec(full);
+    if (!m) return;
+    const end = m[0].length;
+    let pos = 0;
+    let inserted = false;
+    for (const node of nodes) {
+      const text = node.textContent || "";
+      const next = pos + text.length;
+      if (pos >= end) break;
+      if (next <= end) {
+        if (inserted) node.textContent = "";
+        else { node.textContent = replacement; inserted = true; }
+      } else {
+        const tail = text.slice(end - pos);
+        node.textContent = (inserted ? "" : (inserted = true, replacement)) + tail;
       }
-      this._slashActive = true;
-      mentionDropdown.closest(".input-wrapper")?.classList.add("slash-menu-open");
+      pos = next;
+    }
+    const caretNode = nodes.find((node) => (node.textContent || "").includes(replacement));
+    if (!caretNode) return;
+    const offset = (caretNode.textContent || "").indexOf(replacement) + replacement.length;
+    const sel = window.getSelection();
+    if (!sel) return;
+    const range = document.createRange();
+    range.setStart(caretNode, offset);
+    range.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    rememberComposerCaret(this.input);
+  }
 
-      // Slash mode →always show only slash sub-page, never Files/Folder
-      // (and never a resource sub-page left over from a previous visit).
-      mentionDropdown.querySelectorAll('[data-page^="res-"]').forEach((p) => p.classList.add("hidden"));
-      mainPage?.classList.add("hidden");
-      slashPage?.classList.remove("hidden");
+  /** Typed resource trigger: `<name>:` (or `/<name>:`) enters the matching
+   *  More sub-page with a live query. A bare `/query` never enters a page —
+   *  it only opens the More main page and highlights the matching entry. */
+  private parseResourceTrigger(text: string): { kind: string; query: string } | null {
+    const m = /^\s*\/(skills|subagents|agents|connectors|rules|library|lib|docs|files|attach):([^\n]*)$/i.exec(text);
+    if (!m) return null;
+    const raw = m[1].toLowerCase();
+    const kind =
+      raw === "skills" ? "skill"
+      : raw === "subagents" || raw === "agents" ? "subagent"
+      : raw === "connectors" ? "connector"
+      : raw === "rules" ? "rule"
+      : raw === "files" || raw === "attach" ? "attach"
+      : "doc";
+    return { kind, query: (m[2] || "").trim() };
+  }
 
-      // Highlight matching slash commands (name OR alias, case-insensitive).
-      const query = text.slice(1).toLowerCase();
-      if (query) {
-        mentionDropdown.querySelectorAll('[data-slash]').forEach(el => {
-          const name = (el.getAttribute("data-slash") || "").toLowerCase();
-          if (name.startsWith(query)) {
-            el.classList.add("mention-match");
-          }
-        });
-      }
-    } else if (this._slashActive) {
-      hideAnimated(mentionDropdown);
-      btnMention.classList.remove("active");
-      this._slashActive = false;
-      mentionDropdown.closest(".input-wrapper")?.classList.remove("slash-menu-open");
+  /** Searchable keys for one More row: canonical English resource names first,
+   *  then its visible label / action id so typing `s` matches every entry whose
+   *  English name contains `s`. */
+  private mentionRowSearchKeys(row: HTMLElement): string[] {
+    const kind = row.getAttribute("data-res-kind") || "";
+    const keys = kind ? [...(App.MORE_RESOURCE_KEYS[kind] || [kind])] : [];
+    const action = row.getAttribute("data-action") || "";
+    if (action === "sub-slash") keys.push("slash", "slash commands", "commands");
+    if (action) keys.push(action);
+    keys.push((row.textContent || "").trim().toLowerCase());
+    return keys.join(" ").toLowerCase().split(/\s+/).filter(Boolean);
+  }
+
+  /** Rows currently visible in the active More page. */
+  private visibleMentionRows(): HTMLElement[] {
+    const page = document.querySelector<HTMLElement>("#mention-dropdown .mention-page:not(.hidden)");
+    if (!page) return [];
+    // Only selectable list rows count: the fixed page head (back button) must
+    // never become the keyboard/mouse active row.
+    return Array.from(page.querySelectorAll<HTMLElement>(".mention-list .mention-dropdown-item"))
+      .filter((row) => row.style.display !== "none" && !row.hasAttribute("disabled") && !row.classList.contains("hidden"));
+  }
+
+  /** Shows/hides the standard empty state inside a More page list when a
+   *  typed query matches nothing. */
+  private syncMentionFilterEmpty(page: HTMLElement, show: boolean): void {
+    const list = page.querySelector<HTMLElement>(".mention-list");
+    if (!list) return;
+    let emptyEl = list.querySelector<HTMLElement>(":scope > .mention-filter-empty");
+    if (!show) {
+      emptyEl?.remove();
+      return;
+    }
+    if (!emptyEl) {
+      const holder = document.createElement("div");
+      holder.innerHTML = emptyState("search-x", t("search.noResults"));
+      emptyEl = holder.firstElementChild as HTMLElement | null;
+      if (!emptyEl) return;
+      emptyEl.classList.add("mention-filter-empty");
+      list.appendChild(emptyEl);
+      this.refreshIcons(emptyEl);
     }
   }
 
-  private handleManualSlashCommand(): void {
-    const text = this.getPlainText();
+  /** Moves the single active highlight; keyboard nav and hover both go here. */
+  private setActiveMentionRow(row: HTMLElement | null, scroll = true): void {
+    document.querySelectorAll("#mention-dropdown .mention-dropdown-item.mention-active")
+      .forEach((el) => el.classList.remove("mention-active"));
+    if (!row) return;
+    row.classList.add("mention-active");
+    if (scroll) row.scrollIntoView({ block: "nearest" });
+  }
 
-    // No chip guard here: a typed "/cmd" must activate even while a mode or
-    // command chip is up —mode and command are independent channels.
-    const parsed = parseSlashInput(text);
-    if (!parsed) return;
-    this.activateSlashCommand(parsed.command, parsed.rest);
+  private activeMentionRow(): HTMLElement | null {
+    const panel = document.getElementById("mention-dropdown");
+    if (!panel || panel.classList.contains("hidden")) return null;
+    const active = panel.querySelector<HTMLElement>(".mention-page:not(.hidden) .mention-dropdown-item.mention-active");
+    return active && active.style.display !== "none" ? active : null;
+  }
+
+  /** ArrowUp/ArrowDown palette navigation; returns true when handled. */
+  private moveMentionActive(delta: number): boolean {
+    const panel = document.getElementById("mention-dropdown");
+    if (!panel || panel.classList.contains("hidden")) return false;
+    const rows = this.visibleMentionRows();
+    if (rows.length === 0) return false;
+    const current = rows.findIndex((r) => r.classList.contains("mention-active"));
+    const next = current < 0
+      ? (delta > 0 ? 0 : rows.length - 1)
+      : (current + delta + rows.length) % rows.length;
+    this.setActiveMentionRow(rows[next]);
+    return true;
+  }
+
+  /** Returns the More panel to its unfiltered main page with no highlighted
+   *  row until the user types a query or navigates with the arrow keys. */
+  private returnMoreHomeWhenWithoutSlash(consumedFromSlash: boolean): void {
+    const panel = document.getElementById("mention-dropdown");
+    if (!panel || panel.classList.contains("hidden")) return;
+    if (/^\s*\//.test(this.getPlainText())) return;
+    this._resourceTriggerActive = false;
+    // A chip that replaced a typed slash trigger leaves no slash behind: hide
+    // More instead of keeping it on the sub-page; a plain More pick keeps the
+    // panel open on its home page.
+    if (consumedFromSlash) {
+      this.setMorePanelOpen(false);
+      return;
+    }
+    const visible = panel.querySelector<HTMLElement>(".mention-page:not(.hidden)");
+    if (visible?.getAttribute("data-page") !== "main") this.showMoreMainPage();
+  }
+
+  private showMoreMainPage(): void {
+    const panel = document.getElementById("mention-dropdown");
+    if (!panel) return;
+    this._slashActive = false;
+    this._resourceTriggerActive = false;
+    const main = panel.querySelector('[data-page="main"]') as HTMLElement | null;
+    if (!main) return;
+    panel.querySelectorAll(".mention-page").forEach((p) => {
+      p.classList.toggle("hidden", p !== main);
+      if (p !== main) (p as HTMLElement).style.minHeight = "";
+    });
+    main.querySelectorAll<HTMLElement>(".mention-dropdown-item").forEach((row) => {
+      row.style.display = "";
+      this.markMentionRowText(row, "");
+    });
+    main.querySelectorAll<HTMLElement>(".mention-dropdown-divider").forEach((d) => {
+      d.style.display = "";
+    });
+    const modes = main.querySelector<HTMLElement>("#mention-modes");
+    if (modes) modes.style.display = "";
+    this.syncMentionFilterEmpty(main, false);
+    // Default main page has no typed query: no row is highlighted until the
+    // user types a filter or presses an arrow key.
+    this.setActiveMentionRow(null);
+    this.syncMoreHomeHeightCap();
+  }
+
+  /** The fully populated More home page is the single height ceiling for
+   *  every page.  Measure its natural height (including the 2px panel border)
+   *  instead of hard-coding a value that can sit above the real home height
+   *  and make sub-pages look taller than home. */
+  private syncMoreHomeHeightCap(): void {
+    const panel = document.getElementById("mention-dropdown");
+    const main = panel?.querySelector<HTMLElement>('.mention-page[data-page="main"]');
+    if (!panel || !main) return;
+    const visible = panel.querySelector<HTMLElement>(".mention-page:not(.hidden)");
+    if (visible && visible !== main) return;
+    // Drop the previous cap before measuring: an earlier collapsed cap makes
+    // the flex page/list shrink to zero, so reading scrollHeight under it
+    // would lock the panel at a 2px bar forever.  With the CSS default (360)
+    // in force, a shorter home page reports its true natural height.
+    panel.style.removeProperty("--mention-dd-h");
+    const natural = Math.ceil(main.scrollHeight) + 2;
+    if (natural <= 0) return;
+    panel.style.setProperty("--mention-dd-h", `${Math.min(360, natural)}px`);
+  }
+
+  /** Opens the More main page and filters its entries by the typed `/query`
+   *  (empty for bare `/`).  Only a non-empty query highlights its first match;
+   *  a bare `/` leaves the default page unhighlighted. */
+  private openMoreMainPalette(query: string): void {
+    const panel = document.getElementById("mention-dropdown");
+    if (!panel) return;
+    const main = panel.querySelector('[data-page="main"]') as HTMLElement | null;
+    if (!main) return;
+    this._slashActive = false;
+    panel.querySelectorAll(".mention-page").forEach((p) => {
+      p.classList.toggle("hidden", p !== main);
+      if (p !== main) (p as HTMLElement).style.minHeight = "";
+    });
+    const q = query.trim().toLowerCase();
+    // Slash command names never contain whitespace: a query such as
+    // `go al` (space inside GOAL) matches nothing.
+    const spacedQuery = /\s/.test(q);
+    let visibleCount = 0;
+    main.querySelectorAll<HTMLElement>(".mention-list .mention-dropdown-item").forEach((row) => {
+      const keys = this.mentionRowSearchKeys(row);
+      const matched = !q || (!spacedQuery && keys.some((k) => k.includes(q)));
+      if (matched) visibleCount += 1;
+      row.style.display = matched ? "" : "none";
+      this.markMentionRowText(row, matched ? q : "");
+    });
+    // While filtering, group dividers and an emptied modes block are noise:
+    // hide them with the rows they separated, and restore them when `/` is
+    // cleared.
+    main.querySelectorAll<HTMLElement>(".mention-dropdown-divider").forEach((d) => {
+      d.style.display = q ? "none" : "";
+    });
+    const modes = main.querySelector<HTMLElement>("#mention-modes");
+    if (modes) {
+      const hasVisibleMode = Array.from(modes.querySelectorAll<HTMLElement>(".mention-dropdown-item"))
+        .some((r) => r.style.display !== "none");
+      modes.style.display = hasVisibleMode ? "" : "none";
+    }
+    this.syncMentionFilterEmpty(main, !!q && visibleCount === 0);
+    if (!q) this.syncMoreHomeHeightCap();
+    if (panel.classList.contains("hidden")) {
+      this.setMorePanelOpen(true);
+      this.ownEphemeral(panel, () => this.setMorePanelOpen(false));
+    }
+    // A bare `/` keeps the default main page without any highlight; only a
+    // concrete query highlights its first match.
+    const first = q ? (this.visibleMentionRows()[0] || null) : null;
+    this.setActiveMentionRow(first);
+    if (first) {
+      requestAnimationFrame(() => {
+        if (first.isConnected && this.visibleMentionRows().includes(first)) {
+          this.setActiveMentionRow(first);
+        }
+      });
+    }
+  }
+
+  /** Maps any resource kind/alias (singular or plural) to its More sub-page. */
+  private resourcePageName(kind: string): string {
+    const k = kind.toLowerCase();
+    if (k === "skill" || k === "skills") return "skills";
+    if (k === "subagent" || k === "subagents" || k === "agent" || k === "agents") return "agents";
+    if (k === "connector" || k === "connectors") return "connectors";
+    if (k === "rule" || k === "rules") return "rules";
+    if (k === "attach" || k === "file" || k === "files") return "attach";
+    return "library";
+  }
+
+  /** Highlights the matched query substring inside a row's visible label. */
+  private markMentionRowText(row: HTMLElement, query: string): void {
+    const q = query.trim().toLowerCase();
+    row.querySelectorAll<HTMLElement>(".settings-dropdown-item-label, .mention-attach-name").forEach((el) => {
+      if (!el.dataset.rawLabel) el.dataset.rawLabel = el.textContent || "";
+      const raw = el.dataset.rawLabel;
+      const idx = q ? raw.toLowerCase().indexOf(q) : -1;
+      if (idx < 0) {
+        el.textContent = raw;
+        return;
+      }
+      el.innerHTML = `${this.esc(raw.slice(0, idx))}<mark class="mention-hit">${this.esc(raw.slice(idx, idx + q.length))}</mark>${this.esc(raw.slice(idx + q.length))}`;
+    });
+  }
+
+  private openResourceTriggerPage(kind: string, query: string): void {
+    const pageName = this.resourcePageName(kind);
+    const st = getState();
+    if (pageName === "attach" && st.workspaceMode !== "workspace") return;
+    const page = document.getElementById("mention-dropdown")?.querySelector(`[data-page="res-${pageName}"]`) as HTMLElement | null;
+    this.openMorePanelPage(`res-${pageName}`, (p) => {
+      this.renderResPage(p, pageName);
+      this.filterResourceRows(p, query);
+    });
+    if (page) this.filterResourceRows(page, query);
+  }
+
+  private filterResourceRows(page: HTMLElement, query: string): void {
+    const q = query.trim().toLowerCase();
+    const rows = Array.from(page.querySelectorAll<HTMLElement>(".mention-list .mention-dropdown-item[data-resource-kind]"));
+    let visibleCount = 0;
+    rows.forEach((row) => {
+      const name = (row.getAttribute("data-resource-name") || "").toLowerCase();
+      const matched = !q || name.includes(q);
+      if (matched) visibleCount += 1;
+      row.style.display = matched ? "" : "none";
+      this.markMentionRowText(row, q);
+    });
+    // Keep the standard empty state instead of collapsing to a blank card.
+    this.syncMentionFilterEmpty(page, !!q && rows.length > 0 && visibleCount === 0);
+    // Only actual resource rows can be active; header/back row is excluded by
+    // visibleMentionRows and no highlight is shown when nothing matched.
+    this.setActiveMentionRow(visibleCount > 0 ? (this.visibleMentionRows()[0] || null) : null);
+  }
+
+  private selectTypedResource(kind: string, query: string): boolean {
+    const pageName = this.resourcePageName(kind);
+    const page = document.getElementById("mention-dropdown")?.querySelector(`[data-page="res-${pageName}"]`) as HTMLElement | null;
+    if (!page) return false;
+    const rows = Array.from(page.querySelectorAll<HTMLElement>(".mention-dropdown-item[data-resource-kind]"))
+      .filter((row) => row.style.display !== "none");
+    const q = query.trim().toLowerCase();
+    if (rows.length === 0) return false;
+    // Enter commits the highlighted row (moved by ArrowUp/ArrowDown or hover).
+    const active = this.activeMentionRow();
+    const pick = active && rows.includes(active) ? active : rows[0];
+    if (!pick) return false;
+    const name = pick.getAttribute("data-resource-name") || "";
+    this.activateResourceChip(kind, name, true);
+    return true;
+  }
+
+  /** Removes every editable text fragment that came from a typed mention or
+   *  slash trigger while preserving existing chips.  A chip replaces the
+   *  trigger input outright: no residual `/skills:a`, `/a` or filter text is
+   *  left behind for the user to delete by hand. */
+  private clearTypedMentionDraft(): void {
+    const walker = document.createTreeWalker(this.input, NodeFilter.SHOW_TEXT, {
+      acceptNode: (node) => {
+        const parent = (node as Text).parentElement;
+        return parent?.closest?.('[contenteditable="false"]')
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    const nodes: Text[] = [];
+    let n: Node | null;
+    while ((n = walker.nextNode())) nodes.push(n as Text);
+    for (const node of nodes) node.textContent = "";
+    this.normalizeEmptyComposer();
+  }
+
+  /** Whether the current command/mode/resource activation originated from
+   *  typed composer input (slash invocation or resource-page filter) and
+   *  therefore must consume that draft text.  A plain More click with an
+   *  unrelated message already in the composer keeps the message. */
+  private shouldConsumeTypedDraft(restText?: string): boolean {
+    const plain = this.getPlainText();
+    if (!plain.trim()) return false;
+    if (restText !== undefined) return true;
+    if (/^\s*\//.test(plain)) return true;
+    return this._resourceTriggerActive && !!this.currentMoreResourcePage();
+  }
+
+  /** Commits one highlighted More row for Enter, reusing the exact click
+   *  semantics where clicking already owns the behavior. */
+  private commitMentionRow(row: HTMLElement, text: string): boolean {
+    const action = row.getAttribute("data-action") || "";
+    if (action === "back-main") {
+      this.showMoreMainPage();
+      return true;
+    }
+    const pickSid = row.getAttribute("data-pick-session");
+    if (pickSid) {
+      this._slashActive = false;
+      this.setMorePanelOpen(false);
+      if (pickSid !== getState().sessionId) this.resumeSession(pickSid);
+      this.input.focus();
+      return true;
+    }
+    const resourceKind = row.getAttribute("data-resource-kind") || "";
+    const resourceName = row.getAttribute("data-resource-name") || "";
+    if (resourceKind && resourceName) {
+      this.activateResourceChip(resourceKind, resourceName, true);
+      return true;
+    }
+    const resKind = row.getAttribute("data-res-kind") || "";
+    if (resKind) {
+      // Main-page resource/category row: the click handler owns typed-prefix
+      // conversion, attach picker routing and sub-page rendering.
+      row.click();
+      return true;
+    }
+    const pickedMode = action ? findSessionMode(action) : undefined;
+    if (pickedMode) {
+      if (pickedMode.id === this.getSessionMode()) return true;
+      this.activateSessionMode(pickedMode.id, undefined, true);
+      return true;
+    }
+    const cmd = action ? SLASH_COMMANDS.find(c => c.id === action || c.name === action) : undefined;
+    if (cmd) {
+      // Slash commands never contain spaces; a typed `/...` token that failed
+      // exact parsing (including `/go al`) must not activate a highlighted
+      // command just because it happens to be first in the list.
+      if (/^\s*\//.test(text) && !parseSlashInput(text)) return false;
+      this.activateSlashCommand(cmd, undefined, true);
+      return true;
+    }
+    if (action === "sub-slash" || action === "sub-res" || action.startsWith("attach-")) {
+      row.click();
+      return true;
+    }
+    return false;
+  }
+
+  private detectResourceTrigger(): void {
+    const mentionDropdown = document.getElementById("mention-dropdown");
+    if (!mentionDropdown) return;
+    // Keep raw trailing spaces so `/ ` is distinguishable from a bare `/`:
+    // whitespace after the slash makes the trigger undecidable and closes More.
+    const parts: string[] = [];
+    this._collectText(this.input, parts);
+    const raw = parts
+      .join("")
+      .replace(/\u200B/g, "")
+      .replace(/<command>[^<]*<\/command>/g, "")
+      .replace(/<attach\b[^>]*\/>/g, "")
+      .trimStart();
+    const text = raw.trim();
+
+    // Input without a leading slash can no longer drive More: close a
+    // slash-triggered panel instead of leaving it open on a stale page.  A
+    // panel the user opened manually with "+" is exempt and stays open.
+    if (!text.startsWith("/")) {
+      this._resourceTriggerActive = false;
+      if (this._moreManualOpen) return;
+      if (!mentionDropdown.classList.contains("hidden")) this.setMorePanelOpen(false);
+      return;
+    }
+    // Any leading-slash input makes More slash-driven from now on; deleting
+    // the slash later must close it even if "+" opened it originally.
+    this._moreManualOpen = false;
+    // `/` immediately followed by whitespace cannot be resolved to any entry.
+    const afterSlash = raw.slice(1);
+    // Resource-prefixed triggers (`/skills:a`, ...) enter their sub-page.
+    const resTrigger = this.parseResourceTrigger(text);
+    if (resTrigger) {
+      this._resourceTriggerActive = true;
+      this.openResourceTriggerPage(resTrigger.kind, resTrigger.query);
+      return;
+    }
+    if (afterSlash.length === 0) {
+      this._resourceTriggerActive = true;
+      this.openMoreMainPalette("");
+      return;
+    }
+    if (/^\s/.test(afterSlash) || /\s/.test(afterSlash)) {
+      this._resourceTriggerActive = false;
+      if (!mentionDropdown.classList.contains("hidden")) this.setMorePanelOpen(false);
+      return;
+    }
+    // Any other leading `/query` filters the main palette; spaces inside the
+    // token make it undecidable above.
+    const slashQuery = /^\s*\/([^\n]*)$/.exec(text);
+    if (slashQuery) {
+      this._resourceTriggerActive = true;
+      this.openMoreMainPalette(slashQuery[1] || "");
+      return;
+    }
   }
 
   private registerCommandActions(): void {
     commandActions["settings"] = () => { this.automationPanel.hide(); this.settings.open(); };
     commandActions["model-management"] = () => { this.automationPanel.hide(); this.settings.open(); this.settings.switchPanel("model"); };
     commandActions["skills-management"] = () => { this.automationPanel.hide(); this.settings.open(); this.settings.switchPanel("skills"); };
-    commandActions["mcp-servers"] = () => { this.automationPanel.hide(); this.settings.open(); this.settings.switchPanel("mcp"); };
     commandActions["agent-config"] = () => { this.automationPanel.hide(); this.settings.open(); this.settings.switchPanel("agent"); };
     commandActions["about"] = () => { this.automationPanel.hide(); this.settings.open(); this.settings.switchPanel("about"); };
     commandActions["theme-dark"] = () => {
@@ -2117,58 +2693,56 @@ this.settings = new Settings();
       this.settings.open();
     });
 
-    // + button: upward dropdown
+    // + button: toggles the More panel (a panel-only dock in #dock-root)
     const btnMention = document.getElementById("btn-mention");
     const mentionDropdown = document.getElementById("mention-dropdown");
     btnMention?.addEventListener("click", (e) => {
       e.stopPropagation();
-      const wasHidden = mentionDropdown?.classList.contains("hidden");
-      if (mentionDropdown) {
-        // Enter/exit both go through the motion helpers: an exit still in
-        // flight (the dropdown was closed <120ms ago) has to be cancelled,
-        // not raced —otherwise the dropdown finishes fading out first.
-        if (wasHidden) {
-          // Re-render so mode entries reflect the current workspace mode
-          // and any commands that arrived after the last render.
-          this.renderSlashDropdown();
-          // Fresh pulls so every sub-page matches reality on open: the
-          // snapshot (skills), plugin-provided rules / sub-agents, the library
-          // tree and the gateway connector status are re-requested; late
-          // replies repaint the open page through the subscriber below.
-          send({ type: "get_config", session_id: getState().sessionId });
-          send({ type: "list_global_rules" });
-          send({ type: "get_gateway_status" });
-          send({ type: "library_list" } as any);
-          showAnimated(mentionDropdown);
-          this.ownEphemeral(mentionDropdown);
-        }
-        else hideAnimated(mentionDropdown);
+      if (!mentionDropdown) return;
+      const opening = mentionDropdown.classList.contains("hidden");
+      if (opening) {
+        // Re-render so mode entries reflect the current workspace mode
+        // and any commands that arrived after the last render.
+        this.renderSlashDropdown();
+        // Fresh pulls so every sub-page matches reality on open: the
+        // snapshot (skills), plugin-provided rules / sub-agents, the library
+        // tree and the gateway connector status are re-requested; late
+        // replies repaint the open page through the subscriber below.
+        send({ type: "get_config", session_id: getState().sessionId });
+        send({ type: "list_global_rules" });
+        send({ type: "get_gateway_status" });
+        send({ type: "library_list" } as any);
       }
-      btnMention?.classList.toggle("active");
       this._slashActive = false;
-      // Button-opened menus keep the compact trigger-anchored placement.
-      mentionDropdown?.closest(".input-wrapper")?.classList.remove("slash-menu-open");
-      if (wasHidden) {
-        // Reopening always lands on the main page: the slash page and every
-        // resource sub-page are folded back in, whatever was left open.
-        const mainPage = mentionDropdown?.querySelector('[data-page="main"]');
-        mentionDropdown?.querySelectorAll(".mention-page").forEach((p) => {
-          if (p !== mainPage) p.classList.add("hidden");
-        });
-        if (mainPage) mainPage.classList.remove("hidden");
+      if (opening) {
+        // Reopening always lands on the unfiltered main page with no active
+        // row: the slash page, every resource sub-page and any stale typed
+        // filter are folded back in before opening so the panel measures the
+        // main page height and unfolds straight to it in one glide.
+        this.showMoreMainPage();
+        this._moreManualOpen = true;
+      }
+      this.setMorePanelOpen(opening);
+      if (opening) {
+        this.ownEphemeral(mentionDropdown, () => this.setMorePanelOpen(false));
       }
     });
 
-    // Close dropdown on outside click
+    // Close the More panel on outside click (dock selection owns visibility)
     document.addEventListener("click", (e) => {
       const target = e.target as HTMLElement;
-      if (target.closest("#prompt-input") && this._slashActive) return;
-      if (!target.closest("#btn-mention") && !target.closest("#mention-dropdown")) {
-        hideAnimated(mentionDropdown);
-        btnMention?.classList.remove("active");
-        this._slashActive = false;
-        mentionDropdown?.closest(".input-wrapper")?.classList.remove("slash-menu-open");
-      }
+      if (!target || typeof target.closest !== "function") return;
+      // Clicks inside the More panel, its "+" button, or the composer itself
+      // keep the current palette/filter interaction alive; every other click
+      // closes the panel and resets the typed-trigger state.
+      if (
+        target.closest("#btn-mention") ||
+        target.closest("#mention-dropdown") ||
+        target.closest("#prompt-input")
+      ) return;
+      this._slashActive = false;
+      this._resourceTriggerActive = false;
+      this.setMorePanelOpen(false);
     });
 
     // Live repaint: while the menu is open, freshly landed data (config
@@ -2180,16 +2754,50 @@ this.settings = new Settings();
       const visible = mentionDropdown.querySelector(".mention-page:not(.hidden)") as HTMLElement | null;
       if (!visible) return;
       const dp = visible.getAttribute("data-page") || "";
+      // The attachment browser is backed by live filesystem listings, not by
+      // the plugin/config snapshot. Generic state repaints must not reset it
+      // to "loading" (which used to re-issue a listing on every WS reply).
+      // Only a root/mode change re-enters the page.
+      if (dp === "res-attach") {
+        const st = getState();
+        const root = (st.activeWorkspace || "").trim();
+        if (st.workspaceMode !== "workspace" || root !== this._attachRoot) {
+          this._attachRoot = root;
+          this._attachDir = root;
+          this._attachSeq++;
+          this.cancelAttachStream();
+          this.renderResPage(visible, "attach");
+        }
+        return;
+      }
       if (dp.startsWith("res-")) this.renderResPage(visible, dp.slice(4));
     };
-    subscribe(repaintOpenResPage, ["skillsList", "subAgents", "globalRules", "libraryTree", "gatewayStatus", "settings"]);
+    subscribe(repaintOpenResPage, ["skillsList", "subAgents", "globalRules", "libraryTree", "gatewayStatus", "mcpServers", "settings"]);
     // Plugin enable/disable/uninstall changes which plugin-provided entries
     // are eligible — repaint the open sub-page as soon as the snapshot lands.
     window.addEventListener(PLUGIN_STATES_CHANGED, repaintOpenResPage);
 
     // Dropdown item actions
+    // Hover moves the same single active highlight keyboard arrows use, so
+    // Enter always commits whatever the pointer is resting on.
+    mentionDropdown?.addEventListener("mouseover", (e) => {
+      const row = (e.target as HTMLElement)?.closest?.(".mention-dropdown-item") as HTMLElement | null;
+      if (!row || !mentionDropdown.contains(row)) return;
+      if (row.closest(".mention-page.hidden") || row.style.display === "none") return;
+      if (!row.classList.contains("mention-active")) this.setActiveMentionRow(row, false);
+    });
+    mentionDropdown?.addEventListener("mouseleave", () => {
+      // The hover highlight is stateful (`.mention-active`), so it must be
+      // cleared explicitly when the pointer exits the whole More surface —
+      // otherwise the last hovered row stays lit after leaving the panel.
+      this.setActiveMentionRow(null);
+    });
     mentionDropdown?.addEventListener("click", async (e) => {
-      const item = (e.target as HTMLElement).closest(".mention-dropdown-item") as HTMLElement | null;
+      // Inner controls (directory navigation button, the hover "+" add
+      // button) carry their own data-action and must win over their row.
+      const item = (e.target as HTMLElement).closest(
+        ".mention-dropdown-item, [data-action], [data-resource-kind]",
+      ) as HTMLElement | null;
       if (!item) return;
       const action = item.getAttribute("data-action");
 
@@ -2199,17 +2807,34 @@ this.settings = new Settings();
       // a slash command id can never hijack the pick.
       const rKind = item.getAttribute("data-resource-kind");
       const rName = item.getAttribute("data-resource-name");
+      // Session rows inside the More panel switch through the ordinary resume
+      // path, exactly like clicking a row in the sidebar.
+      const pickSid = item.getAttribute("data-pick-session");
+      if (pickSid) {
+        e.stopPropagation();
+        this._slashActive = false;
+        this.setMorePanelOpen(false);
+        if (pickSid !== getState().sessionId) this.resumeSession(pickSid);
+        this.input.focus();
+        return;
+      }
       if (rKind && rName) {
-        this.activateResourceChip(rKind, rName);
+        this.activateResourceChip(rKind, rName, true);
         return;
       }
 
       // Sub-navigation: Slash Commands (enter sub-page)
       if (action === "sub-slash") {
+        if (isFirmianaSession(getState().sessionId)) return;
+        // Always repaint before revealing: the catalogue may have changed
+        // while the page was hidden, and an unrendered page reads as empty.
+        this._slashActive = true;
+        this.renderSlashDropdown();
         const mainPage = mentionDropdown.querySelector('[data-page="main"]');
         const slashPage = mentionDropdown.querySelector('[data-page="slash"]');
         mainPage?.classList.add("hidden");
         slashPage?.classList.remove("hidden");
+        this.setActiveMentionRow(this.visibleMentionRows()[0] || null);
         return;
       }
 
@@ -2219,64 +2844,105 @@ this.settings = new Settings();
       // its list always reflects the latest state.
       if (action === "sub-res") {
         const kind = item.getAttribute("data-res-kind") || "";
+        const st = getState();
+        // General mode and Firmiana (plain chat, no workspace) open the OS
+        // picker immediately; workspace mode keeps the in-menu browser below.
+        if (kind === "attach" && (st.workspaceMode !== "workspace" || isFirmianaSession(st.sessionId))) {
+          e.stopPropagation();
+          this._slashActive = false;
+          this.setMorePanelOpen(false);
+          await this.files.promptForAttachments();
+          return;
+        }
+        // Entering a resource page from a typed slash match converts the
+        // composer token to the page prefix (`skills:`) so subsequent typing
+        // filters this page instead of returning to the main palette.
+        const typedSlash = /^\s*\/[A-Za-z]+\s*$/.exec(this.getPlainText());
+        if (typedSlash) {
+          this.rewriteLeadingSlashTrigger(`/${this.resourceTriggerName(kind)}:`);
+          this.saveCurrentDraft();
+        }
         const page = mentionDropdown.querySelector(`[data-page="res-${kind}"]`) as HTMLElement | null;
         if (page) {
           mentionDropdown.querySelectorAll(".mention-page").forEach((p) => {
             if (p.getAttribute("data-page") !== `res-${kind}`) p.classList.add("hidden");
           });
+          if (kind === "attach") {
+            // Entering always lands on the active workspace root (the
+            // workspace shown by the model indicator in workspace mode).
+            this._attachRoot = st.activeWorkspace || "";
+            this._attachDir = st.activeWorkspace || "";
+            this._attachSeq++;
+            this.cancelAttachStream();
+          }
           this.renderResPage(page, kind);
           page.classList.remove("hidden");
+          this.setActiveMentionRow(this.visibleMentionRows()[0] || null);
         }
+        return;
+      }
+
+      // Workspace attachment browser: directory rows navigate deeper, files
+      // attach as chips, and the hover "+" on a directory attaches that
+      // directory. Stop the bubble before the list is replaced: the clicked
+      // node has left the DOM, so the document outside-click listener would
+      // otherwise treat it as an outside click and close the menu.
+      if (action === "attach-dir") {
+        e.stopPropagation();
+        const target = item.getAttribute("data-path") || "";
+        const st = getState();
+        if (!st.activeWorkspace || !this._isPathWithinWorkspace(st.activeWorkspace, target)) return;
+        const page = mentionDropdown.querySelector('[data-page="res-attach"]') as HTMLElement | null;
+        if (!page) return;
+        this._attachRoot = st.activeWorkspace;
+        this._attachDir = target;
+        this.renderResPage(page, "attach");
+        return;
+      }
+      if (action === "attach-file" || action === "attach-folder") {
+        e.stopPropagation();
+        const target = item.getAttribute("data-path") || "";
+        const st = getState();
+        if (!st.activeWorkspace || !this._isPathWithinWorkspace(st.activeWorkspace, target)) return;
+        const result = await this.files.attachWorkspacePath(target);
+        if (result === "too_large") {
+          // Keep the menu open so another file can be picked; the shared
+          // single-attachment size limit still applies in workspace mode.
+          showToast(t("mention.fileTooLarge"), "", "error");
+          return;
+        }
+        if (result !== "attached") return;
+        this._attachSeq++;
+        this.cancelAttachStream();
+        // Keep More open so several workspace attachments can be added in a row.
         return;
       }
 
       // Sub-navigation: back to main (from the slash page or any res page)
       if (action === "back-main") {
-        const mainPage = mentionDropdown.querySelector('[data-page="main"]');
-        mentionDropdown.querySelectorAll(".mention-page").forEach((p) => {
-          if (p !== mainPage) p.classList.add("hidden");
-        });
-        mainPage?.classList.remove("hidden");
+        this._attachSeq++;
+        this.cancelAttachStream();
+        this.showMoreMainPage();
         return;
       }
 
-      hideAnimated(mentionDropdown);
-      btnMention?.classList.remove("active");
-
-      // Only a re-pick of the *same* mode is a no-op.  Everything else
-      // passes: a different mode replaces the chip, and command/action picks
-      // coexist with the mode chip (independent channels).
-      const existingMode = this.getCurrentMode();
-      if (existingMode) {
-        const picked = SLASH_COMMANDS.find(c => c.id === action || c.name === action);
-        if (picked && picked.kind === "mode" && picked.id === existingMode) return;
+      // Modes and commands picked from More keep the panel open so several
+      // chips can be added in one pass; typed slash commands still close it.
+      const existingMode = this.getSessionMode();
+      const pickedMode = action ? findSessionMode(action) : undefined;
+      if (pickedMode) {
+        if (pickedMode.id === existingMode) return;
+        this.activateSessionMode(pickedMode.id, undefined, true);
+        return;
       }
 
       const cmd = SLASH_COMMANDS.find(c => c.id === action || c.name === action);
       if (cmd) {
-        this.activateSlashCommand(cmd);
-        if (cmd.kind === "mode") {
-          this.input.focus();
-        }
+        this.activateSlashCommand(cmd, undefined, true);
         return;
       }
 
-      switch (action) {
-        case "upload-file":
-          this._slashActive = false;
-          await this.files.promptForFiles();
-          break;
-        case "select-folder":
-          this._slashActive = false;
-          await this.files.promptForFolder();
-          break;
-        case "open-connector":
-          // Connectors are managed, not picked: the row jumps straight to
-          // the gateway panel that owns the adapter list.
-          this.openSettingsPanel("gateway");
-          break;
-      }
-    });
+      });
 
     this.bindInputModelSelector();
   }
@@ -2328,153 +2994,344 @@ this.settings = new Settings();
    * (renderWorkspacePage) -- the standalone workspace indicator was merged
    * into it and is gone.
    */
-  private activateSlashCommand(cmd: SlashCommand, restText?: string): void {
-    this.skipNextInput = true;
-    const slashWasActive = this._slashActive;
-    const dd = document.getElementById("mention-dropdown");
-    const bm = document.getElementById("btn-mention");
-    hideAnimated(dd);
-    bm?.classList.remove("active");
+  private activateSlashCommand(cmd: SlashCommand, restText?: string, fromMore = false): void {
+    if (!fromMore) this.setMorePanelOpen(false);
     this._slashActive = false;
-    dd?.closest(".input-wrapper")?.classList.remove("slash-menu-open");
 
-    // A new slash activation replaces any active command chip first (one
-    // command slot); the mode chip is preserved below —mode and command are
-    // independent channels (payload.mode vs backend set_command).
-    if (this.hasCommandChip()) this.deactivateCommandChip();
-
-    // The composer may already hold a draft (dropdown activation) —never
-    // wipe it. A typed invocation ("/goal rest") replaces only its own slash
-    // token; a draft that never resolved to a command is kept verbatim and
-    // the chip lands in front of it. Non-editable children (attachment chips)
-    // are preserved in every branch because we never touch the DOM wholesale
-    // unless the input genuinely was a slash command.  The mode chip survives
-    // the wipe so a mode + command combination stays intact.
-    const savedModeChip = this.input.querySelector('.mode-chip[data-mode]') as HTMLElement | null;
-    const savedSep = savedModeChip ? savedModeChip.nextSibling : null;
-    const savedSepIsSpace = !!savedSep && savedSep.nodeType === Node.TEXT_NODE && savedSep.textContent === " ";
-    const wipeKeepModeChip = () => {
-      savedModeChip?.remove();
-      if (savedSepIsSpace && savedSep) savedSep.remove();
-      this.input.innerHTML = "";
-      if (savedModeChip) {
-        this.input.appendChild(savedModeChip);
-        this.input.appendChild(document.createTextNode(" "));
-      }
-    };
-
-    let prepend = false;
-    if (restText === undefined) {
-      const plain = this.getPlainText();
-      const parsed = plain ? parseSlashInput(plain) : null;
-      if (parsed) {
-        restText = parsed.rest;
-        wipeKeepModeChip();
-      } else if (slashWasActive && plain.startsWith("/")) {
-        restText = plain.replace(/^\/[^\s]*\s*/, "");
-        wipeKeepModeChip();
-      } else {
-        prepend = true;
-      }
+    // The inserted chip replaces the whole typed slash invocation (including
+    // any filter/argument text); existing chips stay untouched.
+    if (this.shouldConsumeTypedDraft(restText)) {
+      this.clearTypedMentionDraft();
+      this.returnMoreHomeWhenWithoutSlash(true);
     } else {
-      wipeKeepModeChip();
+      this.returnMoreHomeWhenWithoutSlash(false);
     }
 
-    if (cmd.kind === "mode") {
-      this.insertModeChip(cmd.id, restText);
-      this._currentChipMode = cmd.id;
-      setInputMode(cmd.id);
-      this.updateChipState();
-      this.updatePlaceholder();
-      this.resizeInput();
-      this.updateSendButton();
-      // Pre-send this is a DRAFT: the chip inside the composer is the whole
-      // projection.  The persistent dock bar belongs to a mode that was
-      // actually sent, so nothing is persisted and no machine entry is
-      // created here -- the run message carries the mode and the bar appears
-      // once it leaves the composer.
-    } else if (cmd.kind === "action") {
-      this.executeSlashAction(cmd, restText);
-      this.updatePlaceholder();
-      this.resizeInput();
-      this.updateSendButton();
-    }
+    // Every slash command goes through the same command-chip path.  A command
+    // carrying `sessionMode` (goal/spec) additionally replaces the previous
+    // session-mode command; no command is typed as a "mode".
+    this.executeSlashAction(cmd, restText);
+    this.updateChipState();
+    this.updatePlaceholder();
+    this.resizeInput();
+    this.updateSendButton();
+    this.input.focus();
+  }
 
-    if (prepend) {
-      const chip = this.input.querySelector('.mode-chip[data-mode], .command-chip[data-command]');
-      if (chip) moveChipToFront(this.input, chip);
-      this.input.focus();
-      this.placeCursorAtEnd();
+  /** Activate a session mode from its slash trigger (/goal, /spec). */
+  private activateSessionMode(modeId: string, restText?: string, fromMore = false): void {
+    if (isFirmianaSession(getState().sessionId)) return;
+    const mode = findSessionMode(modeId);
+    if (!mode) return;
+    if (!fromMore) this.setMorePanelOpen(false);
+    this._slashActive = false;
+    if (this.shouldConsumeTypedDraft(restText)) {
+      this.clearTypedMentionDraft();
+      this.returnMoreHomeWhenWithoutSlash(true);
+    } else {
+      this.returnMoreHomeWhenWithoutSlash(false);
+    }
+    this.insertModeCommandChip(mode.id, restText);
+    this.updateChipState();
+    this.updatePlaceholder();
+    this.resizeInput();
+    this.updateSendButton();
+    this.input.focus();
+  }
+
+  /** Resource chips insert at the caret; actual slash commands insert in the
+   *  dedicated head group right after the mode chip. */
+  private isResourceCommand(cmd: SlashCommand): boolean {
+    return /^(skill|subagent|rule|doc|connector):/.test(cmd.id);
+  }
+
+  /** Send a built-in slash command to the backend.  Every endpoint shares
+   *  the same catalogue and server-side executor, so the desktop never fakes
+   *  or blocks a command with a UI hint. */
+  private runSlashCommand(cmd: SlashCommand, restText?: string): void {
+    const requestId = crypto.randomUUID();
+    if (cmd.id === "new" || cmd.id === "clear" || cmd.id === "resume") {
+      setRequestedSessionId("", requestId);
+    }
+    send({
+      type: "slash_command",
+      command: cmd.name || cmd.id,
+      args: restText || "",
+      session_id: getState().sessionId || undefined,
+      request_id: requestId,
+    } as any);
+  }
+
+  private slashNotice(text: string, kind = "info"): void {
+    const st = getState();
+    addSystemMessage({ content: text, kind, sessionId: st.sessionId || "" });
+  }
+
+  /** Open the shared More panel on one of its sub-pages, instead of dumping
+   *  IM/CLI-style text output into the chat transcript. */
+  private openMorePanelPage(pageName: string, fill: (page: HTMLElement) => void): void {
+    const panel = document.getElementById("mention-dropdown");
+    if (!panel) return;
+    const page = panel.querySelector(`[data-page="${pageName}"]`) as HTMLElement | null;
+    if (!page) return;
+    this._slashActive = false;
+    panel.querySelectorAll(".mention-page").forEach((p) => {
+      if (p !== page) p.classList.add("hidden");
+    });
+    fill(page);
+    page.classList.remove("hidden");
+    if (panel.classList.contains("hidden")) {
+      this.setMorePanelOpen(true);
+      this.ownEphemeral(panel, () => this.setMorePanelOpen(false));
     }
   }
 
+  private openMoreSessionsPage(): void {
+    this.openMorePanelPage("sessions", (page) => this.renderSessionsPage(page));
+  }
+
+  private renderSessionsPage(page: HTMLElement): void {
+    const st = getState();
+    const rows = this.slashSessionRows();
+    const head = `<div class="mention-page-head">
+      <button class="mention-dropdown-item" data-action="back-main">
+        ${lucideIcon("arrow-left")}
+        <span>${this.esc(t("sidebar.sessions"))}</span>
+      </button>
+      <div class="si-divider mention-dropdown-divider"></div>
+    </div>`;
+    const items = rows.length
+      ? rows.slice(0, 80).map((row: any) => {
+          const sid = String(row.session_id || "");
+          const label = String(row.name || row.preview || "untitled").replace(/\s+/g, " ").trim() || "untitled";
+          const active = sid === st.sessionId;
+          return `<button class="mention-dropdown-item${active ? " active" : ""}" data-pick-session="${this.esc(sid)}">
+            ${lucideIcon(active ? "check" : "message-square")}
+            <span class="settings-dropdown-item-label">${this.esc(label)}</span>
+            <span class="settings-dropdown-item-hint" title="${this.esc(sid)}">${this.esc(sid.slice(0, 8))}</span>
+          </button>`;
+        }).join("")
+      : emptyState("inbox", t("session.noHistory"));
+    const html = `${head}<div class="mention-list">${items}</div>`;
+    if ((page as any).__lastHtml !== html) {
+      page.innerHTML = html;
+      (page as any).__lastHtml = html;
+      this.refreshIcons(page);
+    }
+  }
+
+  private slashModels(): { index: number; id: string; name: string; enabled: boolean }[] {
+    return (getState().modelConfigs || []).map((m: any, index: number) => ({
+      index,
+      id: String(m.model_id || m.id || ""),
+      name: String(m.name || m.model_id || m.id || ""),
+      enabled: m.enabled !== false,
+    }));
+  }
+
+  private slashSessionRows(): any[] {
+    return (getState().sessionsList || []) as any[];
+  }
+
+  private slashSessionLines(): string[] {
+    const st = getState();
+    const rows = this.slashSessionRows();
+    if (!rows.length) {
+      return ["This conversation has no sessions yet; send a message first."];
+    }
+    const lines = ["Your sessions (newest first):"];
+    for (const row of rows.slice(0, 30)) {
+      const sid = String(row.session_id || "");
+      const label = String(row.name || row.preview || "untitled").replace(/\s+/g, " ").slice(0, 48);
+      lines.push(`- ${sid.slice(0, 8)}  ${label}${sid === st.sessionId ? "  <- current" : ""}`);
+    }
+    if (rows.length > 30) lines.push(`... and ${rows.length - 30} more. Use /resume <id>.`);
+    lines.push("Switch with /resume <id>.");
+    return lines;
+  }
+
+  private executeSlashModel(arg: string): void {
+    const models = this.slashModels();
+    if (!arg) {
+      const selector = document.getElementById("input-model-selector") as HTMLElement | null;
+      if (selector) {
+        // Open on the next frame.  When `/model` is picked from the More
+        // list, the originating click is still bubbling; opening the selector
+        // synchronously lets the same click reach the selector's document
+        // outside-click handler and hide the menu immediately after it
+        // appeared.
+        requestAnimationFrame(() => {
+          if (selector.isConnected) selector.click();
+        });
+        return;
+      }
+      const lines = ["Available models:"];
+      for (const m of models) {
+        lines.push(`/model ${m.id}${m.index === getState().activeModelIndex ? " (current)" : ""}${m.enabled ? "" : " (disabled)"}  ${m.name}`);
+      }
+      this.slashNotice(lines.join("\n"));
+      return;
+    }
+    const needle = arg.toLowerCase();
+    const hit = models.find(m => m.id.toLowerCase() === needle || m.name.toLowerCase() === needle);
+    if (!hit) {
+      this.slashNotice(`Unknown model '${arg}'. Send /model to open the model selector.`, "error");
+      return;
+    }
+    if (!hit.enabled) {
+      this.slashNotice(`Model '${arg}' is disabled.`, "error");
+      return;
+    }
+    send({ type: "set_active_model", model_index: hit.index });
+    this.slashNotice(`Model set to ${hit.id || hit.name}.`);
+  }
+
+  private executeSlashResume(arg: string): void {
+    const needle = arg.trim().toLowerCase();
+    if (!needle) {
+      this.openMoreSessionsPage();
+      return;
+    }
+    const rows = this.slashSessionRows();
+    const hits = rows.filter((r: any) => String(r.session_id || "").toLowerCase().startsWith(needle));
+    if (!hits.length) {
+      this.slashNotice(`Session '${needle}' was not found. /sessions lists the available ids.`, "error");
+      return;
+    }
+    if (hits.length > 1) {
+      this.slashNotice(`'${needle}' matches ${hits.length} sessions; use a longer id from /sessions.`, "error");
+      return;
+    }
+    const target = String(hits[0].session_id || "");
+    if (target === getState().sessionId) {
+      this.slashNotice(`Already on session ${target.slice(0, 8)}.`);
+      return;
+    }
+    this.resumeSession(target);
+  }
+
+  private executeSlashStatus(): void {
+    // Status is a GUI surface, not a text blob: reuse the existing summary
+    // panel (plan/context/artifacts/references) that the context ring opens.
+    this.openSummaryPanel();
+  }
+
+  private executeSlashPermission(approve: boolean, arg: string): void {
+    const st = getState();
+    const toolName = st.pendingPermission;
+    if (!toolName) {
+      this.slashNotice("Nothing is pending approval right now.");
+      return;
+    }
+    const remember = approve && ["always", "remember"].includes(arg.trim().toLowerCase());
+    send({
+      type: "respond_permission",
+      tool_name: toolName,
+      decision: approve,
+      remember,
+    } as any);
+    this.permissions.hide();
+    setSessionState("running", st.sessionId);
+    this.slashNotice(
+      approve
+        ? (remember ? "Approved and remembered for this session." : "Approved. Continuing.")
+        : "Denied. The agent will take another route.",
+    );
+  }
+
   private executeSlashAction(cmd: SlashCommand, restText?: string): void {
+    // Firmiana is plain chat: built-in slash commands stay disabled, but the
+    // plugin/library resources (skill:/subagent:/rule:/connector:/doc:) share
+    // this chip pipeline and MUST stay addable from the More panel.
+    const isResourceCommand = /^(skill|subagent|rule|connector|doc):/.test(cmd.id);
+    if (isFirmianaSession(getState().sessionId) && !isResourceCommand) return;
+    const args = (restText || "").trim();
     switch (cmd.id) {
-      case "steer":
-        // steer is a one-shot mid-run injection, not a sticky command.
-        this.insertModeChip(cmd.id, restText);
-        this._currentChipMode = "steer";
-        this.updateChipState();
+      case "new":
+      case "clear":
+        this.setMorePanelOpen(false);
+        this._slashActive = false;
+        (document.querySelector('.nav-item[data-view="chat"]') as HTMLElement | null)?.click();
         this.input.focus();
         return;
-      case "help":
-        // Gateway/CLI command -- desktop users get pointed at the UI.
-        showToast(t("slashCommands.helpDesktopHint"), "", "info");
+      case "stop":
+        this.setMorePanelOpen(false);
+        this._slashActive = false;
+        this.cancel();
         this.input.focus();
         return;
       case "model":
-        showToast(t("slashCommands.modelDesktopHint"), "", "info");
+        this.setMorePanelOpen(false);
+        this._slashActive = false;
+        this.executeSlashModel(args);
         this.input.focus();
         return;
       case "sessions":
+        this._slashActive = false;
+        this.openMoreSessionsPage();
+        this.input.focus();
+        return;
       case "resume":
-        showToast(t("slashCommands.sessionsDesktopHint"), "", "info");
+        if (args) this.setMorePanelOpen(false);
+        this._slashActive = false;
+        this.executeSlashResume(args);
+        this.input.focus();
+        return;
+      case "status":
+        this._slashActive = false;
+        this.setMorePanelOpen(false);
+        // Open on the next frame: when picked by click in the More list, the
+        // originating click is still bubbling and the summary panel's
+        // document-level outside-click handler would close it immediately.
+        requestAnimationFrame(() => this.executeSlashStatus());
         this.input.focus();
         return;
       case "approve":
       case "deny":
-      case "stop":
+        this.setMorePanelOpen(false);
+        this._slashActive = false;
+        this.executeSlashPermission(cmd.id === "approve", args);
+        this.input.focus();
+        return;
       case "compact":
-      case "status":
-        showToast(t("slashCommands.uiFeatureHint"), "", "info");
+        // Compaction runs on the backend session.  The backend enters its
+        // real COMPACTING state first and then emits compact_starting, which
+        // renders the in-progress divider; compact / compact_failed flips or
+        // clears that same line.  No optimistic local line here.
+        this.setMorePanelOpen(false);
+        this._slashActive = false;
+        this.runSlashCommand(cmd, restText);
+        this.input.focus();
+        return;
+      case "steer":
+        // steer is a regular slash command chip; it coexists with every
+        // command and never replaces the session-mode command (goal/spec).
+        this.insertCommandChip(cmd, restText);
+        this.updateChipState();
         this.input.focus();
         return;
       default:
         break;
     }
-    // Any other action command with a prompt body -> sticky *command* chip
-    // (NOT a mode).  Persist on the backend so its instructions re-inject
-    // every turn and survive restart; the backend broadcasts command_changed
-    // back to confirm the chip.
+    // Any other command with a prompt body -> command chip backed by
+    // the backend sticky command store. Multiple chips can coexist; the
+    // shared sync combines their prompt bodies into one backend command so
+    // every selected skill/sub-agent reaches the model. Commands with a
+    // `sessionMode` (goal/spec) are inserted through the same chip path and
+    // only replace the previous session-mode command.
     if (cmd.prompt && cmd.prompt.trim()) {
       this.sendSetCommand(cmd, restText);
     } else {
       this.insertCommandChip(cmd, restText);
-      // Keep the mode slot when a mode chip is present —the command chip
-      // must not overwrite the active mode bookkeeping.
-      if (!this.hasModeChip()) this._currentChipMode = cmd.id;
       this.updateChipState();
       this.input.focus();
     }
   }
 
-  /** Activate a sticky slash command: persist on the backend + render chip. */
+  /** Activate a command/resource chip: render it and resync the combined
+   *  sticky command prompt on the backend. */
   private sendSetCommand(cmd: SlashCommand, restText?: string): void {
-    const st = getState();
-    const rendered = this.renderCommandPrompt(cmd, restText);
-    send({
-      type: "set_command",
-      session_id: st.sessionId || undefined,
-      name: cmd.id,
-      prompt: rendered,
-      icon: cmd.icon,
-      title: cmd.title,
-    } as any);
-    // Optimistically render; command_changed will confirm/correct.
-    this._activeCommand = { name: cmd.id, prompt: rendered, icon: cmd.icon, title: cmd.title };
     this.insertCommandChip(cmd, restText);
-    // Keep the mode slot when a mode chip is present —see executeSlashAction.
-    if (!this.hasModeChip()) this._currentChipMode = cmd.id;
     this.updateChipState();
     this.input.focus();
   }
@@ -2542,6 +3399,40 @@ this.settings = new Settings();
       });
     modeSource("goal", "mode-goal");
     modeSource("spec", "mode-plan");
+
+    // "+" More panel — panel-only dock in the same layer/surface as the queue
+    // panel.  The static #mention-dropdown markup is adopted here, so it leaves
+    // the old trigger-anchored popup path entirely; toggling still goes through
+    // the shared dock selection (mutual exclusion with the queue panel).
+    const morePanel = document.getElementById("mention-dropdown");
+    if (morePanel) {
+      registerDock({
+        id: "more",
+        icon: "plus",
+        name: () => t("input.more"),
+        panelOnly: true,
+        panelElement: morePanel,
+        onPanelToggle: (open) => this.onMorePanelToggle(open),
+      });
+    }
+  }
+
+  /** Open/close the "+" More panel through the shared dock selection. */
+  private setMorePanelOpen(open: boolean): void {
+    setDockOpen("more", open);
+  }
+
+  /** Selection callback for the panel-only More dock: keeps the + button and
+   *  transient stream state in sync even when another dock takes over. */
+  private onMorePanelToggle(open: boolean): void {
+    const btnMention = document.getElementById("btn-mention");
+    btnMention?.classList.toggle("active", open);
+    if (open) return;
+    this._slashActive = false;
+    this._resourceTriggerActive = false;
+    this._moreManualOpen = false;
+    this._attachSeq++;
+    this.cancelAttachStream();
   }
 
   /**
@@ -2648,10 +3539,10 @@ this.settings = new Settings();
     // `force` bypasses the guard for the pending dock's ✓ the dock machine
     // is keyed by session and can hold the mode with no chip and no
     // _persistentMode at all, and its exit must always reach the backend.
-    if (!force && !this.hasModeChip() && !this._persistentMode && !getState().inputMode) return;
-    const mode = this._currentChipMode || this.getCurrentMode() || this._persistentMode;
-    this.removeModeChip();
-    this._currentChipMode = "";
+    if (!force && !this.hasModeCommandChip() && !this._persistentMode && !getState().inputMode) return;
+    const mode = this._currentModeCommand || this.getSessionMode() || this._persistentMode;
+    this.removeModeCommandChip();
+    this._currentModeCommand = "";
     this._persistentMode = "";
     this.updateChipState();
     this.updatePlaceholder();
@@ -2665,6 +3556,203 @@ this.settings = new Settings();
   }
 
   /* ── Contenteditable helpers ─────────────────────────────────── */
+
+  /** Copies/cuts the composer selection with both plain-text tokens and the
+   *  structured payload needed to rebuild mode/command/attachment chips. */
+  private handleComposerCopy(e: ClipboardEvent, cut: boolean): void {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+    const live = sel.getRangeAt(0);
+    if (!this.input.contains(live.startContainer) || !this.input.contains(live.endContainer)) return;
+    const data = serializeComposerSelection(this.input, live, (path) => {
+      const att = getState().attachments.find((a) => a.path === path);
+      if (!att) return undefined;
+      return {
+        mime_type: att.mime_type || "",
+        size: String(att.size ?? 0),
+        is_binary: att.is_binary ? "1" : "0",
+        content: att.content || "",
+      };
+    });
+    if (!data) return;
+    e.preventDefault();
+    e.clipboardData?.setData(COMPOSER_CLIPBOARD_MIME, JSON.stringify(data.segments));
+    e.clipboardData?.setData("text/plain", data.plain);
+    if (cut) this.deleteComposerSelection(data.range);
+  }
+
+  /** Deletes a composer selection and every covered chip through its close
+   *  path, leaving a valid collapsed caret at the deletion point. */
+  private deleteComposerSelection(range: Range): void {
+    const covered = Array.from(this.input.querySelectorAll(COMPOSER_CHIP_SELECTOR))
+      .filter((chip) => range.intersectsNode(chip));
+    range.deleteContents();
+    range.collapse(true);
+    const sel = window.getSelection();
+    if (sel) {
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    for (const chip of covered) this.removeChipThroughClosePath(chip);
+    this.repairChips();
+    this.normalizeEmptyComposer();
+    this.updateChipState();
+    this.resizeInput();
+    this.updateSendButton();
+    this.saveCurrentDraft();
+  }
+
+  /** In-app paste: selection is replaced, then each segment is inserted through
+   *  the unified chip placement policy (mode / command / caret). */
+  private pasteComposerSegments(segments: ComposerClipboardSegment[]): void {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+      const live = sel.getRangeAt(0);
+      if (this.input.contains(live.commonAncestorContainer) && this.input.contains(live.startContainer)) {
+        this.deleteComposerSelection(live);
+      }
+    }
+    this.input.focus();
+    for (const seg of segments) {
+      if (seg.type === "text") this.insertPlainTextAtCaret(seg.text);
+      else this.pasteClipboardChip(seg.chip);
+    }
+    this.repairChips();
+    this.refreshIcons(this.input);
+    this.syncActiveCommands();
+    this.updateChipState();
+    this.updatePlaceholder();
+    this.resizeInput();
+    this.updateInputExpandButton();
+    this.updateSendButton();
+    this.saveCurrentDraft();
+  }
+
+  private appendPlainTextToFragment(frag: DocumentFragment, text: string): void {
+    const lines = text.replace(/\r\n?/g, "\n").split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      if (i > 0) frag.appendChild(document.createElement("br"));
+      if (lines[i]) frag.appendChild(document.createTextNode(lines[i]));
+    }
+  }
+
+  private insertPlainTextAtCaret(text: string): void {
+    if (!text) return;
+    const sel = window.getSelection();
+    let range: Range | null = null;
+    if (sel && sel.rangeCount > 0) {
+      const live = sel.getRangeAt(0);
+      if (this.input.contains(live.startContainer) && this.input.contains(live.endContainer)) {
+        range = live.cloneRange();
+      }
+    }
+    if (!range) {
+      const remembered = rememberedComposerRange(this.input);
+      if (remembered) {
+        range = remembered.cloneRange();
+      } else {
+        range = document.createRange();
+        range.selectNodeContents(this.input);
+        range.collapse(false);
+      }
+    }
+    if (!range.collapsed) range.deleteContents();
+    const frag = document.createDocumentFragment();
+    this.appendPlainTextToFragment(frag, text);
+    const last = frag.lastChild;
+    if (!last) return;
+    range.insertNode(frag);
+    const after = document.createRange();
+    after.setStartAfter(last);
+    after.collapse(true);
+    if (sel) {
+      sel.removeAllRanges();
+      sel.addRange(after);
+    }
+    rememberComposerCaret(this.input);
+  }
+
+  /** Builds a wired composer chip from a clipboard/draft record.  Attachment
+   *  records are registered in state; unknown commands return null. */
+  private buildChipFromClipboard(rec: ClipboardChipRecord): HTMLElement | null {
+    if (rec.kind === "mode") {
+      const mode = rec.attrs.mode || "";
+      const meta = findSessionMode(mode);
+      if (!meta) return null;
+      return this.buildChipElement(
+        "command-chip",
+        meta.id,
+        modeChipLabel(meta.id),
+        this.resolveIcon(meta.icon),
+        () => this.removeInlineModeCommand(),
+        { "data-session-mode": meta.id },
+      );
+    }
+    if (rec.kind === "command") {
+      const id = rec.attrs.id || "";
+      const meta = this.resolveCommandChipMeta(id);
+      if (!meta) return null;
+      const rest = rec.attrs.rest;
+      return this.buildChipElement(
+        "command-chip",
+        meta.id,
+        commandChipLabel(meta),
+        this.resolveIcon(meta.icon),
+        (target) => this.deactivateCommandChip(target),
+        rest ? { "data-command-rest": rest } : undefined,
+      );
+    }
+    const att = {
+      name: rec.attrs.name || "",
+      path: rec.attrs.path || "",
+      content: rec.attrs.content || "",
+      mime_type: rec.attrs.mime_type || "",
+      size: Number(rec.attrs.size || 0),
+      is_binary: rec.attrs.is_binary === "1" || rec.attrs.is_binary === "true",
+    };
+    // Skip an attachment whose path is already attached (paste/draft restore
+    // must not create a second chip for the same file/folder).
+    if (addAttachments([att]).length === 0) return null;
+    return buildAttachChip(att);
+  }
+
+  private pasteClipboardChip(rec: ClipboardChipRecord): void {
+    const chip = this.buildChipFromClipboard(rec);
+    if (!chip) {
+      if (rec.kind === "command") this.insertPlainTextAtCaret(`<command>${rec.attrs.id || ""}</command>`);
+      return;
+    }
+    if (rec.kind === "mode") {
+      insertChip(this.input, chip, {
+        placement: "mode",
+        replaceSelector: MODE_CHIP_SELECTOR,
+      });
+      this._currentModeCommand = rec.attrs.mode || "";
+      setInputMode(this._currentModeCommand);
+      this.updateChipState();
+      this.updatePlaceholder();
+      this.resizeInput();
+      this.updateSendButton();
+      this.saveCurrentDraft();
+      return;
+    }
+    if (rec.kind === "command") {
+      const id = rec.attrs.id || "";
+      if (/^(skill|subagent|rule|doc|connector):/.test(id)) {
+        insertChip(this.input, chip, { placement: "caret", replaceSelector: resourceChipSelectorForCommand(id) });
+      } else {
+        insertChip(this.input, chip, {
+          placement: "command",
+          isLeadingChip: (el) =>
+            el.matches(".command-chip[data-session-mode]") ||
+            (el.matches(".command-chip[data-command]") &&
+              !this.isResourceCommand({ id: el.getAttribute("data-command") || "" } as SlashCommand)),
+        });
+      }
+      return;
+    }
+    insertChip(this.input, chip, { placement: "caret" });
+  }
 
   private getPlainText(): string {
     const parts: string[] = [];
@@ -2689,6 +3777,17 @@ this.settings = new Settings();
           out.push(attachPlaceholder(el.getAttribute('data-name') || ''));
           continue;
         }
+        // Command/resource chips serialize inline at their exact DOM position
+        // (same contract as attachments) so the sent bubble and rollback edit
+        // keep every chip where the user placed it.  Mode chips are omitted:
+        // they travel as the run's mode badge at the bubble head.
+        if (el.classList.contains('command-chip') && el.hasAttribute('data-command')) {
+          // Session-mode commands (goal/spec) travel as the run's mode badge
+          // at the bubble head, not as an inline command token.
+          if (el.hasAttribute('data-session-mode')) continue;
+          out.push(`<command>${el.getAttribute('data-command') || ''}</command>`);
+          continue;
+        }
         if (el.getAttribute('contenteditable') === 'false') continue;
         const tag = el.tagName.toLowerCase();
         if (tag === 'br') {
@@ -2703,14 +3802,15 @@ this.settings = new Settings();
     }
   }
 
-  private hasModeChip(): boolean {
-    return !!this.input.querySelector('.mode-chip[data-mode]');
+  private hasModeCommandChip(): boolean {
+    return !!this.input.querySelector('.command-chip[data-session-mode]');
   }
 
-  private getCurrentMode(): string {
-    const chip = this.input.querySelector('.mode-chip[data-mode]');
+  /** Session mode selected by a session-mode slash command chip (goal/spec). */
+  private getSessionMode(): string {
+    const chip = this.input.querySelector('.command-chip[data-session-mode]');
     if (!chip) return "";
-    return chip.getAttribute("data-mode") || "";
+    return chip.getAttribute("data-session-mode") || "";
   }
 
   /**
@@ -2719,12 +3819,30 @@ this.settings = new Settings();
    * Called on every input event and right before the input is cleared on
    * session/mode switches.  Empty drafts are discarded.
    */
+  /** Serializes the entire composer into ordered clipboard segments so drafts
+   *  preserve chip kind, attributes and attachment metadata, not just HTML. */
+  private captureComposerSegments(): ComposerClipboardSegment[] {
+    const range = document.createRange();
+    range.selectNodeContents(this.input);
+    return serializeComposerSelection(this.input, range, (path) => {
+      const att = getState().attachments.find((a) => a.path === path);
+      if (!att) return undefined;
+      return {
+        mime_type: att.mime_type || "",
+        size: String(att.size ?? 0),
+        is_binary: att.is_binary ? "1" : "0",
+        content: att.content || "",
+      };
+    })?.segments ?? [];
+  }
+
   private saveCurrentDraft(): void {
     const sid = getState().sessionId;
     if (!sid) return;
-    const html = this.input.innerHTML;
-    if (html && html.trim()) {
-      this._drafts.set(sid, html);
+    const segments = this.captureComposerSegments();
+    const hasContent = segments.some((seg) => seg.type === "chip" || (seg.text && seg.text.trim() !== ""));
+    if (hasContent) {
+      this._drafts.set(sid, JSON.stringify(segments));
       this.persistDraftsSoon();
     } else {
       // Removals are written through immediately: a debounced write could
@@ -2733,6 +3851,11 @@ this.settings = new Settings();
       this._drafts.delete(sid);
       this.persistDrafts();
     }
+  }
+
+  /** Public hook so Files can persist a draft after attachments change. */
+  public persistComposerDraft(): void {
+    this.saveCurrentDraft();
   }
 
   /** Restores drafts and sent-input history persisted by a previous run
@@ -2796,12 +3919,69 @@ this.settings = new Settings();
   public restoreDraft(sid?: string): void {
     const target = sid || getState().sessionId;
     if (!target) return;
-    const html = this._drafts.get(target);
-    if (!html) return;
+    const raw = this._drafts.get(target);
+    if (!raw) return;
+    const segments = raw.trim().startsWith("[") ? parseComposerClipboard(raw) : null;
+    if (segments) {
+      this.restoreComposerSegments(segments);
+      return;
+    }
+    // Legacy HTML draft from an older build: keep the existing fallback.
     const input = this.input;
-    input.innerHTML = html;
-    const chip = input.querySelector('.mode-chip[data-mode]') as HTMLElement | null;
-    this._currentChipMode = chip ? (chip.getAttribute("data-mode") || "") : "";
+    input.innerHTML = raw;
+    // Drafts saved by an older build may still contain `.mode-chip[data-mode]`;
+    // migrate every legacy mode chip into the unified command-chip
+    // representation, then enforce the single-session-mode invariant.
+    const legacyChips = Array.from(input.querySelectorAll('.mode-chip[data-mode]')) as HTMLElement[];
+    const legacyMode = legacyChips.length ? (legacyChips[legacyChips.length - 1].getAttribute("data-mode") || "") : "";
+    legacyChips.forEach((old) => removeChipWithSeparator(old));
+    if (legacyMode) {
+      this.insertModeCommandChip(legacyMode);
+    } else {
+      pruneExclusiveChips(input);
+    }
+    pruneResourceChips(input);
+    const chip = input.querySelector('.command-chip[data-session-mode]') as HTMLElement | null;
+    this._currentModeCommand = chip ? (chip.getAttribute("data-session-mode") || "") : "";
+    setInputMode(this._currentModeCommand);
+    this.repairChips();
+    this.refreshIcons(input);
+    this.updateChipState();
+    this.updatePlaceholder();
+    this.updateSendButton();
+    this.resizeInput();
+    this.updateInputExpandButton();
+  }
+
+  /** Rebuilds a saved structured draft in exact DOM order, restoring chip
+   *  builders, attachment state and event wiring instead of raw HTML. */
+  private restoreComposerSegments(segments: ComposerClipboardSegment[]): void {
+    this.input.innerHTML = "";
+    clearAttachments();
+    let mode = "";
+    const frag = document.createDocumentFragment();
+    for (const seg of segments) {
+      if (seg.type === "text") {
+        this.appendPlainTextToFragment(frag, seg.text);
+        continue;
+      }
+      const chip = this.buildChipFromClipboard(seg.chip);
+      if (!chip) continue;
+      if (seg.chip.kind === "mode") mode = seg.chip.attrs.mode || "";
+      frag.appendChild(chip);
+    }
+    this.input.appendChild(frag);
+    pruneExclusiveChips(this.input);
+    pruneResourceChips(this.input);
+    // Re-read the surviving mode (a malformed draft may contain both chips;
+    // prune keeps the last one in DOM order).
+    const survivingMode = this.input.querySelector('.command-chip[data-session-mode]');
+    mode = survivingMode ? (survivingMode.getAttribute("data-session-mode") || "") : "";
+    this.repairChips();
+    this.refreshIcons(this.input);
+    this._currentModeCommand = mode;
+    setInputMode(mode);
+    this.syncActiveCommands();
     this.updateChipState();
     this.updatePlaceholder();
     this.updateSendButton();
@@ -2819,8 +3999,8 @@ this.settings = new Settings();
     this.saveCurrentDraft();
     this.input.innerHTML = "";
     if (mode) {
-      this.insertModeChip(mode, text);
-      this._currentChipMode = mode;
+      this.insertModeCommandChip(mode, text);
+      this._currentModeCommand = mode;
     } else {
       this.input.textContent = text;
     }
@@ -2833,49 +4013,93 @@ this.settings = new Settings();
     this.placeCursorAtEnd();
   }
 
-  private insertModeChip(mode: string, restText?: string): void {
-    this.removeModeChip();
-    const cmd = SLASH_COMMANDS.find(c => c.id === mode);
-    const label = cmd ? cmd.title : mode;
-    // Draft-level close: the inline chip only exists pre-send; ending the
-    // persistent mode globally is the toolbar chip ×'s job.
-    const chip = this.buildChipElement("mode-chip", mode, label, this.resolveIcon(cmd ? cmd.icon : "mode-goal"), () => this.removeInlineModeChip());
-    // Appends the chip + separator space and places the caret after it so
-    // typing continues off the chip border (see ui/chip.ts).
-    appendChipWithCaret(this.input, chip, restText);
+  private insertModeCommandChip(mode: string, restText?: string): void {
+    const cmd = findSessionMode(mode);
+    // Localized short label (never carries a "Mode" suffix).
+    const label = cmd ? modeChipLabel(cmd.id) : mode;
+    // Session-mode chip carries `data-session-mode` only so submit can send
+    // the mode payload and goal/spec mutual exclusion can find the previous one.
+    const chip = this.buildChipElement(
+      "command-chip",
+      cmd?.id || mode,
+      label,
+      this.resolveIcon(cmd ? cmd.icon : "mode-goal"),
+      () => this.removeInlineModeCommand(),
+      { "data-session-mode": mode },
+    );
+    insertChip(this.input, chip, {
+      placement: "mode",
+      replaceSelector: MODE_CHIP_SELECTOR,
+      trailingText: restText,
+    });
+    this._currentModeCommand = mode;
+    setInputMode(mode);
     this.refreshIcons(this.input);
+    this.saveCurrentDraft();
   }
 
-  private removeModeChip(): void {
-    const chip = this.input.querySelector('.mode-chip[data-mode]');
+  private removeModeCommandChip(): void {
+    const chip = this.input.querySelector('.command-chip[data-session-mode]');
     if (!chip) return;
     removeChipWithSeparator(chip);
   }
 
-  /* ── Command chip (sticky slash command, NOT a mode) ─────────── */
+  /* ── Command chip (additive slash command / resource, NOT a mode) ── */
 
   private hasCommandChip(): boolean {
     return !!this.input.querySelector('.command-chip[data-command]');
   }
 
-  private getCurrentCommand(): string {
-    const chip = this.input.querySelector('.command-chip[data-command]');
-    if (!chip) return "";
-    return chip.getAttribute("data-command") || "";
+  /** Every command/resource chip currently in the composer, in DOM order. */
+  private getCommandChipIds(): string[] {
+    return Array.from(this.input.querySelectorAll('.command-chip[data-command]'))
+      .filter((chip) => !chip.hasAttribute("data-session-mode"))
+      .map((chip) => chip.getAttribute("data-command") || "")
+      .filter(Boolean);
   }
 
+  /** Remove drafted text while keeping every chip (mode, command, resource,
+   *  attachment) so a one-shot action such as /steer never clears the user's
+   *  mode selection or other attached context. */
+  private clearComposerTextKeepingChips(): void {
+    for (const node of Array.from(this.input.childNodes)) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        const el = node as HTMLElement;
+        if (el.matches('.command-chip[data-command], [data-attach]')) continue;
+      }
+      this.input.removeChild(node);
+    }
+  }
+
+  /** Add a command/resource chip at its semantic position without disturbing
+   *  existing chips. Session-mode commands (goal/spec) are mutually exclusive
+   *  and replace only each other at composer chip #1; all other slash commands
+   *  form the next group; resources (sub-agent / skill / connector / rule /
+   *  library) insert at the remembered caret. */
   private insertCommandChip(cmd: SlashCommand, restText?: string): void {
-    this.removeCommandChip();
-    const chip = this.buildChipElement("command-chip", cmd.id, cmd.title, this.resolveIcon(cmd.icon), () => this.deactivateCommandChip());
-    // Chip + separator space + caret after the separator —see ui/chip.ts.
-    appendChipWithCaret(this.input, chip, restText);
+    const rest = restText && restText.length ? { "data-command-rest": restText } : undefined;
+    const chip = this.buildChipElement(
+      "command-chip",
+      cmd.id,
+      commandChipLabel(cmd),
+      this.resolveIcon(cmd.icon),
+      (target) => this.deactivateCommandChip(target),
+      rest,
+    );
+    if (this.isResourceCommand(cmd)) {
+      insertChip(this.input, chip, { placement: "caret", replaceSelector: resourceChipSelectorForCommand(cmd.id) });
+    } else {
+      insertChip(this.input, chip, {
+        placement: "command",
+        isLeadingChip: (el) =>
+          el.matches(".command-chip[data-session-mode]") ||
+          (el.matches(".command-chip[data-command]") &&
+            !this.isResourceCommand({ id: el.getAttribute("data-command") || "" } as SlashCommand)),
+      });
+    }
     this.refreshIcons(this.input);
-  }
-
-  private removeCommandChip(): void {
-    const chip = this.input.querySelector('.command-chip[data-command]');
-    if (!chip) return;
-    removeChipWithSeparator(chip);
+    this.syncActiveCommands();
+    this.saveCurrentDraft();
   }
 
   /** Resolve a Lucide icon name to something the bundled icon set actually
@@ -2918,28 +4142,83 @@ this.settings = new Settings();
     (window as any).lucide.createIcons({ root });
   }
 
-  /** Clear the active sticky command (Esc / chip close). Notifies backend. */
-  private deactivateCommandChip(): void {
-    const name = this._activeCommand?.name || this.getCurrentCommand();
-    this.removeCommandChip();
-    this._activeCommand = null;
-    if (this._currentChipMode && this._currentChipMode === name) {
-      this._currentChipMode = "";
+  /** Resolve a command-chip id to its command/resource definition.  Slash
+   *  commands live in SLASH_COMMANDS; resource chips (`skill:`, `subagent:`,
+   *  `rule:`, `doc:`, `connector:`) resolve from the same live state and
+   *  eligibility checks the picker uses, so rebuilt chips survive repair. */
+  private resolveCommandChipMeta(id: string): SlashCommand | undefined {
+    const direct = SLASH_COMMANDS.find(c => c.id === id || c.name === id);
+    if (direct) return direct;
+    const sep = id.indexOf(":");
+    if (sep <= 0) return undefined;
+    return this.resolveResourceCommand(id.slice(0, sep), id.slice(sep + 1));
+  }
+
+  /** Combine every prompt-bearing command chip into the backend's single
+   *  active-command slot.  Local-only chips (rules, library docs, connectors,
+   *  promptless actions) stay purely in the composer, and removing one never
+   *  disturbs the others. */
+  private syncActiveCommands(): void {
+    const st = getState();
+    const parts: Array<{ id: string; title: string; icon: string; prompt: string }> = [];
+    this.input.querySelectorAll<HTMLElement>(".command-chip[data-command]").forEach((chip) => {
+      const id = chip.getAttribute("data-command") || "";
+      const meta = this.resolveCommandChipMeta(id);
+      if (!meta?.prompt || !meta.prompt.trim()) return;
+      const prompt = this.renderCommandPrompt(meta, chip.getAttribute("data-command-rest") || "");
+      if (prompt.trim()) {
+        parts.push({ id, title: meta.title, icon: meta.icon, prompt });
+      }
+    });
+    if (parts.length === 0) {
+      if (this._activeCommand) {
+        this._activeCommand = null;
+        send({ type: "set_command", session_id: st.sessionId || undefined, name: "" } as any);
+      }
+      return;
+    }
+    const name = parts.map(p => p.id).join(",");
+    const title = parts.map(p => p.title).join(", ");
+    const prompt = parts.map(p => `## ${p.id}\n\n${p.prompt}`).join("\n\n");
+    const icon = this.resolveIcon(parts[0].icon);
+    this._activeCommand = { name, prompt, icon, title };
+    send({
+      type: "set_command",
+      session_id: st.sessionId || undefined,
+      name,
+      prompt,
+      icon,
+      title,
+    } as any);
+  }
+
+  /** Remove one command/resource chip (the exact chip whose ×/Backspace hit
+   *  this path, or the first one for legacy callers).  Other chips stay. */
+  private deactivateCommandChip(target?: Element): void {
+    // Explicit target may already be detached (range deletion removes the
+    // selected DOM first, then routes every covered chip through this close
+    // path) — never fall back to a different chip in that case.
+    const chip = target ?? this.input.querySelector('.command-chip[data-command]');
+    if (!chip) return;
+    const name = chip.getAttribute("data-command") || "";
+    const wasSessionMode = chip.hasAttribute("data-session-mode");
+    if (this.input.contains(chip)) removeChipWithSeparator(chip);
+    this.syncActiveCommands();
+    if (wasSessionMode || (this._currentModeCommand && this._currentModeCommand === name)) {
+      this._currentModeCommand = this.getSessionMode();
+      if (!this._currentModeCommand && !this._persistentMode) setInputMode("");
     }
     this.updateChipState();
     this.updatePlaceholder();
     this.resizeInput();
     this.updateSendButton();
-    if (name) {
-      const st = getState();
-      send({ type: "set_command", session_id: st.sessionId || undefined, name: "" } as any);
-    }
+    this.saveCurrentDraft();
   }
 
   /** Render the toolbar command chip from the backend-confirmed active command. */
   private handleModeEnd(): void {
-    this.removeModeChip();
-    this._currentChipMode = "";
+    this.removeModeCommandChip();
+    this._currentModeCommand = "";
     setInputMode("");
     this.updateChipState();
     this.updatePlaceholder();
@@ -2952,15 +4231,17 @@ this.settings = new Settings();
    *  backend) is the pending dock's mode-bar ✓job (onDockModeExit →
    *  deactivateModeChip).  When no persistent mode exists the border simply
    *  drops back to neutral, which is visually identical to a full close. */
-  public removeInlineModeChip(): void {
-    this.removeModeChip();
-    // The chipObserver clears _currentChipMode on removal; updateChipState is
+  public removeInlineModeCommand(): void {
+    this.removeModeCommandChip();
+    // The chipObserver clears _currentModeCommand on removal; updateChipState is
     // idempotent so run it here too for the case the observer skips.
-    this._currentChipMode = this.getCurrentMode() || "";
+    this._currentModeCommand = this.getSessionMode() || "";
+    if (!this._currentModeCommand && !this._persistentMode) setInputMode("");
     this.updateChipState();
     this.updatePlaceholder();
     this.resizeInput();
     this.updateSendButton();
+    this.saveCurrentDraft();
   }
 
   /** Rebuild chips mangled by native editing.
@@ -2991,40 +4272,96 @@ this.settings = new Settings();
         return;
       }
 
-      // ── Command chip: rebuild from the command catalog.
+      // ── Command/resource chip: rebuild from the catalog or live resource state.
       if (chip.classList.contains("command-chip")) {
-        const cmd = SLASH_COMMANDS.find((c) => c.id === chip.getAttribute("data-command"));
+        const rest = chip.getAttribute("data-command-rest") || "";
+        if (chip.hasAttribute("data-session-mode")) {
+          const mode = chip.getAttribute("data-session-mode") || chip.getAttribute("data-command") || "";
+          const cmd = findSessionMode(mode);
+          const fresh = this.buildChipElement(
+            "command-chip",
+            cmd?.id || mode,
+            cmd ? modeChipLabel(cmd.id) : mode,
+            this.resolveIcon(cmd ? cmd.icon : "mode-goal"),
+            () => this.removeInlineModeCommand(),
+            { "data-session-mode": cmd?.id || mode },
+          );
+          chip.replaceWith(fresh);
+          ensureChipSentinels(fresh);
+          ensureChipSeparator(fresh);
+          this.refreshIcons(this.input);
+          return;
+        }
+        const id = chip.getAttribute("data-command") || "";
+        const cmd = this.resolveCommandChipMeta(id);
         if (!cmd) { removeChipWithSeparator(chip); return; }
-        const fresh = this.buildChipElement("command-chip", cmd.id, cmd.title, this.resolveIcon(cmd.icon), () => this.deactivateCommandChip());
+        const fresh = this.buildChipElement(
+          "command-chip",
+          cmd.id,
+          cmd.title,
+          this.resolveIcon(cmd.icon),
+          (target) => this.deactivateCommandChip(target),
+          rest ? { "data-command-rest": rest } : undefined,
+        );
         chip.replaceWith(fresh);
+        ensureChipSentinels(fresh);
         ensureChipSeparator(fresh);
         this.refreshIcons(this.input);
         return;
       }
 
-      // ── Mode chip: rebuild from the command catalog (steer included).
+      // ── Legacy `.mode-chip` in composer (migrate to command chip) ──
       const mode = chip.getAttribute("data-mode") ?? "";
-      const cmd = SLASH_COMMANDS.find((c) => c.id === mode);
-      const fresh = this.buildChipElement("mode-chip", mode, cmd ? cmd.title : mode, this.resolveIcon(cmd ? cmd.icon : "mode-goal"), () => this.removeInlineModeChip());
+      const cmd = findSessionMode(mode);
+      const fresh = this.buildChipElement(
+        "command-chip",
+        cmd?.id || mode,
+        cmd ? commandChipLabel(cmd) : mode,
+        this.resolveIcon(cmd ? cmd.icon : "mode-goal"),
+        () => this.removeInlineModeCommand(),
+        { "data-session-mode": mode },
+      );
       chip.replaceWith(fresh);
+      ensureChipSentinels(fresh);
       ensureChipSeparator(fresh);
       this.refreshIcons(this.input);
     });
+    pruneExclusiveChips(this.input);
+    pruneResourceChips(this.input);
+    // Same-path attachments are one chip: keep the latest occurrence and drop
+    // earlier duplicates left by legacy drafts or repaired paste paths.
+    const seenAttachPaths = new Set<string>();
+    const attachChips = Array.from(this.input.querySelectorAll<HTMLElement>('[data-attach="true"]'));
+    for (let i = attachChips.length - 1; i >= 0; i -= 1) {
+      const key = attachmentPathKey(attachChips[i].getAttribute("data-path") || "");
+      if (!key) continue;
+      if (seenAttachPaths.has(key)) removeChipWithSeparator(attachChips[i]);
+      else seenAttachPaths.add(key);
+    }
+    pruneChipSeparators(this.input);
   }
 
   /** Shared DOM builder for chip rebuilds: creates the span and wires the
-   *  close affordance.  The separator space is owned by the insertion path —
-   *  appendChipWithCaret adds its own; the replaceWith path calls
-   *  ensureChipSeparator itself.  Element skeleton comes from ui/chip.ts's
-   *  buildChip. */
-  private buildChipElement(cls: string, key: string, label: string, icon: string, onClose: () => void): HTMLElement {
+   *  close affordance.  Insertion, separators and caret preservation belong
+   *  to ui/chip.ts's unified `insertChips(..., { placement })` pipeline; the
+   *  replaceWith path repairs separators itself.  Element skeleton comes from
+   *  ui/chip.ts's buildChip.  `onClose` receives the exact chip that was
+   *  clicked so additive command chips remove only themselves. */
+  private buildChipElement(
+    cls: string,
+    key: string,
+    label: string,
+    icon: string,
+    onClose: (chip: Element) => void,
+    extraAttrs?: Record<string, string>,
+  ): HTMLElement {
     const chip = buildChip({
       className: cls,
-      attrs: cls === "mode-chip" ? { "data-mode": key } : { "data-command": key },
+      attrs: { "data-command": key, ...(extraAttrs || {}) },
       icon,
       label,
     });
-    wireChipClose(chip, onClose);
+    wireChipClose(chip, () => onClose(chip));
     return chip;
   }
 
@@ -3037,23 +4374,31 @@ this.settings = new Settings();
    *  separator are force-removed so a keyboard deletion can never leave a
    *  mangled chip behind. */
   private removeChipThroughClosePath(chip: Element): void {
+    const inComposer = this.input.contains(chip);
+    const neighbors = inComposer ? chipCaretNeighbors(chip) : null;
     if (chip.classList.contains("command-chip")) {
-      this.deactivateCommandChip();
+      this.deactivateCommandChip(chip);
     } else if (chip.getAttribute("data-attach") === "true") {
       const path = chip.getAttribute("data-path");
       if (path) removeAttachment(path);
       removeChipWithSeparator(chip);
     } else {
-      this.removeInlineModeChip();
+      this.removeInlineModeCommand();
     }
     // The mode/command close paths target the currently active chip; if the
     // deleted element is still in the DOM after them, drop it directly.
     if (chip.isConnected && this.input.contains(chip)) {
       removeChipWithSeparator(chip);
     }
+    // Keyboard deletion must park the caret on the same side of a real
+    // separator space as clicking the chip's × does — never on a chip edge.
+    if (inComposer && neighbors) {
+      restoreComposerCaretAfterClose(this.input, neighbors.prevChip, neighbors.nextVisible);
+    }
     // Deleting the last chip must bring the placeholder back; every chip kind
     // resolves visibility through this one call.
     this.updatePlaceholder();
+    this.saveCurrentDraft();
   }
 
   /** Resolve the currently effective mode (single source of truth).
@@ -3068,7 +4413,7 @@ this.settings = new Settings();
   run message -- so "border visible == mode takes effect" always holds.
   */
   private effectiveMode(): string {
-    return this.getCurrentMode() || this._persistentMode || "";
+    return this.getSessionMode() || this._persistentMode || "";
   }
 
   public updateChipState(): void {
@@ -3078,7 +4423,7 @@ this.settings = new Settings();
     if (mode) {
       el.setAttribute("data-input-mode", mode);
       // The inline mode-chip is created only by explicit user action
-      // (activateSlashCommand / insertModeChip / restoreInputModeChip).
+      // (activateSlashCommand / insertModeCommandChip / restoreInputModeChip).
       // It never auto-reappears here: once the backend confirms the mode
       // the input shows ONLY the toolbar mode-chip, not the inline one.
     } else if (this.hasCommandChip()) {
@@ -3086,9 +4431,9 @@ this.settings = new Settings();
     } else {
       el.removeAttribute("data-input-mode");
       // No mode active —remove any stale chip from the input
-      if (this.input && this.hasModeChip()) {
-        this.removeModeChip();
-        this._currentChipMode = "";
+      if (this.input && this.hasModeCommandChip()) {
+        this.removeModeCommandChip();
+        this._currentModeCommand = "";
       }
     }
   }
@@ -3096,7 +4441,7 @@ this.settings = new Settings();
   public updatePlaceholder(): void {
     const ph = document.getElementById("prompt-placeholder");
     if (!ph) return;
-    const mode = this.getCurrentMode();
+    const mode = this.getSessionMode();
     const wsMode = getState().workspaceMode;
 
     if (isFirmianaSession(getState().sessionId)) {
@@ -3119,7 +4464,7 @@ this.settings = new Settings();
 
     // Hide overlay when user typed text, or when any chip present (chip is the visual indicator)
     const hasText = this.getPlainText().length > 0;
-    const hasChip = this.hasModeChip() || this.hasCommandChip();
+    const hasChip = this.hasModeCommandChip() || this.hasCommandChip();
     const hasAttach = !!this.input.querySelector('[data-attach]');
     ph.classList.toggle("hidden", hasText || hasChip || hasAttach);
 
@@ -3311,10 +4656,10 @@ this.settings = new Settings();
    * it. Registration happens on show; the host's dismiss path just hides the
    * node, which is what the click-away handlers do anyway.
    */
-  private ownEphemeral(el: HTMLElement): void {
+  private ownEphemeral(el: HTMLElement, onClose?: () => void): void {
     registerSurface(el, {
       scope: "ephemeral",
-      onClose: () => hideAnimated(el),
+      onClose: onClose ?? (() => hideAnimated(el)),
     });
   }
 
@@ -3372,20 +4717,17 @@ this.settings = new Settings();
       if (detailContent) detailContent.innerHTML = "";
     }
 
-    // ── 4. Mention / @ dropdown (above the prompt input) ───────────
+    // ── 4. Mention / @ dropdown (More dock panel; above the prompt input) ──
     const mentionDropdown = document.getElementById("mention-dropdown");
     if (mentionDropdown) {
-      hideAnimated(mentionDropdown);
-      mentionDropdown.closest(".input-wrapper")?.classList.remove("slash-menu-open");
-      // Also reset to the main page so the next open shows Files/Folder,
+      this.setMorePanelOpen(false);
+      // Also reset to the main page so the next open shows the main menu,
       // not a stale "back" state from the slash-commands sub-page.
       const mainPage = mentionDropdown.querySelector('[data-page="main"]');
       const slashPage = mentionDropdown.querySelector('[data-page="slash"]');
       if (mainPage) mainPage.classList.remove("hidden");
       if (slashPage) slashPage.classList.add("hidden");
     }
-    const btnMention = document.getElementById("btn-mention");
-    if (btnMention) btnMention.classList.remove("active");
     this._slashActive = false;
 
     // ── 5. Model selector dropdown (in input toolbar) ──────────────
@@ -3417,7 +4759,7 @@ this.settings = new Settings();
       this.input.innerHTML = "";
       this.input.style.height = "56px";
     }
-    this._currentChipMode = "";
+    this._currentModeCommand = "";
     this._persistentMode = "";  // Clear —the new session's mode_changed will set the correct value
     setInputMode("");
     clearAttachments();
@@ -3625,9 +4967,9 @@ this.settings = new Settings();
       this.input.style.maxHeight = "none";
       const contentH = this.input.scrollHeight;
       this.input.style.maxHeight = "";
-      // 5-line cap —must match the CSS `max-height: 121px` on .prompt-input
+      // 6-line cap —must match the CSS `max-height: 142px` on .prompt-input
       // (5 × 14.5px × 1.55 line-height + 8px vertical padding).
-      const h = Math.min(Math.max(contentH, 56), 121);
+      const h = Math.min(Math.max(contentH, 64), 142);
       this.input.style.height = `${h}px`;
       // Restore the shared motion on the next frame, once the instant height
       // is committed — never in the same frame (that re-arms the transition).
@@ -3861,7 +5203,7 @@ this.settings = new Settings();
    * there is truly nothing visible to lose.
    */
   private normalizeEmptyComposer(): void {
-    if (this.hasModeChip() || this.hasCommandChip()) return;
+    if (this.hasModeCommandChip() || this.hasCommandChip()) return;
     if (this.input.querySelector("[data-attach]")) return;
     if (this.getPlainText() !== "") return;
     if (this.input.innerHTML === "") return;
@@ -3871,7 +5213,7 @@ this.settings = new Settings();
 
   /**
    * Height the composer collapses back to —the content height clamped to
-   * the same `[56, 121]` window `resizeInput()` uses for the non-expanded
+   * the same `[64, 142]` window `resizeInput()` uses for the non-expanded
    * state (5-line cap, see the CSS on .prompt-input).  Measured with the
    * transition OFF so the probe height never animates.
    */
@@ -3888,7 +5230,7 @@ this.settings = new Settings();
     this.input.style.height = prevH;
     this.input.style.maxHeight = prevMax;
     this.input.classList.remove("ea-fold-no-anim");
-    return Math.min(Math.max(contentH, 56), 121);
+    return Math.min(Math.max(contentH, 64), 142);
   }
 
 
@@ -3934,67 +5276,67 @@ this.settings = new Settings();
     const mode = getState().workspaceMode;
     const visible = matchingSlashCommands("", mode);
 
-    // Mode commands (Goal / Spec) live on the dropdown's main page as
-    // first-class entries; the slash sub-page only lists actions and
-    // user/project commands.  Palette labels are resolved at render time —
-    // freezing them at module load would bake in one locale.  The chip and
-    // the payload keep the command's own title / id, so only what the
-    // palette shows changes here.
-    const paletteModeLabel = (cmd: SlashCommand): string => {
-      if (cmd.id === "goal") return t("slashCommands.goalEntry");
-      if (cmd.id === "spec") return t("slashCommands.specEntry");
-      return cmd.title;
-    };
+    // Goal / Spec are session modes, not slash commands: they live only in
+    // the modes strip and never in the slash-command list.
     const modesPage = document.getElementById("mention-modes");
     if (modesPage) {
-      modesPage.innerHTML = visible.filter(c => c.kind === "mode").map(cmd => {
+      const modesHtml = isFirmianaSession(getState().sessionId) ? "" : SESSION_MODES.map(cmd => {
         const icon = this.resolveIcon(cmd.icon);
         return `
         <button class="mention-dropdown-item" data-action="${cmd.id}">
           ${icon ? lucideIcon(icon, `lucide mention-icon-${cmd.id}`) : ""}
-          <span>${this.esc(paletteModeLabel(cmd))}</span>
+          <span class="settings-dropdown-item-label">${this.esc(modeChipLabel(cmd.id))}</span>
+          ${cmd.description ? `<span class="settings-dropdown-item-hint" title="${this.esc(cmd.description)}">${this.esc(cmd.description)}</span>` : ""}
         </button>`;
       }).join("");
-      this.refreshIcons(modesPage);
+      if ((modesPage as any).__lastHtml !== modesHtml) {
+        modesPage.innerHTML = modesHtml;
+        (modesPage as any).__lastHtml = modesHtml;
+        if (modesHtml) this.refreshIcons(modesPage);
+      }
     }
 
-    const items = visible.filter(c => c.kind !== "mode").map(cmd => {
+    const items = visible.map(cmd => {
       const icon = this.resolveIcon(cmd.icon);
       return `
-      <button class="mention-dropdown-item" data-action="${cmd.id}" data-slash="${cmd.name}" data-kind="${cmd.kind}">
+      <button class="mention-dropdown-item" data-action="${cmd.id}" data-slash="${cmd.name}" data-kind="command">
         ${icon ? lucideIcon(icon, `lucide mention-icon-${cmd.id}`) : ""}
-        <span>${cmd.title}  <span class="mention-hint">/${cmd.name}</span></span>
+        <span class="settings-dropdown-item-label">${this.esc(commandChipLabel(cmd))}</span>
+        <span class="settings-dropdown-item-hint">/${this.esc(cmd.name)}</span>
       </button>`;
     }).join("");
 
     // The back button is a fixed header OUTSIDE the scroll container: only
     // `.mention-list` scrolls, so the back row never scrolls out of view.
-    slashPage.innerHTML = `<div class="mention-page-head">${backBtn}</div><div class="mention-list">${items}</div>`;
-
-    this.refreshIcons(slashPage as HTMLElement);
+    const slashHtml = `<div class="mention-page-head">${backBtn}</div><div class="mention-list">${items}</div>`;
+    if ((slashPage as any).__lastHtml !== slashHtml) {
+      slashPage.innerHTML = slashHtml;
+      (slashPage as any).__lastHtml = slashHtml;
+      this.refreshIcons(slashPage as HTMLElement);
+    }
+    this.syncMoreHomeHeightCap();
   }
 
   /** Fills one resource sub-page of the "+" dropdown.  Pages mirror the
    *  plugin-market naming (agents / skills / connectors / tools) plus rules and
    *  library documents, and are always rendered —an empty group shows a
    *  muted empty row instead of hiding the page.  Connector rows list the
-   *  real gateway adapters (the same data the settings gateway panel owns)
-   *  and deep-link into that panel instead of injecting a chip. */
+   *  enabled MCP servers (the same data the settings Connectors → MCP panel
+   *  owns); IM adapters stay in Settings and never appear in this picker. */
   private renderResPage(page: HTMLElement, kind: string): void {
     const st = getState();
 
-    const hint = (s: string | undefined, max = 26): string => {
-      const v = (s || "").replace(/\s+/g, " ").trim();
-      if (!v) return "";
-      return v.length > max ? `${v.slice(0, max)}…` : v;
-    };
+    const hint = (s: string | undefined): string => (s || "").replace(/\s+/g, " ").trim();
     const lucide = (name: string) => `${lucideIcon(name)}`;
+    // One row grammar for every More list, shared with the app's dropdown
+    // rows: primary label on the left, muted descriptor/provider on the right.
     const entry = (resKind: string, name: string, title: string, iconHtml: string, h = "") => `
       <button class="mention-dropdown-item" data-resource-kind="${resKind}" data-resource-name="${this.esc(name)}">
         ${iconHtml}
-        <span>${this.esc(title)}${h ? ` <span class="mention-hint">${this.esc(h)}</span>` : ""}</span>
+        <span class="settings-dropdown-item-label">${this.esc(title)}</span>
+        ${h ? `<span class="settings-dropdown-item-hint" title="${this.esc(h)}">${this.esc(h)}</span>` : ""}
       </button>`;
-    const empty = `<button class="mention-dropdown-item muted" disabled>${this.esc(t("mention.emptyGroup"))}</button>`;
+    const empty = (icon: string) => emptyState(icon, t("mention.emptyGroup"));
 
     // The app-wide sub-agent glyph is the broken square (settings sidebar,
     // agent panel, chat strip) —mirrored here, not a second icon.
@@ -4008,61 +5350,37 @@ this.settings = new Settings();
       : "file-text";
     let items = "";
     if (kind === "agents") {
-      // Real, non-hidden plugin sub-agents only: every sub-agent must be
-      // declared under `provides.agents` of an installed, enabled and
-      // activated plugin. Hand-written / legacy entries never appear.
-      const list = (st.subAgents || []).filter(a =>
-        !!a.name && !a.hidden && pluginProvides("agents", a.name) && pluginProviderReady("agents", a.name)
-      ).sort((a: any, b: any) =>
-        String(a.name).localeCompare(String(b.name), undefined, { sensitivity: "base", numeric: true }));
+      // Real, non-hidden plugin sub-agents only, read through the shared
+      // plugin catalogue so Settings / Search / More always show one list.
+      const list = pluginAgentsCatalog(st.subAgents);
       items = list.length
         ? list.map(a => entry("subagent", a.name, a.name, saAgentGlyph, hint(a.description))).join("")
-        : empty;
+        : emptyCenter(saAgentGlyph + emptyTitle(t("mention.emptyGroup")));
     } else if (kind === "skills") {
-      // Skills are plugin contributions ("everything is a plugin"): each
-      // entry must be declared under `provides.skills` of an installed,
-      // enabled and activated skill plugin. A legacy hand-written skill no
-      // plugin claims never appears, and neither does a contribution of a
-      // disabled or uninstalled plugin. The per-skill `enabled_skills`
-      // checkbox list is a preferences record — the runtime does not gate
-      // skill availability on it, so an untouched (empty) list must not hide
-      // every installed skill from the picker.
-      const list = (st.skillsList || []).filter(s =>
-        !!s.name && pluginProvides("skills", s.name) && pluginProviderReady("skills", s.name)
-      ).sort((a: any, b: any) =>
-        String(a.name).localeCompare(String(b.name), undefined, { sensitivity: "base", numeric: true }));
+      // Skills are plugin contributions; the shared catalogue applies the
+      // installed + enabled + activated provider gate once for every surface.
+      const list = pluginSkillsCatalog(st.skillsList);
       items = list.length
         ? list.map(s => entry("skill", s.name, s.name, lucide("wand-2"), hint(s.description))).join("")
-        : empty;
+        : empty("wand-2");
     } else if (kind === "connectors") {
-      // Real connectors only: plugin connectors (declarative ui spec), backed
-      // by an installed + enabled + activated plugin, switched on in the
-      // gateway panel, and actually connected — a disabled or disconnected
-      // connector must not be offered here. A connector is managed, not
-      // picked: the row deep-links into that panel instead of injecting a
-      // command.
-      const s = st.settings || {};
-      const list = (st.gatewayStatus?.adapters || []).filter(a => {
-        const ui = a.ui || {};
-        if (!ui.name && !(ui.fields && ui.fields.length)) return false;
-        if (!pluginProvides("gateways", a.name) || !pluginProviderReady("gateways", a.name)) return false;
-        if (!s[`adapter_${a.name}_enabled`]) return false;
-        return a.connected === true;
-      }).sort((a: any, b: any) =>
-        String(a.ui?.name || a.name).localeCompare(String(b.ui?.name || b.name), undefined, {
-          sensitivity: "base",
-          numeric: true,
-        }));
+      // More's Connectors page lists MCP connectors only — IM gateway
+      // adapters live in Settings → Connectors → IM.  A server is offered
+      // when it is currently enabled and, if a plugin package claims it, that
+      // provider is installed + enabled + activated; disabled servers and
+      // inactive plugin contributions never surface here.
+      const list = (st.mcpServers || []).filter(srv =>
+        srv.name &&
+        srv.disabled !== true &&
+        pluginContributionReady("connectors", srv.name, "mcp")
+      ).sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
       items = list.length
-        ? list.map(a => {
-            const status = t("settings.adapterStatusConnected");
-            return `<button class="mention-dropdown-item" data-action="open-connector">
-              ${lucide("cable")}
-              <span>${this.esc(a.ui?.name || a.name)}${a.ui?.desc ? ` <span class="mention-hint">${this.esc(hint(a.ui.desc))}</span>` : ""}</span>
-              <span class="mention-hint" style="margin-inline-start:auto">${this.esc(status)}</span>
-            </button>`;
+        ? list.map(srv => {
+            const transport = srv.type === "http" ? "HTTP" : "stdio";
+            return entry("connector", srv.name, srv.name, lucide(CONNECTOR_ICON), hint(transport));
           }).join("")
-        : empty;
+        : empty(CONNECTOR_ICON);
     } else if (kind === "rules") {
       // Real rule documents contributed by activated plugins only: each rule
       // must be declared under `provides.rules` of an installed, enabled and
@@ -4072,13 +5390,13 @@ this.settings = new Settings();
       const list = (st.globalRules || []).filter(r => {
         const name = (r.name || "").trim();
         if (!name || seen.has(name)) return false;
-        if (!pluginProvides("rules", name) || !pluginProviderReady("rules", name)) return false;
+        if (!pluginContributionReady("rules", name)) return false;
         seen.add(name);
         return true;
       });
       items = list.length
-        ? list.map(r => entry("rule", r.name, r.name, lucide("list-checks"))).join("")
-        : empty;
+        ? list.map(r => entry("rule", r.name, r.name, lucide("list-checks"), hint(r.description || r.plugin))).join("")
+        : empty("list-checks");
     } else if (kind === "library") {
       // Only ready knowledge-library leaves: structural spaces/folders are not
       // pickable, and a leaf that is still loading has no content yet.
@@ -4087,20 +5405,17 @@ this.settings = new Settings();
         docTypes.has(n.type) && !!n.name && (n.status || "ready") === "ready"
       );
       items = list.length
-        ? list.map(n => entry("doc", n.name, n.name, lucide(libIcon(n.type)))).join("")
-        : empty;
+        ? list.map(n => entry("doc", n.name, n.name, lucide(libIcon(n.type)), hint(n.file_type || n.original_url || n.original_path || n.type))).join("")
+        : empty("file-text");
     } else if (kind === "attach") {
-      // The merged attachment entry hosts the two native pickers; their
-      // buttons reuse the existing upload-file / select-folder actions.
-      items = `
-        <button class="mention-dropdown-item" data-action="upload-file">
-          ${lucide("file")}
-          <span>${this.esc(t("mention.uploadFile"))}</span>
-        </button>
-        <button class="mention-dropdown-item" data-action="select-folder">
-          ${lucide("folder")}
-          <span>${this.esc(t("mention.selectFolder"))}</span>
-        </button>`;
+      // Workspace mode: browse the active workspace's real directory tree
+      // (same location shown by the model indicator) directly inside the
+      // fixed-size dropdown instead of opening a native picker. General mode
+      // never reaches this page — its main-menu click opens the OS picker.
+      if (st.workspaceMode === "workspace") {
+        this.renderWorkspaceAttachPage(page);
+      }
+      return;
     } else {
       return;
     }
@@ -4114,65 +5429,342 @@ this.settings = new Settings();
       connectors: t("market.surfaceMcp"),
       rules: t("sidebar.rules"),
       library: t("sidebar.library"),
-      attach: t("mention.addAttachment"),
+      attach: t("mention.addFilesFolders"),
     };
     // The back button and its divider are a fixed header OUTSIDE the scroll
     // container: only the concrete `.mention-list` scrolls, so the back row
     // stays pinned to the top no matter how long the list is.
-    page.innerHTML = `
+    const html = `
       <div class="mention-page-head">
         <button class="mention-dropdown-item" data-action="back-main">
           ${lucide("arrow-left")}
           <span>${this.esc(title[kind] || "")}</span>
         </button>
-        <div class="mention-dropdown-divider"></div>
+        <div class="si-divider mention-dropdown-divider"></div>
       </div>
       <div class="mention-list">${items}</div>`;
-
-    this.refreshIcons(page);
+    if ((page as any).__lastHtml !== html) {
+      page.innerHTML = html;
+      (page as any).__lastHtml = html;
+      this.refreshIcons(page);
+    }
   }
 
-  /** Activates a user-defined resource through the shared chip pipeline.
-   *  Skills and sub-agents carry a prompt body, so they persist on the
-   *  backend via set_command (sticky, re-injected every turn); rules and
-   *  library documents have no prompt body and render a local-only chip
-   *  whose `<command>` tag reaches the model on submit. */
-  private activateResourceChip(kind: string, name: string): void {
+  /** True when *target* is *root* itself or lies underneath it (Windows-safe). */
+  private _isPathWithinWorkspace(root: string, target: string): boolean {
+    const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+    const r = norm(root);
+    const t = norm(target);
+    if (!r || !t) return false;
+    const lowerR = r.toLowerCase();
+    const lowerT = t.toLowerCase();
+    return lowerT === lowerR || lowerT.startsWith(`${lowerR}/`);
+  }
+
+  /** Joins a directory and child name using the directory's own separator. */
+  private _joinWorkspacePath(base: string, name: string): string {
+    const sep = base.includes("\\") ? "\\" : "/";
+    return `${base.replace(/[/\\]+$/, "")}${sep}${name}`;
+  }
+
+  /** Parent directory of *dir* clamped to the workspace *root* ("" at root). */
+  private _attachParentPath(root: string, dir: string): string {
+    if (!this._isPathWithinWorkspace(root, dir)) return "";
+    const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+    if (norm(dir).toLowerCase() === norm(root).toLowerCase()) return "";
+    const trimmed = dir.replace(/[/\\]+$/, "");
+    const sepIdx = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+    if (sepIdx <= 0) return "";
+    let parent = trimmed.slice(0, sepIdx);
+    if (/^[A-Za-z]:$/.test(parent)) parent += dir.includes("\\") ? "\\" : "/";
+    if (!this._isPathWithinWorkspace(root, parent)) return root;
+    return parent;
+  }
+
+  /** Workspace-relative directory path in CLI form (`encre/desktop/renderer`). */
+  private _workspacePathLabel(root: string, dir: string): string {
+    const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+    const r = norm(root);
+    const d = norm(dir);
+    const sepIdx = r.lastIndexOf("/");
+    const rootName = sepIdx >= 0 ? r.slice(sepIdx + 1) : r;
+    if (!rootName) return d || r;
+    if (d.toLowerCase() === r.toLowerCase()) return rootName;
+    const rel = d.toLowerCase().startsWith(`${r.toLowerCase()}/`) ? d.slice(r.length + 1) : "";
+    return rel ? `${rootName}/${rel}` : rootName;
+  }
+
+  /**
+   * Workspace attachment sub-page (workspace mode): directly lists the active
+   * workspace's directory tree inside the fixed-height dropdown. Directories
+   * navigate deeper, files attach as chips (with the shared size limit), and
+   * the current directory itself can be attached as a folder.
+   */
+  private renderWorkspaceAttachPage(page: HTMLElement): void {
     const st = getState();
-    // Chip icons follow the mention entries' unified mapping (settings
-    // sidebar / library tree). Chips render through resolveIcon, which only
-    // accepts lucide names, so the sub-agent chip falls back to the lucide
-    // `bot` glyph instead of the custom broken-square mark.
+    const root = (st.activeWorkspace || "").trim();
+    const title = t("mention.addFilesFolders");
+    const host = page.closest(".dock-panel") as HTMLElement | null;
+    // Hold the current card height while the directory loads so swapping into
+    // this sub-page (or navigating folders) never collapses the panel and
+    // pulls it back up as the rows stream in.  The hold is released when the
+    // listing finishes, so a short directory can still settle to its natural
+    // height afterwards.
+    const holdHeight = host && !host.classList.contains("hidden") ? Math.round(host.clientHeight) : 0;
+    const backRow = `<button class="mention-dropdown-item" data-action="back-main">
+          ${lucideIcon("arrow-left")}
+          <span>${this.esc(title)}</span>
+        </button>`;
+    if (!root) {
+      this._attachSeq++;
+      this.cancelAttachStream();
+      this._attachRoot = "";
+      this._attachDir = "";
+      page.style.minHeight = "";
+      page.innerHTML = `
+      <div class="mention-page-head">
+        ${backRow}
+        <div class="si-divider mention-dropdown-divider"></div>
+      </div>
+      <div class="mention-list">
+        ${emptyState("folder-open", t("mention.noWorkspace"))}
+      </div>`;
+      this.refreshIcons(page);
+      return;
+    }
+    if (this._attachRoot !== root || !this._isPathWithinWorkspace(root, this._attachDir)) {
+      this._attachRoot = root;
+      this._attachDir = root;
+    }
+    const dir = this._attachDir || root;
+    this.cancelAttachStream();
+    const seq = ++this._attachSeq;
+    // No path bar here on purpose: the list starts directly with the active
+    // workspace's real entries and only the back row stays pinned above it.
+    page.innerHTML = `
+      <div class="mention-page-head">
+        ${backRow}
+        <div class="si-divider mention-dropdown-divider"></div>
+      </div>
+      <div class="mention-list">
+        ${loadingCenter('data-mention-loading="true"')}
+      </div>`;
+    if (holdHeight > 0) page.style.minHeight = `${holdHeight}px`;
+    this.refreshIcons(page);
+    this.loadWorkspaceAttachDirectory(page, root, dir, seq);
+  }
+
+  /** Stops the active attachment directory stream (navigation/close). */
+  private cancelAttachStream(): void {
+    if (!this._attachStreamId) return;
+    window.electronAPI?.cancelDirectoryStream?.(this._attachStreamId);
+    this._attachStreamId = "";
+  }
+
+  private loadWorkspaceAttachDirectory(
+    page: HTMLElement,
+    root: string,
+    dir: string,
+    seq: number,
+  ): void {
+    if (seq !== this._attachSeq || !page.isConnected) return;
+    if (!this._isPathWithinWorkspace(root, dir)) return;
+    const list = page.querySelector(".mention-list") as HTMLElement | null;
+    if (!list) return;
+
+    const parent = this._attachParentPath(root, dir);
+    const parentLabel = parent ? this._workspacePathLabel(root, parent) : "";
+    // Parent navigation mirrors a file manager's "../" row: same folder glyph
+    // as the directory rows, no trailing chevron or quick-attach "+" button.
+    const parentHtml = parent
+      ? `<button class="mention-dropdown-item mention-attach-back" data-action="attach-dir" data-path="${this.esc(parent)}" title="${this.esc(parentLabel)}" aria-label="../">
+          <img class="mention-file-icon" src="${this.esc(getFolderIcon(parent))}" alt="" draggable="false">
+          <span class="mention-attach-name">../</span>
+        </button>`
+      : "";
+    const loadingHtml = loadingCenter('data-mention-loading="true"');
+    // Paint the pinned parent row and loading hint right away; the directory
+    // itself is streamed below in small batches from the main process.
+    list.innerHTML = parentHtml + loadingHtml;
+    this.refreshIcons(page);
+
+    // Memoise icon markup within one listing: large folders (node_modules)
+    // repeat the same file names/extensions hundreds of times.
+    const iconMemo = new Map<string, string>();
+    const iconHtml = (name: string, isDirectory: boolean): string => {
+      const key = `${isDirectory ? "d" : "f"}:${name}`;
+      const hit = iconMemo.get(key);
+      if (hit !== undefined) return hit;
+      const src = isDirectory ? getFolderIcon(name) : getFileIcon(name);
+      const html = src
+        ? `<img class="mention-file-icon" src="${this.esc(src)}" alt="" draggable="false">`
+        : lucideIcon(isDirectory ? "folder" : "file");
+      iconMemo.set(key, html);
+      return html;
+    };
+    const openFolderLabel = this.esc(t("workspace.openFolder"));
+    const addFolderLabel = this.esc(t("mention.selectFolder"));
+    const rowHtml = (entry: DirEntry): string => {
+      // Hidden dotfiles are listed too, so a workspace's .env / .gitignore
+      // and similar files stay attachable.
+      const fullPath = this._joinWorkspacePath(dir, entry.name);
+      if (!this._isPathWithinWorkspace(root, fullPath)) return "";
+      const safePath = this.esc(fullPath);
+      const safeName = this.esc(entry.name);
+      if (entry.isDirectory) {
+        // The row navigates into the directory; the "+" slides out beside
+        // the trailing chevron on hover and attaches the directory itself
+        // without entering it. Both are real buttons with their own
+        // data-action so the shared delegation can tell them apart.
+        return `<div class="mention-dropdown-item mention-dir-row">
+              <button type="button" class="mention-dir-nav" data-action="attach-dir" data-path="${safePath}">
+                ${iconHtml(entry.name, true)}
+                <span class="mention-attach-name">${safeName}</span>
+              </button>
+              <span class="mention-dir-actions">
+                <button type="button" class="mention-dir-add" data-action="attach-folder" data-path="${safePath}" title="${addFolderLabel}" aria-label="${addFolderLabel}">
+                  ${lucideIcon("plus")}
+                </button>
+                <button type="button" class="mention-dir-open" data-action="attach-dir" data-path="${safePath}" title="${openFolderLabel}" aria-label="${openFolderLabel}">
+                  ${lucideIcon("chevron-right")}
+                </button>
+              </span>
+            </div>`;
+      }
+      if (entry.isFile) {
+        return `<button class="mention-dropdown-item" data-action="attach-file" data-path="${safePath}">
+              ${iconHtml(entry.name, false)}
+              <span class="mention-attach-name">${safeName}</span>
+            </button>`;
+      }
+      return "";
+    };
+
+    // Convert lucide icons inside this batch's detached wrapper only.
+    // `createIcons` accepts `{ root }` (NOT `{ nodes }`); passing an unknown
+    // option falls back to `document`, re-scanning the whole app per batch.
+    const appendEntries = (entries: DirEntry[]): void => {
+      const parts: string[] = [];
+      for (const entry of entries) {
+        const html = rowHtml(entry);
+        if (html) parts.push(html);
+      }
+      if (parts.length === 0) return;
+      const temp = document.createElement("div");
+      temp.innerHTML = parts.join("");
+      const lucide = (window as any).lucide;
+      if (lucide) lucide.createIcons({ root: temp });
+      const frag = document.createDocumentFragment();
+      while (temp.firstChild) frag.appendChild(temp.firstChild);
+      list.appendChild(frag);
+    };
+
+    const host = page.closest(".dock-panel");
+    const alive = (): boolean =>
+      seq === this._attachSeq &&
+      page.isConnected &&
+      list.isConnected &&
+      !!host &&
+      !host.classList.contains("hidden");
+    let painted = 0;
+    let streamId = "";
+    const finish = (): void => {
+      if (!alive()) return;
+      page.style.minHeight = "";
+      list.querySelector("[data-mention-loading]")?.remove();
+      if (painted === 0) {
+        list.insertAdjacentHTML("beforeend", emptyState("folder-open", t("mention.emptyGroup")));
+      }
+    };
+
+    const api = window.electronAPI;
+    if (!api || typeof api.listDirectoryStream !== "function") {
+      // Non-Electron preview / stale preload: reuse the shared one-shot layer.
+      void fetchDirectoryEntries(dir).then((entries) => {
+        if (!alive()) return;
+        list.querySelector("[data-mention-loading]")?.remove();
+        appendEntries(entries);
+        painted += entries.length;
+        finish();
+      });
+      return;
+    }
+
+    // Progressive listing from the main process: each IPC event paints one
+    // small batch immediately (no waiting for the full directory, no global
+    // sort, no synchronous full render), and the event loop can paint between
+    // batches, so huge folders never freeze the renderer.
+    streamId = api.listDirectoryStream(dir, (ev) => {
+      if (ev.id !== streamId) return;
+      if (!alive()) {
+        api.cancelDirectoryStream(ev.id);
+        if (this._attachStreamId === ev.id) this._attachStreamId = "";
+        return;
+      }
+      if (ev.entries.length > 0) {
+        list.querySelector("[data-mention-loading]")?.remove();
+        appendEntries(sortDirectoryEntries(ev.entries));
+        painted += ev.entries.length;
+      }
+      if (ev.done) {
+        finish();
+        if (this._attachStreamId === streamId) this._attachStreamId = "";
+      }
+    });
+    this._attachStreamId = streamId;
+    // The menu may have closed or navigated while the stream was starting.
+    if (!alive()) this.cancelAttachStream();
+  }
+
+  /** Resolve one user-facing resource pick into its command chip definition.
+   *  Skills, sub-agents, rules, connectors and library docs are addable chips
+   *  (multiple may coexist); every plugin-backed kind keeps the installed +
+   *  enabled + activated provider gate.  Library documents are the one
+   *  non-plugin kind, so they resolve from the ready library tree alone. */
+  private resolveResourceCommand(kind: string, name: string): SlashCommand | undefined {
+    const st = getState();
     const libIcon = (type: string): string =>
       type === "md" ? "file-code"
       : type === "sheet" ? "table"
       : type === "clip" ? "globe"
       : type === "attachment" ? "paperclip"
       : "file-text";
-    let cmd: SlashCommand | undefined;
     if (kind === "skill") {
-      const skill = (st.skillsList || []).find(s => s.name === name);
-      // Same eligibility as the picker: the skill must be a contribution of
-      // an installed, enabled and activated skill plugin.
-      if (!skill || !pluginProvides("skills", name) || !pluginProviderReady("skills", name)) return;
-      cmd = { id: `skill:${skill.name}`, name: skill.name, title: skill.name, description: skill.description, icon: "wand-2", kind: "action", prompt: skill.body || undefined };
-    } else if (kind === "subagent") {
-      const agent = (st.subAgents || []).find(a => a.name === name && !a.hidden);
-      if (!agent || !pluginProvides("agents", name) || !pluginProviderReady("agents", name)) return;
-      cmd = { id: `subagent:${agent.name}`, name: agent.name, title: agent.name, description: agent.description, icon: "bot", kind: "action", prompt: agent.description || agent.system_prompt || undefined };
-    } else if (kind === "rule") {
+      const skill = pluginSkillsCatalog(st.skillsList).find(s => s.name === name);
+      if (!skill) return undefined;
+      return { id: `skill:${skill.name}`, name: skill.name, title: skill.name, description: skill.description, icon: "wand-2", prompt: skill.body || undefined };
+    }
+    if (kind === "subagent") {
+      const agent = pluginAgentsCatalog(st.subAgents).find(a => a.name === name);
+      if (!agent) return undefined;
+      return { id: `subagent:${agent.name}`, name: agent.name, title: agent.name, description: agent.description, icon: "bot", prompt: agent.description || agent.system_prompt || undefined };
+    }
+    if (kind === "rule") {
       const rule = (st.globalRules || []).find(r => r.name === name);
-      if (!rule || !pluginProvides("rules", name) || !pluginProviderReady("rules", name)) return;
-      cmd = { id: `rule:${name}`, name, title: name, description: "", icon: "list-checks", kind: "action" };
-    } else if (kind === "doc") {
+      if (!rule || !pluginContributionReady("rules", name)) return undefined;
+      return { id: `rule:${name}`, name, title: name, description: "", icon: "list-checks" };
+    }
+    if (kind === "connector") {
+      const srv = (st.mcpServers || []).find(s => s.name === name);
+      if (!srv || srv.disabled === true) return undefined;
+      if (!pluginContributionReady("connectors", name, "mcp")) return undefined;
+      return { id: `connector:${name}`, name, title: name, description: "", icon: CONNECTOR_ICON };
+    }
+    if (kind === "doc") {
       const docTypes = new Set(["doc", "sheet", "clip", "md", "attachment"]);
       const node = (st.libraryTree || []).find(n =>
         n.name === name && docTypes.has(n.type) && (n.status || "ready") === "ready"
       );
-      if (!node) return;
-      cmd = { id: `doc:${name}`, name, title: name, description: "", icon: libIcon(node.type), kind: "action" };
+      if (!node) return undefined;
+      return { id: `doc:${name}`, name, title: name, description: "", icon: libIcon(node.type) };
     }
-    if (cmd) this.activateSlashCommand(cmd);
+    return undefined;
+  }
+
+  /** Activates a resource through the shared additive command-chip pipeline. */
+  private activateResourceChip(kind: string, name: string, fromMore = false): void {
+    const cmd = this.resolveResourceCommand(kind, name);
+    if (cmd) this.activateSlashCommand(cmd, undefined, fromMore);
   }
 
   private fetchModels(): void {
@@ -4265,14 +5857,47 @@ this.settings = new Settings();
     const st = getState();
     const hasAttachments = st.attachments.length > 0;
 
-    if (!text.trim() && !this.getCurrentMode() && !this._persistentMode && !this.hasCommandChip() && !hasAttachments) return;
+    if (!text.trim() && !this.getSessionMode() && !this._persistentMode && !this.hasCommandChip() && !hasAttachments) return;
 
-    // Safety net: if the input text is a known slash command but no chip
-    // is active yet (e.g. user clicked the send button instead of Enter,
-    // or the input handler didn't catch it), activate the chip first.
-    if (!this.hasModeChip() && !this.hasCommandChip()) {
+    // Typed resource trigger submitted via the send button: behave the same as
+    // Enter on the filtered More page.
+    const submitResTrigger = this.parseResourceTrigger(text);
+    if (submitResTrigger) {
+      if (submitResTrigger.kind === "attach") {
+        if (st.workspaceMode === "workspace") {
+          this.openResourceTriggerPage("attach", submitResTrigger.query);
+          return;
+        }
+        this.clearTypedMentionDraft();
+        void this.files.promptForAttachments();
+        return;
+      }
+      this.selectTypedResource(submitResTrigger.kind, submitResTrigger.query);
+      return;
+    }
+
+    // Bare `/query` on the More main page never submits as a built-in slash
+    // command; clicking send commits the highlighted entry instead.
+    if (this._resourceTriggerActive && /^\s*\//.test(text)) {
+      const active = this.activeMentionRow();
+      if (active) this.commitMentionRow(active, text);
+      return;
+    }
+    const submitResPage = this.currentMoreResourcePage();
+    if (submitResPage && submitResPage.kind !== "attach") {
+      if (this.selectTypedResource(submitResPage.kind, text)) return;
+    }
+
+    // Safety net: if the input text is a slash trigger but no chip is active
+    // yet (e.g. user clicked the send button instead of Enter), activate it first.
+    if (!this.hasModeCommandChip() && !this.hasCommandChip()) {
+      const parsedMode = parseSessionModeInput(text);
+      if (parsedMode) {
+        this.activateSessionMode(parsedMode.mode.id, parsedMode.rest);
+        return;
+      }
       const parsed = parseSlashInput(text);
-      if (parsed && parsed.command.kind === "action") {
+      if (parsed) {
         this.activateSlashCommand(parsed.command, parsed.rest);
         return;
       }
@@ -4289,13 +5914,14 @@ this.settings = new Settings();
     // updateChipState(); the payload simply never re-states it.
     // Firmiana is an ordinary conversation: the payload re-states mode exactly like
     // any other session, so the run follows the same flow.
-    const sendMode = this.getCurrentMode() || undefined;
-    console.log("[submit] sendMode:", JSON.stringify(sendMode), "hasChip:", this.hasModeChip(), "chipMode:", this._currentChipMode, "persistent:", this._persistentMode);
+    const sendMode = this.getSessionMode() || undefined;
+    console.log("[submit] sendMode:", JSON.stringify(sendMode), "hasChip:", this.hasModeCommandChip(), "modeCommand:", this._currentModeCommand, "persistent:", this._persistentMode);
 
     // If user submitted with no text, generate default text
     if (!text.trim()) {
-      if (this.hasCommandChip()) {
-        text = `<command>${this.getCurrentCommand()}</command>`;
+      const commandIds = this.getCommandChipIds();
+      if (commandIds.length > 0) {
+        text = commandIds.map(id => `<command>${id}</command>`).join(" ");
       } else if (hasAttachments) {
         const first = st.attachments[0];
         if (first.mime_type === "text/x-terminal") {
@@ -4325,19 +5951,29 @@ this.settings = new Settings();
       outgoingText = block + "\n\n" + text;
     }
 
-    // /steer: mid-run injection - don't add a user message or start a new turn
-    if (this._currentChipMode === "steer") {
-      if (!text.trim()) return;
-      send({ type: "steer", session_id: st.sessionId || undefined, prompt: outgoingText } as any);
+    // /steer: mid-run injection - don't add a user message or start a new turn.
+    // It is an additive slash chip: consume only the prompt text and the steer
+    // chip itself, leaving Goal/Spec and any other chips in place.
+    const steerChips = Array.from(
+      this.input.querySelectorAll<HTMLElement>('.command-chip[data-command="steer"]'),
+    );
+    if (steerChips.length > 0) {
+      const steerText = outgoingText.replace(/<command>steer<\/command>/g, "").trim();
+      if (!steerText) return;
+      send({ type: "steer", session_id: st.sessionId || undefined, prompt: steerText } as any);
       if (quote) setComposerQuote(null);
       this.deleteDraft(st.sessionId || "");
-      this.input.innerHTML = "";
+      for (const chip of steerChips) {
+        if (this.input.contains(chip)) removeChipWithSeparator(chip);
+      }
+      this.syncActiveCommands();
+      this.clearComposerTextKeepingChips();
       this.input.style.height = "56px";
       this.setInputExpanded(false);
-      this._currentChipMode = "";
-      setInputMode("");
+      this._currentModeCommand = this.getSessionMode() || "";
       this.updateChipState();
       this.updatePlaceholder();
+      this.resizeInput();
       this.updateSendButton();
       return;
     }
@@ -4401,11 +6037,6 @@ this.settings = new Settings();
     }
     if (sendMode) {
       payload.mode = sendMode;
-      // Include the command's custom prompt if defined
-      const cmd = SLASH_COMMANDS.find(c => c.id === sendMode);
-      if (cmd?.prompt) {
-        payload.mode_prompt = cmd.prompt;
-      }
     }
     send(payload as import("./core/types.js").ClientMessage);
     if (quote) setComposerQuote(null);
@@ -4431,16 +6062,16 @@ this.settings = new Settings();
     this.input.innerHTML = "";
     this.input.style.height = "56px";
     this.setInputExpanded(false);
-    this._currentChipMode = "";
+    this._currentModeCommand = "";
     setInputMode("");
-    // Only persist mode commands (goal/spec) —action commands (init, custom)
-    // are one-shot and must not keep the toolbar chip visible after send.
-    // The inline mode-chip is intentionally NOT re-inserted here: after
-    // sending, the input shows only the toolbar mode-chip + persistent border
-    // (the backend confirms via mode_changed); the inline chip is one-shot.
+    // Only persist session-mode commands (goal/spec); all other commands are
+    // one-shot and must not keep a toolbar chip visible after send.
+    // The inline command chip is intentionally NOT re-inserted here: after
+    // sending, the input shows only the toolbar mode indicator + persistent
+    // border (the backend confirms via mode_changed); the inline chip is one-shot.
     if (sendMode) {
-      const _cmd = SLASH_COMMANDS.find(c => c.id === sendMode);
-      if (_cmd?.kind === "mode") {
+      const _mode = findSessionMode(sendMode);
+      if (_mode) {
         this._persistentMode = sendMode;
         // The mode leaves the composer now: the draft chip becomes the
         // session's persistent mode, and the dock bar appears.  The backend
@@ -4471,18 +6102,14 @@ this.settings = new Settings();
     if (st.running) return;
     // Chip-only, same contract as submit(): the persistent mode is already
     // in the backend metadata — echoing it here would re-apply a stale value.
-    const sendMode = this.getCurrentMode() || undefined;
+    const sendMode = this.getSessionMode() || undefined;
     const payload: Record<string, any> = {
       type: "run",
       prompt: CONTINUE_PROMPT,
       session_id: st.sessionId || undefined,
       temp_chat: st.tempChat || undefined,
     };
-    if (sendMode) {
-      payload.mode = sendMode;
-      const cmd = SLASH_COMMANDS.find(c => c.id === sendMode);
-      if (cmd?.prompt) payload.mode_prompt = cmd.prompt;
-    }
+    if (sendMode) payload.mode = sendMode;
     addUserMessage(CONTINUE_PROMPT, sendMode);
     startAssistantMessage();
     setSessionState("running");
@@ -4493,10 +6120,8 @@ this.settings = new Settings();
   private cancel(): void {
     // Close @ dropdown if open
     const dd = document.getElementById("mention-dropdown");
-    const bm = document.getElementById("btn-mention");
     if (dd && !dd.classList.contains("hidden")) {
-      hideAnimated(dd);
-      bm?.classList.remove("active");
+      this.setMorePanelOpen(false);
       this._slashActive = false;
     }
 

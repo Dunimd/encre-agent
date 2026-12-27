@@ -177,9 +177,7 @@ def make_token(payload: str, secret: str, ttl_seconds: int = 0) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
-def make_upgrade_token(
-    gateway_id: str, secret: str, ttl_seconds: int = _DEFAULT_UPGRADE_TTL_SECONDS
-) -> str:
+def make_upgrade_token(gateway_id: str, secret: str, ttl_seconds: int = _DEFAULT_UPGRADE_TTL_SECONDS) -> str:
     """The WS-upgrade bearer token a gateway sends: ``payload = gateway_id``.
 
     The connector peeks ``gateway_id`` (the payload head) to index its secret

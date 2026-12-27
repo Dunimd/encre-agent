@@ -335,3 +335,23 @@ def test_rollback_root_follows_env_and_set_data_root_dynamically(tmp_path, monke
         assert rollback_mod._index_file().resolve() == expected_inj / "index.json"
     finally:
         set_data_root(None)
+def test_rollback_restores_commit_state_within_same_millisecond(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Same-millisecond message timestamps must not exclude the turn-1 commit."""
+    import time as _time
+
+    sess = _new_session()
+    git = EncreRollbackGit()
+    fixed_ms = 1_700_000_000_123
+    monkeypatch.setattr(_time, "time", lambda: fixed_ms / 1000.0 + 0.0004)
+    keep = tmp_path / "keep_ms.txt"
+    other = tmp_path / "other_ms.txt"
+    t1 = _write_turn(sess, git, 1, [(keep, "KEEP1\n"), (other, "OTHER1\n")])
+    monkeypatch.setattr(_time, "time", lambda: fixed_ms / 1000.0 + 0.0007)
+    _write_turn(sess, git, 2, [(other, "OTHER2\n")])
+
+    sess.rollback_to(sess.active_branch_id, t1)
+
+    assert keep.read_text(encoding="utf-8") == "KEEP1\n"
+    assert other.read_text(encoding="utf-8") == "OTHER1\n"

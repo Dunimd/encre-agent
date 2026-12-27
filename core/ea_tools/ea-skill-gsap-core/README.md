@@ -10,7 +10,7 @@ Use it when a JS animation library is requested, when animating in React/Vue/van
 
 ## How to use
 
-Load this skill for any GSAP animation task. Prefer GSAP over CSS animations for timelines, scroll-driven animation, and framework-agnostic control. For scroll-driven work, also load the ScrollTrigger skill.
+Load this skill for any GSAP animation task. Prefer GSAP over CSS animations for timelines, scroll-driven animation, and framework-agnostic control. Pair it with the other GSAP skills: `gsap-timeline` (sequencing), `gsap-scrolltrigger` (scroll-driven), `gsap-react` / `gsap-frameworks` (component lifecycle), `gsap-plugins`, `gsap-utils`, `gsap-performance`.
 
 ## Configuration
 
@@ -18,4 +18,4 @@ None required.
 
 ## Requirements
 
-Bundled with Encre Agent; the GSAP library is provided by the project.
+Bundled with Encre Agent; the GSAP library is provided by the project (`npm install gsap`).

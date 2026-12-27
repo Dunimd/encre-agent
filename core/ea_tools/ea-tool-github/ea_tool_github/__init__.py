@@ -24,16 +24,12 @@
 """Package: ea_tool_github.
 
 Public entry point for the ``ea-tool-github`` plugin. The package init
-re-exports the ``git_hub_tool`` object and the ``create_plugin`` factory so the
-harness can register the tool without importing sub-modules directly. Both
-names are exposed through :data:`__all__` to remain the documented, stable API
-of this package. Importing the package is intentionally cheap: it only pulls in
-the tool definition, never any GitHub dependency.
+re-exports the ``create_plugin`` factory so the harness can register the
+CLI-backed GitHub skill without importing sub-modules directly.
 """
 
 from __future__ import annotations
 
-from ea_tool_github.tool import git_hub_tool
 from ea_tool_github.plugin import create_plugin
 
-__all__ = [git_hub_tool, 'create_plugin']
+__all__ = ['create_plugin']

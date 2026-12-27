@@ -62,7 +62,7 @@ from encre.tools.tool_ui import (
 # The card and body vocabularies the renderer understands. The result set is
 # assembled from the server's own constants so this file cannot drift behind a
 # newly added strategy again (``url`` was missing here).
-CARDS = {"strip", "item", "file", "agent", "question", "info", "hidden"}
+CARDS = {"strip", "item", "file", "agent", "question", "info", "peer", "hidden"}
 BODIES = {"pre", "terminal", "diff", "web-results", "web-fetched"}
 RESULTS = {
     RESULT_TEXT, RESULT_JSON, RESULT_FILE, RESULT_MATCH_COUNT,
@@ -296,6 +296,83 @@ def test_prefix_families_are_marked():
     """Assert exactly the expected tool-name prefixes are flagged as families."""
     prefixes = {name for name, ui in BUILTIN_TOOL_UI.items() if ui.prefix}
     assert prefixes == {"mcp__", "memory_"}
+
+
+def test_plugin_tool_meta_never_ships_iconless():
+    """Assert manifest defaults fill icon/label beneath explicit declarations.
+
+    A plugin tool with no ``ui`` declaration used to reach the renderer with
+    no metadata at all: a bare name with no glyph. The plugin entry now carries
+    ``defaults`` derived from the manifest; explicit catalog/tool/plugin fields
+    still win over them.
+    """
+    entries = collect_tool_meta(
+        plugin_entries=[
+            {
+                "name": "plain_plugin_tool",
+                "source": "ea-tool-plain",
+                "meta": {},
+                "defaults": {"icon": "ea-tool-plain/assets/icon.svg", "label": "Plain"},
+            },
+            {
+                "name": "web_search",
+                "source": "ea-tool-custom",
+                "meta": {},
+                "defaults": {"icon": "custom-icon", "label": "Custom"},
+            },
+            {
+                "name": "override_icon",
+                "source": "ea-tool-override",
+                "meta": {"icon": "explicit-icon"},
+                "defaults": {"icon": "default-icon", "label": "Default Label"},
+            },
+        ],
+        include_builtin=True,
+    )
+    table = {e["name"]: e for e in entries}
+    # Iconless, catalog-less plugin tool still gets icon + official name.
+    assert table["plain_plugin_tool"]["meta"]["icon"] == "ea-tool-plain/assets/icon.svg"
+    assert table["plain_plugin_tool"]["meta"]["label"] == "Plain"
+    # Defaults never clobber an existing catalog declaration.
+    web = table["web_search"]["meta"]
+    assert web["icon"] == "globe"
+    assert web["label"] == "Web Search"
+    # Explicit plugin/tool meta wins over defaults field by field.
+    override = table["override_icon"]["meta"]
+    assert override["icon"] == "explicit-icon"
+    assert override["label"] == "Default Label"
+
+
+def test_plugin_tool_defaults_from_manifest():
+    """Assert manifest icon is qualified for asset paths and label only for single-tool plugins."""
+    from encre.plugins.resources import _plugin_tool_defaults
+    from encre.plugins.types import PluginManifest
+
+    single = PluginManifest(
+        name="ea-tool-mailer",
+        version="0.5.1",
+        display_name="Mailer",
+        icon="assets/icon.svg",
+        provides_tools=["mailer"],
+    )
+    assert _plugin_tool_defaults(single, "mailer") == {
+        "icon": "ea-tool-mailer/assets/icon.svg",
+        "label": "Mailer",
+    }
+    # Already-qualified asset path is kept intact; lucide names are untouched.
+    qualified = PluginManifest(
+        name="ea-tool-mailer",
+        version="0.5.1",
+        display_name="Mailer",
+        icon="ea-tool-mailer/assets/icon.svg",
+        provides_tools=["mailer"],
+    )
+    assert _plugin_tool_defaults(qualified, "mailer")["icon"] == "ea-tool-mailer/assets/icon.svg"
+    lucide_named = PluginManifest(
+        name="ea-tool-multi", version="0.5.1", display_name="Multi", icon="box", provides_tools=["a", "b"]
+    )
+    # Multi-tool plugins keep per-tool names instead of one shared display name.
+    assert _plugin_tool_defaults(lucide_named, "a") == {"icon": "box"}
 
 
 def test_tool_meta_by_name_is_a_convenience_view():

@@ -27,12 +27,15 @@ from __future__ import annotations
 Email platform adapter for the Encre gateway.
 
 This adapter lets users interact with Encre by sending and receiving emails.
-It uses IMAP to receive mail and SMTP to send replies. The module also contains
-the sender-authentication checks (SPF/DKIM/DMARC) that protect the allowlist
-from a spoofable ``From:`` header, plus the standalone delivery helper and the
-platform-registry glue used when the adapter runs as a bundled plugin.
+It uses IMAP (RFC 3501) to receive mail and SMTP (RFC 5321, RFC 5322 MIME
+messages with In-Reply-To/References threading) to send replies. The module
+also contains the sender-authentication checks (SPF/DKIM/DMARC) that protect
+the allowlist from a spoofable ``From:`` header, plus the standalone delivery
+helper and the platform-registry glue used when the adapter runs as a bundled
+plugin.
 
-Environment variables:
+Environment variables (``config.extra`` fields with the same names as the
+connector UI take precedence when present):
     EMAIL_IMAP_HOST     — IMAP server host (e.g., imap.gmail.com)
     EMAIL_IMAP_PORT     — IMAP server port (default: 993)
     EMAIL_SMTP_HOST     — SMTP server host (e.g., smtp.gmail.com)
@@ -42,31 +45,32 @@ Environment variables:
     EMAIL_POLL_INTERVAL — Seconds between mailbox checks (default: 15)
     EMAIL_ALLOWED_USERS — Comma-separated list of allowed sender addresses
 
+Connector UI / ``config.extra`` fields: ``address``, ``password``,
+``smtp_host``, ``smtp_port``, ``imap_host``, ``imap_port``.
+
 Key collaborators: :class:`encre.gateway.platforms.base.BasePlatformAdapter`
-(which provides ``build_source``/``handle_message``), the platform registry
-that exposes this adapter to the gateway, and the base send helpers in
-``tools/send_message_tool``.
+(which provides ``build_source``/``handle_message``) and the platform registry
+that exposes this adapter to the gateway.
 """
 
 import asyncio
 import email as email_lib
 import imaplib
 import logging
+import mimetypes
 import os
 import re
 import smtplib
 import socket
 import ssl
-import uuid
 from email.header import decode_header
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
-from email.mime.base import MIMEBase
-from email.utils import formatdate
-from email import encoders
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from encre.pluginapi import Platform, PlatformConfig
+from encre.pluginapi.fs import read_bytes
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageEvent,
@@ -74,10 +78,10 @@ from encre.pluginapi.gateway import (
     SendResult,
     cache_document_from_bytes,
     cache_image_from_bytes,
+    classify_send_error,
+    env_bool,
+    env_int,
 )
-from encre.pluginapi import Platform, PlatformConfig
-from encre.pluginapi.gateway import env_int, env_bool
-from encre.pluginapi.fs import read_bytes
 
 logger = logging.getLogger(__name__)
 # These patterns identify automated mailing systems (newsletters, notifications,
@@ -232,6 +236,150 @@ class _IPv4SMTP_SSL(smtplib.SMTP_SSL):
         )
 
 
+def _smtp_connect(host: str, port: int) -> smtplib.SMTP:
+    """Create an SMTP connection, selecting the correct protocol for the port.
+
+    Port 465 uses implicit TLS (``SMTP_SSL``); all other ports use ``SMTP``
+    followed by ``STARTTLS`` (RFC 3207).
+
+    Args:
+        host: SMTP server hostname.
+        port: SMTP server port.
+
+    Returns:
+        A connected SMTP object with TLS established, ready for ``login()``.
+
+    Raises:
+        OSError: When neither the default nor the IPv4-only path connects.
+        ssl.SSLError: When TLS certificate verification fails.
+    """
+    ctx = ssl.create_default_context()
+
+    def _connect(*, ipv4_only: bool = False) -> smtplib.SMTP:
+        """Attempt one SMTP connection over the requested address family."""
+        smtp_cls = _IPv4SMTP if ipv4_only else smtplib.SMTP
+        smtp_ssl_cls = _IPv4SMTP_SSL if ipv4_only else smtplib.SMTP_SSL
+        if port == 465:
+            return smtp_ssl_cls(host, port, timeout=SMTP_CONNECT_TIMEOUT, context=ctx)
+        smtp = smtp_cls(host, port, timeout=SMTP_CONNECT_TIMEOUT)
+        try:
+            smtp.starttls(context=ctx)
+        except Exception:
+            smtp.close()
+            raise
+        return smtp
+
+    try:
+        return _connect()
+    except ssl.SSLError:
+        raise
+    except (socket.timeout, TimeoutError, ConnectionError, OSError):
+        # Connection-level failure may be an unreachable IPv6 route; retry
+        # through the IPv4-only socket path without mutating global resolver state.
+        return _connect(ipv4_only=True)
+
+
+def _imap_connect(host: str, port: int) -> imaplib.IMAP4:
+    """Open an IMAP connection using implicit TLS on 993 and STARTTLS elsewhere.
+
+    Args:
+        host: IMAP server hostname.
+        port: IMAP server port.
+
+    Returns:
+        An IMAP connection with TLS established, ready for ``login()``.
+    """
+    ctx = ssl.create_default_context()
+    if port == 993:
+        return imaplib.IMAP4_SSL(host, port, timeout=30, ssl_context=ctx)
+    imap = imaplib.IMAP4(host, port, timeout=30)
+    try:
+        imap.starttls(ssl_context=ctx)
+    except Exception:
+        try:
+            imap.shutdown()
+        except Exception:
+            pass
+        raise
+    return imap
+
+
+def _smtp_deliver(host: str, port: int, username: str, password: str, msg: EmailMessage) -> None:
+    """Authenticate and send one prepared message over a fresh SMTP connection.
+
+    Args:
+        host: SMTP server hostname.
+        port: SMTP server port.
+        username: SMTP login identity.
+        password: SMTP login secret.
+        msg: Message to submit.
+    """
+    smtp = _smtp_connect(host, port)
+    try:
+        smtp.login(username, password)
+        smtp.send_message(msg)
+    finally:
+        try:
+            smtp.quit()
+        except Exception:
+            smtp.close()
+
+
+def _build_email_message(
+    from_addr: str,
+    to_addr: str,
+    body: str,
+    *,
+    subject: str,
+    reply_to_msg_id: Optional[str] = None,
+    references: Optional[str] = None,
+    attachments: Optional[List[Tuple[str, str]]] = None,
+) -> Tuple[EmailMessage, str]:
+    """Build an RFC 5322 MIME message with threading headers and attachments.
+
+    Args:
+        from_addr: Sender address.
+        to_addr: Recipient address.
+        body: Plain-text body.
+        subject: Subject line.
+        reply_to_msg_id: Optional parent Message-ID for ``In-Reply-To``.
+        references: Optional space-separated ancestor Message-IDs for the
+            ``References`` header. Falls back to *reply_to_msg_id*.
+        attachments: Optional ``(filename, local_path)`` pairs. Unreadable
+            files are skipped with a warning.
+
+    Returns:
+        Tuple of the built message and its generated ``Message-ID``.
+    """
+    msg = EmailMessage()
+    msg["From"] = from_addr
+    msg["To"] = to_addr
+    msg["Subject"] = " ".join(str(subject).splitlines()) or "Encre Agent"
+    if reply_to_msg_id:
+        msg["In-Reply-To"] = reply_to_msg_id
+    references_value = references or reply_to_msg_id
+    if references_value:
+        msg["References"] = references_value
+    msg["Date"] = formatdate(localtime=True)
+    domain = from_addr.rsplit("@", 1)[-1] if "@" in from_addr else "localhost"
+    msg_id = make_msgid(domain=domain or "localhost")
+    msg["Message-ID"] = msg_id
+    msg.set_content(body or "")
+    for filename, file_path in attachments or []:
+        try:
+            data = read_bytes(Path(file_path))
+        except Exception as e:
+            logger.warning("[Email] Failed to attach %s: %s", file_path, e)
+            continue
+        guessed, _encoding = mimetypes.guess_type(filename or file_path)
+        if guessed and "/" in guessed:
+            maintype, subtype = guessed.split("/", 1)
+        else:
+            maintype, subtype = "application", "octet-stream"
+        msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=filename)
+    return msg, msg_id
+
+
 # Supported image extensions for inline detection
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
 
@@ -278,20 +426,144 @@ def _is_automated_sender(address: str, headers: dict) -> bool:
     return False
 
 
+def _as_bool(value: Any, default: bool) -> bool:
+    """Coerce a config value that may arrive as a string into a boolean.
+
+    Args:
+        value: Raw config value (bool, int, or string), or ``None``.
+        default: Value returned when *value* is missing or unrecognized.
+
+    Returns:
+        The coerced boolean.
+    """
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    text = str(value).strip().lower()
+    if text in {"1", "true", "yes", "on"}:
+        return True
+    if text in {"0", "false", "no", "off", ""}:
+        return False
+    return default
+
+
+def _as_port(value: Any, default: int) -> int:
+    """Coerce a TCP port value into a valid port number.
+
+    Args:
+        value: Raw port value (int or string), or ``None``.
+        default: Port returned when *value* is missing or invalid.
+
+    Returns:
+        An integer port in ``1..65535``.
+    """
+    try:
+        port = int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+    return port if 1 <= port <= 65535 else default
+
+
+def _resolve_email_settings(extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Resolve email connection settings from config fields and environment.
+
+    Explicit ``config.extra`` values (the connector UI fields) take precedence
+    over ambient ``EMAIL_*`` environment variables.
+
+    Args:
+        extra: The ``PlatformConfig.extra`` mapping, or ``None``.
+
+    Returns:
+        Mapping with ``address``, ``password``, ``imap_host``, ``imap_port``,
+        ``smtp_host``, ``smtp_port``, ``poll_interval``, ``skip_attachments``,
+        ``require_authenticated_sender`` and ``authserv_id``.
+    """
+    extra = extra or {}
+    address = str(extra.get("address") or os.getenv("EMAIL_ADDRESS", "")).strip()
+    password = str(extra.get("password") or os.getenv("EMAIL_PASSWORD", ""))
+    imap_host = str(extra.get("imap_host") or os.getenv("EMAIL_IMAP_HOST", "")).strip()
+    imap_port = _as_port(extra.get("imap_port"), env_int("EMAIL_IMAP_PORT", 993))
+    smtp_host = str(extra.get("smtp_host") or os.getenv("EMAIL_SMTP_HOST", "")).strip()
+    smtp_port = _as_port(extra.get("smtp_port"), env_int("EMAIL_SMTP_PORT", 587))
+    poll_interval = max(1, env_int("EMAIL_POLL_INTERVAL", 15))
+    skip_attachments = _as_bool(extra.get("skip_attachments"), False)
+    if "require_authenticated_sender" in extra:
+        require_authenticated_sender = _as_bool(extra.get("require_authenticated_sender"), True)
+    else:
+        require_authenticated_sender = not env_bool("EMAIL_TRUST_FROM_HEADER", False)
+    authserv_id = str(extra.get("authserv_id") or os.getenv("EMAIL_AUTHSERV_ID", "")).strip().lower()
+    return {
+        "address": address,
+        "password": password,
+        "imap_host": imap_host,
+        "imap_port": imap_port,
+        "smtp_host": smtp_host,
+        "smtp_port": smtp_port,
+        "poll_interval": poll_interval,
+        "skip_attachments": skip_attachments,
+        "require_authenticated_sender": require_authenticated_sender,
+        "authserv_id": authserv_id,
+    }
+
+
+def _dependencies_available() -> bool:
+    """Return whether the email transport dependencies are available.
+
+    Email uses only the Python standard library, so the modules needed by this
+    adapter are imported unconditionally at module load; configuration
+    completeness is enforced by :func:`validate_email_config`.
+
+    Returns:
+        bool: Always ``True`` when this module could be imported.
+    """
+    return True
+
+
 def check_email_requirements() -> bool:
-    """Check if email platform settings are available and non-blank.
+    """Check if environment-based email settings are available and non-blank.
 
     Treats blank/whitespace-only values as missing so an abandoned setup that
-    left empty ``EMAIL_*`` keys in ``.env`` does not enable the platform (#40715).
+    left empty ``EMAIL_*`` keys in ``.env`` does not enable the platform.
 
     Returns:
         bool: True only when address, password, IMAP host and SMTP host are set.
     """
-    addr = os.getenv("EMAIL_ADDRESS", "").strip()
-    pwd = os.getenv("EMAIL_PASSWORD", "").strip()
-    imap = os.getenv("EMAIL_IMAP_HOST", "").strip()
-    smtp = os.getenv("EMAIL_SMTP_HOST", "").strip()
-    return all([addr, pwd, imap, smtp])
+    settings = _resolve_email_settings()
+    return all(
+        [
+            settings["address"],
+            settings["password"].strip(),
+            settings["imap_host"],
+            settings["smtp_host"],
+        ]
+    )
+
+
+def validate_email_config(config: PlatformConfig) -> bool:
+    """Check whether a platform configuration carries usable email settings.
+
+    Reads ``config.extra`` (connector UI fields) first and falls back to
+    ``EMAIL_*`` environment variables.
+
+    Args:
+        config: Platform configuration to inspect.
+
+    Returns:
+        bool: True when address, password, IMAP host and SMTP host are set.
+    """
+    extra = getattr(config, "extra", None) or {}
+    settings = _resolve_email_settings(extra)
+    return all(
+        [
+            settings["address"],
+            settings["password"].strip(),
+            settings["imap_host"],
+            settings["smtp_host"],
+        ]
+    )
 
 
 def _decode_header_value(raw: str) -> str:
@@ -310,7 +582,7 @@ def _decode_header_value(raw: str) -> str:
             decoded.append(part.decode(charset or "utf-8", errors="replace"))
         else:
             decoded.append(part)
-    return " ".join(decoded)
+    return "".join(decoded)
 
 
 def _extract_text_body(msg: email_lib.message.Message) -> str:
@@ -615,7 +887,7 @@ class EmailAdapter(BasePlatformAdapter):
 
     Attributes:
         _address: The agent's own email address (login identity).
-        _password: The login secret (env-sourced; never logged).
+        _password: The login secret (config or environment; never logged).
         _imap_host/_imap_port: IMAP endpoint used for receiving.
         _smtp_host/_smtp_port: SMTP endpoint used for sending.
         _poll_interval: Seconds between INBOX checks.
@@ -623,84 +895,51 @@ class EmailAdapter(BasePlatformAdapter):
         _thread_context: Per-sender reply-threading context.
     """
 
+    # Email has no edit primitive: a progressive edit would send a new message.
+    SUPPORTS_MESSAGE_EDITING = False
+    splits_long_messages = False
+    max_message_length = MAX_MESSAGE_LENGTH
+
     def __init__(self, config: PlatformConfig):
         """Initialise the email adapter from a platform configuration.
 
-        Resolves connection settings from ``EMAIL_*`` environment variables
-        first, then falls back to ``config.extra`` so ``config.yaml``-only
-        setups work; this mirror is intentional because the runner's
-        ``_is_connected`` gate and :func:`check_email_requirements` both
-        read the env vars, so preferring them here keeps every code path in
-        agreement about which credentials are active.  Host and address
-        values are stripped -- a stray space in ``EMAIL_IMAP_HOST`` made
-        IMAP4_SSL raise ``[Errno 8] nodename nor servname`` (an
-        unresolvable hostname), a much harder-to-diagnose failure than a
-        blank-field error.
+        Connection settings resolve from ``config.extra`` (connector UI fields
+        ``address``/``password``/``smtp_host``/``smtp_port``/``imap_host``/
+        ``imap_port``) first and fall back to the ``EMAIL_*`` environment
+        variables. Host and address values are stripped because a stray space
+        makes IMAP4_SSL raise an unresolvable-hostname error.
 
         Sender authentication is on by default and only disabled when the
         operator opts out explicitly, so a spoofable ``From:`` header is
         never silently accepted (see GHSA-rxqh-5572-8m77).
 
         Args:
-            config: The per-platform config block; ``config.extra`` carries
-                ``address``, ``imap_host``, ``smtp_host``,
-                ``skip_attachments``, ``require_authenticated_sender`` and
-                ``authserv_id``.
+            config: The per-platform config block; ``config.extra`` carries the
+                connector fields plus ``skip_attachments``,
+                ``require_authenticated_sender`` and ``authserv_id``.
         """
         super().__init__(config, Platform.EMAIL)
 
-        # Resolve connection settings from the env vars first, then fall back to
-        # PlatformConfig.extra (address/imap_host/smtp_host) — the canonical dict
-        # encre.gateway.config populates and that the "connected" check, the
-        # send-helper, and `encre config show` already read. Without the
-        # fallback a config.yaml-only setup left these empty. Host/address values
-        # are stripped: a stray space or newline made IMAP4_SSL raise the
-        # misleading ``[Errno 8] nodename nor servname`` (an unresolvable name)
-        # instead of an obvious "host not set" error.
         extra = config.extra or {}
-        self._address = (os.getenv("EMAIL_ADDRESS", "") or extra.get("address", "")).strip()
-        self._password = os.getenv("EMAIL_PASSWORD", "")
-        self._imap_host = (os.getenv("EMAIL_IMAP_HOST", "") or extra.get("imap_host", "")).strip()
-        self._imap_port = env_int("EMAIL_IMAP_PORT", 993)
-        self._smtp_host = (os.getenv("EMAIL_SMTP_HOST", "") or extra.get("smtp_host", "")).strip()
-        self._smtp_port = env_int("EMAIL_SMTP_PORT", 587)
-        self._poll_interval = env_int("EMAIL_POLL_INTERVAL", 15)
+        settings = _resolve_email_settings(extra)
+        self._address: str = settings["address"]
+        self._password: str = settings["password"]
+        self._imap_host: str = settings["imap_host"]
+        self._imap_port: int = settings["imap_port"]
+        self._smtp_host: str = settings["smtp_host"]
+        self._smtp_port: int = settings["smtp_port"]
+        self._poll_interval: int = settings["poll_interval"]
+        self._skip_attachments: bool = settings["skip_attachments"]
+        self._require_authenticated_sender: bool = settings["require_authenticated_sender"]
+        self._authserv_id: str = settings["authserv_id"]
 
-        # Skip attachments — configured via config.yaml:
-        #   platforms:
-        #     email:
-        #       skip_attachments: true
-        self._skip_attachments = extra.get("skip_attachments", False)
-
-        # Require the sender's From: domain to be authenticated (SPF/DKIM/DMARC)
-        # before trusting it for authorization. The From: header is
-        # attacker-controlled and unauthenticated by IMAP, so an allowlist keyed
-        # on it alone is spoofable (GHSA-rxqh-5572-8m77). Default ON (fail-closed).
-        #
-        # Operators whose receiving mail server does not stamp an
-        # Authentication-Results header can opt out via config.yaml:
-        #   platforms:
-        #     email:
-        #       require_authenticated_sender: false
-        # or the EMAIL_TRUST_FROM_HEADER=true env mirror (parity with the other
-        # EMAIL_* access-control vars). When allow-all is in effect the operator
-        # has already chosen to accept any sender, so the check is moot and the
-        # gate below is skipped.
-        if "require_authenticated_sender" in extra:
-            self._require_authenticated_sender = bool(extra["require_authenticated_sender"])
-        elif env_bool("EMAIL_TRUST_FROM_HEADER", False):
-            self._require_authenticated_sender = False
-        else:
-            self._require_authenticated_sender = True
-
-        # Optional authserv-id to pin Authentication-Results to the operator's
-        # own receiving server (defends against an injected header that sorts
-        # first). Defaults to the From-domain of the agent's own address.
-        self._authserv_id = (extra.get("authserv_id", "") or os.getenv("EMAIL_AUTHSERV_ID", "")).strip().lower()
-
-        # Track message IDs we've already processed to avoid duplicates
+        # Track UIDs already processed during this process. The startup UID
+        # watermark prevents re-processing the existing UNSEEN backlog without
+        # marking the user's mailbox as read.
         self._seen_uids: set = set()
-        self._seen_uids_max: int = 2000  # cap to prevent unbounded memory growth
+        self._seen_uids_max: int = 2000
+        self._uid_validity: Optional[str] = None
+        self._uid_watermark: int = 0
         self._poll_task: Optional[asyncio.Task] = None
 
         # Map chat_id (sender email) -> last subject + message-id for threading
@@ -709,89 +948,125 @@ class EmailAdapter(BasePlatformAdapter):
         logger.info("[Email] Adapter initialized for %s", self._address)
 
     def _trim_seen_uids(self) -> None:
-        """Keep only the most recent UIDs to prevent unbounded memory growth.
-
-        IMAP UIDs are monotonically increasing integers. When the set grows
-        beyond the cap, we keep only the highest half — old UIDs are safe to
-        drop because new messages always have higher UIDs and IMAP's UNSEEN
-        flag prevents re-delivery regardless.
-        """
+        """Keep only the most recent UIDs to prevent unbounded memory growth."""
         if len(self._seen_uids) <= self._seen_uids_max:
             return
         try:
-            # UIDs are bytes like b'1234' — sort numerically and keep top half
             sorted_uids = sorted(self._seen_uids, key=lambda u: int(u))
             keep = self._seen_uids_max // 2
             self._seen_uids = set(sorted_uids[-keep:])
             logger.debug("[Email] Trimmed seen UIDs to %d entries", len(self._seen_uids))
         except (ValueError, TypeError):
-            # Fallback: just clear old entries if sort fails
             self._seen_uids = set(list(self._seen_uids)[-self._seen_uids_max // 2 :])
 
     def _connect_smtp(self) -> smtplib.SMTP:
-        """Create an SMTP connection, selecting the correct protocol for the port.
+        """Create an SMTP connection using the adapter's configured endpoint."""
+        return _smtp_connect(self._smtp_host, self._smtp_port)
 
-        Port 465 uses implicit TLS (``SMTP_SSL``).  All other ports use
-        ``SMTP`` + ``STARTTLS``.
+    @staticmethod
+    def _select_inbox(imap: imaplib.IMAP4, *, collect_highest: bool = True) -> tuple[Optional[str], int]:
+        """Select INBOX and return its UIDVALIDITY and highest existing UID.
 
-        When the host resolves to an IPv6 address that is unreachable
-        (common on networks without IPv6 routing), the default connection can
-        hang until the socket timeout expires.  We retry connection-level
-        failures through an IPv4-only socket path, without mutating global
-        resolver state.  TLS verification errors are not retried.
+        Args:
+            imap: An authenticated IMAP4 connection.
+            collect_highest: When True, also run an ``UID SEARCH ALL`` to find
+                the highest existing UID (an O(mailbox) operation).
 
         Returns:
-            smtplib.SMTP: A connected SMTP object with TLS established — callers
-            can proceed directly to ``login()``.
-
-        Raises:
-            OSError: Re-raised from the IPv4 fallback when the primary also fails.
+            Tuple of the UIDVALIDITY string (when the server reports one) and
+            the highest UID currently in the mailbox (``0`` when not collected
+            or the mailbox is empty).
         """
-        ctx = ssl.create_default_context()
-        host = self._smtp_host
-        port = self._smtp_port
-
-        def _connect(*, ipv4_only: bool = False) -> smtplib.SMTP:
-            """Attempt one SMTP connection."""
-            smtp_cls = _IPv4SMTP if ipv4_only else smtplib.SMTP
-            smtp_ssl_cls = _IPv4SMTP_SSL if ipv4_only else smtplib.SMTP_SSL
-            if port == 465:
-                return smtp_ssl_cls(host, port, timeout=SMTP_CONNECT_TIMEOUT, context=ctx)
-            smtp = smtp_cls(host, port, timeout=SMTP_CONNECT_TIMEOUT)
-            try:
-                smtp.starttls(context=ctx)
-            except Exception:
-                smtp.close()
-                raise
-            return smtp
-
+        status, data = imap.select("INBOX")
+        if status != "OK":
+            detail = data[0].decode(errors="replace") if data and isinstance(data[0], (bytes, bytearray)) else data
+            raise RuntimeError(f"IMAP SELECT INBOX failed: {detail}")
+        validity: Optional[str] = None
         try:
-            return _connect()
-        except (socket.timeout, TimeoutError, ConnectionError, OSError) as exc:
-            if isinstance(exc, ssl.SSLError):
-                raise
-            # Connection-level failure (may be unreachable IPv6).
-            # Retry with IPv4 only.
-            return _connect(ipv4_only=True)
+            _typ, data = imap.response("UIDVALIDITY")
+            if data and data[0]:
+                raw_validity = data[0]
+                validity = raw_validity.decode() if isinstance(raw_validity, (bytes, bytearray)) else str(raw_validity)
+        except Exception as e:
+            logger.debug("[Email] UIDVALIDITY not reported: %s", e)
+        highest_uid = 0
+        if collect_highest:
+            status, data = imap.uid("search", None, "ALL")
+            if status == "OK" and data and data[0]:
+                uids = data[0].split()
+                if uids:
+                    try:
+                        highest_uid = max(int(uid) for uid in uids)
+                    except (TypeError, ValueError):
+                        highest_uid = 0
+        return validity, highest_uid
+
+    @staticmethod
+    def _mark_uid_seen(imap: imaplib.IMAP4, uid: bytes) -> None:
+        """Best-effort mark a UID as ``\\Seen`` so the UNSEEN search stops returning it."""
+        try:
+            imap.uid("store", uid, "+FLAGS", "(\\Seen)")
+        except Exception as e:
+            logger.debug("[Email] Failed to mark UID %s seen: %s", uid, e)
+
+    def _test_imap_connection(self) -> tuple[bool, str]:
+        """Synchronously verify IMAP login and record the existing-UID watermark.
+
+        Runs in an executor thread so the event loop stays responsive during
+        network I/O.
+
+        Returns:
+            Tuple of success flag and diagnostic message.
+        """
+        try:
+            imap = _imap_connect(self._imap_host, self._imap_port)
+            try:
+                imap.login(self._address, self._password)
+                _send_imap_id(imap)
+                validity, highest_uid = self._select_inbox(imap)
+            finally:
+                try:
+                    imap.logout()
+                except Exception:
+                    pass
+            if self._uid_validity is not None and validity is not None and validity != self._uid_validity:
+                logger.warning("[Email] INBOX UIDVALIDITY changed; resetting UID watermark")
+                self._seen_uids.clear()
+                self._uid_watermark = 0
+            self._uid_validity = validity
+            self._uid_watermark = max(self._uid_watermark, highest_uid)
+            return True, f"existing messages up to UID {self._uid_watermark} skipped"
+        except Exception as e:
+            return False, str(e)
+
+    def _test_smtp_connection(self) -> tuple[bool, str]:
+        """Synchronously verify SMTP login and discard the connection."""
+        try:
+            smtp = self._connect_smtp()
+            try:
+                smtp.login(self._address, self._password)
+            finally:
+                try:
+                    smtp.quit()
+                except Exception:
+                    smtp.close()
+            return True, "ok"
+        except Exception as e:
+            return False, str(e)
 
     async def connect(self, *, is_reconnect: bool = False) -> bool:
         """Connect to the IMAP server and start polling for new messages.
 
-        Validates configuration up front, runs a connection test against both
-        IMAP and SMTP, marks existing messages as seen, then launches the poll
-        loop. On missing configuration it records a fatal, non-retryable error so
-        the gateway does not loop forever against an empty host.
+        Validates configuration up front, tests IMAP and SMTP in worker threads,
+        records the UID watermark for existing mail, then launches the poll loop.
+        Missing configuration is recorded as a fatal, non-retryable error.
 
         Args:
-            is_reconnect: Hint that this is a reconnect attempt (currently unused
-                by the adapter's validation logic).
+            is_reconnect: Accepted for base-contract signature compatibility.
 
         Returns:
             bool: True when both connection tests pass and polling starts.
         """
-        # Validate up front so a missing host surfaces as an actionable config
-        # error instead of IMAP4_SSL("") raising the cryptic
-        # ``[Errno 8] nodename nor servname provided, or not known``.
         missing = [
             name
             for name, value in (
@@ -804,59 +1079,31 @@ class EmailAdapter(BasePlatformAdapter):
         ]
         if missing:
             message = (
-                "Not configured — missing " + ", ".join(missing) + ". Set it via `encre gateway setup` (env) or platforms.email "
-                "in config.yaml."
+                "Not configured — missing " + ", ".join(missing) + ". Set it via the connector settings or EMAIL_* environment variables."
             )
             logger.error("[Email] %s", message)
-            # Mark non-retryable so the gateway does NOT keep reconnecting against
-            # an empty host. A blank-but-present env var (e.g. ``EMAIL_IMAP_HOST=``)
-            # used to slip past the startup gate and drive an indefinite retry
-            # loop that leaked memory until the host OOM-killed (#40715).
             self._set_fatal_error("email_missing_configuration", message, retryable=False)
             return False
 
-        try:
-            # Test IMAP connection
-            imap = imaplib.IMAP4_SSL(self._imap_host, self._imap_port, timeout=30)
-            imap.login(self._address, self._password)
-            _send_imap_id(imap)
-            # Mark all existing messages as seen so we only process new ones
-            imap.select("INBOX")
-            status, data = imap.uid("search", None, "ALL")
-            if status == "OK" and data and data[0]:
-                for uid in data[0].split():
-                    self._seen_uids.add(uid)
-            # Keep only the most recent UIDs to prevent unbounded growth
-            self._trim_seen_uids()
-            imap.logout()
-            logger.info("[Email] IMAP connection test passed. %d existing messages skipped.", len(self._seen_uids))
-        except Exception as e:
-            logger.error("[Email] IMAP connection failed: %s", e)
+        ok, detail = await asyncio.to_thread(self._test_imap_connection)
+        if not ok:
+            logger.error("[Email] IMAP connection failed: %s", detail)
             return False
+        logger.info("[Email] IMAP connection test passed. %s.", detail)
 
-        try:
-            # Test SMTP connection
-            smtp = self._connect_smtp()
-            try:
-                smtp.login(self._address, self._password)
-            finally:
-                smtp.quit()
-            logger.info("[Email] SMTP connection test passed.")
-        except Exception as e:
-            logger.error("[Email] SMTP connection failed: %s", e)
+        ok, detail = await asyncio.to_thread(self._test_smtp_connection)
+        if not ok:
+            logger.error("[Email] SMTP connection failed: %s", detail)
             return False
+        logger.info("[Email] SMTP connection test passed.")
 
-        self._running = True
-        self._poll_task = asyncio.create_task(self._poll_loop())
-        print(f"[Email] Connected as {self._address}")
+        self._mark_connected()
+        self._poll_task = self._spawn_task(self._poll_loop(), name="email-poll-loop")
+        logger.info("[Email] Connected as %s", self._address)
         return True
 
     async def disconnect(self) -> None:
-        """Stop polling and disconnect.
-
-        Cancels the poll task (ignoring the resulting ``CancelledError``) and
-        clears the cached task handle.
-        """
+        """Stop polling and disconnect."""
         self._running = False
         if self._poll_task:
             self._poll_task.cancel()
@@ -865,7 +1112,8 @@ class EmailAdapter(BasePlatformAdapter):
             except asyncio.CancelledError:
                 pass
             self._poll_task = None
-        logger.info("[Email] Disconnected.")
+        await self._cancel_background_tasks()
+        self._mark_disconnected()
 
     async def _poll_loop(self) -> None:
         """Poll IMAP for new messages at regular intervals.
@@ -878,10 +1126,15 @@ class EmailAdapter(BasePlatformAdapter):
             try:
                 await self._check_inbox()
             except asyncio.CancelledError:
-                break
+                raise
             except Exception as e:
                 logger.error("[Email] Poll error: %s", e)
-            await asyncio.sleep(self._poll_interval)
+            if not self._running:
+                break
+            try:
+                await asyncio.sleep(self._poll_interval)
+            except asyncio.CancelledError:
+                raise
 
     async def _check_inbox(self) -> None:
         """Check INBOX for unseen messages and dispatch them.
@@ -895,6 +1148,62 @@ class EmailAdapter(BasePlatformAdapter):
         for msg_data in messages:
             await self._dispatch_message(msg_data)
 
+    def _parse_fetched_message(self, uid: bytes, raw_email: bytes) -> Optional[Dict[str, Any]]:
+        """Parse one raw IMAP message into the dispatch payload.
+
+        Args:
+            uid: IMAP UID of the message, used only for diagnostics.
+            raw_email: Raw RFC 5322 bytes from the ``BODY.PEEK[]`` fetch.
+
+        Returns:
+            Parsed message dict, or ``None`` for automated/noreply senders that
+            should be acknowledged without dispatch.
+        """
+        msg = email_lib.message_from_bytes(raw_email)
+
+        sender_raw = msg.get("From", "")
+        sender_addr = _extract_email_address(sender_raw)
+        sender_name = _decode_header_value(sender_raw)
+        # Remove email from name if present
+        if "<" in sender_name:
+            sender_name = sender_name.split("<")[0].strip().strip('"')
+
+        subject = _decode_header_value(msg.get("Subject", "(no subject)"))
+        message_id = msg.get("Message-ID", "")
+        in_reply_to = msg.get("In-Reply-To", "")
+        references = msg.get("References", "")
+        # Skip automated/noreply senders before any processing
+        msg_headers = dict(msg.items())
+        if _is_automated_sender(sender_addr, msg_headers):
+            logger.debug("[Email] Skipping automated sender: %s", sender_addr)
+            return None
+
+        # Verify the From: domain is authenticated (SPF/DKIM/DMARC)
+        # while the raw message — and its trusted
+        # Authentication-Results header — is still in scope. The
+        # verdict is consumed at dispatch where authorization is
+        # decided. From: is attacker-controlled, so this is the only
+        # place a spoof can be caught (GHSA-rxqh-5572-8m77).
+        sender_authenticated, auth_reason = _verify_sender_authentication(msg, sender_addr, authserv_id=self._authserv_id)
+
+        body = _extract_text_body(msg)
+        attachments = _extract_attachments(msg, skip_attachments=self._skip_attachments)
+
+        return {
+            "uid": uid,
+            "sender_addr": sender_addr,
+            "sender_name": sender_name,
+            "subject": subject,
+            "message_id": message_id,
+            "in_reply_to": in_reply_to,
+            "references": references,
+            "body": body,
+            "attachments": attachments,
+            "date": msg.get("Date", ""),
+            "sender_authenticated": sender_authenticated,
+            "auth_reason": auth_reason,
+        }
+
     def _fetch_new_messages(self) -> List[Dict[str, Any]]:
         """Fetch new (unseen) messages from IMAP. Runs in executor thread.
 
@@ -905,11 +1214,17 @@ class EmailAdapter(BasePlatformAdapter):
         """
         results = []
         try:
-            imap = imaplib.IMAP4_SSL(self._imap_host, self._imap_port, timeout=30)
+            imap = _imap_connect(self._imap_host, self._imap_port)
             try:
                 imap.login(self._address, self._password)
                 _send_imap_id(imap)
-                imap.select("INBOX")
+                validity, _highest = self._select_inbox(imap, collect_highest=False)
+                if validity is not None and self._uid_validity is not None and validity != self._uid_validity:
+                    logger.warning("[Email] INBOX UIDVALIDITY changed; resetting UID watermark")
+                    self._seen_uids.clear()
+                    self._uid_watermark = 0
+                if validity is not None:
+                    self._uid_validity = validity
 
                 status, data = imap.uid("search", None, "UNSEEN")
                 if status != "OK" or not data or not data[0]:
@@ -918,21 +1233,28 @@ class EmailAdapter(BasePlatformAdapter):
                 for uid in data[0].split():
                     if uid in self._seen_uids:
                         continue
-                    self._seen_uids.add(uid)
-                    # Trim periodically to prevent unbounded memory growth
-                    if len(self._seen_uids) > self._seen_uids_max:
-                        self._trim_seen_uids()
+                    try:
+                        uid_num = int(uid)
+                    except (TypeError, ValueError):
+                        logger.warning("[Email] Non-numeric IMAP UID %r, skipping", uid)
+                        continue
+                    # Skip the backlog that existed at connect time so startup
+                    # never floods the agent with historical unread mail.
+                    if uid_num <= self._uid_watermark:
+                        continue
 
-                    status, msg_data = imap.uid("fetch", uid, "(RFC822)")
+                    # BODY.PEEK[] neither marks the message \Seen nor depends on
+                    # the server's seen-flag behaviour; we set \Seen explicitly
+                    # only after the message has been parsed successfully.
+                    status, msg_data = imap.uid("fetch", uid, "(BODY.PEEK[])")
                     if status != "OK":
                         continue
 
                     # IMAP fetch can return unexpected structures (e.g. a
                     # single bytes item instead of a list of tuples). Guard
                     # against IndexError / TypeError so one malformed response
-                    # doesn't abort the batch — the UID is already in
-                    # _seen_uids, so an abort would permanently skip the
-                    # remaining messages in this batch.
+                    # does not abort the batch; the UID is not marked seen, so
+                    # it can be retried on the next poll.
                     try:
                         raw_email = msg_data[0][1]
                     except (IndexError, TypeError):
@@ -944,50 +1266,16 @@ class EmailAdapter(BasePlatformAdapter):
                     if not isinstance(raw_email, (bytes, bytearray)):
                         logger.warning("[Email] Non-bytes IMAP payload for UID %s, skipping", uid)
                         continue
-                    msg = email_lib.message_from_bytes(raw_email)
-
-                    sender_raw = msg.get("From", "")
-                    sender_addr = _extract_email_address(sender_raw)
-                    sender_name = _decode_header_value(sender_raw)
-                    # Remove email from name if present
-                    if "<" in sender_name:
-                        sender_name = sender_name.split("<")[0].strip().strip('"')
-
-                    subject = _decode_header_value(msg.get("Subject", "(no subject)"))
-                    message_id = msg.get("Message-ID", "")
-                    in_reply_to = msg.get("In-Reply-To", "")
-                    # Skip automated/noreply senders before any processing
-                    msg_headers = dict(msg.items())
-                    if _is_automated_sender(sender_addr, msg_headers):
-                        logger.debug("[Email] Skipping automated sender: %s", sender_addr)
-                        continue
-
-                    # Verify the From: domain is authenticated (SPF/DKIM/DMARC)
-                    # while the raw message — and its trusted
-                    # Authentication-Results header — is still in scope. The
-                    # verdict is consumed at dispatch where authorization is
-                    # decided. From: is attacker-controlled, so this is the only
-                    # place a spoof can be caught (GHSA-rxqh-5572-8m77).
-                    sender_authenticated, auth_reason = _verify_sender_authentication(msg, sender_addr, authserv_id=self._authserv_id)
-
-                    body = _extract_text_body(msg)
-                    attachments = _extract_attachments(msg, skip_attachments=self._skip_attachments)
-
-                    results.append(
-                        {
-                            "uid": uid,
-                            "sender_addr": sender_addr,
-                            "sender_name": sender_name,
-                            "subject": subject,
-                            "message_id": message_id,
-                            "in_reply_to": in_reply_to,
-                            "body": body,
-                            "attachments": attachments,
-                            "date": msg.get("Date", ""),
-                            "sender_authenticated": sender_authenticated,
-                            "auth_reason": auth_reason,
-                        }
-                    )
+                    try:
+                        parsed = self._parse_fetched_message(bytes(uid), bytes(raw_email))
+                    except Exception as e:
+                        logger.warning("[Email] Failed to parse UID %s: %s", uid, e)
+                        parsed = None
+                    self._seen_uids.add(uid)
+                    self._trim_seen_uids()
+                    self._mark_uid_seen(imap, uid)
+                    if parsed is not None:
+                        results.append(parsed)
             finally:
                 try:
                     imap.logout()
@@ -1107,7 +1395,7 @@ class EmailAdapter(BasePlatformAdapter):
 
         # Build message text: include subject as context
         text = body
-        if subject and not subject.startswith("Re:"):
+        if subject and not subject.lower().startswith("re:"):
             text = f"[Subject: {subject}]\n\n{body}"
 
         # Determine message type and media
@@ -1132,6 +1420,7 @@ class EmailAdapter(BasePlatformAdapter):
         self._thread_context[sender_addr] = {
             "subject": subject,
             "message_id": msg_data["message_id"],
+            "references": msg_data.get("references", ""),
         }
 
         source = self.build_source(
@@ -1155,6 +1444,81 @@ class EmailAdapter(BasePlatformAdapter):
         logger.info("[Email] New message from %s: %s", sender_addr, subject)
         await self.handle_message(event)
 
+    async def _deliver(
+        self,
+        to_addr: str,
+        body: str,
+        reply_to_msg_id: Optional[str],
+        attachments: List[Tuple[str, str]],
+    ) -> SendResult:
+        """Deliver one message on a worker thread and classify failures.
+
+        Args:
+            to_addr: Recipient address.
+            body: Plain-text body.
+            reply_to_msg_id: Optional Message-ID to thread under.
+            attachments: ``(filename, local_path)`` pairs to attach.
+
+        Returns:
+            SendResult: Success flag plus generated Message-ID, or a classified
+            error.
+        """
+        try:
+            message_id = await asyncio.to_thread(self._send_now, to_addr, body, reply_to_msg_id, attachments)
+            return SendResult(success=True, message_id=message_id)
+        except Exception as e:
+            logger.error("[Email] Send failed to %s: %s", to_addr, e)
+            kind = classify_send_error(exc=e)
+            return SendResult(
+                success=False,
+                error=str(e),
+                retryable=kind in {"transient", "rate_limited"},
+                error_kind=kind,
+            )
+
+    def _send_now(
+        self,
+        to_addr: str,
+        body: str,
+        reply_to_msg_id: Optional[str],
+        attachments: List[Tuple[str, str]],
+    ) -> str:
+        """Build a threaded reply and deliver it over SMTP (worker thread).
+
+        Args:
+            to_addr: Recipient address.
+            body: Plain-text body.
+            reply_to_msg_id: Optional Message-ID to thread under.
+            attachments: ``(filename, local_path)`` pairs to attach.
+
+        Returns:
+            str: The generated Message-ID of the sent mail.
+        """
+        ctx = self._thread_context.get(to_addr, {})
+        subject = ctx.get("subject") or "Encre Agent"
+        if not subject.lower().startswith("re:"):
+            subject = f"Re: {subject}"
+        original_msg_id = reply_to_msg_id or ctx.get("message_id")
+        thread_refs: List[str] = []
+        for token in ctx.get("references", "").split():
+            if token.startswith("<") and token not in thread_refs:
+                thread_refs.append(token)
+        if original_msg_id and original_msg_id not in thread_refs:
+            thread_refs.append(original_msg_id)
+        references = " ".join(thread_refs) if thread_refs else None
+        msg, msg_id = _build_email_message(
+            self._address,
+            to_addr,
+            body,
+            subject=subject,
+            reply_to_msg_id=original_msg_id,
+            references=references,
+            attachments=attachments,
+        )
+        _smtp_deliver(self._smtp_host, self._smtp_port, self._address, self._password, msg)
+        logger.info("[Email] Sent message to %s (subject: %s)", to_addr, subject)
+        return msg_id
+
     async def send(
         self,
         chat_id: str,
@@ -1177,89 +1541,7 @@ class EmailAdapter(BasePlatformAdapter):
             SendResult: Success flag plus the generated Message-ID, or an error
             string on failure.
         """
-        try:
-            loop = asyncio.get_running_loop()
-            message_id = await loop.run_in_executor(None, self._send_email, chat_id, content, reply_to)
-            return SendResult(success=True, message_id=message_id)
-        except Exception as e:
-            logger.error("[Email] Send failed to %s: %s", chat_id, e)
-            return SendResult(success=False, error=str(e))
-
-    def _message_id_domain(self) -> str:
-        """Domain part for generated Message-IDs.
-
-        EMAIL_ADDRESS may lack an ``@`` (misconfiguration); fall back to
-        ``localhost`` instead of crashing send with an IndexError.
-
-        Returns:
-            str: The domain after the last ``@``, or ``"localhost"``.
-        """
-        if "@" in self._address:
-            return self._address.rsplit("@", 1)[-1] or "localhost"
-        return "localhost"
-
-    def _send_email(
-        self,
-        to_addr: str,
-        body: str,
-        reply_to_msg_id: Optional[str] = None,
-    ) -> str:
-        """Send an email via SMTP. Runs in executor thread.
-
-        Builds a threaded reply (subject ``Re: ...``, In-Reply-To/References set
-        from stored thread context) and delivers it over a TLS SMTP connection.
-
-        Args:
-            to_addr: Recipient address.
-            body: Plain-text body.
-            reply_to_msg_id: Optional Message-ID to thread under.
-
-        Returns:
-            str: The generated Message-ID of the sent mail.
-        """
-        msg = MIMEMultipart()
-        msg["From"] = self._address
-        msg["To"] = to_addr
-
-        # Thread context for reply
-        ctx = self._thread_context.get(to_addr, {})
-        subject = ctx.get("subject", "Encre Agent")
-        if not subject.startswith("Re:"):
-            subject = f"Re: {subject}"
-        msg["Subject"] = subject
-
-        # Threading headers
-        original_msg_id = reply_to_msg_id or ctx.get("message_id")
-        if original_msg_id:
-            msg["In-Reply-To"] = original_msg_id
-            msg["References"] = original_msg_id
-
-        msg["Date"] = formatdate(localtime=True)
-        msg_id = f"<encre-{uuid.uuid4().hex[:12]}@{self._message_id_domain()}>"
-        msg["Message-ID"] = msg_id
-
-        msg.attach(MIMEText(body, "plain", "utf-8"))
-
-        smtp = self._connect_smtp()
-        try:
-            smtp.login(self._address, self._password)
-            smtp.send_message(msg)
-        finally:
-            try:
-                smtp.quit()
-            except Exception:
-                smtp.close()
-
-        logger.info("[Email] Sent reply to %s (subject: %s)", to_addr, subject)
-        return msg_id
-
-    async def send_typing(self, chat_id: str, metadata: Optional[Dict[str, Any]] = None) -> None:
-        """Email has no typing indicator — no-op.
-
-        Args:
-            chat_id: Recipient address (unused).
-            metadata: Optional metadata (unused).
-        """
+        return await self._deliver(chat_id, content, reply_to, [])
 
     async def send_image(
         self,
@@ -1269,144 +1551,28 @@ class EmailAdapter(BasePlatformAdapter):
         reply_to: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None,
     ) -> SendResult:
-        """Send an image URL as part of an email body.
+        """Send an image as a MIME attachment or as a link in the body.
 
-        ``metadata`` is accepted to honor the base-class contract; the
-        email body send doesn't use it.
+        A local path is attached with a MIME type guessed from its filename;
+        a remote URL is included as a link because fetching arbitrary remote
+        content would require SSRF validation and a download budget.
 
         Args:
             chat_id: Recipient address.
-            image_url: URL of the image to embed as a link.
+            image_url: Local image path or remote URL.
             caption: Optional caption prepended to the body.
             reply_to: Optional Message-ID to thread under.
-            metadata: Optional metadata (unused).
+            metadata: Optional metadata (accepted for the base contract).
 
         Returns:
-            SendResult: Result of the underlying :meth:`send` call.
+            SendResult: Result of the underlying delivery.
         """
+        path = Path(image_url)
+        if path.is_file():
+            return await self._deliver(chat_id, caption or "", reply_to, [(path.name, str(path))])
         text = caption or ""
         text += f"\n\nImage: {image_url}"
-        return await self.send(chat_id, text.strip(), reply_to)
-
-    async def send_multiple_images(
-        self,
-        chat_id: str,
-        images: List[Tuple[str, str]],
-        metadata: Optional[Dict[str, Any]] = None,
-        human_delay: float = 0.0,
-    ) -> None:
-        """Send a batch of images as a single email with multiple MIME attachments.
-
-        Local files are attached directly. URL images have their URL
-        appended to the body (email adapter does not download remote
-        images). No hard cap — email clients handle dozens of
-        attachments fine, subject to SMTP message size limits.
-
-        Args:
-            chat_id: Recipient address.
-            images: List of ``(url, alt_text)`` tuples.
-            metadata: Optional metadata (accepted for the base contract).
-            human_delay: Delay between items (unused; single email is sent).
-        """
-        if not images:
-            return
-
-        from urllib.parse import unquote as _unquote
-
-        body_parts: List[str] = []
-        local_paths: List[str] = []
-        for image_url, alt_text in images:
-            if alt_text:
-                body_parts.append(alt_text)
-            if image_url.startswith("file://"):
-                local_path = _unquote(image_url[7:])
-                if Path(local_path).exists():
-                    local_paths.append(local_path)
-                else:
-                    logger.warning("[Email] Skipping missing image: %s", local_path)
-            else:
-                # Remote URLs just get linked in the body (parity with send_image)
-                body_parts.append(f"Image: {image_url}")
-
-        if not local_paths and not body_parts:
-            return
-
-        body = "\n\n".join(body_parts)
-
-        try:
-            loop = asyncio.get_running_loop()
-            await loop.run_in_executor(
-                None,
-                self._send_email_with_attachments,
-                chat_id,
-                body,
-                local_paths,
-            )
-        except Exception as e:
-            logger.error("[Email] Multi-image send failed, falling back: %s", e, exc_info=True)
-            await super().send_multiple_images(chat_id, images, metadata, human_delay)
-
-    def _send_email_with_attachments(
-        self,
-        to_addr: str,
-        body: str,
-        file_paths: List[str],
-    ) -> str:
-        """Send an email with multiple file attachments via SMTP.
-
-        Args:
-            to_addr: Recipient address.
-            body: Plain-text body (may be empty).
-            file_paths: Local filesystem paths to attach.
-
-        Returns:
-            str: The generated Message-ID of the sent mail.
-        """
-        msg = MIMEMultipart()
-        msg["From"] = self._address
-        msg["To"] = to_addr
-
-        ctx = self._thread_context.get(to_addr, {})
-        subject = ctx.get("subject", "Encre Agent")
-        if not subject.startswith("Re:"):
-            subject = f"Re: {subject}"
-        msg["Subject"] = subject
-
-        original_msg_id = ctx.get("message_id")
-        if original_msg_id:
-            msg["In-Reply-To"] = original_msg_id
-            msg["References"] = original_msg_id
-
-        msg["Date"] = formatdate(localtime=True)
-        msg_id = f"<encre-{uuid.uuid4().hex[:12]}@{self._message_id_domain()}>"
-        msg["Message-ID"] = msg_id
-
-        if body:
-            msg.attach(MIMEText(body, "plain", "utf-8"))
-
-        for file_path in file_paths:
-            p = Path(file_path)
-            try:
-                part = MIMEBase("application", "octet-stream")
-                part.set_payload(read_bytes(p))
-                encoders.encode_base64(part)
-                part.add_header("Content-Disposition", f"attachment; filename={p.name}")
-                msg.attach(part)
-            except Exception as e:
-                logger.warning("[Email] Failed to attach %s: %s", file_path, e)
-
-        smtp = self._connect_smtp()
-        try:
-            smtp.login(self._address, self._password)
-            smtp.send_message(msg)
-        finally:
-            try:
-                smtp.quit()
-            except Exception:
-                smtp.close()
-
-        logger.info("[Email] Sent multi-attachment email to %s (%d files)", to_addr, len(file_paths))
-        return msg_id
+        return await self.send(chat_id, text.strip(), reply_to, metadata)
 
     async def send_document(
         self,
@@ -1430,81 +1596,15 @@ class EmailAdapter(BasePlatformAdapter):
         Returns:
             SendResult: Success flag plus generated Message-ID, or error string.
         """
-        try:
-            loop = asyncio.get_running_loop()
-            message_id = await loop.run_in_executor(
-                None,
-                self._send_email_with_attachment,
-                chat_id,
-                caption or "",
-                file_path,
-                file_name,
+        path = Path(file_path)
+        if not path.is_file():
+            return SendResult(
+                success=False,
+                error=f"File not found: {file_path}",
+                retryable=False,
+                error_kind="not_found",
             )
-            return SendResult(success=True, message_id=message_id)
-        except Exception as e:
-            logger.error("[Email] Send document failed: %s", e)
-            return SendResult(success=False, error=str(e))
-
-    def _send_email_with_attachment(
-        self,
-        to_addr: str,
-        body: str,
-        file_path: str,
-        file_name: Optional[str] = None,
-    ) -> str:
-        """Send an email with a file attachment via SMTP.
-
-        Args:
-            to_addr: Recipient address.
-            body: Plain-text body.
-            file_path: Local path of the file to attach.
-            file_name: Optional override for the attachment filename.
-
-        Returns:
-            str: The generated Message-ID of the sent mail.
-        """
-        msg = MIMEMultipart()
-        msg["From"] = self._address
-        msg["To"] = to_addr
-
-        ctx = self._thread_context.get(to_addr, {})
-        subject = ctx.get("subject", "Encre Agent")
-        if not subject.startswith("Re:"):
-            subject = f"Re: {subject}"
-        msg["Subject"] = subject
-
-        original_msg_id = ctx.get("message_id")
-        if original_msg_id:
-            msg["In-Reply-To"] = original_msg_id
-            msg["References"] = original_msg_id
-
-        msg["Date"] = formatdate(localtime=True)
-        msg_id = f"<encre-{uuid.uuid4().hex[:12]}@{self._message_id_domain()}>"
-        msg["Message-ID"] = msg_id
-
-        if body:
-            msg.attach(MIMEText(body, "plain", "utf-8"))
-
-        # Attach file
-        p = Path(file_path)
-        fname = file_name or p.name
-        part = MIMEBase("application", "octet-stream")
-        part.set_payload(read_bytes(p))
-        encoders.encode_base64(part)
-        part.add_header("Content-Disposition", f"attachment; filename={fname}")
-        msg.attach(part)
-
-        smtp = self._connect_smtp()
-        try:
-            smtp.login(self._address, self._password)
-            smtp.send_message(msg)
-        finally:
-            try:
-                smtp.quit()
-            except Exception:
-                smtp.close()
-
-        return msg_id
+        return await self._deliver(chat_id, caption or "", reply_to, [(file_name or path.name, str(path))])
 
     async def get_chat_info(self, chat_id: str) -> Dict[str, Any]:
         """Return basic info about the email chat.
@@ -1524,16 +1624,6 @@ class EmailAdapter(BasePlatformAdapter):
         }
 
 
-# ---- Plugin migration glue (#41112 / #3823) ----
-#
-# Added when the Email adapter moved from gateway/platforms/email.py into this
-# bundled plugin. register() exposes the platform via the registry, replacing
-# the Platform.EMAIL elif in gateway/run.py, the _PLATFORM_CONNECTED_CHECKERS
-# entry in gateway/config.py, the _PLATFORMS["email"] static dict in
-# encre/encre.gateway.py, and the _send_email dispatch in
-# tools/send_message_tool.py. EMAIL_* env->PlatformConfig seeding stays in core.
-
-
 async def _standalone_send(
     pconfig,
     chat_id,
@@ -1543,89 +1633,59 @@ async def _standalone_send(
     media_files=None,
     force_document=False,
 ):
-    """Out-of-process Email delivery via SMTP (one-shot). Implements the
-    standalone_sender_fn contract; replaces the legacy _send_email helper.
+    """Out-of-process Email delivery via SMTP (one-shot).
+
+    Uses the same settings resolution and MIME builder as :class:`EmailAdapter`
+    so ``config.extra`` connector fields and ``EMAIL_*`` environment variables
+    behave identically in both paths.
 
     Args:
-        pconfig: The platform configuration object (read for address/host).
+        pconfig: Platform configuration object; ``extra`` carries the connector
+            fields and ``EMAIL_*`` env vars act as fallbacks.
         chat_id: Recipient address.
         message: Plain-text body to send.
-        thread_id: Optional thread identifier (unused for email).
-        media_files: Optional media file list (unused for plain text send).
-        force_document: Optional flag (unused for plain text send).
+        thread_id: Optional parent Message-ID (``<...>``) used for threading.
+        media_files: Optional media file list (unused for plain-text delivery).
+        force_document: Optional flag (unused for plain-text delivery).
 
     Returns:
         dict: ``{"success": True, "platform": "email", "chat_id": ...}`` on
         success, or ``{"error": ...}`` when misconfigured or sending fails.
     """
-    import smtplib
-    import ssl as _ssl
-    from email.mime.text import MIMEText
-    from email.utils import formatdate
+    extra = getattr(pconfig, "extra", None) or {}
+    settings = _resolve_email_settings(extra)
+    missing = [
+        name
+        for name, value in (
+            ("EMAIL_ADDRESS", settings["address"]),
+            ("EMAIL_PASSWORD", settings["password"]),
+            ("EMAIL_SMTP_HOST", settings["smtp_host"]),
+        )
+        if not value
+    ]
+    if missing:
+        return {"error": "Email not configured (missing " + ", ".join(missing) + ")"}
 
-    extra = getattr(pconfig, "extra", {}) or {}
-    address = extra.get("address") or os.getenv("EMAIL_ADDRESS", "")
-    password = os.getenv("EMAIL_PASSWORD", "")
-    smtp_host = extra.get("smtp_host") or os.getenv("EMAIL_SMTP_HOST", "")
+    reply_to = thread_id if isinstance(thread_id, str) and thread_id.strip().startswith("<") else None
     try:
-        smtp_port = int(os.getenv("EMAIL_SMTP_PORT", "587"))
-    except (ValueError, TypeError):
-        smtp_port = 587
-
-    if not all([address, password, smtp_host]):
-        return {"error": "Email not configured (EMAIL_ADDRESS, EMAIL_PASSWORD, EMAIL_SMTP_HOST required)"}
-
-    try:
-        msg = MIMEText(message, "plain", "utf-8")
-        msg["From"] = address
-        msg["To"] = chat_id
-        msg["Subject"] = "Encre Agent"
-        msg["Date"] = formatdate(localtime=True)
-
-        server = smtplib.SMTP(smtp_host, smtp_port)
-        server.starttls(context=_ssl.create_default_context())
-        server.login(address, password)
-        server.send_message(msg)
-        server.quit()
+        msg, _msg_id = _build_email_message(
+            settings["address"],
+            chat_id,
+            message or "",
+            subject="Encre Agent",
+            reply_to_msg_id=reply_to,
+        )
+        await asyncio.to_thread(
+            _smtp_deliver,
+            settings["smtp_host"],
+            settings["smtp_port"],
+            settings["address"],
+            settings["password"],
+            msg,
+        )
         return {"success": True, "platform": "email", "chat_id": chat_id}
     except Exception as e:
         return {"error": f"Email send failed: {e}"}
-
-
-def _is_connected(config) -> bool:
-    """Email is connected when an address is configured (in PlatformConfig.extra
-    or via EMAIL_ADDRESS). Mirrors the legacy
-    _PLATFORM_CONNECTED_CHECKERS[Platform.EMAIL] = bool(extra.get('address')).
-
-    Args:
-        config: A platform configuration object exposing ``extra``.
-
-    Returns:
-        bool: True when an address is present in config or EMAIL_ADDRESS.
-    """
-    extra = getattr(config, "extra", {}) or {}
-    if extra.get("address"):
-        return True
-    return bool((os.environ.get("EMAIL_ADDRESS") or "").strip())
-
-
-# ---- Plugin registration glue ----
-# The registry ``PlatformEntry`` was migrated into plugin.py's
-# ``GatewayAdapterSpec``; the factory and probe below are the real values
-# that spec mirrors. Registration happens at plugin activation time.
-
-# The email adapter is standard-library only (imaplib/smtplib), so the
-# platform is importable on every install.
-EMAIL_AVAILABLE = True
-
-
-def _check_requirements() -> bool:
-    """Return whether the email platform is available to load.
-
-    Returns:
-        bool: True when email support is importable/available.
-    """
-    return EMAIL_AVAILABLE
 
 
 def _build_adapter(config):

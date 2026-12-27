@@ -38,6 +38,9 @@ import { t } from "../features/i18n.js";
 import { renderDropdownImpl, bindDropdownImpl, type DropdownOption } from "../ui/dropdown.js";
 import {
   parseAssistTiles,
+  serializeAssistTiles,
+  isBuiltinTileDefaultLabel,
+  isBuiltinTileDefaultIcon,
   defaultHomeTiles,
   layoutHomeTiles,
   ASSIST_TILE_ICONS,
@@ -279,7 +282,7 @@ export function _renderAssistTilesBodyImpl(this: any): string {
  */
 export function _bindAssistTilesControlsImpl(this: any, overlay: HTMLElement): void {
   const persist = () => {
-    if (this._tileCfg) this.saveSetting("assist_tiles", JSON.stringify(this._tileCfg));
+    if (this._tileCfg) this.saveSetting("assist_tiles", serializeAssistTiles(this._tileCfg));
   };
   const repaint = () => {
     // Rebuild the whole editor body (the section title included, so the
@@ -609,9 +612,15 @@ export function _bindAssistTilesControlsImpl(this: any, overlay: HTMLElement): v
     card.querySelector<HTMLInputElement>('[data-tile-action="label"]')?.addEventListener("input", () => {
       if (!this._tileCfg || !this._tileCfg[idx]) return;
       const value = card.querySelector<HTMLInputElement>('[data-tile-action="label"]')!.value;
-      this._tileCfg[idx].label = value;
+      const tile = this._tileCfg[idx];
+      tile.label = value;
+      // A built-in tile left empty or typed back to its shipped name is
+      // "default" again, so it keeps following the active locale.
+      if (DEFAULT_TILE_IDS.includes(tile.id)) {
+        tile.defLabel = value.trim() === "" || isBuiltinTileDefaultLabel(tile.id, value);
+      }
       persist();
-      const shown = value || this._tileCfg[idx].id;
+      const shown = tile.defLabel ? defaultHomeTiles().find((d) => d.id === tile.id)?.label ?? value : value || tile.id;
       if (board) {
         const tileLabel = board.querySelector<HTMLElement>(`.assist-tile[data-idx="${idx}"] .si-grid-label`);
         if (tileLabel) tileLabel.textContent = shown;
@@ -623,7 +632,14 @@ export function _bindAssistTilesControlsImpl(this: any, overlay: HTMLElement): v
     card.querySelectorAll<HTMLElement>(".assist-icon-cell").forEach((cell) => {
       cell.addEventListener("click", () => {
         if (!this._tileCfg || !this._tileCfg[idx]) return;
-        this._tileCfg[idx].icon = cell.dataset.icon || this._tileCfg[idx].icon;
+        const tile = this._tileCfg[idx];
+        const picked = cell.dataset.icon || tile.icon;
+        tile.icon = picked;
+        // A built-in tile back on its shipped glyph is "default" again, so
+        // it keeps following the shipped icon set like its label follows locale.
+        if (DEFAULT_TILE_IDS.includes(tile.id)) {
+          tile.defIcon = isBuiltinTileDefaultIcon(tile.id, picked);
+        }
         persist();
         repaint();
       });
@@ -761,7 +777,7 @@ export function _applyBoardPageMoveImpl(this: any, srcIdx: number, targetPage: n
   this._pinTileCells();
   src.page = targetPage;
   src.cell = at;
-  this.saveSetting("assist_tiles", JSON.stringify(cfg));
+  this.saveSetting("assist_tiles", serializeAssistTiles(cfg));
   this._tilePage = targetPage;
   return true;
 }
@@ -800,7 +816,7 @@ export function _applyBoardDropImpl(this: any, srcIdx: number, cell: number): bo
     this._pinTileCells();
     src.page = pg;
     src.cell = cell;
-    this.saveSetting("assist_tiles", JSON.stringify(cfg));
+    this.saveSetting("assist_tiles", serializeAssistTiles(cfg));
     return true;
   } // Landing on another tile: swap main cells, validating both sides —an
   // illegal swap would write a pin that cannot be honored and reshuffle
@@ -829,7 +845,7 @@ export function _applyBoardDropImpl(this: any, srcIdx: number, cell: number): bo
   dst.page = pg;
   src.cell = dstCell;
   dst.cell = srcCell;
-  this.saveSetting("assist_tiles", JSON.stringify(cfg));
+  this.saveSetting("assist_tiles", serializeAssistTiles(cfg));
   return true;
 }
 /**

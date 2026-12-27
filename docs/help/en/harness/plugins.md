@@ -99,7 +99,7 @@ A plugin may only use the capabilities **explicitly declared** in its manifest. 
 | `permissions:register` | Register permission policies |
 | `context:register` | Provide context injection |
 | `ui:register` | Provide UI extensions |
-| `gateways:register` | Register gateway adapters |
+| `connectors:register` | Register connector contributions (`im` and `mcp` subtypes; IM runtime adapters use `context.gateway_adapters`) |
 | `memory:register` | Register memory stores |
 | `ws:register` / `http:register` / `lifecycle:register` | Server integration surfaces |
 | `*` | Wildcard — grants everything (use sparingly) |

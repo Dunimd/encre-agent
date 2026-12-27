@@ -35,7 +35,15 @@ the caller to know about the internal ``_SimplexConnectorPlugin`` class.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .adapter import (
     MAX_MESSAGE_LENGTH,
@@ -61,32 +69,12 @@ SIMPLEX_ADAPTER_SPEC = GatewayAdapterSpec(
         "desc": "Connect to the SimpleX decentralized messaging platform for private secure communication",
         "docs": "https://simplex.chat/",
         "qr": False,
-        "auth": {
-            "permissions": [
-                {
-                    "icon": "message-circle",
-                    "labelKey": "connector.permMsg",
-                    "descKey": "connector.permMsgDesc",
-                },
-                {
-                    "icon": "key-round",
-                    "labelKey": "connector.permCfg",
-                    "descKey": "connector.permCfgDesc",
-                },
-            ],
-        },
         "fields": [
             {
-                "key": "server_url",
+                "key": "ws_url",
                 "labelKey": "fieldServerUrl",
                 "type": "text",
                 "placeholderKey": "placeholderServerUrl",
-            },
-            {
-                "key": "display_name",
-                "labelKey": "fieldDisplayName",
-                "type": "text",
-                "placeholderKey": "placeholderDisplayName",
             },
         ],
     },
@@ -117,8 +105,8 @@ class _SimplexConnectorPlugin(EncrePlugin):
 
     * A ``manifest`` (class-level ``PluginManifest``) that describes the
       plugin's identity, capabilities, dependency graph, and safety
-      classification, including the ``provides_gateways`` declaration and
-      the ``gateways:register`` permission the S8 surface gates on.
+      classification, including the ``provides_connectors`` declaration and
+      the ``connectors:register`` permission the S8 surface gates on.
     * An ``on_activate`` hook that registers :data:`SIMPLEX_ADAPTER_SPEC` so
       the gateway runner bridges it into the platform registry.
     """
@@ -137,9 +125,10 @@ class _SimplexConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["simplex"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "simplex")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

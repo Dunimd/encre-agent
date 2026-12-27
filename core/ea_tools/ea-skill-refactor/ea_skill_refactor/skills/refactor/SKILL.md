@@ -1,11 +1,10 @@
 ---
 name: refactor
-description: Behavior-preserving code transformation - extract, rename, decouple, and restructure with zero regression
+description: Behavior-preserving code transformation - extract, rename, decouple, and restructure with zero regression.
 aliases: [restructure, cleanup, improve]
-when_to_use: ".py .rs .js .ts .go .java"
+when_to_use: The user asks to refactor, clean up, restructure, or reduce duplication in existing code without changing behavior.
 argument_hint: "[files, modules, or components to refactor]"
 user_invocable: true
-hidden: true
 context: inline
 ---
 

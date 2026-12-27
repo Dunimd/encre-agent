@@ -61,19 +61,21 @@ from pathlib import Path
 from typing import Any
 
 from encre import get_data_dir
+from encre.capabilities.process import create_subprocess_run
 from encre.capabilities.fs import remove_tree, rename, write_bytes, write_text
 from encre.capabilities.net import fetch_bytes_sync, fetch_json_sync
+from encre.plugins.types import PLUGIN_PACKAGE_PREFIXES
 
 INDEX_PACKAGE_DIST = "ea-cwh"
 INDEX_PACKAGE_MODULE = "ea_cwh"
 REFRESH_INTERVAL_SECONDS = 24 * 3600
 
-#: Package-name prefixes accepted as installable market plugins. The
-#: installer only unpacks or pip-installs names that start with one of
-#: these; anything else is rejected before any download. The set mirrors
-#: ``ea_cwh.RESERVED_PREFIXES``: community ``ea-plugin-`` plus the vendor
-#: ``ea-tool-`` / ``ea-skill-`` namespaces.
-RESERVED_PREFIXES = ("ea-plugin-", "ea-tool-", "ea-skill-")
+#: Package-name prefixes accepted as installable market plugins, derived
+#: from the canonical four-kind mapping in :mod:`encre.plugins.types`
+#: (``ea-skill-*``, ``ea-connector-*``, ``ea-tool-*``, ``ea-plugin-*``).
+#: The installer only unpacks or pip-installs names that start with one of
+#: these; anything else is rejected before any download.
+RESERVED_PREFIXES = PLUGIN_PACKAGE_PREFIXES
 
 logger = logging.getLogger("encre.market_catalog")
 
@@ -402,10 +404,8 @@ def refresh_index() -> bool:
 
     cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "--quiet", INDEX_PACKAGE_DIST]
     kwargs: dict[str, Any] = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-    if sys.platform == "win32":
-        kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW: hide pip's console window.
     try:
-        subprocess.run(cmd, check=True, timeout=300, **kwargs)
+        create_subprocess_run(cmd, check=True, timeout=300, **kwargs)
     except (subprocess.SubprocessError, OSError) as exc:
         logger.warning("market_catalog: index upgrade failed: %s", exc)
         return False
@@ -506,14 +506,12 @@ def install_from_index(entry: dict[str, Any]) -> None:
         raise RuntimeError("catalog entry ships no wheel digests to verify against")
 
     kwargs: dict[str, Any] = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-    if sys.platform == "win32":
-        kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW: hide pip's console window.
     from encre.capabilities.fs import temp_dir
 
     tmp = Path(temp_dir(prefix="ea-market-"))
     try:
         try:
-            subprocess.run(
+            create_subprocess_run(
                 [sys.executable, "-m", "pip", "download", f"{pkg}=={version}", "--only-binary", ":all:", "-d", str(tmp), "--quiet"],
                 check=True,
                 timeout=600,
@@ -530,7 +528,7 @@ def install_from_index(entry: dict[str, Any]) -> None:
         if verified is None:
             raise RuntimeError(f"no downloaded artifact for {pkg} matches the digests published in the index")
         try:
-            subprocess.run([sys.executable, "-m", "pip", "install", str(verified), "--quiet"], check=True, timeout=600, **kwargs)
+            create_subprocess_run([sys.executable, "-m", "pip", "install", str(verified), "--quiet"], check=True, timeout=600, **kwargs)
         except (subprocess.SubprocessError, OSError) as exc:
             raise RuntimeError(f"installing the verified wheel failed: {exc}") from exc
         importlib.invalidate_caches()
@@ -683,15 +681,20 @@ def _gen_pyproject(entry: dict[str, Any], name: str, factory_target: str) -> str
         f"version = {s(entry.get('version', ''))}",
         f"description = {s(entry.get('description', ''))}",
     ]
+    authors: list[str] = []
     if entry.get("author"):
-        lines.append(f"authors = [{{ name = {s(entry['author'])} }}]")
+        authors.append(f"{{ name = {s(entry['author'])} }}")
+    for co_author in entry.get("co_authors") or []:
+        if str(co_author).strip():
+            authors.append(f"{{ name = {s(co_author)} }}")
+    if authors:
+        lines.append(f"authors = [{', '.join(authors)}]")
     if entry.get("license"):
         lines.append(f"license = {{ text = {s(entry['license'])} }}")
     lines += ["", '[project.entry-points."ea.plugins"]', f"{s(name)} = {s(factory_target)}"]
 
     tool = [f"tier = {s(tier)}"]
-    for dst, src in (("icon", "icon"), ("license", "license"),
-                     ("display_name", "display_name")):
+    for dst, src in (("icon", "icon"), ("license", "license"), ("display_name", "display_name")):
         if entry.get(src):
             tool.append(f"{dst} = {s(entry[src])}")
     if entry.get("min_encre_version"):
@@ -702,7 +705,11 @@ def _gen_pyproject(entry: dict[str, Any], name: str, factory_target: str) -> str
             tool.append(f"{key} = {json.dumps([str(v) for v in vals], ensure_ascii=False)}")
     for surface, items in (entry.get("provides") or {}).items():
         if items:
-            tool.append(f"provides_{surface} = {json.dumps([str(i) for i in items], ensure_ascii=False)}")
+            # Most surfaces are plain name lists; ``connectors`` carries
+            # canonical descriptors ({"kind": "im"|"mcp", "name": ...}) so
+            # the manifest's provides_connectors keeps both subtypes.
+            encoded = json.dumps(items, ensure_ascii=False)
+            tool.append(f"provides_{surface} = {encoded}")
     lines += ["", "[tool.ea]", *tool]
     return "\n".join(lines) + "\n"
 

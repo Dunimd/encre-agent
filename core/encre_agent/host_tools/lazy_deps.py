@@ -43,6 +43,8 @@ import subprocess
 import sys
 from typing import Any, Callable
 
+from encre.capabilities.process import create_subprocess_run
+
 logger = logging.getLogger(__name__)
 
 # Feature group -> PyPI distribution names.  Top-level importable module names
@@ -146,8 +148,9 @@ def ensure(feature: str, prompt: bool = True) -> bool:
     if not missing:
         return True
     try:
-        subprocess.check_call(
+        create_subprocess_run(
             [sys.executable, "-m", "pip", "install", *missing],
+            check=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )

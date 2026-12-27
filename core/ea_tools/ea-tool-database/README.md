@@ -12,12 +12,12 @@ A single `database` tool supporting SQLite, PostgreSQL, MySQL, SQL Server, Oracl
 
 ## How to use
 
-Call `database` with an action, the connection, and the SQL or operation parameters. `query` returns rows; `execute` runs DDL/DML; `explain` shows the query plan; `export` writes results to a file.
+Call `database` with an action, the connection, and the SQL or operation parameters. `query` returns rows; `execute` runs DDL/DML; `explain` shows the query plan; `export` returns results as JSON/CSV/Markdown. The `tool-database` skill (`skills/tool-database.md`) documents every parameter.
 
 ## Configuration
 
-Connection strings/credentials come from the gateway config or per-call connection params. Optional dependencies (per engine): `aiosqlite`, `asyncpg`, `aiomysql`, `pymssql`, `oracledb`, `duckdb`, `clickhouse-driver`, `motor`/`pymongo`, `redis`.
+Connection strings/credentials come from the gateway config or per-call connection params. Optional dependencies (per engine): `aiosqlite`, `asyncpg`, `aiomysql`, `pymssql`, `oracledb`, `duckdb`, `clickhouse-driver`, `motor`/`pymongo`, `redis` — installable through the package extras (`pip install "ea-tool-database[postgresql]"`, ..., or `[all]`). SQLite works without extras (falls back to the stdlib `sqlite3` module when `aiosqlite` is absent).
 
 ## Requirements
 
-Bundled with Encre Agent; the driver for the target engine is installed on demand.
+Bundled with Encre Agent; no external CLI binary. The driver for the target non-SQLite engine must be installed (`ea-tool-database` extras); missing drivers fail with an explicit `pip install <driver>` message.

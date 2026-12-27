@@ -35,11 +35,20 @@ configured instance so callers never need to know about the internal
 ``_WhatsAppConnectorPlugin`` class.
 """
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .whatsapp import (
     WhatsAppAdapter,
     check_whatsapp_requirements,
+    validate_config,
 )
 
 #: Adapter spec bridged into the platform registry at activation time. It
@@ -52,7 +61,13 @@ WHATSAPP_ADAPTER_SPEC = GatewayAdapterSpec(
     platform=Platform.WHATSAPP,
     adapter_factory=lambda cfg: WhatsAppAdapter(cfg),
     check_fn=check_whatsapp_requirements,
-    required_env=["WHATSAPP_ENABLED"],
+    validate_config=validate_config,
+    required_env=[
+        "WHATSAPP_PHONE_NUMBER_ID",
+        "WHATSAPP_ACCESS_TOKEN",
+        "WHATSAPP_VERIFY_TOKEN",
+        "WHATSAPP_APP_SECRET",
+    ],
     max_message_length=4096,
     plugin_name="ea-connector-whatsapp",
     ui={
@@ -60,20 +75,6 @@ WHATSAPP_ADAPTER_SPEC = GatewayAdapterSpec(
         "desc": "Connect to the WhatsApp Business API to handle customer messages and conversations",
         "docs": "https://developers.facebook.com/docs/whatsapp/",
         "qr": False,
-        "auth": {
-            "permissions": [
-                {
-                    "icon": "message-circle",
-                    "labelKey": "connector.permMsg",
-                    "descKey": "connector.permMsgDesc",
-                },
-                {
-                    "icon": "key-round",
-                    "labelKey": "connector.permCfg",
-                    "descKey": "connector.permCfgDesc",
-                },
-            ],
-        },
         "fields": [
             {
                 "key": "phone_number_id",
@@ -86,6 +87,18 @@ WHATSAPP_ADAPTER_SPEC = GatewayAdapterSpec(
                 "labelKey": "fieldAccessToken",
                 "type": "password",
                 "placeholderKey": "placeholderAccessToken",
+            },
+            {
+                "key": "verify_token",
+                "labelKey": "fieldToken",
+                "type": "password",
+                "placeholderKey": "placeholderSecret",
+            },
+            {
+                "key": "app_secret",
+                "labelKey": "fieldAppSecret",
+                "type": "password",
+                "placeholderKey": "placeholderAppSecret",
             },
         ],
     },
@@ -115,8 +128,8 @@ class _WhatsAppConnectorPlugin(EncrePlugin):
 
     * A ``manifest`` (class-level ``PluginManifest``) describing the plugin's
       identity, capabilities, dependency graph, and safety classification --
-      including the ``provides_gateways`` declaration and the
-      ``gateways:register`` permission the gateway-adapter surface gates on.
+      including the ``provides_connectors`` declaration and the
+      ``connectors:register`` permission the gateway-adapter surface gates on.
     * An ``on_activate`` hook that registers ``WHATSAPP_ADAPTER_SPEC`` so the
       gateway runner bridges it into the platform registry.
     """
@@ -135,9 +148,10 @@ class _WhatsAppConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["whatsapp"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "whatsapp")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"network_listen": ["*"], "network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

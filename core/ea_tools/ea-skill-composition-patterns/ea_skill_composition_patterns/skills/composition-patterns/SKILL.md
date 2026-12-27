@@ -58,7 +58,7 @@ Fix priority 1 before anything else: an API that cannot be extended is expensive
 
 ## Rule Files
 
-Seven rule files live in `rules/` alongside this document (plus `_sections` and `_template` scaffolding):
+Seven rule files live in `rules/` alongside this document:
 
 ```
 rules/architecture-avoid-boolean-props.md
@@ -70,7 +70,7 @@ rules/patterns-explicit-variants.md
 rules/patterns-children-over-render-props.md
 ```
 
-Each file has the same shape: why the rule matters, an incorrect example with an explanation, a correct example with an explanation, and extra context. Read the one that matches the problem — the set is small enough that reading the wrong one is cheap. The compiled guide with every rule expanded is `AGENTS.md` at the skill root.
+Each file has the same shape: why the rule matters, an incorrect example with an explanation, a correct example with an explanation, and extra context. Read the one that matches the problem — the set is small enough that reading the wrong one is cheap.
 
 ## How to Apply a Rule
 
@@ -117,5 +117,4 @@ Each file has the same shape: why the rule matters, an incorrect example with an
 ## Sources
 
 - Rules: `rules/` (seven rule files) at the skill root.
-- Compiled guide with every rule expanded: `AGENTS.md` at the skill root.
-- Upstream: Vercel Engineering, listed at skills.sh as `vercel-labs/agent-skills/vercel-composition-patterns`.
+- Adapted from Vercel's React composition patterns guidance.

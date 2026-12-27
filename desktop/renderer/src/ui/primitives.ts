@@ -46,11 +46,24 @@ import { renderWidget } from "./widgets.js";
  * - `mode-goal`  — a crosshair: circle with four inward ticks crossing the
  *   ring (the "Goal" entry).
  */
+/**
+ * Canonical connector glyph name (`CUSTOM_ICON_SVGS`). Every connector surface
+ * in the app — settings nav/title/cards, MCP rows, marketplace connector
+ * entries/offers, search results, summaries, chips and the More panel — uses
+ * this one icon so IM and MCP no longer carry competing marks.
+ */
+export const CONNECTOR_ICON = "connector";
+
 export const CUSTOM_ICON_SVGS: Record<string, string> = {
   "mode-plan":
     '<path d="M3 4.5l2.6 2.6L11 2"/><path d="M13 6h8"/><path d="M3 12h18"/><path d="M3 18h18"/>',
   "mode-goal":
     '<circle cx="12" cy="12" r="8"/><path d="M12 2v7.5"/><path d="M12 14.5V22"/><path d="M2 12h7.5"/><path d="M14.5 12H22"/>',
+  // Unified connector glyph: the official MCP mark geometry scaled into the
+  // 24×24 custom-icon box (180 → 24). Explicit path stroke-width preserves the
+  // official proportion; currentColor + inherited round caps match Lucide.
+  [CONNECTOR_ICON]:
+    '<g transform="scale(0.1333333333)"><path d="M23.5996 85.2532L86.2021 22.6507C94.8457 14.0071 108.86 14.0071 117.503 22.6507C126.147 31.2942 126.147 45.3083 117.503 53.9519L70.2254 101.23" stroke-width="11.0667"/><path d="M70.8789 100.578L117.504 53.952C126.148 45.3083 140.163 45.3083 148.806 53.952L149.132 54.278C157.776 62.9216 157.776 76.9357 149.132 85.5792L92.5139 142.198C89.6327 145.079 89.6327 149.75 92.5139 152.631L104.14 164.257" stroke-width="11.0667"/><path d="M101.853 38.3013L55.553 84.6011C46.9094 93.2447 46.9094 107.258 55.553 115.902C64.1966 124.546 78.2106 124.546 86.8543 115.902L133.154 69.6025" stroke-width="11.0667"/></g>',
 };
 
 /** True when `name` is served by `CUSTOM_ICON_SVGS` instead of Lucide. */
@@ -201,7 +214,7 @@ export function settingsItemInfo(title: string, desc = ""): string {
 }
 
 /** A settings row: info column followed by trailing control markup.
- *  `attrs` carries extra row attributes verbatim (e.g. data-adapter-toggle);
+ *  `attrs` carries extra row attributes verbatim (e.g. data-row-id);
  *  `extraCls` appends variant classes (e.g. " assist-tile-cmd-row"). */
 export function settingsItemRow(info: string, control = "", attrs = "", extraCls = ""): string {
   return renderWidget("row", { info, control, attrs, extraCls });

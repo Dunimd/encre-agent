@@ -98,7 +98,7 @@ class _ArchivePlugin(EncrePlugin):
         # which the host gates on ``tools:register``.
         # ``create`` walks and reads every source entry, ``extract`` writes
         # the unpacked tree to the caller's destination directory.
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={

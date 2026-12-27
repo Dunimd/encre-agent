@@ -29,6 +29,7 @@ classifiers = [
 dependencies = [
     "encre-harness>=0.5.1",
     "encre-agent>=0.5.1",
+    "httpx>=0.27",
 ]
 
 [project.license]
@@ -36,11 +37,6 @@ text = "Apache-2.0"
 
 [project.entry-points."ea.plugins"]
 ntfy = "ea_connector_ntfy.plugin:create_plugin"
-
-[project.optional-dependencies]
-all = [
-    "httpx>=0.27",
-]
 
 [tool.ea]
 icon = "bell"

@@ -136,9 +136,9 @@ def _slash_commands() -> list[dict[str, str]]:
         # unavailable, or the helper is absent, the slash registry provides the
         # fallback so the manifest still lists every builtin command.
         try:
-            from encre import BUILTIN_SLASH_COMMANDS
+            from encre.slash_commands import all_builtin_commands
 
-            for command in BUILTIN_SLASH_COMMANDS:
+            for command in all_builtin_commands():
                 _add(getattr(command, "name", ""), getattr(command, "description", ""))
         except Exception:
             pass

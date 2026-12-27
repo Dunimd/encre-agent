@@ -63,17 +63,16 @@ Public API:
 """
 
 import asyncio
+import hmac
 import json
 import logging
 import os
 import re
 import uuid
 from collections import OrderedDict
-from datetime import datetime
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
-import aiohttp  # noqa: F401
 import httpx
 
 from encre.pluginapi import Platform, PlatformConfig
@@ -187,17 +186,33 @@ def _redact(text: str) -> str:
 
 
 def check_bluebubbles_requirements() -> bool:
-    """Report whether the optional imports for this adapter are installed.
+    """Report whether this adapter can run in the current process.
 
-    Consumed by :mod:`encre.gateway.platform_registry` through the
-    ``check_fn`` of the ``bluebubbles`` entry so a host missing the extra
-    is reported as unsupported rather than failing at import time.
+    ``aiohttp`` and ``httpx`` are declared in the package's ``all`` extra and
+    imported when the adapter module loads, so reaching this function already
+    proves the imports resolved.
 
     Returns:
-        ``True`` when both ``aiohttp`` (inbound webhook server) and
-        ``httpx`` (outbound REST client) import cleanly.
+        Always ``True``.
     """
     return True
+
+
+def validate_config(config) -> bool:
+    """Return whether ``config``/environment carry a server URL and password.
+
+    Args:
+        config: Platform configuration whose ``extra`` may hold ``server_url``
+            and ``password``.
+
+    Returns:
+        True when both values are present (extra wins over ``BLUEBUBBLES_*``
+        environment variables).
+    """
+    extra = getattr(config, "extra", {}) or {}
+    server_url = extra.get("server_url") or os.getenv("BLUEBUBBLES_SERVER_URL", "")
+    password = extra.get("password") or os.getenv("BLUEBUBBLES_PASSWORD", "")
+    return bool(server_url and password)
 
 
 def _normalize_server_url(raw: str) -> str:
@@ -332,6 +347,13 @@ class BlueBubblesAdapter(BasePlatformAdapter):
         self._private_api_enabled: Optional[bool] = None
         self._helper_connected: bool = False
         self._guid_cache: OrderedDict[str, str] = OrderedDict()
+        # Bounded set of message GUIDs already dispatched to the agent.
+        # BlueBubbles sends both new-message and updated-message events for
+        # the same message (delivered/read updates), and retries can arrive
+        # after a timeout; without this the agent would answer one message
+        # several times.
+        self._seen_message_guids: OrderedDict[str, None] = OrderedDict()
+        self._max_seen_message_guids = 2048
 
     # ------------------------------------------------------------------
     # API helpers
@@ -561,7 +583,6 @@ class BlueBubblesAdapter(BasePlatformAdapter):
         await self._runner.setup()
         site = web.TCPSite(self._runner, self.webhook_host, self.webhook_port)
         await site.start()
-        self._mark_connected()
         logger.info(
             "[bluebubbles] webhook listening on http://%s:%s%s",
             self.webhook_host,
@@ -570,9 +591,19 @@ class BlueBubblesAdapter(BasePlatformAdapter):
         )
 
         # Register webhook with BlueBubbles server. This is required for the
-        # server to know where to send events; delivery is not opt-in.
-        await self._register_webhook()
+        # server to know where to send events; delivery is not opt-in, so a
+        # failed registration means inbound traffic would never arrive and
+        # the connect attempt must be reported as failed.
+        if not await self._register_webhook():
+            logger.error("[bluebubbles] webhook registration failed; rolling back connect")
+            await self._runner.cleanup()
+            self._runner = None
+            if self.client:
+                await self.client.aclose()
+                self.client = None
+            return False
 
+        self._mark_connected()
         return True
 
     async def disconnect(self) -> None:
@@ -843,7 +874,7 @@ class BlueBubblesAdapter(BasePlatformAdapter):
         payload = {
             "addresses": [address],
             "message": message,
-            "tempGuid": f"temp-{datetime.utcnow().timestamp()}",
+            "tempGuid": uuid.uuid4().hex,
         }
         try:
             res = await self._api_post("/api/v1/chat/new", payload)
@@ -934,24 +965,34 @@ class BlueBubblesAdapter(BasePlatformAdapter):
             else:
                 chunks.extend(self.truncate_message(para, max_length=self.MAX_MESSAGE_LENGTH))
         last = SendResult(success=True)
-        for chunk in chunks:
+        chat_created = False
+        for index, chunk in enumerate(chunks):
             guid = await self._resolve_chat_guid(chat_id)
             if not guid:
-                # If the target looks like an address, try creating a new chat
-                if self._private_api_enabled and ("@" in chat_id or re.match(r"^\+\d+", chat_id)):
-                    return await self._create_chat_for_handle(chat_id, chunk)
+                # BlueBubbles creates a direct chat as the side effect of
+                # sending the first message to a raw address. Remaining chunks
+                # then resolve the newly created chat from the chat list; the
+                # flag prevents creating the chat (and sending the chunk)
+                # twice if resolution lags behind.
+                if not chat_created and ("@" in chat_id or re.match(r"^\+\d+", chat_id or "")):
+                    created = await self._create_chat_for_handle(chat_id, chunk)
+                    if not created.success:
+                        return created
+                    chat_created = True
+                    last = created
+                    continue
                 return SendResult(
                     success=False,
                     error=f"BlueBubbles chat not found for target: {chat_id}",
                 )
             payload: Dict[str, Any] = {
                 "chatGuid": guid,
-                # tempGuid is the client-side id used for retries; a
-                # timestamp-derived value keeps it unique per call.
-                "tempGuid": f"temp-{datetime.utcnow().timestamp()}",
+                "tempGuid": uuid.uuid4().hex,
                 "message": chunk,
             }
-            if reply_to and self._private_api_enabled and self._helper_connected:
+            # Thread replies (selectedMessageGuid) are a private-api feature
+            # and only apply to the first bubble of a multi-chunk reply.
+            if index == 0 and reply_to and self._private_api_enabled and self._helper_connected:
                 payload["method"] = "private-api"
                 payload["selectedMessageGuid"] = reply_to
                 payload["partIndex"] = 0
@@ -1481,6 +1522,27 @@ class BlueBubblesAdapter(BasePlatformAdapter):
                 return candidate.strip()
         return None
 
+    def _is_duplicate_message(self, message_guid: str) -> bool:
+        """Return True when *message_guid* was already dispatched.
+
+        Records the GUID on first sight in a bounded insertion-ordered map so
+        repeated webhook deliveries and ``updated-message`` follow-ups for the
+        same message do not start additional agent turns.
+
+        Args:
+            message_guid: BlueBubbles message GUID.
+
+        Returns:
+            True for a repeated GUID, False the first time it is seen.
+        """
+        if message_guid in self._seen_message_guids:
+            self._seen_message_guids.move_to_end(message_guid)
+            return True
+        self._seen_message_guids[message_guid] = None
+        while len(self._seen_message_guids) > self._max_seen_message_guids:
+            self._seen_message_guids.popitem(last=False)
+        return False
+
     async def _handle_webhook(self, request):
         """Inbound webhook handler: authenticate, normalise, and dispatch.
 
@@ -1527,8 +1589,9 @@ class BlueBubblesAdapter(BasePlatformAdapter):
             or request.headers.get("x-password")
             or request.headers.get("x-guid")
             or request.headers.get("x-bluebubbles-guid")
+            or ""
         )
-        if token != self.password:
+        if not self.password or not hmac.compare_digest(token, self.password):
             return web.json_response({"error": "unauthorized"}, status=401)
         try:
             raw = await request.read()
@@ -1559,14 +1622,18 @@ class BlueBubblesAdapter(BasePlatformAdapter):
         if is_from_me:
             return web.Response(text="ok")
 
-        # Skip tapback reactions delivered as messages
+        # Skip tapback reactions delivered as messages. Server versions encode
+        # associatedMessageType as either an integer or a numeric string.
         assoc_type = record.get("associatedMessageType")
-        if isinstance(assoc_type, int) and assoc_type in {
-            **_TAPBACK_ADDED,
-            **_TAPBACK_REMOVED,
-        }:
-            return web.Response(text="ok")
+        if assoc_type is not None:
+            try:
+                assoc_code = int(str(assoc_type).strip())
+            except (TypeError, ValueError):
+                assoc_code = None
+            if assoc_code in _TAPBACK_ADDED or assoc_code in _TAPBACK_REMOVED:
+                return web.Response(text="ok")
 
+        message_guid = self._value(record.get("guid"), record.get("messageGuid"), record.get("id"))
         text = self._value(record.get("text"), record.get("message"), record.get("body")) or ""
 
         # --- Inbound attachment handling ---
@@ -1643,6 +1710,13 @@ class BlueBubblesAdapter(BasePlatformAdapter):
         if not sender or not (chat_guid or chat_identifier) or not text:
             return web.json_response({"error": "missing message fields"}, status=400)
 
+        # De-duplicate by message GUID once the record is known to be valid.
+        # updated-message events arrive for delivered/read changes of an
+        # already-handled message and retried deliveries repeat the same GUID.
+        if message_guid and self._is_duplicate_message(message_guid):
+            logger.debug("[bluebubbles] skipping duplicate event for message")
+            return web.Response(text="ok")
+
         # The GUID is preferred as the session key because an identifier can
         # change (a user edits a display name) while a GUID is immutable,
         # and splitting one conversation across two GUIDs would fork the session.
@@ -1666,11 +1740,7 @@ class BlueBubblesAdapter(BasePlatformAdapter):
             message_type=msg_type,
             source=source,
             raw_message=payload,
-            message_id=self._value(
-                record.get("guid"),
-                record.get("messageGuid"),
-                record.get("id"),
-            ),
+            message_id=message_guid,
             # threadOriginatorGuid is set on a threaded reply; it is what
             # lets the agent see which message was answered.
             reply_to_message_id=self._value(

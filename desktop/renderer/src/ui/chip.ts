@@ -48,69 +48,281 @@ export function isChipSeparator(node: Node | null | undefined): boolean {
 /** Removes a chip and swallows the separator space that follows it
  * (exact single-space match only — typed prompt text is never touched). */
 export function removeChipWithSeparator(chip: Element): void {
-  const sep = chip.nextSibling;
-  if (isChipSeparator(sep)) sep!.remove();
-  chip.remove();
+  // Chips are bracketed by zero-width sentinels, so the visible separator may
+  // sit after the trailing sentinel rather than immediately after the chip.
+  // Drop the sentinels and the separator with the chip so replacing a mode
+  // chip cannot leave stray spaces/cells behind.
+  const isSentinelNode = (node: Node | null): boolean =>
+    !!node && node.nodeType === Node.TEXT_NODE && node.textContent === CHIP_ZWSP;
+  let after: Node | null = chip.nextSibling;
+  while (isSentinelNode(after)) {
+    const next = after!.nextSibling;
+    after!.parentNode?.removeChild(after!);
+    after = next;
+  }
+  if (isChipSeparator(after)) after!.parentNode?.removeChild(after!);
+  if (isSentinelNode(chip.previousSibling)) chip.previousSibling!.parentNode?.removeChild(chip.previousSibling!);
+  chip.parentNode?.removeChild(chip);
 }
 
-/** Moves a chip (and its separator space, if present) to the front of the
- * composer so a newly activated chip lands before the existing draft. */
-export function moveChipToFront(input: HTMLElement, chip: Element): void {
-  if (input.firstChild === chip) return;
-  const sep = chip.nextSibling;
-  input.insertBefore(chip, input.firstChild);
-  if (isChipSeparator(sep) && sep) input.insertBefore(sep, chip.nextSibling);
+/** Last caret/selection remembered inside the composer.  Clicking the More
+ * panel or opening a native picker moves DOM focus/selection elsewhere; without
+ * this snapshot an added chip could not return to where the user was typing. */
+let lastComposerRange: Range | null = null;
+
+/** Remember the current composer selection whenever focus/caret is inside it. */
+export function rememberComposerCaret(input: HTMLElement): void {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return;
+  const range = sel.getRangeAt(0);
+  if (!input.contains(range.startContainer) || !input.contains(range.endContainer)) return;
+  lastComposerRange = range.cloneRange();
+}
+
+/** Clone of the composer caret remembered when focus moved away (e.g. the
+ *  user clicked the More button).  Returns null when nothing valid is stored. */
+export function rememberedComposerRange(input: HTMLElement): Range | null {
+  const range = composerRange(input);
+  return range ? range.cloneRange() : null;
+}
+
+function composerRange(input: HTMLElement): Range | null {
+  const sel = window.getSelection();
+  if (sel && sel.rangeCount > 0) {
+    const live = sel.getRangeAt(0);
+    if (input.contains(live.startContainer) && input.contains(live.endContainer)) return live;
+  }
+  if (lastComposerRange
+    && input.contains(lastComposerRange.startContainer)
+    && input.contains(lastComposerRange.endContainer)) {
+    return lastComposerRange;
+  }
+  return null;
 }
 
 /**
- * Appends a chip to the end of the composer, inserts the separator space,
- * appends optional remaining text and places the caret right after the
- * separator — typing then continues off the chip border.
+ * Where a chip belongs in the composer.  All three kinds share the exact same
+ * insertion pipeline (caret capture, separator, pruning, caret restore); only
+ * this placement policy differs:
+ * - "mode":    composer group #1 (replaces an existing mode chip)
+ * - "command": composer group #2, after mode + command chips
+ * - "caret":   at the user's caret (attachments / resources / skills / rules /
+ *              sub-agents / connectors / library items)
  */
-export function appendChipWithCaret(input: HTMLElement, chip: HTMLElement, restText?: string): void {
-  input.appendChild(chip);
-  const sep = document.createTextNode(" ");
-  input.appendChild(sep);
-  if (restText) input.appendChild(document.createTextNode(restText));
-  const sel = window.getSelection();
-  if (sel) {
-    const range = document.createRange();
-    range.setStart(sep, 1);
-    range.collapse(true);
-    sel.removeAllRanges();
-    sel.addRange(range);
+export type ChipPlacement = "mode" | "command" | "caret";
+
+export interface ChipInsertOptions {
+  /** Placement mode (required). */
+  placement: ChipPlacement;
+  /** For "command": chips that belong to the leading command group. */
+  isLeadingChip?: (el: Element) => boolean;
+  /** Selector(s) of the mutually exclusive chip(s) in the same group to
+   *  remove first. Accepts several groups for independently exclusive families. */
+  replaceSelector?: string | string[];
+  /** Optional text inserted right after the chip and its separator. */
+  trailingText?: string;
+}
+
+const INSERT_MARKER = "\uFEFF";
+
+/** Resource chip families (`skill:` / `subagent:` / `rule:` / `connector:` /
+ *  `doc:`).  Multiple items of the same family coexist; the only exclusion is
+ *  selecting the exact same resource twice, matching attachments deduped by
+ *  path. */
+export const RESOURCE_CHIP_KINDS = ["skill", "subagent", "rule", "connector", "doc"] as const;
+
+/** Selector for the exact resource chip already carrying `commandId`. */
+export function resourceChipSelectorForCommand(commandId: string): string {
+  const kind = commandId.split(":")[0];
+  if (!(RESOURCE_CHIP_KINDS as readonly string[]).includes(kind)) return "";
+  const escaped = commandId.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return `.command-chip[data-command="${escaped}"]`;
+}
+
+/** Keeps only the last chip for each exact resource command id; different
+ *  skills/sub-agents/rules/connectors/docs remain side by side. */
+export function pruneResourceChips(input: HTMLElement): void {
+  const seen = new Set<string>();
+  const chips = Array.from(input.querySelectorAll<HTMLElement>(".command-chip[data-command]"));
+  for (let i = chips.length - 1; i >= 0; i -= 1) {
+    const id = chips[i].getAttribute("data-command") || "";
+    const kind = id.split(":")[0];
+    if (!(RESOURCE_CHIP_KINDS as readonly string[]).includes(kind)) continue;
+    if (seen.has(id)) removeChipWithSeparator(chips[i]);
+    else seen.add(id);
   }
 }
 
-/**
- * Inserts one or more chips at the current caret (or appends them when the
- * composer is not focused), with a separator space after the last chip so
- * the caret never sits flush against a chip border.
- */
-export function insertChipsAtCaret(input: HTMLElement, chips: HTMLElement[]): void {
+/** Single source for the mutually exclusive session-mode chip group:
+ *  current `command-chip` representation plus legacy `.mode-chip[data-mode]`
+ *  drafts, converted during restore/repair. */
+export const MODE_CHIP_SELECTOR = '.command-chip[data-session-mode], .mode-chip[data-mode]';
+
+/** Keeps only the last chip of a mutually exclusive group (DOM order, i.e.
+ *  the most recently inserted/restored one) and removes every earlier one
+ *  together with its separator/sentinels.  Used by every restore/paste path
+ *  that rebuilds chips in bulk outside the live insertion pipeline. */
+export function pruneExclusiveChips(input: HTMLElement, selector = MODE_CHIP_SELECTOR): void {
+  const chips = Array.from(input.querySelectorAll(selector));
+  for (let i = 0; i < chips.length - 1; i += 1) removeChipWithSeparator(chips[i]);
+}
+
+/** Single insertion entry point for every chip kind. */
+export function insertChips(
+  input: HTMLElement,
+  chips: HTMLElement[],
+  options: ChipInsertOptions,
+): void {
+  if (chips.length === 0) return;
+  // Mutual exclusion applies before placement: removing the previous chip first
+  // keeps its caret/sentinel cells out of the insertion reference walk, and
+  // works for every placement (mode, command, caret).
+  if (options.replaceSelector) {
+    const selectors = Array.isArray(options.replaceSelector) ? options.replaceSelector : [options.replaceSelector];
+    for (const selector of selectors) {
+      if (!selector) continue;
+      input.querySelectorAll(selector).forEach((old) => removeChipWithSeparator(old));
+    }
+  }
+  if (options.placement === "caret") {
+    insertChipsAtCaret(input, chips);
+    return;
+  }
+
   const sel = window.getSelection();
-  const inInput = sel && sel.rangeCount > 0 && input.contains(sel.anchorNode);
+  const range = composerRange(input);
+  let marker: Text | null = null;
+  if (range) {
+    const probe = range.cloneRange();
+    probe.collapse(true);
+    marker = document.createTextNode(INSERT_MARKER);
+    try {
+      probe.insertNode(marker);
+    } catch {
+      marker = null;
+    }
+  }
+
+  let ref: ChildNode | null;
+  if (options.placement === "mode") {
+    ref = input.firstChild;
+  } else {
+    ref = input.firstChild;
+    while (ref) {
+      if (ref.nodeType === Node.ELEMENT_NODE && options.isLeadingChip?.(ref as Element)) {
+        ref = ref.nextSibling;
+        continue;
+      }
+      if (ref.nodeType === Node.TEXT_NODE && (ref.textContent || "").replace(/\u200B/g, "").trim() === "") {
+        ref = ref.nextSibling;
+        continue;
+      }
+      break;
+    }
+  }
+
+  const sep = document.createTextNode(" ");
+  for (const chip of chips) input.insertBefore(chip, ref);
+  input.insertBefore(sep, ref);
+  let trailingNode: Text | null = null;
+  if (options.trailingText) {
+    trailingNode = document.createTextNode(options.trailingText);
+    input.insertBefore(trailingNode, ref);
+  }
+
+  pruneChipSeparators(input);
+
+  if (trailingNode) {
+    if (marker?.isConnected) marker.remove();
+    setCaret(trailingNode, trailingNode.textContent?.length || 0);
+    rememberComposerCaret(input);
+    return;
+  }
+
+  if (marker && marker.isConnected && input.contains(marker)) {
+    const parent = marker.parentNode!;
+    const index = Array.prototype.indexOf.call(parent.childNodes, marker);
+    marker.remove();
+    setCaret(parent, index);
+  } else {
+    setCaret(sep, sep.textContent?.length || 0);
+  }
+  rememberComposerCaret(input);
+}
+
+function setCaret(node: Node, offset: number): void {
+  const sel = window.getSelection();
+  if (!sel) return;
+  const range = document.createRange();
+  range.setStart(node, Math.min(offset, node.textContent?.length || 0));
+  range.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+/** Inserts chips at the live/remembered caret (used by "caret" placement). */
+function insertChipsAtCaret(input: HTMLElement, chips: HTMLElement[]): void {
+  const sel = window.getSelection();
+  const inInput = sel && sel.rangeCount > 0 && input.contains(sel.getRangeAt(0).startContainer) && input.contains(sel.getRangeAt(0).endContainer);
+  const range = composerRange(input);
   const frag = document.createDocumentFragment();
   for (const chip of chips) frag.appendChild(chip);
   frag.appendChild(document.createTextNode(" "));
-  if (inInput) {
-    const range = sel!.getRangeAt(0);
-    range.deleteContents();
+  if (range) {
+    if (inInput && !sel!.getRangeAt(0).collapsed) sel!.getRangeAt(0).deleteContents();
     range.insertNode(frag);
     range.collapse(false);
-    sel!.removeAllRanges();
-    sel!.addRange(range);
+    if (sel) {
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    lastComposerRange = range.cloneRange();
   } else {
     input.appendChild(frag);
-    const sel2 = window.getSelection();
-    if (sel2) {
-      const range = document.createRange();
-      range.selectNodeContents(input);
-      range.collapse(false);
-      sel2.removeAllRanges();
-      sel2.addRange(range);
+    const after = document.createRange();
+    after.selectNodeContents(input);
+    after.collapse(false);
+    if (sel) {
+      sel.removeAllRanges();
+      sel.addRange(after);
+    }
+    lastComposerRange = after.cloneRange();
+  }
+  pruneChipSeparators(input);
+}
+
+/** Remove auto-inserted single-space separators that sit between two adjacent
+ *  chips with no real user text between them.  The caret cells (ZWSP
+ *  sentinels) remain, and the separator after the last chip stays so typing
+ *  continues after the chip. */
+export function pruneChipSeparators(input: HTMLElement): void {
+  const CHIPS = ".command-chip, .mode-chip, [data-attach]";
+  for (const chip of Array.from(input.querySelectorAll(CHIPS))) {
+    let sep: Node | null = null;
+    let node = chip.nextSibling;
+    while (node) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const cleaned = (node.textContent || "").replace(/\u200B/g, "");
+        if (cleaned === "") { node = node.nextSibling; continue; }
+        if (cleaned === " ") { sep = sep ?? node; node = node.nextSibling; continue; }
+        break;
+      }
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if ((node as Element).matches(CHIPS) && sep) sep.parentNode?.removeChild(sep);
+        break;
+      }
+      break;
     }
   }
+}
+
+/** Inserts a single chip using the shared unified placement pipeline. */
+export function insertChip(
+  input: HTMLElement,
+  chip: HTMLElement,
+  options: ChipInsertOptions,
+): void {
+  insertChips(input, [chip], options);
 }
 
 /**
@@ -119,12 +331,116 @@ export function insertChipsAtCaret(input: HTMLElement, chips: HTMLElement[]): vo
  * carry the listener.  Also covers the <img class="chip-icon"> variant.
  */
 export function wireChipClose(chip: HTMLElement, onClose: () => void): void {
+  // Pressing the close icon must never let mousedown move the caret into the
+  // non-editable chip (which would later collapse onto the previous chip).
+  chip.addEventListener("mousedown", (e) => {
+    if ((e.target as Element)?.closest?.(".chip-icon")) e.preventDefault();
+  });
   chip.addEventListener("click", (e) => {
     if ((e.target as Element)?.closest?.(".chip-icon")) {
       e.stopPropagation();
+      // Stop the browser's default click-to-caret placement: otherwise it
+      // runs after our handler and drops the caret back onto the removed
+      // chip's boundary (visually glued to the preceding chip).
+      e.preventDefault();
+      // Capture the caret context before the close path removes the chip:
+      // clicking the non-editable chip normally leaves the selection on (or
+      // inside) the chip itself, which then collapses onto the preceding chip
+      // border once the element is gone.
+      const input = chip.closest("#prompt-input") as HTMLElement | null;
+      const { prevChip, nextVisible } = chipCaretNeighbors(chip);
       onClose();
+      if (input) restoreComposerCaretAfterClose(input, prevChip, nextVisible);
     }
   });
+}
+
+/** Previous chip that directly touches `chip`, crossing only sentinel cells
+ * and the single-space separator.  Any real prompt text between them means
+ * the native caret belongs in that text, not after the older chip. */
+function adjacentChipBefore(chip: Element): Element | null {
+  let node: Node | null = chip.previousSibling;
+  while (node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = (node.textContent || "").split(CHIP_ZWSP).join("");
+      if (text === "" || text === " ") {
+        node = node.previousSibling;
+        continue;
+      }
+      return null;
+    }
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const el = node as Element;
+      return el.matches(".mode-chip, .command-chip") ? el : null;
+    }
+    return null;
+  }
+  return null;
+}
+
+function nextVisibleSiblingAfter(chip: Element): Node | null {
+  let node: Node | null = chip.nextSibling;
+  while (node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = (node.textContent || "").split(CHIP_ZWSP).join("");
+      if (text.trim() === "") {
+        node = node.nextSibling;
+        continue;
+      }
+    }
+    return node;
+  }
+  return null;
+}
+
+/** Snapshot the caret targets around a chip before it is removed. */
+export function chipCaretNeighbors(chip: Element): { prevChip: Element | null; nextVisible: Node | null } {
+  return { prevChip: adjacentChipBefore(chip), nextVisible: nextVisibleSiblingAfter(chip) };
+}
+
+/** After a chip is closed, keep the caret out of the preceding chip's edge:
+ * place it after a real separator space following that chip.  With no
+ * adjacent preceding chip, park it at the next surviving node (or the end). */
+export function restoreComposerCaretAfterClose(
+  input: HTMLElement,
+  prevChip: Element | null,
+  nextVisible: Node | null,
+): void {
+  input.focus();
+  const sel = window.getSelection();
+  if (!sel) return;
+  const range = document.createRange();
+
+  if (prevChip && input.contains(prevChip)) {
+    let anchor: Node | null = prevChip.nextSibling;
+    while (anchor && isZwsp(anchor)) anchor = anchor.nextSibling;
+    if (anchor && anchor.nodeType === Node.TEXT_NODE) {
+      const text = anchor.textContent || "";
+      if (!text.startsWith(" ")) anchor.textContent = " " + text;
+      range.setStart(anchor, 1);
+    } else {
+      const space = document.createTextNode(" ");
+      if (anchor && anchor.parentNode) {
+        anchor.parentNode.insertBefore(space, anchor);
+      } else if (prevChip.parentNode) {
+        prevChip.parentNode.insertBefore(space, prevChip.nextSibling);
+      } else {
+        return;
+      }
+      range.setStart(space, 1);
+    }
+  } else if (nextVisible && input.contains(nextVisible)) {
+    if (nextVisible.nodeType === Node.TEXT_NODE) range.setStart(nextVisible, 0);
+    else range.setStartBefore(nextVisible);
+  } else {
+    range.selectNodeContents(input);
+    range.collapse(false);
+  }
+
+  range.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(range);
+  rememberComposerCaret(input);
 }
 
 /* ── Chip builders ──────────────────────────────────────────────────────
@@ -163,9 +479,9 @@ export interface ChipSpec {
 }
 
 /** Builds one non-editable chip element (span, contentEditable=false) from
- * a spec.  The caller wires the close affordance (wireChipClose) and
- * manages insertion + the separator space (appendChipWithCaret /
- * ensureChipSeparator) so each insertion path keeps its own semantics. */
+ * a spec.  The caller wires the close affordance (wireChipClose) and inserts
+ * it through the single shared pipeline `insertChips(input, chips, options)`
+ * with the placement policy ("mode" / "command" / "caret"). */
 export function buildChip(spec: ChipSpec): HTMLElement {
   const chip = document.createElement("span");
   chip.contentEditable = "false";

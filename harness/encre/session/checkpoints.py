@@ -284,7 +284,13 @@ class SessionCheckpoints:
                     min(_removed_created) / 1000.0 if _removed_created else _rollback_ts
                 )
                 commit_states = EncreRollbackGit().file_states_asof(
-                    self.id, _file_state_ts)
+                    self.id,
+                    _file_state_ts,
+                    excluded_message_ids={
+                        m.get("id") for m in removed_msgs
+                        if isinstance(m.get("id"), str) and m.get("id")
+                    },
+                )
             except Exception as exc:
                 logger.warning(
                     "[rollback_to] commit file-state lookup failed: %s", exc)

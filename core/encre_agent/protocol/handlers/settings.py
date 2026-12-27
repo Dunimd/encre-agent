@@ -72,7 +72,7 @@ from typing import Any
 
 from encre import AgentConfig, ModelConfig
 from encre import ProviderConfig
-from encre import config_store, load_config
+from encre import config_store, load_config, load_user_commands
 from encre_agent.keybinds import save_keybinds
 from encre_agent.model_selection import model_identity, resolve_model_index
 from encre_agent.protocol.handlers.base import _inject_context_windows, _resolve_model_context_windows
@@ -212,6 +212,9 @@ class SettingsHandlers:
         - ``permission_settings`` -> :func:`Agent.safety.set_policies` for
           immediate enforcement plus a merge into config. An empty dict is a
           read request and returns the persisted values.
+        - ``ssh_*`` -> persisted panel settings consumed live by the harness
+          SSH service (:mod:`encre.capabilities.ssh`); ``ssh_hosts`` accepts
+          either a JSON object string or an object of host profiles.
 
         Only one :func:`_persist_config` call runs, at the very end, so no
         partially updated configuration can reach disk. The reply is followed
@@ -291,6 +294,19 @@ class SettingsHandlers:
                         from encre.device.permissions import normalize_device_permissions
 
                         value = normalize_device_permissions(value)
+                    elif isinstance(old_val, dict) and key == "ssh_hosts":
+                        if isinstance(value, str):
+                            decoded = json.loads(value) if value.strip() else {}
+                            if not isinstance(decoded, dict):
+                                raise ValueError("expected a JSON object")
+                            value = decoded
+                        if not isinstance(value, dict):
+                            raise ValueError("expected an object")
+                        value = {
+                            str(alias): {str(k): v for k, v in entry.items()}
+                            for alias, entry in value.items()
+                            if isinstance(entry, dict) and str(alias).strip()
+                        }
                     elif key in _string_list_keys and not isinstance(value, list):
                         if isinstance(value, str) and value.strip():
                             decoded = json.loads(value)
@@ -416,6 +432,14 @@ class SettingsHandlers:
             custom_cmds = msg.config["custom_slash_commands"]
             if isinstance(custom_cmds, list):
                 save_custom_slash_commands(custom_cmds)
+                # The harness registry is the sole command catalogue; reload
+                # user commands into every live session so the next config
+                # snapshot carries the updated set without a second frontend
+                # merge layer.
+                for live in self._manager.iter_sessions() if self._manager is not None else ():
+                    live_registry = getattr(getattr(live, "agent", None), "command_registry", None)
+                    if live_registry is not None:
+                        load_user_commands(live_registry)
                 logger.info("[configure] saved %d custom slash commands", len(custom_cmds))
         if "keybinds" in msg.config:
             raw = msg.config["keybinds"]
@@ -1661,6 +1685,8 @@ class SettingsHandlers:
         PluginContext SDK) read/write the exact same store.
         """
         try:
+            if str(msg.key).startswith("plugin_config/") and str(msg.key).endswith("/auth"):
+                raise ValueError("plugin auth records are available only through plugin_auth_get")
             value = load_config().get(str(msg.key))
             await self._send(ws, "plugin_config_loaded", key=str(msg.key), value=value)
         except Exception as exc:
@@ -1670,6 +1696,8 @@ class SettingsHandlers:
     async def _h_plugin_config_set(self, ws: Any, msg: ClientPluginConfigSet) -> None:
         """Persist one plugin-config value and confirm to the sender."""
         try:
+            if str(msg.key).startswith("plugin_config/") and str(msg.key).endswith("/auth"):
+                raise ValueError("plugin auth records are written only through plugin_auth_save")
             config_store.set_plugin_config(str(msg.key), msg.value)
             await self._send(ws, "plugin_config_saved", key=str(msg.key))
         except Exception as exc:

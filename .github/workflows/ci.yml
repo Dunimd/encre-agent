@@ -41,6 +41,9 @@ on:
       - "core/**"
       - "sdk/**"
       - "native/**"
+      - "cli/**"
+      - "ea-cwh/**"
+      - "desktop/**"
       - "pyproject.toml"
       - "build.py"
       - ".github/workflows/**"
@@ -51,6 +54,9 @@ on:
       - "core/**"
       - "sdk/**"
       - "native/**"
+      - "cli/**"
+      - "ea-cwh/**"
+      - "desktop/**"
       - "pyproject.toml"
       - "build.py"
       - ".github/workflows/**"
@@ -78,12 +84,30 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
 
+      # Harness runtime (permissions, SSRF, bash analysis, diff, rollback)
+      # requires the compiled encre._native Rust extension; native_api stubs
+      # raise RuntimeError on call when it is absent.
+      - name: Set up Rust toolchain for native extension
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust native build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+
+      - name: Build native extension (_native.so)
+        run: |
+          cargo build --release -p encre-py --manifest-path native/Cargo.toml
+          cp native/target/release/lib_native.so harness/encre/_native.so
+
       # Harness is installed and tested BEFORE the product package (encre-agent)
       # exists in the environment, proving the harness wheel stands alone.
+      # otlp and a2a extras are installed so their optional tests run for real
+      # in CI; bare minimal installs skip them cleanly via importorskip.
       - name: Install harness + dev tools (no product layer yet)
         run: |
           python -m pip install --upgrade pip
-          pip install -e ./harness pytest pytest-asyncio pytest-timeout ruff mypy
+          pip install -e "./harness[otlp,a2a]" pytest pytest-asyncio pytest-timeout ruff mypy
 
       - name: Harness standalone pytest (product layer absent)
         working-directory: harness
@@ -97,7 +121,7 @@ jobs:
       # (which contains literal "<name>" keys that are invalid TOML).
       # Rule selection lives in root [tool.ruff.lint] so local and CI match.
       - name: Lint (ruff)
-        run: python -m ruff check --config pyproject.toml harness/encre core harness/tools harness/evals sdk backend/tests harness/tests build.py
+        run: python -m ruff check --config pyproject.toml harness/encre core cli ea-cwh harness/tools harness/evals sdk backend/tests harness/tests build.py
 
       - name: Type check contracts and kernel (mypy)
         run: python -m mypy --config-file pyproject.toml harness/encre/contracts harness/encre/kernel
@@ -168,6 +192,42 @@ jobs:
           python -m pip install --upgrade pip
           pip install pytest
           python -m pytest harness/tests/test_sdk_checker_flagship.py -q -p no:cacheprovider
+
+  desktop:
+    name: Desktop typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install desktop dependencies (no lifecycle scripts)
+        run: npm ci --prefix desktop --ignore-scripts
+
+      - name: Typecheck desktop main + renderer
+        run: npm run typecheck --prefix desktop
+
+  plugin-repo:
+    name: Plugin CLI and registry tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pytest
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest pytest-asyncio
+
+      - name: Run ea-cwh and plugin CLI suites
+        run: python -m pytest backend/tests/test_ea_cwh.py backend/tests/test_plugin_cli.py -q -p no:cacheprovider
 
   native:
     name: Native core tests (${{ matrix.os }})

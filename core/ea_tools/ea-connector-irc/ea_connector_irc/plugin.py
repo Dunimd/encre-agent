@@ -35,7 +35,15 @@ the caller to know about the internal ``_IRCConnectorPlugin`` class.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .adapter import (
     _build_adapter,
@@ -50,26 +58,9 @@ from .adapter import (
 #: renderer's ``ADAPTER_DEFS`` table.
 IRC_UI = {
     "name": "IRC",
-    "desc": (
-        "Connect to an IRC server to join channels and auto-respond to "
-        "messages"
-    ),
+    "desc": ("Connect to an IRC server to join channels and auto-respond to messages"),
     "docs": "",
     "qr": False,
-    "auth": {
-        "permissions": [
-            {
-                "icon": "message-circle",
-                "labelKey": "connector.permMsg",
-                "descKey": "connector.permMsgDesc",
-            },
-            {
-                "icon": "key-round",
-                "labelKey": "connector.permCfg",
-                "descKey": "connector.permCfgDesc",
-            },
-        ],
-    },
     "fields": [
         {
             "key": "server",
@@ -90,7 +81,13 @@ IRC_UI = {
             "placeholderKey": "placeholderNickname",
         },
         {
-            "key": "password",
+            "key": "channel",
+            "labelKey": "fieldChannel",
+            "type": "text",
+            "placeholderKey": "placeholderChannel",
+        },
+        {
+            "key": "server_password",
             "labelKey": "fieldPassword",
             "type": "password",
             "placeholderKey": "placeholderPassword",
@@ -138,8 +135,8 @@ class _IRCConnectorPlugin(EncrePlugin):
 
     * A ``manifest`` (class-level ``PluginManifest``) that describes the
       plugin's identity, capabilities, dependency graph, and safety
-      classification, including the ``provides_gateways`` declaration and
-      the ``gateways:register`` permission the S8 surface gates on.
+      classification, including the ``provides_connectors`` declaration and
+      the ``connectors:register`` permission the S8 surface gates on.
     * An ``on_activate`` hook that registers :data:`IRC_ADAPTER_SPEC` so
       the gateway runner bridges it into the platform registry.
 
@@ -164,9 +161,10 @@ class _IRCConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["irc"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "irc")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

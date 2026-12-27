@@ -24,9 +24,10 @@
 """EA gsap-utils skill plugin.
 
 This plugin registers the ``gsap-utils`` skill with the Encre Agent plugin
-system. The skill provides GSAP utility helpers — easing, interpolation and
-timing shorthands — so the agent can reuse a consistent set of animation
-building blocks instead of re-deriving them per component.
+system. The skill documents ``gsap.utils`` — clamp, mapRange, normalize,
+interpolate, random, snap, shuffle, distribute, selector, toArray, pipe, wrap
+and unit parsing — so the agent can reuse a consistent set of animation
+helpers instead of re-deriving them per component.
 """
 
 from __future__ import annotations

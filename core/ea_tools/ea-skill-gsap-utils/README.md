@@ -4,7 +4,7 @@ Official GSAP skill for `gsap.utils` — `clamp`, `mapRange`, `normalize`, `inte
 
 ## What it does
 
-The skill covers the math and collection helpers in `gsap.utils`: constraining values (`clamp`), mapping one range to another (`mapRange`), normalizing to 0–1 (`normalize`), interpolating between values (`interpolate`), randomized values (`random`), snapping to increments (`snap`), array conversion (`toArray`), wrapping values (`wrap`), and composing functions (`pipe`). Most helpers return a reusable function when the value argument is omitted (e.g. `gsap.utils.clamp(0, 100)(150) // 100`).
+The skill covers the math and collection helpers in `gsap.utils`: constraining values (`clamp`), mapping one range to another (`mapRange`), normalizing to 0–1 (`normalize`), interpolating between values (`interpolate`), randomized values (`random`), snapping to increments or arrays (`snap`), shuffling (`shuffle`), distributing values across targets (`distribute`), unit parsing (`getUnit`, `unitize`, `splitColor`), array conversion (`toArray`), scoped selectors (`selector`), wrapping values (`wrap`, `wrapYoyo`), and composing functions (`pipe`). Most helpers return a reusable function when the value argument is omitted (e.g. `gsap.utils.clamp(0, 100)(150) // 100`).
 
 ## How to use
 

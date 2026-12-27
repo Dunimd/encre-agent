@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import re
 import subprocess
@@ -67,12 +68,6 @@ except Exception:  # pragma: no cover - standalone use
 
     logger = logging.getLogger("encre.sandbox")
 
-try:
-    from encre.events import EventStream
-except Exception:  # pragma: no cover - standalone use
-    EventStream = None  # type: ignore[assignment,misc]
-
-
 @dataclass(frozen=True)
 class SandboxDegradedEvent:
     """Warning event: confinement was unavailable and the spawn failed closed."""
@@ -84,20 +79,31 @@ class SandboxDegradedEvent:
     reason: str = ""
 
 
-#: Process-wide warning stream for sandbox degradations.  Published once per
-#: degraded spawn so consumers (UI, telemetry taps, watchdogs) can surface
-#: the isolation loss instead of it living only in the log file.  Lazily
-#: guarded: when the events package is unavailable the module still imports
-#: standalone and the publish call becomes a no-op.
+#: Process-wide warning stream for sandbox degradations, created on first use.
+#: The events package is imported lazily so ``encre.capabilities`` never has a
+#: module-level dependency on ``encre.events``; when unavailable the publish
+#: path is a no-op and the module still imports standalone.
 sandbox_events: Any | None = None
-
-if EventStream is not None:
-    sandbox_events = EventStream("sandbox", buffer_size=64)
 
 
 def get_sandbox_event_stream() -> Any | None:
     """Return the process-wide sandbox warning stream (or ``None`` standalone)."""
+    global sandbox_events
+    if sandbox_events is None:
+        try:
+            from encre.events import EventStream
+        except Exception:
+            return None
+        sandbox_events = EventStream("sandbox", buffer_size=64)
     return sandbox_events
+
+
+def _publish_sandbox_degraded(event: SandboxDegradedEvent) -> None:
+    """Publish one degradation warning without making imports fail closed."""
+    stream = get_sandbox_event_stream()
+    if stream is not None:
+        with contextlib.suppress(Exception):
+            stream.publish(event)
 
 
 def get_session_files_dir(session_id: str = "") -> Path:
@@ -139,6 +145,42 @@ def _loop_is_general(loop: Any) -> bool:
     return getattr(mode, "value", mode) == "general"
 
 
+def loop_files_session_id(loop: Any) -> str:
+    """Session id owning *loop*'s general-mode files directory.
+
+    A delegated sub-agent in general mode shares its parent's files
+    directory (``loop.files_session_id``), so relative writes, shell
+    confinement and the files panel all point at the same session folder.
+    """
+    return str(
+        getattr(loop, "files_session_id", "")
+        or getattr(getattr(loop, "session", None), "id", "")
+        or ""
+    )
+
+
+def loop_session_files_dir(loop: Any) -> Path:
+    """Return the session files directory for *loop* (shared by sub-agents)."""
+    return get_session_files_dir(loop_files_session_id(loop))
+
+
+def confinement_workspace(loop: Any) -> str:
+    """Return the effective confinement root for *loop*'s shells.
+
+    - General mode: the session files directory (never an attached workspace).
+    - Workspace mode: the configured workspace when it exists on disk.
+    - No loop / unbound workspace: ``""`` (callers fail closed as before).
+    """
+    if loop is None:
+        return ""
+    if _loop_is_general(loop):
+        return str(loop_session_files_dir(loop))
+    ws = str(getattr(getattr(loop, "config", None), "workspace", "") or "").strip()
+    if ws and os.path.isdir(ws):
+        return ws
+    return ""
+
+
 def remap_tool_path(file_path: str) -> str:
     """Remap a file path from tool context (resolves loop + session).
 
@@ -158,7 +200,7 @@ def remap_tool_path(file_path: str) -> str:
     # General mode ignores any attached workspace: its file surface is
     # the session files directory, unconditionally.
     ws = "" if _loop_is_general(loop) else (getattr(loop.config, "workspace", "") or "")
-    sid = getattr(loop.session, "id", "") or ""
+    sid = loop_files_session_id(loop)
 
     # Try remapping; if rejected, force-remap into the allowed root
     result = remap_path(file_path, session_id=sid, workspace_root=ws)
@@ -433,6 +475,7 @@ async def spawn_confined(
     cwd: str | None = None,
     env: dict[str, str] | None = None,
     workspace: str | None = None,
+    grants: dict[str, Any] | None = None,
 ) -> ConfinedProcess:
     """Spawn *argv* under the Rust-owned OS confinement.
 
@@ -448,28 +491,39 @@ async def spawn_confined(
     Args:
         argv: Command vector (executable + arguments).
         cwd: Working directory for the child.
-        env: Extra environment variables (fallback path only; the Rust
-            spawn inherits the parent environment and adds UTF-8 hints).
+        env: Extra environment variables merged over the parent environment.
+            Sensitive host variables remain filtered by the policy; manifest
+            defaults for plugin CLIs travel through this map.
         workspace: Confinement root for all three platforms (Landlock,
             Seatbelt, AppContainer ACL).
+        grants: Optional plugin resource grants (``network`` / ``file_read`` /
+            ``file_write`` / ``process_spawn`` / ``environment`` ...).  When
+            given, the Rust policy is the workspace policy widened/shrunk by
+            these grants via the single ``SandboxSession.spawn_confined``
+            entry point; requires *workspace*.
     """
     from encre import native_api as _native
 
+    if grants is not None and not workspace:
+        raise ValueError("spawn_confined grants require a workspace confinement root")
     if getattr(_native, "_HAS_NATIVE", False):
         session, level = await asyncio.to_thread(
-            _native.SandboxSession.spawn, list(argv), cwd, workspace,
+            _native.SandboxSession.spawn_confined,
+            list(argv),
+            cwd,
+            env,
+            workspace,
+            None,
+            None,
+            json.dumps(grants, ensure_ascii=False) if grants is not None else None,
+            None,
         )
         return _NativeConfined(session, level)
 
     command = argv[0] if argv else "?"
-    if sandbox_events is not None:
-        with contextlib.suppress(Exception):
-            sandbox_events.publish(
-                SandboxDegradedEvent(
-                    command=command,
-                    reason="native extension missing",
-                )
-            )
+    _publish_sandbox_degraded(
+        SandboxDegradedEvent(command=command, reason="native extension missing")
+    )
     raise RuntimeError(
         "OS confinement is required but the native extension is unavailable; "
         f"refusing to run {command!r} unconfined"
@@ -480,6 +534,8 @@ async def spawn_confined_shell(
     argv: list[str],
     cwd: str | None = None,
     workspace: str | None = None,
+    grants: dict[str, Any] | None = None,
+    env: dict[str, str] | None = None,
 ) -> ConfinedProcess:
     """Spawn a tool shell under the Rust OS confinement, degrading loudly.
 
@@ -506,10 +562,10 @@ async def spawn_confined_shell(
             "refusing to run the shell unconfined"
         )
     if sys.platform != "win32":
-        return await spawn_confined(argv, cwd=cwd, workspace=workspace)
+        return await spawn_confined(argv, cwd=cwd, env=env, workspace=workspace, grants=grants)
 
     try:
-        return await spawn_confined(argv, cwd=cwd, workspace=workspace)
+        return await spawn_confined(argv, cwd=cwd, env=env, workspace=workspace, grants=grants)
     except Exception as exc:
         reason = f"AppContainer spawn failed: {exc}"
         command = argv[0] if argv else "?"
@@ -517,11 +573,7 @@ async def spawn_confined_shell(
             "[sandbox] %s; refusing to run the shell unconfined: %s",
             reason, command,
         )
-        if sandbox_events is not None:
-            with contextlib.suppress(Exception):
-                sandbox_events.publish(
-                    SandboxDegradedEvent(command=command, reason=reason)
-                )
+        _publish_sandbox_degraded(SandboxDegradedEvent(command=command, reason=reason))
         raise
 
 

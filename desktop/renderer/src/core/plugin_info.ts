@@ -36,7 +36,7 @@
  * a "loading" state forever, waiting for a push that already happened.
  */
 
-import type { PluginStateEntry } from "./types.js";
+import type { PluginStateEntry, SkillInfo, SubAgentConfig } from "./types.js";
 
 /** Emitted after a snapshot arrives, so open cards can repaint. */
 export const PLUGIN_STATES_CHANGED = "encre-plugin-info-changed";
@@ -48,6 +48,7 @@ export interface PluginInfo {
   /** Short human-friendly label; blank falls back to `name` when rendered. */
   display_name?: string;
   author?: string;
+  co_authors?: string[];
   email?: string;
   homepage?: string;
   repository?: string;
@@ -58,6 +59,8 @@ export interface PluginInfo {
 let _byName: Map<string, PluginInfo> = new Map();
 let _states: PluginStateEntry[] | null = null;
 let _lastSignature: string | null = null;
+/** True once the backend finished warmup (or the snapshot is a settled cache). */
+let _settled = false;
 
 function normalize(entry: Partial<PluginInfo> & { name?: string }): PluginInfo | null {
   const name = (entry.name || "").trim();
@@ -67,6 +70,7 @@ function normalize(entry: Partial<PluginInfo> & { name?: string }): PluginInfo |
     version: entry.version || "",
     display_name: entry.display_name,
     author: entry.author,
+    co_authors: entry.co_authors,
     email: entry.email,
     homepage: entry.homepage,
     repository: entry.repository,
@@ -79,6 +83,7 @@ function normalize(entry: Partial<PluginInfo> & { name?: string }): PluginInfo |
 export function setPluginInfo(
   entries: Array<Partial<PluginInfo>>,
   signature?: string,
+  settled = _settled,
 ): boolean {
   if (signature !== undefined) {
     if (signature === _lastSignature) return false;
@@ -96,6 +101,7 @@ export function setPluginInfo(
   // keeping a second copy that can lag behind this one.
   _states = (entries || []) as PluginStateEntry[];
   _lastSignature = signature ?? null;
+  _settled = settled;
   window.dispatchEvent(new CustomEvent(PLUGIN_STATES_CHANGED));
   return true;
 }
@@ -105,39 +111,92 @@ export function pluginStates(): PluginStateEntry[] | null {
   return _states;
 }
 
-/** Contribution surfaces a plugin manifest can declare in `provides`. */
-export type PluginProvideKind = "mcp" | "agents" | "skills" | "gateways" | "rules";
-
-/** Name of one `provides` entry: generated packages carry `{name: ...}`,
- *  legacy declarations may use a bare string. */
-function provideItemName(item: unknown): string {
-  if (typeof item === "string") return item;
-  if (item && typeof item === "object" && "name" in (item as Record<string, unknown>)) {
-    return String((item as Record<string, unknown>).name ?? "");
-  }
-  return "";
+/** True when the snapshot is final (warmup complete or cached replay): render directly, no stagger. */
+export function pluginStatesSettled(): boolean {
+  return _settled;
 }
 
-/** Every lifecycle entry whose manifest claims `kind`/`name`. */
-function pluginProviders(kind: PluginProvideKind, name: string): PluginStateEntry[] {
-  const wanted = (name || "").trim();
+/** Contribution surfaces a plugin manifest can declare in `provides`. */
+export type PluginProvideKind = "connectors" | "agents" | "skills" | "rules";
+
+/** Canonical connector subtypes carried in `provides.connectors`. */
+export type ConnectorKind = "im" | "mcp";
+
+/** Name of one `provides` entry: connector entries carry `{kind, name}`,
+ *  generated agents carry `{name: ...}`, skills/rules carry strings. */
+function provideItemName(
+  kind: PluginProvideKind,
+  item: unknown,
+  connectorKind?: ConnectorKind,
+): string {
+  if (kind === "connectors") {
+    if (!item || typeof item !== "object") return "";
+    const entry = item as Record<string, unknown>;
+    if (connectorKind && String(entry.kind ?? "").trim().toLowerCase() !== connectorKind) return "";
+    return String(entry.name ?? "").trim();
+  }
+  const raw = typeof item === "string"
+    ? item
+    : item && typeof item === "object" && "name" in (item as Record<string, unknown>)
+      ? String((item as Record<string, unknown>).name ?? "")
+      : "";
+  const name = raw.trim();
+  // The skill registry normalises names to lowercase hyphenated form, while a
+  // manifest can still declare its raw file stem (`tool_x`). Collapse both to
+  // the same key so an installed skill plugin always matches its live skill.
+  return kind === "skills" ? name.toLowerCase().replace(/_/g, "-") : name;
+}
+
+function provideNameKey(kind: PluginProvideKind, name: string): string {
+  const trimmed = (name || "").trim();
+  return kind === "skills" ? trimmed.toLowerCase().replace(/_/g, "-") : trimmed;
+}
+
+/** Every lifecycle entry whose manifest claims `kind`/`name` (and connector subtype). */
+function pluginProviders(
+  kind: PluginProvideKind,
+  name: string,
+  connectorKind?: ConnectorKind,
+): PluginStateEntry[] {
+  const wanted = provideNameKey(kind, name);
   if (!wanted) return [];
   return (_states || []).filter((entry) => {
     const raw = (entry.provides as Record<string, unknown> | undefined)?.[kind];
-    return Array.isArray(raw) && raw.some((item) => provideItemName(item) === wanted);
+    return Array.isArray(raw) && raw.some((item) => provideNameKey(kind, provideItemName(kind, item, connectorKind)) === wanted);
   });
 }
 
 /**
  * Resolve the plugin package that declares a given contribution name.
  *
- * MCP servers and sub-agents are contributed through `provides.mcp` /
- * `provides.agents` on the lifecycle snapshot; generated packages carry the
- * contribution entry as `{name: ...}` while legacy declarations may use a
- * bare string.
+ * Connectors (both IM and MCP subtypes) are contributed through
+ * `provides.connectors` as `{kind, name}` descriptors; sub-agents use
+ * `provides.agents`, skills use `provides.skills` and rules use
+ * `provides.rules`.
  */
-export function findPluginByProvide(kind: PluginProvideKind, name: string): string | null {
-  return pluginProviders(kind, name)[0]?.name ?? null;
+export function findPluginByProvide(kind: PluginProvideKind, name: string, connectorKind?: ConnectorKind): string | null {
+  return pluginProviders(kind, name, connectorKind)[0]?.name ?? null;
+}
+/**
+ * Whether an MCP server row belongs to the Connector panel's MCP mode.
+ *
+ * A manual MCP server installed from Connector → MCP is a product-generated EA
+ * package (tags carry both `mcp` and `generated`).  An MCP server declared by
+ * any other plugin package is an internal contribution of that plugin — like
+ * its tools or skills — and must not be listed or edited as a separate plugin:
+ * hiding it here also keeps edit/delete/toggle from turning it into one.
+ * Built-in web search calls Exa inside its own implementation and injects no
+ * MCP server at all.
+ */
+export function mcpServerEditable(name: string): boolean {
+  const wanted = (name || "").trim();
+  if (!wanted || _states === null) return true;
+  const providers = pluginProviders("connectors", wanted, "mcp");
+  if (providers.length === 0) return true;
+  return providers.every((entry) => {
+    const tags = Array.isArray(entry.tags) ? entry.tags : [];
+    return tags.includes("mcp") && tags.includes("generated");
+  });
 }
 
 /**
@@ -151,11 +210,15 @@ export function findPluginByProvide(kind: PluginProvideKind, name: string): stri
  *   activated. A disabled or uninstalled provider's stale contribution must
  *   never surface in pickers.
  */
-export function pluginProviderReady(kind: PluginProvideKind, name: string): boolean {
-  const wanted = (name || "").trim();
+export function pluginProviderReady(
+  kind: PluginProvideKind,
+  name: string,
+  connectorKind?: ConnectorKind,
+): boolean {
+  const wanted = provideNameKey(kind, name);
   if (!wanted) return false;
   if (_states === null) return true;
-  const providers = pluginProviders(kind, wanted);
+  const providers = pluginProviders(kind, wanted, connectorKind);
   if (providers.length === 0) return true;
   return providers.some((entry) =>
     entry.installed !== false && entry.enabled !== false && entry.state === "activated",
@@ -172,9 +235,70 @@ export function pluginProviderReady(kind: PluginProvideKind, name: string): bool
  * leaves the decision to the catalogue, which the backend already builds
  * from live plugins.
  */
-export function pluginProvides(kind: PluginProvideKind, name: string): boolean {
+export function pluginProvides(
+  kind: PluginProvideKind,
+  name: string,
+  connectorKind?: ConnectorKind,
+): boolean {
   if (_states === null) return true;
-  return pluginProviders(kind, name).length > 0;
+  return pluginProviders(kind, name, connectorKind).length > 0;
+}
+
+/** One gate every plugin-backed resource picker/panel uses: the name must be
+ *  claimed by a plugin and, when claimed, that provider must be installed,
+ *  enabled and activated. */
+export function pluginContributionReady(
+  kind: PluginProvideKind,
+  name: string,
+  connectorKind?: ConnectorKind,
+): boolean {
+  return pluginProvides(kind, name, connectorKind) && pluginProviderReady(kind, name, connectorKind);
+}
+
+function byName<T extends { name: string }>(a: T, b: T): number {
+  return String(a.name).localeCompare(String(b.name), undefined, {
+    sensitivity: "base", numeric: true,
+  });
+}
+
+/**
+ * The one frontend skill catalogue every surface consumes.
+ *
+ * `available_skills` is already built from activated plugins on the backend;
+ * this gate also rejects legacy hand-written entries and stale contributions
+ * of plugins that were disabled or uninstalled after the catalogue was built.
+ * Dedupes by name and sorts stably so Menus, Settings and Search show the
+ * exact same rows in the exact same order.
+ */
+export function pluginSkillsCatalog(
+  skills: readonly SkillInfo[] | null | undefined,
+): SkillInfo[] {
+  const seen = new Set<string>();
+  return (skills || []).filter((skill) => {
+    const name = String(skill?.name || "").trim();
+    if (!name || seen.has(name) || !pluginContributionReady("skills", name)) return false;
+    seen.add(name);
+    return true;
+  }).sort(byName);
+}
+
+/**
+ * The one frontend sub-agent catalogue every surface consumes.
+ *
+ * Sub-agents are plugin contributions only: hidden internal roles and legacy
+ * hand-written entries are rejected here, and stale contributions are gated
+ * by their provider's installed + enabled + activated lifecycle state.
+ */
+export function pluginAgentsCatalog(
+  agents: readonly SubAgentConfig[] | null | undefined,
+): SubAgentConfig[] {
+  const seen = new Set<string>();
+  return (agents || []).filter((agent) => {
+    const name = String(agent?.name || "").trim();
+    if (!name || agent.hidden || seen.has(name) || !pluginContributionReady("agents", name)) return false;
+    seen.add(name);
+    return true;
+  }).sort(byName);
 }
 
 /** Look up one plugin by manifest name. */

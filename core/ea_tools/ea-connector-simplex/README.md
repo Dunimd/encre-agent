@@ -1,22 +1,30 @@
 # SimpleX Chat
 
-Connects Encre Agent to the SimpleX decentralized messaging platform for private, secure communication.
+Connects Encre Agent to the SimpleX Chat decentralized messaging platform for private, secure communication.
 
 ## What it does
 
-A SimpleX Chat platform adapter that connects to a `simplex-chat` daemon running in WebSocket mode.
+A SimpleX Chat gateway connector that talks to a `simplex-chat` daemon running in WebSocket mode (`simplex-chat -p 5225`).
 
-- Inbound messages arrive over a persistent WebSocket connection; outbound messages use the same WebSocket with JSON text commands.
-- The daemon models each conversation as ephemeral, pairwise message queues identified by numeric contact/group IDs rather than long-lived server accounts.
-- The adapter ships as an Encre platform plugin: the plugin loader scans it at startup, calls `register(ctx)`, and the platform becomes available to the gateway and message tool through the registry — no edits to core files required.
+- Maintains one persistent WebSocket connection with automatic reconnect/backoff; inbound daemon events (`newChatItems`, `contactRequest`, `rcvFileDescrReady`, `rcvFileComplete`) are turned into Encre `MessageEvent` objects.
+- Sends text, images, files, video and voice notes with the daemon's structured `/_send @<id> json [...]` / `/_send #<id> json [...]` commands, including native replies via `quotedItemId`.
+- Auto-accepts contact requests, gates direct chats against `allowed_users` and group traffic against `group_allowed`, and batches rapid-fire text messages.
+- Registered through the plugin context's gateway-adapter surface as a `GatewayAdapterSpec`.
 
 ## How to use
 
-Enable the SimpleX connector in the gateway config and point it at a `simplex-chat` daemon running in WebSocket mode. The adapter then exchanges messages over the persistent WebSocket.
+1. Start the daemon with WebSocket mode enabled: `simplex-chat -p 5225`.
+2. Enable the SimpleX connector and set the daemon WebSocket URL in the connector card.
 
 ## Configuration
 
-No required environment variables; the daemon address is set in the gateway platform config. Optional dependency group `all`: `websockets>=12.0`, `pillow>=10.0`.
+Connector card field (stored in `PlatformConfig.extra`):
+
+| Key | Meaning |
+|---|---|
+| `ws_url` | Daemon WebSocket URL, default `ws://127.0.0.1:5225` (fallback env: `SIMPLEX_WS_URL`) |
+
+Optional environment variables: `SIMPLEX_AUTO_ACCEPT` (default `true`), `SIMPLEX_ALLOWED_USERS` (comma-separated contact ids or display names), `SIMPLEX_ALLOW_ALL_USERS` (`true` to allow every contact), `SIMPLEX_GROUP_ALLOWED` (comma-separated group ids or `*`; unset disables groups), `ENCRE_SIMPLEX_TEXT_BATCH_DELAY` (default `0.8`s). Optional dependency group `all`: `websockets>=12.0`, `pillow>=10.0`.
 
 ## Requirements
 

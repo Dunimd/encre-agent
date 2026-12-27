@@ -18,8 +18,8 @@ Trigger **only** when the user explicitly requests security best-practices guida
 
 ## Configuration
 
-None required.
+None required. Ten stack-specific reference guides ship under `skills/security-best-practices/references/` (Python Django/FastAPI/Flask, JavaScript/TypeScript general frontend, jQuery, React, Vue, Next.js, Express, and Go); the skill's `Bundled references` table maps each stack to its file. Reports are written to the workspace root (`security_best_practices_report.md`) unless the user picks another path.
 
 ## Requirements
 
-Bundled with Encre Agent; supports Python, JavaScript/TypeScript, and Go.
+Bundled with Encre Agent; supports Python, JavaScript/TypeScript, and Go. Guidance-only — no CLI or extra package is installed on activation.

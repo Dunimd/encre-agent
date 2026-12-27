@@ -54,7 +54,6 @@ from __future__ import annotations
 
 import os
 import statistics
-import sys
 import threading
 import time
 from collections import deque
@@ -271,37 +270,24 @@ def _system_observation_allowed() -> bool:
 def _foreground_app() -> str:
     """Best-effort foreground application key from the active window title.
 
-    Windows-only via ctypes (stdlib, no new dependency).  The app key is the
-    title's leading segment -- window titles lead with the app display name
-    far more often than not ("Visual Studio Code - foo.py", "微信").
+    The raw window title is read through the single capability seam
+    :func:`encre.capabilities.os_probe.foreground_window_title`.  The app key
+    is the title's leading segment -- window titles lead with the app display
+    name far more often than not ("Visual Studio Code - foo.py", "微信").
     Non-Windows platforms return "" and the sampler idles.
     """
     if not _system_observation_allowed():
         return ""
-    if sys.platform != "win32":
-        return ""
-    try:
-        import ctypes
+    from encre.capabilities.os_probe import foreground_window_title
 
-        user32 = ctypes.windll.user32
-        hwnd = user32.GetForegroundWindow()
-        if not hwnd:
-            return ""
-        length = user32.GetWindowTextLengthW(hwnd)
-        if length <= 0:
-            return ""
-        buf = ctypes.create_unicode_buffer(length + 1)
-        user32.GetWindowTextW(hwnd, buf, length + 1)
-        title = str(buf.value or "").strip()
-        if not title:
-            return ""
-        for sep in (" - ", " — ", " | "):
-            if sep in title:
-                title = title.split(sep, 1)[0]
-                break
-        return title[:40]
-    except Exception:
+    title = foreground_window_title()
+    if not title:
         return ""
+    for sep in (" - ", " — ", " | "):
+        if sep in title:
+            title = title.split(sep, 1)[0]
+            break
+    return title[:40]
 
 
 class EnvironmentObserver:

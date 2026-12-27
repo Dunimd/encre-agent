@@ -18,7 +18,7 @@ The agent calls `device` with `action` (and `detail` for info). Use it to answer
 
 ## Configuration
 
-None required.
+None required. Each category is gated by Settings > Device Permissions (`info` needs one of `system` / `hardware` / `gpu`); a disabled category returns a "Permission denied" message.
 
 ## Requirements
 

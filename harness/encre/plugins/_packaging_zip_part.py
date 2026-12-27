@@ -11,6 +11,7 @@ from encre.capabilities.fs import remove_tree, rename, write_bytes, write_text
 from encre.contracts.version import HARNESS_VERSION
 from encre.logging_config import get_logger
 from encre.plugins.manifest import MANIFEST_FILENAME, is_valid_plugin_name
+from encre.plugins.types import connector_entry
 from ._packaging_spec_part import (
     PackageSpec,
     _EA_PKG_PREFIXES,
@@ -26,7 +27,7 @@ from ._packaging_write_part import (
     write_package,
 )
 
-logger = get_logger('encre.plugins.packaging')
+logger = get_logger("encre.plugins.packaging")
 
 
 def _ea_names(safe: str) -> tuple[str, str]:
@@ -49,11 +50,7 @@ def _is_junk_zip_name(name: str) -> bool:
 
 def _clean_zip_names(zf: zipfile.ZipFile) -> list[str]:
     """Return the archive's regular, non-junk member paths."""
-    return [
-        n.replace("\\", "/")
-        for n in zf.namelist()
-        if n.strip() and not _is_junk_zip_name(n)
-    ]
+    return [n.replace("\\", "/") for n in zf.namelist() if n.strip() and not _is_junk_zip_name(n)]
 
 
 def _single_top_dir(names: list[str]) -> str | None:
@@ -74,7 +71,7 @@ def _unpack_zip_into(zf: zipfile.ZipFile, dest: Path, strip_top: bool) -> None:
         if _is_junk_zip_name(rel):
             continue
         if top and rel.startswith(top + "/"):
-            rel = rel[len(top) + 1:]
+            rel = rel[len(top) + 1 :]
         if not rel or rel.endswith("/"):
             continue
         out = (dest / rel).resolve()
@@ -102,24 +99,29 @@ def _gen_wheel_pyproject(
     market or pip install of the same wheel share one plugin identity.
     """
     key = entry_key or project
-    return "\n".join([
-        "[build-system]",
-        'requires = ["setuptools>=68", "wheel"]',
-        'build-backend = "setuptools.build_meta"',
-        "",
-        "[project]",
-        f"name = {_toml_scalar(key)}",
-        f"version = {_toml_scalar(version)}",
-        'description = ""',
-        'requires-python = ">=3.11"',
-        "",
-        '[project.entry-points."ea.plugins"]',
-        f"{_toml_scalar(key)} = {_toml_scalar(factory_target)}",
-        "",
-        "[tool.ea]",
-        'tier = "user"',
-        'kind = "wheel"',
-    ]) + "\n"
+    return (
+        "\n".join(
+            [
+                "[build-system]",
+                'requires = ["setuptools>=68", "wheel"]',
+                'build-backend = "setuptools.build_meta"',
+                "",
+                "[project]",
+                f"name = {_toml_scalar(key)}",
+                f"version = {_toml_scalar(version)}",
+                'description = ""',
+                'requires-python = ">=3.11"',
+                "",
+                '[project.entry-points."ea.plugins"]',
+                f"{_toml_scalar(key)} = {_toml_scalar(factory_target)}",
+                "",
+                "[tool.ea]",
+                'tier = "user"',
+                'kind = "wheel"',
+            ]
+        )
+        + "\n"
+    )
 
 
 def _staging_dir(name: str) -> Path:
@@ -218,7 +220,8 @@ def remove_conflicting_installs(
     except Exception:
         bundled = set()
     safe_dir_names = {
-        str(d) for d in dir_names
+        str(d)
+        for d in dir_names
         if d and "/" not in str(d) and "\\" not in str(d) and not str(d).startswith(".")
     }
     removed: list[Path] = []
@@ -249,7 +252,9 @@ def remove_conflicting_installs(
                 eps = proj.get("entry-points") if isinstance(proj.get("entry-points"), dict) else {}
                 for section in ("ea.plugins", "encre.plugins"):
                     table = eps.get(section) if isinstance(eps, dict) else None
-                    if isinstance(table, dict) and factory_target in {str(v).strip() for v in table.values()}:
+                    if isinstance(table, dict) and factory_target in {
+                        str(v).strip() for v in table.values()
+                    }:
                         matched = True
                         break
         if matched:
@@ -258,7 +263,8 @@ def remove_conflicting_installs(
     if removed:
         logger.info(
             "[plugin_install] removed %d stale duplicate plugin dir(s) under %s",
-            len(removed), base,
+            len(removed),
+            base,
         )
     return removed
 
@@ -268,7 +274,8 @@ def _install_wheel_package(zf: zipfile.ZipFile, filename: str) -> tuple[Path, st
     import configparser
 
     ep_member = next(
-        (n for n in zf.namelist() if n.endswith("entry_points.txt") and ".dist-info" in n), None)
+        (n for n in zf.namelist() if n.endswith("entry_points.txt") and ".dist-info" in n), None
+    )
     if ep_member is None:
         raise ValueError("wheel carries no entry_points.txt")
     cp = configparser.ConfigParser()
@@ -284,15 +291,14 @@ def _install_wheel_package(zf: zipfile.ZipFile, filename: str) -> tuple[Path, st
     if not top_module.startswith("ea_"):
         raise ValueError(f"plugin module '{top_module}' must start with 'ea_'")
     member_names = _clean_zip_names(zf)
-    if not any(
-        n == f"{top_module}.py" or n.startswith(f"{top_module}/") for n in member_names
-    ):
+    if not any(n == f"{top_module}.py" or n.startswith(f"{top_module}/") for n in member_names):
         raise ValueError(f"wheel does not contain plugin module '{top_module}'")
 
     dist_name = ""
     dist_version = ""
     meta_member = next(
-        (n for n in zf.namelist() if n.endswith("METADATA") and ".dist-info" in n), None)
+        (n for n in zf.namelist() if n.endswith("METADATA") and ".dist-info" in n), None
+    )
     if meta_member is not None:
         for line in zf.read(meta_member).decode("utf-8", "replace").splitlines():
             if line.startswith("Name:") and not dist_name:
@@ -366,7 +372,8 @@ def _install_ea_package_zip(zf: zipfile.ZipFile) -> tuple[Path, str, str]:
             raise ValueError("package pyproject.toml carries no valid project name")
         if not raw_name.startswith(_EA_PKG_PREFIXES):
             raise ValueError(
-                f"standard plugin package name must carry an ea- prefix (got '{raw_name}')")
+                f"standard plugin package name must carry an ea- prefix (got '{raw_name}')"
+            )
         version = str((project_data or {}).get("version") or "0.0.0")
         eps = (project_data or {}).get("entry-points")
         eps = eps.get("ea.plugins") if isinstance(eps, dict) else None
@@ -414,7 +421,7 @@ def _install_skill_zip(zf: zipfile.ZipFile, filename: str) -> tuple[Path, str, s
         lower = fallback.lower()
         for prefix in _EA_PKG_PREFIXES:
             if lower.startswith(prefix):
-                fallback = fallback[len(prefix):]
+                fallback = fallback[len(prefix) :]
                 break
         fallback = fallback or "skill"
         text = (root / "SKILL.md").read_text(encoding="utf-8")
@@ -443,7 +450,8 @@ def _convert_legacy_zip(zf: zipfile.ZipFile, filename: str) -> tuple[Path, str, 
         root = manifest_path.parent
         if (root / "plugin.py").is_file() or (root / "pyproject.toml").is_file():
             raise ValueError(
-                "package ships executable code; build it as a standard EA Python package")
+                "package ships executable code; build it as a standard EA Python package"
+            )
         data = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
         if not isinstance(data, dict):
             raise ValueError("legacy manifest must be a JSON object")
@@ -471,18 +479,20 @@ def _convert_legacy_zip(zf: zipfile.ZipFile, filename: str) -> tuple[Path, str, 
             skill_entries.append({"name": normalized, "path": f"skills/{safe_dir}/SKILL.md"})
             skill_files[f"skills/{safe_dir}/SKILL.md"] = md_text
 
-        mcp_entries: list[dict[str, Any]] = []
-        for item in contributes.get("mcp_servers") or []:
+        connector_entries: list[dict[str, Any]] = []
+        for item in contributes.get("connectors") or []:
             if not isinstance(item, dict):
                 continue
-            mname = str(item.get("name") or "").strip()
-            if not mname:
+            cname = str(item.get("name") or "").strip()
+            raw_kind = str(item.get("kind") or "").strip().lower()
+            if not cname or raw_kind not in ("im", "mcp"):
                 continue
-            entry = {k: v for k, v in item.items() if k != "name"}
-            if not entry.get("command") and not entry.get("url"):
-                continue
-            entry.setdefault("type", "stdio" if entry.get("command") else "http")
-            mcp_entries.append({"name": mname, **entry})
+            fields = {k: v for k, v in item.items() if k not in ("kind", "name")}
+            if raw_kind == "mcp":
+                if not fields.get("command") and not fields.get("url"):
+                    continue
+                fields.setdefault("type", "stdio" if fields.get("command") else "http")
+            connector_entries.append(connector_entry(raw_kind, cname, **fields))
 
         agent_entries: list[dict[str, Any]] = []
         for item in contributes.get("agents") or []:
@@ -495,28 +505,32 @@ def _convert_legacy_zip(zf: zipfile.ZipFile, filename: str) -> tuple[Path, str, 
             clean["name"] = aname
             agent_entries.append(clean)
 
-        if not (skill_entries or mcp_entries or agent_entries):
+        if not (skill_entries or connector_entries or agent_entries):
             raise ValueError(
-                "legacy manifest declares no skills, MCP servers or sub-agents to convert")
+                "legacy manifest declares no skills, connectors or sub-agents to convert"
+            )
 
         provides: dict[str, Any] = {}
         if skill_entries:
             provides["provides_skills"] = [e["name"] for e in skill_entries]
-        if mcp_entries:
-            provides["provides_mcp"] = mcp_entries
         if agent_entries:
             provides["provides_agent"] = agent_entries
+        connector_kind = ""
         if skill_entries:
             kind, entries = "skill", skill_entries
-        elif mcp_entries:
-            kind, entries = "mcp", mcp_entries
+        elif connector_entries:
+            connector_kind = str(connector_entries[0].get("kind") or "")
+            kind, entries = "connector", connector_entries
         else:
             kind, entries = "agent", agent_entries
+        if connector_entries and kind != "connector":
+            provides["provides_connectors"] = connector_entries
 
         raw_name = str(data.get("name") or "").strip()
         base_name = raw_name or Path(filename or "plugin").stem or "plugin"
         spec = PackageSpec(
             kind=kind,
+            connector_kind=connector_kind,
             name=raw_name or base_name,
             description=str(data.get("description") or "") or f"Converted plugin: {base_name}",
             entries=entries,
@@ -539,9 +553,7 @@ def _convert_legacy_zip(zf: zipfile.ZipFile, filename: str) -> tuple[Path, str, 
     return target, spec.plugin_name, HARNESS_VERSION
 
 
-def install_uploaded_package(
-    data_b64: str, filename: str = ""
-) -> tuple[Path, str, str, str]:
+def install_uploaded_package(data_b64: str, filename: str = "") -> tuple[Path, str, str, str]:
     """Decode, validate and install one uploaded plugin archive.
 
     The single archive-install path for the base and product layers.  Four
@@ -576,9 +588,11 @@ def install_uploaded_package(
         single_top = _single_top_dir(names)
         is_wheel = filename.lower().endswith(".whl") or any(".dist-info/" in n for n in names)
         has_pyproject = any(n == "pyproject.toml" for n in names) or (
-            single_top is not None and f"{single_top}/pyproject.toml" in names)
+            single_top is not None and f"{single_top}/pyproject.toml" in names
+        )
         has_manifest = any(n == MANIFEST_FILENAME for n in names) or (
-            single_top is not None and f"{single_top}/{MANIFEST_FILENAME}" in names)
+            single_top is not None and f"{single_top}/{MANIFEST_FILENAME}" in names
+        )
         has_skill = any(n == "SKILL.md" or n.endswith("/SKILL.md") for n in names)
         if is_wheel:
             target, plugin_name, version = _install_wheel_package(zf, filename)
@@ -594,7 +608,8 @@ def install_uploaded_package(
                 "package is not a recognized plugin archive "
                 "(expected a .whl, a standard EA Python package zip with "
                 "pyproject.toml + ea.plugins entry point, a skill zip with "
-                f"SKILL.md, or a legacy encre-plugin.json zip); top-level entries: {preview}")
+                f"SKILL.md, or a legacy encre-plugin.json zip); top-level entries: {preview}"
+            )
         from encre.plugins.integrity import forget_integrity
 
         forget_integrity(plugin_name)

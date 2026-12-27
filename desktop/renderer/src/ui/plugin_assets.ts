@@ -112,7 +112,7 @@ export function pluginIconHtml(
   const codepoints = Array.from(value);
   const emoji = codepoints.length === 1 && (codepoints[0].codePointAt(0) || 0) > 0x2000;
   if (!emoji) return defaultIconHtml(cls);
-  return `<span class="${opts.emojiClass || "plugin-emoji"}">${esc(value)}</span>`;
+  return `<span class="${opts.emojiClass || "plugin-emoji"}${cls}">${esc(value)}</span>`;
 }
 
 /** Shared four-square default used whenever a plugin declares no usable icon. */

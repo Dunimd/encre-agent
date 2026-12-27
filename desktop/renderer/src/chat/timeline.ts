@@ -33,13 +33,62 @@ import type { Message, ToolCallState, BranchMeta } from "../core/types.js";
 import { getState, toolCallMatchesId } from "../core/state.js";
 import { isToolHidden, metaFor } from "./tool_meta.js";
 import { formatFirmianaTime, formatFirmianaTimeFull, isFirmianaMode, needsTimeSeparator } from "./firmiana_profile.js";
-import { fmtSize, formatConfiguredDateTime } from "../core/format.js";
+import { fmtSize, formatConfiguredTime, formatConfiguredDateTime } from "../core/format.js";
 
 /** Per-fork-point branch switcher payload: the sibling branch ids that
  *  alternate at one fork point, and the active branch's index among them. */
 export interface BranchSwitcherGroup {
   ids: string[];
   activeIdx: number;
+}
+
+/**
+ * Group a flat parallel sub-agent transcript by its persisted task index.
+ * Task dividers are structural markers; each group keeps its divider plus the
+ * messages that follow it until the next divider.
+ */
+function groupSubAgentTasks(msgs: Message[]): Map<number, { divider: Message; body: Message[] }> {
+  const groups = new Map<number, { divider: Message; body: Message[] }>();
+  let fallbackIndex = 0;
+  let current: { divider: Message; body: Message[] } | null = null;
+  for (const m of msgs) {
+    if (m.mode === "task_divider") {
+      const index = Number.isInteger(m.taskIndex) ? m.taskIndex! : fallbackIndex;
+      fallbackIndex = Math.max(fallbackIndex, index + 1);
+      current = { divider: m, body: [] };
+      groups.set(index, current);
+    } else if (current) {
+      current.body.push(m);
+    }
+  }
+  return groups;
+}
+
+/** Ordered task metadata extracted from ``task_divider`` markers. */
+export function subAgentTaskDividers(
+  msgs: Message[],
+): Array<{ index: number; name: string; status?: string }> {
+  return [...groupSubAgentTasks(msgs).entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([index, group]) => ({
+      index,
+      name: group.divider.taskName || "",
+      status: group.divider.taskStatus,
+    }));
+}
+
+/**
+ * Resolve which task a focused sub-agent view should show.
+ *
+ * A multi-task ``agent`` call has no single combined view anymore: when no
+ * task was explicitly selected, focus the first task instead of flattening
+ * every task into one serially-rendered column. Single sub-agents without
+ * task dividers keep ``undefined`` and render their transcript as-is.
+ */
+export function resolveSubAgentTaskIndex(msgs: Message[], taskIndex?: number): number | undefined {
+  if (taskIndex !== undefined) return taskIndex;
+  const dividers = subAgentTaskDividers(msgs);
+  return dividers.length > 0 ? dividers[0].index : undefined;
 }
 
 /**
@@ -50,20 +99,7 @@ export interface BranchSwitcherGroup {
  */
 export function selectSubAgentTaskMessages(msgs: Message[], taskIndex?: number): Message[] {
   if (taskIndex === undefined) return msgs;
-  const groups = new Map<number, Message[]>();
-  let fallbackIndex = 0;
-  let current: Message[] | null = null;
-  for (const m of msgs) {
-    if (m.mode === "task_divider") {
-      const index = Number.isInteger(m.taskIndex) ? m.taskIndex! : fallbackIndex;
-      fallbackIndex = Math.max(fallbackIndex, index + 1);
-      current = [];
-      groups.set(index, current);
-    } else if (current) {
-      current.push(m);
-    }
-  }
-  return groups.get(taskIndex) ?? [];
+  return groupSubAgentTasks(msgs).get(taskIndex)?.body ?? [];
 }
 
 export function buildSubAgentTimeline(msgs: Message[], isRunning?: boolean): TimelineItem[] {
@@ -128,7 +164,7 @@ export interface ToolTimelineGroup {
 
 export type TimelineItem =
   | { kind: "user"; id: string; content: string; index: number; showBranchSwitcher?: boolean; timeLabel?: string; timeFull?: string; mode?: string; fileRefs?: { name: string; size: number; icon: string; path?: string; mime_type?: string }[] }
-  | { kind: "ai_header"; id: string; time: string }
+  | { kind: "ai_header"; id: string; time: string; timeFull?: string }
   | { kind: "thinking"; id: string; text: string; elapsed?: number; messageId?: string }
   | { kind: "tool"; id: string; tc: ToolCallState; messageId?: string; showActions?: boolean; showBranchSwitcher?: boolean; branchSwitcher?: BranchSwitcherGroup }
   | ToolTimelineGroup
@@ -144,8 +180,7 @@ export type TimelineItem =
   | { kind: "retry_notice"; id: string; scope: string; attempt: number; maxAttempts: number; deadline: number; message: string }
   | { kind: "system_message"; id: string; content: string; kindTag: string }
   | { kind: "spec_card"; id: string; spec: import("../core/types.js").SpecData }
-  | { kind: "review_card"; id: string; review: import("../core/types.js").ReviewData }
-  | { kind: "workflow"; id: string };
+  | { kind: "review_card"; id: string; review: import("../core/types.js").ReviewData };
 
 function buildStatusCards(msg: Message): TimelineItem[] {
   const cards: TimelineItem[] = [];
@@ -207,10 +242,8 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
   // loop (see below) so they land right after the assistant that triggered
   // the review, instead of at the top of the timeline.
 
-  // Insert workflow progress card when active
-  if (st.workflowState && st.workflowState.active) {
-    items.push({ kind: "workflow", id: `wf-${st.workflowState.workflowId}` });
-  }
+  // Workflow / team runs render only as their ordinary agent strip in the
+  // transcript; details open in the right-hand sidebar tab.
 
   // Branch switchers are PER FORK POINT (git-like). Each fork point groups
   // the parent branch (holding the original version) with every branch that
@@ -339,8 +372,15 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
     } else if (msg.role === "assistant") {
       const prevIsAssistant = i > 0 && msgs[i - 1].role === "assistant";
       if (!prevIsAssistant) {
-        const msgTime = formatConfiguredDateTime(msg.timestamp || Date.now());
-        items.push({ kind: "ai_header", id: `ah-${msg.id}`, time: msgTime });
+        // Default to the clock; the full date rides in `timeFull` so a click on
+        // the header time can swap formats in place (mirrors Firmiana's divider).
+        const msgTs = msg.timestamp || Date.now();
+        items.push({
+          kind: "ai_header",
+          id: `ah-${msg.id}`,
+          time: formatConfiguredTime(msgTs),
+          timeFull: formatConfiguredDateTime(msgTs),
+        });
       }
       // Use segments ordering to preserve thinking/text/tool interleaving
       // as the model outputs them. Each kind is rendered at its segment
@@ -577,7 +617,7 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
   // fully-hidden turn occupies nothing. The trailing group is the exception:
   // while a turn is live the header is the waiting state the user just
   // triggered, and it must be there before the first token arrives.
-  const TURN_BREAK = new Set<TimelineItem["kind"]>(["user", "compact", "workflow", "ai_header"]);
+  const TURN_BREAK = new Set<TimelineItem["kind"]>(["user", "compact", "ai_header"]);
   items = items.filter((it, idx) => {
     if (it.kind !== "ai_header") return true;
     const next = items[idx + 1];
@@ -740,7 +780,7 @@ export function buildRenderKey(timeline: TimelineItem[]): string {
       buf.push("u", item.content.length, ":",
         item.content.slice(0, 64), "…", item.content.slice(-64), ";");
     } else if (item.kind === "ai_header") {
-      buf.push("ah", item.time, ";");
+      buf.push("ah", item.time, "|", item.timeFull || "", ";");
     } else if (item.kind === "thinking") {
       buf.push("th", item.id, ";");
     } else if (item.kind === "tool") {
@@ -796,10 +836,6 @@ export function buildRenderKey(timeline: TimelineItem[]): string {
     } else if (item.kind === "spec_card") {
       const sp = item.spec;
       buf.push("sc", ";", sp.status, ";", (sp.sections || []).length, ";");
-    } else if (item.kind === "workflow") {
-      const wf = getState().workflowState;
-      if (wf) buf.push("wf", wf.workflowId, ";", wf.tasks.length, ";", wf.active ? "1" : "0", ";");
-      else buf.push("wfn;");
     } else if (item.kind === "assistant_text") {
       // Streaming/finished transition is structural (turn actions appear,
       // streaming class toggles). Content stays incremental.

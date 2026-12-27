@@ -1,11 +1,38 @@
 ---
 name: git-commit
 description: Execute standardized Git commits with intelligent staging, automatic Conventional Commits message generation, and custom override for type, scope, and description.
+metadata:
+  requires:
+    bins: [git]
 ---
 
-# Git Commit Skill
+# Git Commit
 
-Create standardized, semantic git commits using the **Conventional Commits** specification. Analyze the actual diff to determine appropriate type, scope, and message.
+Create standardized, semantic git commits using the **Conventional Commits**
+specification. Analyze the actual diff to determine appropriate type, scope, and message.
+
+## Prerequisites
+
+- The `git` CLI must be on `PATH`. The `ea-skill-git-commit` plugin declares `git` in
+  `requires_bins` and automatically installs it on activation when missing (Windows:
+  `winget install --id Git.Git --exact`; macOS: `brew install git`; Linux:
+  `apt-get` / `dnf` / `pacman`).
+- Verify with `git --version`; make sure the workspace is a git repository
+  (`git rev-parse --show-toplevel`).
+- Manual fallback if auto-install is unavailable: install Git from <https://git-scm.com/downloads>
+  or with the platform package manager above, then re-activate the plugin.
+- Auth is not required for local commits; pushing needs the user's existing git
+  credentials/remote configuration — never ask for or echo secrets.
+- If `git` is missing or a command fails, report the real error output. Never fabricate
+  commit hashes, diffs, or command results.
+
+## Tools You Use
+
+| Task | Tool | Notes |
+|---|---|---|
+| Run git commands | `bash` | `git status`, `git diff`, `git add`, `git commit` |
+| Inspect changed files | `file_read` | Check content before staging when relevant |
+| Search for secrets | `grep` | Scan staged files before committing |
 
 ## Conventional Commit Format
 
@@ -66,7 +93,7 @@ git add *.test.*
 git add -p   # interactive staging
 ```
 
-Never commit secrets (.env, credentials.json, private keys).
+Never commit secrets (`.env`, `credentials.json`, private keys).
 
 ### 3. Generate Commit Message
 
@@ -90,6 +117,12 @@ git commit -m "$(cat <<'EOF'
 <optional footer>
 EOF
 )"
+```
+
+On shells without heredoc support (e.g. Windows PowerShell), repeat `-m` instead:
+
+```shell
+git commit -m "<type>[scope]: <description>" -m "<body>" -m "Closes #123"
 ```
 
 ## Best Practices

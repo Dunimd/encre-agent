@@ -38,6 +38,7 @@ class _ManagePlugin(EncrePlugin):
         name="ea-tool-manage",
         display_name="Plugin Manager",
         icon="package",
+        hidden=True,
         version="0.5.1",
         description="Built-in plugin manager (install, activate, reload, list).",
         author="Dunimd Team <dunimd@outlook.com>",

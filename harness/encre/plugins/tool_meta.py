@@ -228,9 +228,16 @@ def collect_tool_meta(
                 continue
             name = str(item.get("name", ""))
             meta = _sanitize(item.get("meta"))
-            if not name or not meta:
+            # Manifest-derived defaults sit BELOW catalog / tool-ui / explicit
+            # plugin meta: they only fill fields no declaration provided, so a
+            # plugin tool can never reach the renderer iconless and nameless.
+            defaults = _sanitize(item.get("defaults"))
+            if not name or (not meta and not defaults):
                 continue
-            merged[name] = _deep_merge(merged.get(name, {}), meta)
+            base = merged.get(name, {})
+            if defaults:
+                base = _deep_merge(defaults, base)
+            merged[name] = _deep_merge(base, meta)
             sources[name] = plugin_name or "plugin"
 
     return [

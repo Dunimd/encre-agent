@@ -45,7 +45,11 @@ from encre.loop.phase_api import LoopPhase, PhaseContext, PhaseResult
 from encre.loop.turn_ctx import TurnContext
 from encre.recovery import RecoveryEngine
 from encre.session.undo import UndoStack as UndoStack
-from encre.tools.validation import _is_untrusted_source, _wrap_untrusted_result
+from encre.tools.validation import (
+    _is_untrusted_source,
+    _wrap_untrusted_result,
+    unpack_tool_result,
+)
 from encre.tools.fault import annotate_tool_fault
 from encre.tools.runtime import reset_progress_emitter, set_progress_emitter
 from encre.contracts.spans import DomainSpan
@@ -84,14 +88,6 @@ logger = get_logger(__name__)
 
 class PhaseExecuteMixin:
     """Primary tool execution (safe-parallel and unsafe-sequential)."""
-
-    async def _execute_tool_with_timeout(self, tool: Any, args: dict[str, Any]) -> Any:
-        """Run one tool with the configured per-call deadline."""
-        timeout = float(getattr(self.config, "tool_timeout_seconds", 300.0) or 0.0)
-        call = tool.execute(**args)
-        if timeout > 0:
-            return await asyncio.wait_for(call, timeout=timeout)
-        return await call
 
     async def _run_capability(
         self,
@@ -365,23 +361,18 @@ class PhaseExecuteMixin:
                 state = execution.state
                 if state.succeeded:
                     raw = state.raw_result if state.raw_result is not None else state.final_result
-                    result = raw
-                    sub_agent_messages = None
-                    sub_agent_references: list[dict[str, Any]] = []
-                    if isinstance(result, dict):
-                        sub_agent_messages = result.get("messages")
-                        sub_agent_references = result.get("references", [])
-                        result = str(result.get("content", ""))
-                    elif not isinstance(result, str):
-                        result = str(result)
+                    result, sub_agent_messages, _sub_sid, sub_agent_references, failed, _err = unpack_tool_result(raw)
+                    if failed:
+                        tool_error = True
                     result = self.safety.validate_tool_output(p["name"], result)
                 else:
                     result = state.final_result
                     sub_agent_messages = None
                     sub_agent_references = []
                     if isinstance(result, dict):
-                        sub_agent_messages = result.get("messages")
-                        result = str(result.get("content", ""))
+                        result, sub_agent_messages, _sub_sid, sub_agent_references, _failed, _err = unpack_tool_result(result)
+                    else:
+                        result = "" if result is None else str(result)
                     tool_error = True
                 extra = await self.hook_system.emit_post_tool(p["name"], p["args"], result)
                 if extra:
@@ -466,9 +457,7 @@ class PhaseExecuteMixin:
                     # it so a post-restart resume does not redo it blindly.
                     self.session.record_tool_resume_step(
                         p["name"],
-                        _canonical_tool_signature(
-                            p["name"], json.dumps(p.get("args", {}), ensure_ascii=False, default=str)
-                        ),
+                        _canonical_tool_signature(p["name"], json.dumps(p.get("args", {}), ensure_ascii=False, default=str)),
                         summary=p.get("args_summary", ""),
                     )
                     t.turn_events += 1
@@ -529,14 +518,13 @@ class PhaseExecuteMixin:
                 # a post-restart resume knows the step is already done.
                 self.session.record_tool_resume_step(
                     p["name"],
-                    _canonical_tool_signature(
-                        p["name"], json.dumps(p.get("args", {}), ensure_ascii=False, default=str)
-                    ),
+                    _canonical_tool_signature(p["name"], json.dumps(p.get("args", {}), ensure_ascii=False, default=str)),
                     summary=p.get("args_summary", ""),
                 )
                 t.turn_events += 1
                 self._audit_builtin_call(
-                    p, ok=not p["is_error"],
+                    p,
+                    ok=not p["is_error"],
                     error=p["result"] if p["is_error"] else "",
                     latency_ms=p["latency_ms"],
                 )
@@ -573,9 +561,7 @@ class PhaseExecuteMixin:
                     self._error_tool_names.discard(p["name"])
                     _correction = ""
                     if p.get("recovery_history"):
-                        _correction = RecoveryEngine.infer_correction_from_history(
-                            p["recovery_history"], p["name"]
-                        )
+                        _correction = RecoveryEngine.infer_correction_from_history(p["recovery_history"], p["name"])
                     _evo = getattr(self, "evolution_port", None)
                     if _evo is not None:
                         self._emit_evolution(
@@ -621,7 +607,7 @@ class PhaseExecuteMixin:
                                 ref_icon = ""
                                 entry = self.session.add_reference(p["name"], summary, icon=ref_icon)
                                 yield Reference(reference=entry)
-                        # Forward references from sub-agents (agent / workflow tools)
+                        # Forward references from sub-agents (agent tool)
                         for sub_ref in p.get("sub_agent_references") or []:
                             if isinstance(sub_ref, dict) and _is_reference_tool(sub_ref.get("tool", "")):
                                 ref_entry = self.session.add_reference(
@@ -696,9 +682,7 @@ class PhaseExecuteMixin:
                             return await self._run_capability(
                                 p,
                                 turn_key=_turn_key,
-                                execute_fn=lambda args, p=p, agent_args=agent_args: p["tool"].execute(
-                                    **{**agent_args, **args}
-                                ),
+                                execute_fn=lambda args, p=p, agent_args=agent_args: p["tool"].execute(**{**agent_args, **args}),
                             )
                         finally:
                             await progress_queue.put(None)
@@ -734,114 +718,24 @@ class PhaseExecuteMixin:
                             get_task = None  # consumed; a fresh one is created next round
                             if live_messages is None:
                                 break
-                            yield create_tool_progress(
-                                id=p["client_id"],
-                                tool_name=p["name"],
-                                status="running",
-                                sub_agent_messages=live_messages,
-                            )
-                    finally:
-                        # Deterministic teardown of both waiters on every exit
-                        # path (finish, cancel, generator close): no pending
-                        # task may outlive the tool call.  Cancel only --
-                        # awaiting a just-cancelled task here would yield to
-                        # the loop inside a possible GeneratorExit unwind
-                        # (this method is an async generator); a cancelled
-                        # task never reports a "never retrieved" exception.
-                        for waiter in (get_task, _agent_cancel):
-                            if waiter is not None:
-                                waiter.cancel()
-                    if not tool_error:
-                        execution = await agent_task
-                        state = execution.state
-                        if state.succeeded:
-                            result_obj = state.raw_result
-                            if isinstance(result_obj, dict):
-                                sub_agent_messages = result_obj.get("messages")
-                                sub_agent_session_id = result_obj.get("session_id")
-                                sub_agent_references = result_obj.get("references", [])
-                                if sub_agent_messages:
-                                    yield create_tool_progress(
-                                        id=p["client_id"],
-                                        tool_name=p["name"],
-                                        status="running",
-                                        sub_agent_messages=sub_agent_messages,
-                                    )
-                                result = str(result_obj.get("content", ""))
-                                # Structured handoff consumption via the single
-                                # shared consumer (mirrors the tracked executor path).
-                                from encre.loop.sub_agent import apply_sub_agent_handoff
-
-                                # ``self`` is the live EncreLoop here: this mixin
-                                # method runs bound to the loop, not the adapter.
-                                result = apply_sub_agent_handoff(
-                                    result, result_obj.get("handoff"), sub_agent_session_id, self
+                            live_list = live_messages if isinstance(live_messages, list) else [live_messages]
+                            workflow_events = [
+                                m
+                                for m in live_list
+                                if isinstance(m, dict)
+                                and m.get("role") in ("workflow", "swarm")
+                                and m.get("type")
+                                in (
+                                    "workflow_started",
+                                    "workflow_task",
+                                    "workflow_completed",
                                 )
-                            else:
-                                result = str(result_obj)
-                            result = self.safety.validate_tool_output(p["name"], result)
-                            if state.recovery_history:
-                                _recovery_correction = RecoveryEngine.infer_correction(state)
-                        else:
-                            result_obj = None
-                            result = state.final_result
-                            tool_error = True
-                    # On cancellation ``result`` is already the tombstone
-                    # "[Cancelled by user]" set above; ``result_obj`` is a
-                    # sentinel (never awaited) and must stay untouched.
-                    else:
-                        result_obj = None
-                elif p["name"] == "workflow":
-                    progress_queue: asyncio.Queue[list[dict[str, Any]] | None] = asyncio.Queue()
-
-                    async def _wf_progress(messages: list[dict[str, Any]], progress_queue=progress_queue) -> None:
-                        await progress_queue.put(messages)
-
-                    wf_args = dict(p["args"])
-                    wf_args["progress_callback"] = _wf_progress
-
-                    async def _run_wf_tool(p=p, wf_args=wf_args, progress_queue=progress_queue) -> Any:
-                        try:
-                            return await self._run_capability(
-                                p,
-                                turn_key=_turn_key,
-                                execute_fn=lambda args, p=p, wf_args=wf_args: p["tool"].execute(
-                                    **{**wf_args, **args}
-                                ),
-                            )
-                        finally:
-                            await progress_queue.put(None)
-
-                    wf_task = asyncio.create_task(_run_wf_tool())
-                    _wf_cancel = asyncio.create_task(self._cancel_event.wait())
-                    # Waiters reused across poll iterations (same rationale
-                    # as the sub-agent pump above: no per-round Task churn).
-                    get_task: asyncio.Future | None = None
-                    try:
-                        while True:
-                            if get_task is None:
-                                get_task = asyncio.ensure_future(progress_queue.get())
-                            done, _ = await asyncio.wait(
-                                {get_task, _wf_cancel},
-                                return_when=asyncio.FIRST_COMPLETED,
-                            )
-                            if _wf_cancel in done:
-                                wf_task.cancel()
-                                with contextlib.suppress(asyncio.CancelledError):
-                                    await wf_task
-                                result = "[Cancelled by user]"
-                                tool_error = True
-                                self.session.add_tool_result(p["id"], result, is_error=True, client_id=p.get("client_id", ""))
-                                yield create_tool_result(id=p["client_id"], content=result, is_error=True)
-                                yield create_tool_call_end(id=p["client_id"])
-                                t.turn_events += 1
-                                break
-                            live_messages = get_task.result()
-                            get_task = None  # consumed; a fresh one is created next round
-                            if live_messages is None:
-                                break
-                            for msg in live_messages:
-                                if isinstance(msg, dict) and msg.get("role") == "workflow":
+                            ]
+                            if workflow_events and len(workflow_events) == len(live_list):
+                                # Orchestration modes (workflow/team): translate the
+                                # typed payloads into the host workflow events the
+                                # desktop renders, instead of raw sub-agent panels.
+                                for msg in workflow_events:
                                     wf_type = msg.get("type", "")
                                     if wf_type == "workflow_started":
                                         yield WorkflowStartedEvent(
@@ -867,37 +761,64 @@ class PhaseExecuteMixin:
                                             skipped_count=msg.get("skipped_count", 0),
                                             total_duration=msg.get("total_duration", 0.0),
                                         )
-                                else:
-                                    sub_agent_messages = [live_messages] if not isinstance(live_messages, list) else live_messages
+                                continue
+                            yield create_tool_progress(
+                                id=p["client_id"],
+                                tool_name=p["name"],
+                                status="running",
+                                sub_agent_messages=live_messages,
+                            )
+                    finally:
+                        # Deterministic teardown of both waiters on every exit
+                        # path (finish, cancel, generator close): no pending
+                        # task may outlive the tool call.  Cancel only --
+                        # awaiting a just-cancelled task here would yield to
+                        # the loop inside a possible GeneratorExit unwind
+                        # (this method is an async generator); a cancelled
+                        # task never reports a "never retrieved" exception.
+                        for waiter in (get_task, _agent_cancel):
+                            if waiter is not None:
+                                waiter.cancel()
+                    if not tool_error:
+                        execution = await agent_task
+                        state = execution.state
+                        if state.succeeded:
+                            result_obj = state.raw_result
+                            if isinstance(result_obj, dict):
+                                result, sub_agent_messages, sub_agent_session_id, sub_agent_references, failed, _err = unpack_tool_result(result_obj)
+                                if failed:
+                                    tool_error = True
+                                if sub_agent_messages:
                                     yield create_tool_progress(
                                         id=p["client_id"],
                                         tool_name=p["name"],
                                         status="running",
                                         sub_agent_messages=sub_agent_messages,
                                     )
-                    finally:
-                        # Same cancel-only teardown contract as the sub-agent
-                        # pump above: no waiter may outlive the tool call.
-                        for waiter in (get_task, _wf_cancel):
-                            if waiter is not None:
-                                waiter.cancel()
-                    if not tool_error:
-                        execution = await wf_task
-                        state = execution.state
-                        sub_agent_messages = None
-                        if state.succeeded:
-                            result_obj = state.raw_result
-                            if isinstance(result_obj, dict):
-                                sub_agent_messages = result_obj.get("messages")
-                                result = str(result_obj.get("content", ""))
+                                # Structured handoff consumption via the single
+                                # shared consumer (mirrors the tracked executor path).
+                                from encre.loop.sub_agent import apply_sub_agent_handoff
+
+                                # ``self`` is the live EncreLoop here: this mixin
+                                # method runs bound to the loop, not the adapter.
+                                result = apply_sub_agent_handoff(result, result_obj.get("handoff"), sub_agent_session_id, self)
                             else:
-                                result = str(result_obj)
+                                result = unpack_tool_result(result_obj)[0]
                             result = self.safety.validate_tool_output(p["name"], result)
                             if state.recovery_history:
                                 _recovery_correction = RecoveryEngine.infer_correction(state)
                         else:
+                            result_obj = None
                             result = state.final_result
+                            if isinstance(result, dict):
+                                result, sub_agent_messages, sub_agent_session_id, sub_agent_references, _failed, _err = unpack_tool_result(result)
+                                result_obj = {"handoff": None}
                             tool_error = True
+                    # On cancellation ``result`` is already the tombstone
+                    # "[Cancelled by user]" set above; ``result_obj`` is a
+                    # sentinel (never awaited) and must stay untouched.
+                    else:
+                        result_obj = None
                 else:
                     # Wrap execution in a cancel-aware wait so the user's
                     # Stop button takes effect immediately, even if the
@@ -913,9 +834,7 @@ class PhaseExecuteMixin:
                         _chunks.append(chunk)
 
                     _emitter_token = set_progress_emitter(_on_tool_progress)
-                    exec_task = asyncio.create_task(
-                        self._run_capability(p, turn_key=_turn_key)
-                    )
+                    exec_task = asyncio.create_task(self._run_capability(p, turn_key=_turn_key))
                     cancel_task = asyncio.create_task(self._cancel_event.wait())
                     self._tool_stop_event.clear()
                     stop_task = asyncio.create_task(self._tool_stop_event.wait())
@@ -991,18 +910,20 @@ class PhaseExecuteMixin:
                     if state.succeeded:
                         result = state.raw_result if state.raw_result is not None else state.final_result
                         if isinstance(result, dict):
-                            sub_agent_messages = result.get("messages")
-                            result = str(result.get("content", ""))
-                        elif not isinstance(result, str):
-                            result = str(result)
+                            result, sub_agent_messages, _sub_sid, _sub_refs, failed, _err = unpack_tool_result(result)
+                            if failed:
+                                tool_error = True
+                        else:
+                            result = unpack_tool_result(result)[0]
                         result = self.safety.validate_tool_output(p["name"], result)
                         if state.recovery_history:
                             _recovery_correction = RecoveryEngine.infer_correction(state)
                     else:
                         result = state.final_result
                         if isinstance(result, dict):
-                            sub_agent_messages = result.get("messages")
-                            result = str(result.get("content", ""))
+                            result, sub_agent_messages, _sub_sid, _sub_refs, _failed, _err = unpack_tool_result(result)
+                        else:
+                            result = "" if result is None else str(result)
                         tool_error = True
 
                 extra = await self.hook_system.emit_post_tool(p["name"], p["args"], result)
@@ -1047,7 +968,8 @@ class PhaseExecuteMixin:
 
             tool_latency = (time.time() - tool_start) * 1000
             self._audit_builtin_call(
-                p, ok=not tool_error,
+                p,
+                ok=not tool_error,
                 error=result if tool_error else "",
                 latency_ms=tool_latency,
             )

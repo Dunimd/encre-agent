@@ -845,6 +845,20 @@ def build_native(env: dict[str, str]) -> None:
             import time
             time.sleep(1)
     print(f"  [OK] native extension deployed: {src.name} -> harness/encre/_native{EXT}")
+    # Remove stale ABI-tagged copies (for example ``_native.cp314-win_amd64.pyd``
+    # left by an older ``build_ext``).  Python prefers those suffixes over the
+    # generic ``_native.pyd``/``.so``, so a leftover copy would silently shadow
+    # the freshly deployed extension.  Best-effort: a running process may hold
+    # one; report it instead of failing the build.
+    canonical = HARNESS_PKG / f"_native{EXT}"
+    for stale in HARNESS_PKG.glob("_native.*"):
+        if stale == canonical or stale.suffix in (".pyi", ".py", ".json"):
+            continue
+        if stale.name.startswith("_native."):
+            try:
+                stale.unlink()
+            except OSError as exc:
+                print(f"  [WARN] could not remove stale native copy {stale.name}: {exc}")
     # ``_native`` belongs solely to ``encre`` (encre-harness).  The product is
     # a separate top-level package (``encre_agent``), so no core path can
     # shadow ``encre._native`` at runtime.

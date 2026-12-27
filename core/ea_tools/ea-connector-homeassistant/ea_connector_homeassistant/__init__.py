@@ -56,11 +56,12 @@ Sub-modules re-exported here:
 
 * ``adapter`` -- the adapter: WebSocket handshake/subscribe, reconnect
   backoff ladder, event filtering and prose rendering, REST send,
-  standalone ``notify.notify`` delivery hook, and the config probes.
+  standalone persistent-notification delivery hook, and the config probes.
 
-Configuration: set ``HASS_TOKEN`` (long-lived access token) and optionally
-``HASS_URL`` in the environment, or place ``token`` / ``url`` under the
-``homeassistant`` platform section of ``config.yaml``.
+Configuration: connector UI fields (``server_url``, ``access_token``) in
+``PlatformConfig.extra`` take precedence, followed by ``url`` / ``token``
+under the ``homeassistant`` platform section of ``config.yaml`` and the
+``HASS_URL`` / ``HASS_TOKEN`` environment variables.
 
 Public API:
     :class:`HomeAssistantAdapter`, :func:`check_ha_requirements`,

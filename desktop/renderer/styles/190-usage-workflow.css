@@ -319,49 +319,6 @@
 
 /* ── Workflow Progress Card ─────────────────────────────────────── */
 
-.workflow-card {
-  width: 98%;
-  margin: 4px auto;
-  padding: 8px 10px;
-  background: var(--bg-tertiary);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-light, rgba(128, 128, 128, 0.15));
-}
-
-.workflow-card-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-
-.workflow-card-icon {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
-
-.workflow-card-goal {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-primary);
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.workflow-card-badge {
-  font-size: 9.5px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: var(--radius-md);
-  flex-shrink: 0;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
 .workflow-progress-bar {
   width: 100%;
   height: 3px;
@@ -405,40 +362,79 @@
   to   { transform: scaleX(1); }
 }
 
-.workflow-progress-text {
+/* Breadcrumb-page workflow / team interface. Reuses the automation-history
+   list language (history-date-title / history-timeline-item) so it stays flat
+   and visually identical to that view; only the page gutter lives here. */
+.orchestration-view {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 24px 24px 28px;
+}
+
+.orchestration-panel-root {
+  width: 100%;
+  min-height: 100%;
+}
+
+.orchestration-clickable-row {
+  cursor: pointer;
+}
+
+.orchestration-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 16px 16px 0;
+  padding: 4px 8px 4px 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.orchestration-back:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.orchestration-back .lucide {
+  width: 14px;
+  height: 14px;
+}
+
+.orchestration-detail-body {
+  margin: 8px 10px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.orchestration-detail-error {
+  padding-top: 16px;
+}
+
+.orchestration-detail-error .si-empty-sub,
+.orchestration-detail-error .empty-center {
+  max-width: 100%;
+  word-break: break-word;
+}
+
+.orchestration-task-id {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--text-muted);
-  margin-bottom: 4px;
-}
-
-.workflow-task-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.wf-task {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 1px 0;
-}
-
-.wf-task-name {
-  font-size: 11.5px;
-  color: var(--text-secondary);
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wf-task-status {
-  font-size: 9.5px;
-  color: var(--text-muted);
-  flex-shrink: 0;
-  text-transform: capitalize;
 }
 
 /* ── References Panel ────────────────────────────────── */

@@ -29,7 +29,7 @@
  * helpers used across the renderer.
  */
 
-import { getState, subscribe, showToast, addUserMessage, addAttachments, startAssistantMessage, setSessionState, removeBranchMessages, restoreInputModeChip, truncateToUserMessage, setSubAgentView, pushSubAgentBreadcrumb, popSubAgentBreadcrumb, clearSubAgentBreadcrumb, resetToSubAgentBreadcrumbIndex, rememberRollbackEditTarget, isEnabled, toolCallMatchesId } from "../core/state.js";
+import { getState, subscribe, showToast, addUserMessage, addAttachments, startAssistantMessage, setSessionState, removeBranchMessages, restoreInputModeChip, truncateToUserMessage, setSubAgentView, pushSubAgentBreadcrumb, popSubAgentBreadcrumb, clearSubAgentBreadcrumb, resetToSubAgentBreadcrumbIndex, rememberRollbackEditTarget, isEnabled, toolCallMatchesId, rootScrollKey, subScrollKey } from "../core/state.js";
 import { send } from "../core/ws.js";
 import { setRequestedSessionId } from "../core/stream.js";
 import type { Message, ToolCallState, BranchMeta, AttachmentMeta } from "../core/types.js";
@@ -40,18 +40,18 @@ import { EALoader } from "../features/ealoader.js";
 import { MediaViewer } from "./media-viewer.js";
 import { renderMarkdown, escapeHtml } from "./chat_markdown.js";
 import { smoothScrollBehavior } from "../core/motion.js";
-import { getToolSummary, getToolInlineSummary, getToolBodyText, getAgentName, formatAgentLabel, createLucideIcons, saveVideoPlayback, restoreVideoPlayback, flashCopyButton } from "./chat_tool_display.js";
-import { buildTimeline, buildRenderKey, buildSubAgentTimeline, selectSubAgentTaskMessages, pickRandomQuote, _fmtTokens, fmtSize } from "./timeline.js";
+import { getToolSummary, getToolInlineSummary, getToolBodyText, getAgentName, formatAgentLabel, subAgentCrumbName, createLucideIcons, saveVideoPlayback, restoreVideoPlayback, flashCopyButton, isOrchestrationToolCall } from "./chat_tool_display.js";
+import { buildTimeline, buildRenderKey, buildSubAgentTimeline, pickRandomQuote, _fmtTokens, fmtSize } from "./timeline.js";
 import { reportUiFault } from "../core/ui_boundary.js";
 import { TOOL_META_UPDATED } from "../core/plugin_events.js";
 import { runRenderPhase } from "../core/render_scheduler.js";
 import type { TimelineItem, StatusQuote } from "./timeline.js";
 import { normalizeToolTimelineMode } from "./timeline.js";
 import { ChatScrollIndicator } from "./chat_scroll_indicator.js";
-import { renderSpecCardImpl, renderReviewCardImpl, renderWorkflowCardImpl } from "./chat_review_cards.js";
-import { renderItemHTMLImpl, renderAIHeaderImpl, renderModeCardImpl, firmianaReplyActionImpl, renderUserItemImpl, renderThinkingStripImpl, renderToolCallImpl, renderToolTimelineImpl, renderQuestionCardImpl, renderInfoCardImpl, renderFileCardImpl, renderTerminalCardImpl, renderExpandableStripImpl, renderToolItemSimpleImpl, renderAgentImpl, _agentTaskDividersImpl, renderAssistantTextImpl, renderErrorCardImpl, renderWarningCardImpl, renderBranchSwitcherImpl, renderCompactStartingCardImpl, renderCompactCardImpl, renderCompactNoticeImpl, renderModelSwitchNoticeImpl, renderRetryNoticeImpl, renderSystemMessageImpl } from "./chat_item_render.js";
-import { handleDelegateClickImpl, toggleItemImpl, performRetryImpl, autoScrollImpl, toggleWelcomeImpl, scrollToBottomImpl, scrollToBottomAfterMediaImpl, syncScrollButtonImpl, resetScrollButtonImpl, mountStatusBarImpl, syncStatusBarPositionImpl, startStatusBarFollowImpl, _updateStatusBarImpl } from "./chat_actions.js";
-import { requestRenderImpl, renderForceImpl, renderImpl, renderSubAgentIntoImpl, computeExpandedImpl, activeThinkingIdImpl, applyAutoExpandImpl, buildTimelineHTMLImpl, fullRenderParallelImpl, fullRenderImpl, incrementalTextUpdateImpl, appendTimelineTailImpl, patchToolItemImpl, refreshToolCardsImpl, noteBodyScroll, buildDelegatedPromptBubbleImpl } from "./chat_render_engine.js";
+import { renderSpecCardImpl, renderReviewCardImpl } from "./chat_review_cards.js";
+import { renderItemHTMLImpl, renderAIHeaderImpl, renderModeCardImpl, firmianaReplyActionImpl, renderUserItemImpl, renderThinkingStripImpl, renderToolCallImpl, renderToolTimelineImpl, renderQuestionCardImpl, renderInfoCardImpl, renderPeerCardImpl, renderFileCardImpl, renderTerminalCardImpl, renderExpandableStripImpl, renderToolItemSimpleImpl, renderAgentImpl, _agentTaskDividersImpl, renderAssistantTextImpl, renderErrorCardImpl, renderWarningCardImpl, renderBranchSwitcherImpl, renderCompactStartingCardImpl, renderCompactCardImpl, renderCompactNoticeImpl, renderModelSwitchNoticeImpl, renderRetryNoticeImpl, renderSystemMessageImpl } from "./chat_item_render.js";
+import { handleDelegateClickImpl, toggleItemImpl, performRetryImpl, autoScrollImpl, toggleWelcomeImpl, scrollToBottomImpl, scrollToBottomAfterMediaImpl, syncScrollButtonImpl, resetScrollButtonImpl, mountStatusBarImpl, syncStatusBarPositionImpl, startStatusBarFollowImpl, _updateStatusBarImpl, rememberViewScrollImpl, restoreViewScrollImpl } from "./chat_actions.js";
+import { requestRenderImpl, renderForceImpl, renderImpl, renderSubAgentIntoImpl, computeExpandedImpl, activeThinkingIdImpl, applyAutoExpandImpl, buildTimelineHTMLImpl, fullRenderImpl, incrementalTextUpdateImpl, appendTimelineTailImpl, patchToolItemImpl, refreshToolCardsImpl, noteBodyScroll, buildDelegatedPromptBubbleImpl } from "./chat_render_engine.js";
 
 export { renderMarkdown } from "./chat_markdown.js";
 export { formatAgentLabel, getAgentName } from "./chat_tool_display.js";
@@ -71,6 +71,15 @@ export class Chat {
    *  bottom. The streaming follow obeys this flag, never `userScrolledUp`
    *  (which scroll-clamp noise can poison). */
   public userScrolledAway = false;
+  /** Per-view scroll offsets so returning from a sub-agent lands back where
+   *  the parent was left, instead of pinning to the bottom. */
+  private _viewScrollTops = new Map<string, number>();
+  private _pendingScrollRestore: { key: string; top: number } | null = null;
+  /** Generation of the active scroll-pin loop; bumped to cancel stale pins. */
+  private _pinToken = 0;
+  /** Timestamp of the last upward wheel/touch intent (guards near-bottom re-arm). */
+  private _lastWheelUpAt = 0;
+  private _lastRenderedViewKey = "";
   private renderedKey = "";
   /** Set on a session switch, cleared by the first render that either paints
    *  the new session's transcript or confirms it is empty. Distinguishes
@@ -194,13 +203,40 @@ export class Chat {
     // ONLY set by real pointer/wheel input on the container, and only while
     // the user is actually away from the bottom; reaching the bottom again
     // (by hand or by the follow) clears it.
-    this.container.addEventListener("wheel", () => {
+    this.container.addEventListener("wheel", (e) => {
       const c = this.container;
-      this.userScrolledAway = c.scrollHeight - c.scrollTop - c.clientHeight > 120;
+      const canScroll = c.scrollHeight - c.clientHeight > 8;
+      // Mark the intent from the wheel DIRECTION at the moment the gesture
+      // arrives. Sampling only the pre-scroll distance lost the gesture: at
+      // the bottom the old distance was 0, so a scroll-up under 120px left the
+      // streaming follow armed and the next frame yanked the view back down.
+      if (e.deltaY < 0 && canScroll) {
+        this.userScrolledAway = true;
+        this.userScrolledUp = true;
+        this._lastWheelUpAt = performance.now();
+        // Cancel any in-flight pin loop (forced settle, media follow) so it
+        // cannot pull the viewport back down under the gesture.
+        this._pinToken = (this._pinToken || 0) + 1;
+      } else if (e.deltaY > 0) {
+        this._lastWheelUpAt = 0;
+        if (!canScroll) this.userScrolledAway = false;
+      }
     }, { passive: true });
-    this.container.addEventListener("touchstart", () => {
+    let touchY = 0;
+    this.container.addEventListener("touchstart", (e) => {
+      touchY = e.touches[0]?.clientY ?? 0;
+    }, { passive: true });
+    this.container.addEventListener("touchmove", (e) => {
       const c = this.container;
-      this.userScrolledAway = c.scrollHeight - c.scrollTop - c.clientHeight > 120;
+      const y = e.touches[0]?.clientY ?? touchY;
+      // Finger moving down drags the content down (scrolls toward history).
+      if (y > touchY && c.scrollHeight - c.clientHeight > 8) {
+        this.userScrolledAway = true;
+        this.userScrolledUp = true;
+        this._lastWheelUpAt = performance.now();
+        this._pinToken = (this._pinToken || 0) + 1;
+      }
+      touchY = y;
     }, { passive: true });
 
     // Scroll-to-bottom floating button
@@ -253,22 +289,34 @@ export class Chat {
       for (const msg of st.messages) {
         for (const tc of msg.toolCalls) {
           if (toolCallMatchesId(tc, toolCallId)) {
+            // Workflow / team runs are viewed in the right-hand sidebar, never
+            // as a breadcrumb sub-agent page and never as a main-session swap.
+            if (isOrchestrationToolCall(tc)) {
+              w.__openOrchestrationSidebar?.(tc.id);
+              return;
+            }
             // Explicit user navigation INTO a sub-agent re-enables auto-open.
             w.__subAgentAutoOpenDismissed = false;
             // The parent tool call id is the currently-active sub-agent
             // view's tc id (when navigating from inside another sub-agent)
             // or null when navigating from the root main session.
             const parentToolCallId = st.subAgentView ? st.subAgentView.id : null;
-            // Record current session as parent in the breadcrumb stack
+            // Record current session as parent in the breadcrumb stack. A
+            // multi-task agent call always focuses one task; the shared label
+            // helper keeps the crumb text identical across every open path.
             const agentName = getAgentName(tc);
             const taskDividers = this._agentTaskDividers(tc);
-            const selectedTask = taskIndex === undefined
-              ? undefined
-              : taskDividers.find((task) => task.index === taskIndex);
-            const taskName = selectedTask
-              ? selectedTask.name
-              : "";
-            const crumbName = taskName ? `${agentName} · ${taskName}` : agentName;
+            const resolvedTaskIndex = taskIndex !== undefined
+              ? taskIndex
+              : (taskDividers.length > 1 ? taskDividers[0].index : undefined);
+            const crumbName = subAgentCrumbName(tc, resolvedTaskIndex);
+            const crumb = {
+              sessionId: st.sessionId,
+              name: crumbName,
+              toolCallId,
+              parentToolCallId,
+              taskIndex: resolvedTaskIndex,
+            };
             // If the user already has a deeper view open and clicks
             // an ancestor's card, truncate the stack back to that level
             // so the breadcrumb reflects their actual navigation, not
@@ -278,22 +326,21 @@ export class Chat {
             );
             if (existingIdx >= 0) {
               resetToSubAgentBreadcrumbIndex(existingIdx);
-            } else {
-              pushSubAgentBreadcrumb({
-                sessionId: st.sessionId,
-                name: crumbName,
-                toolCallId,
-                parentToolCallId,
-              });
             }
+            // Remember where the user was in the view they are leaving so the
+            // breadcrumb / back action can return them to the same spot.
+            rememberViewScrollImpl.call(this);
+            this._pendingScrollRestore = null;
+            // Dedupe-replace (or append) with the fresh task selection so
+            // breadcrumb navigation restores the exact task, not the first.
+            pushSubAgentBreadcrumb(crumb);
             if (tc.subAgentMessages && tc.subAgentMessages.length > 0) {
-              // Viewing a single parallel task keeps the parent tool-call
-              // identity but narrows the transcript to that task.
-              const viewTc: ToolCallState = { ...tc, taskIndex };
+              const viewTc: ToolCallState = { ...tc, taskIndex: resolvedTaskIndex };
               // Inline sub-agents use the tool-call snapshot, not a resumed
               // session. Clear any stale session-backed flag so the fallback
               // path does not accidentally render the parent session messages.
               w.__activeSubAgentSessionId = undefined;
+              w.__pendingSubAgentBreadcrumb = undefined;
               setSubAgentView(viewTc);
               this.render();
             } else if (tc.subAgentSessionId) {
@@ -302,14 +349,17 @@ export class Chat {
               // Keep the originating tool-call identity until that reply
               // arrives so the renderer can re-enter the sub-agent view.
               w.__pendingSubAgentView = {
-                toolCall: tc,
+                toolCall: { ...tc, taskIndex: resolvedTaskIndex },
                 sessionId: tc.subAgentSessionId,
                 requestId,
               };
+              w.__pendingSubAgentBreadcrumb = undefined;
               setRequestedSessionId(tc.subAgentSessionId, requestId);
               send({ type: "resume", session_id: tc.subAgentSessionId, request_id: requestId });
             } else {
-              setSubAgentView(tc);
+              w.__activeSubAgentSessionId = undefined;
+              w.__pendingSubAgentBreadcrumb = undefined;
+              setSubAgentView({ ...tc, taskIndex: resolvedTaskIndex });
               this.render();
             }
             return;
@@ -318,18 +368,25 @@ export class Chat {
       }
     };
     w.__closeSubAgentView = () => {
+      const st = getState();
+      // Capture the sub-agent's own position before its DOM is torn down.
+      rememberViewScrollImpl.call(this);
       const crumb = popSubAgentBreadcrumb();
       w.__pendingSubAgentView = undefined;
+      w.__pendingSubAgentBreadcrumb = undefined;
       w.__activeSubAgentSessionId = undefined;
-      // Stepping back from a sub-agent must land on the parent's latest turn
-      // (the agent card itself). The userScrolledUp flag is stale here: it
-      // carries whatever the sub-agent transcript's scrolling left it at,
-      // which made the preserved-offset branch position the parent view a
-      // few hundred pixels ABOVE the bottom. Force-pin the next render.
-      this._forcePinNextRender = true;
+      // Returning to a parent lands on the exact viewport the user left, not
+      // the bottom: restore that view's saved offset on its next render.
+      const rest = getState().subAgentBreadcrumb;
+      const targetSid = crumb?.sessionId ?? st.sessionId;
+      const targetKey = rest.length
+        ? subScrollKey(targetSid, rest[rest.length - 1].toolCallId)
+        : rootScrollKey(targetSid);
+      restoreViewScrollImpl.call(this, targetKey);
+      this._forcePinNextRender = false;
       // User deliberately stepped back toward the main agent: stop
       // auto-opening freshly spawned sub-agents for the rest of this run.
-      if (!crumb) w.__subAgentAutoOpenDismissed = true;
+      if (rest.length === 0) w.__subAgentAutoOpenDismissed = true;
       setSubAgentView(null);
       if (crumb) {
         const requestId = crypto.randomUUID();
@@ -337,6 +394,7 @@ export class Chat {
         send({ type: "resume", session_id: crumb.sessionId, request_id: requestId });
       } else {
         this.renderedKey = "";
+        this._lastRenderedViewKey = "";
         this.ml.innerHTML = "";
         // Forced paint through the unified scheduler's immediate mode.
         this.renderForce();
@@ -344,13 +402,17 @@ export class Chat {
     };
     w.__goToRootView = () => {
       const st = getState();
+      // Capture the current view's offset before leaving it.
+      rememberViewScrollImpl.call(this);
       // Leaving every sub-agent level: drop the session-backed marker so the
       // parent view is never mistaken for a sub-agent snapshot.
       w.__activeSubAgentSessionId = undefined;
       w.__pendingSubAgentView = undefined;
-      // Same stale-scroll fix as __closeSubAgentView: the root view must
-      // land on its latest turn, not on the sub-agent's leftover offset.
-      this._forcePinNextRender = true;
+      w.__pendingSubAgentBreadcrumb = undefined;
+      // Root view returns to the position the user left, not the bottom.
+      const rootSid = st.subAgentBreadcrumb[0]?.sessionId ?? st.sessionId;
+      restoreViewScrollImpl.call(this, rootScrollKey(rootSid));
+      this._forcePinNextRender = false;
       // User explicitly returned to the main agent: suppress auto-open of
       // subsequently spawned sub-agents until they opt back in or a new turn.
       w.__subAgentAutoOpenDismissed = true;
@@ -368,38 +430,55 @@ export class Chat {
         send({ type: "resume", session_id: rootSessionId, request_id: requestId });
       }
       this.renderedKey = "";
+      this._lastRenderedViewKey = "";
       this.ml.innerHTML = "";
       this.render();
     };
     w.__navigateToBreadcrumb = (index: number) => {
       const st = getState();
+      rememberViewScrollImpl.call(this);
       const target = resetToSubAgentBreadcrumbIndex(index);
       if (!target) return;
-      // Navigate to the sub-agent identified by this breadcrumb entry's
-      // toolCallId.  toolCallId is the id of the agent tool call that
-      // spawned this sub-agent — the same id used when clicking the
-      // agent card (__openSubAgentView).  It is matched against
-      // `toolCallMatchesId` below, not against the *parent* entry's id,
-      // so a breadcrumb click lands on the right view.
-      const stNow = getState();
-      for (const msg of stNow.messages) {
-        for (const tc of msg.toolCalls) {
-          if (toolCallMatchesId(tc, target.toolCallId)) {
-            // Breadcrumb navigation always stays inside the parent session
-            // and reopens the inline sub-agent view. Resuming the sub-agent
-            // session itself would break the breadcrumb stack.
-            setSubAgentView(tc);
-            this.render();
-            return;
+      restoreViewScrollImpl.call(this, subScrollKey(target.sessionId, target.toolCallId));
+      this._forcePinNextRender = false;
+      w.__subAgentAutoOpenDismissed = false;
+      const reopen = (toolCall: ToolCallState): boolean => {
+        w.__activeSubAgentSessionId = undefined;
+        w.__pendingSubAgentView = undefined;
+        w.__pendingSubAgentBreadcrumb = undefined;
+        setSubAgentView({ ...toolCall, taskIndex: target.taskIndex });
+        this.render();
+        return true;
+      };
+      // Same-session inline view (or a resumed session that already holds the
+      // agent tool call): reopen the exact task instead of flattening a
+      // multi-task run back into one serial transcript.
+      if (st.sessionId === target.sessionId) {
+        for (const msg of st.messages) {
+          for (const tc of msg.toolCalls) {
+            if (toolCallMatchesId(tc, target.toolCallId)) {
+              reopen(tc);
+              return;
+            }
           }
         }
       }
-      // Fallback: tool call not found — clear the sub-agent view
-      // and resume the breadcrumb's stored session.
+      // The parent session is not loaded (we are inside a session-backed
+      // sub-agent). Resume it, then reopen the stored tool call/task once
+      // session_ready has loaded its transcript.
+      if (target.sessionId) {
+        const requestId = crypto.randomUUID();
+        w.__pendingSubAgentBreadcrumb = {
+          sessionId: target.sessionId,
+          toolCallId: target.toolCallId,
+          taskIndex: target.taskIndex,
+        };
+        setRequestedSessionId(target.sessionId, requestId);
+        send({ type: "resume", session_id: target.sessionId, request_id: requestId });
+        return;
+      }
+      // Fallback: tool call not found — clear the sub-agent view.
       setSubAgentView(null);
-      const requestId = crypto.randomUUID();
-      setRequestedSessionId(target.sessionId, requestId);
-      send({ type: "resume", session_id: target.sessionId, request_id: requestId });
     };
     // Mark a question card as answered: disable every control so the user
     // gets instant feedback before the backend's tool_result collapses the
@@ -753,8 +832,7 @@ export class Chat {
   private _parallelRenderTimer: number | null = null;
   private _pendingParallelRender = false;
   /** True while building marker-pipeline HTML for a sub-agent transcript
-   *  (normal-chat sub-agent view, parallel tiles, or the automation detail
-   *  panel).  renderUserItem reads this so user bubbles render their full
+   *  (normal-chat sub-agent view or the automation detail panel).  renderUserItem reads this so user bubbles render their full
    *  content and hide rollback/delete actions even when the global
    *  `getState().subAgentView` is not set (the automation detail never sets
    *  it, because the automation panel is an independent view). */
@@ -988,23 +1066,6 @@ export class Chat {
     return buildTimelineHTMLImpl.call(this, timeline, allMsgs, treatAsSubAgent);
   }
 
-  /**
-   * Render a parallel sub-agent run: one ``agent`` tool that executed several
-   * tasks concurrently. The transcript is a flat list delimited by structured
-   * ``task_divider`` markers (``mode === "task_divider"``); we split it back
-   * into per-task groups and tile them into split regions -- like a window
-   * snap layout -- so "one agent, many jobs" reads as distinct panes:
-   *   1 task  -> fills the whole tape
-   *   2 tasks -> left / right
-   *   3 tasks -> one across the top, two side-by-side below
-   *   4 tasks -> 2x2 grid
-   * Regions are separated by faint dashed lines (CSS). At most 4 tiles are
-   * drawn -- more would deform and can't be laid out cleanly.
-   */
-  private fullRenderParallel(subMsgs: Message[], isStreaming: boolean): void {
-    fullRenderParallelImpl.call(this, subMsgs, isStreaming);
-  }
-
   private fullRender(timeline: TimelineItem[], allMsgs?: Message[]): void {
     fullRenderImpl.call(this, timeline, allMsgs);
   }
@@ -1051,6 +1112,10 @@ export class Chat {
 
   private renderInfoCard(tc: ToolCallState, itemId: string): string {
     return renderInfoCardImpl.call(this, tc, itemId);
+  }
+
+  private renderPeerCard(tc: ToolCallState, itemId: string): string {
+    return renderPeerCardImpl.call(this, tc, itemId);
   }
 
   private renderFileCard(tc: ToolCallState): string {
@@ -1138,10 +1203,6 @@ export class Chat {
 
   private renderReviewCard(item: Extract<TimelineItem, { kind: "review_card" }>): string {
     return renderReviewCardImpl(this, item);
-  }
-
-  private renderWorkflowCard(_item: Extract<TimelineItem, { kind: "workflow" }>): string {
-    return renderWorkflowCardImpl(this, _item);
   }
 
   private handleDelegateClick(e: MouseEvent): void {

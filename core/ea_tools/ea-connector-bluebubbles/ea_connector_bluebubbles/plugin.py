@@ -35,12 +35,21 @@ the caller to know about the internal ``_BlueBubblesConnectorPlugin`` class.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .adapter import (
     MAX_TEXT_LENGTH,
     BlueBubblesAdapter,
     check_bluebubbles_requirements,
+    validate_config,
 )
 
 #: Adapter spec bridged into the platform registry at activation.  Carries
@@ -54,7 +63,8 @@ BLUEBUBBLES_ADAPTER_SPEC = GatewayAdapterSpec(
     platform=Platform.BLUEBUBBLES,
     adapter_factory=lambda cfg: BlueBubblesAdapter(cfg),
     check_fn=check_bluebubbles_requirements,
-    required_env=["BLUEBUBBLES_URL", "BLUEBUBBLES_PASSWORD"],
+    validate_config=validate_config,
+    required_env=["BLUEBUBBLES_SERVER_URL", "BLUEBUBBLES_PASSWORD"],
     max_message_length=MAX_TEXT_LENGTH,
     plugin_name="ea-connector-bluebubbles",
     ui={
@@ -62,25 +72,6 @@ BLUEBUBBLES_ADAPTER_SPEC = GatewayAdapterSpec(
         "desc": "Connect to a BlueBubbles server to send and receive iMessage",
         "docs": "https://bluebubbles.app/",
         "qr": False,
-        # The REAL first-connect scope of this adapter, shown verbatim by the
-        # unified authorization preview: it talks to the BlueBubbles server
-        # (messages in and out) and persists the server credentials locally.
-        # labelKey/descKey resolve through the renderer locales so the copy
-        # ships translated in every language without plugin-side tables.
-        "auth": {
-            "permissions": [
-                {
-                    "icon": "message-circle",
-                    "labelKey": "connector.permMsg",
-                    "descKey": "connector.permMsgDesc",
-                },
-                {
-                    "icon": "key-round",
-                    "labelKey": "connector.permCfg",
-                    "descKey": "connector.permCfgDesc",
-                },
-            ],
-        },
         "fields": [
             {
                 "key": "server_url",
@@ -89,10 +80,10 @@ BLUEBUBBLES_ADAPTER_SPEC = GatewayAdapterSpec(
                 "placeholderKey": "placeholderServerUrl",
             },
             {
-                "key": "api_key",
-                "labelKey": "fieldApiKey",
+                "key": "password",
+                "labelKey": "fieldPassword",
                 "type": "password",
-                "placeholderKey": "placeholderApiKey",
+                "placeholderKey": "placeholderPassword",
             },
         ],
     },
@@ -123,8 +114,8 @@ class _BlueBubblesConnectorPlugin(EncrePlugin):
 
     * A ``manifest`` (class-level ``PluginManifest``) that describes the
       plugin's identity, capabilities, dependency graph, and safety
-      classification, including the ``provides_gateways`` declaration and
-      the ``gateways:register`` permission the S8 surface gates on.
+      classification, including the ``provides_connectors`` declaration and
+      the ``connectors:register`` permission the S8 surface gates on.
     * An ``on_activate`` hook that registers
       :data:`BLUEBUBBLES_ADAPTER_SPEC` so the gateway runner bridges it
       into the platform registry.
@@ -144,9 +135,10 @@ class _BlueBubblesConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["bluebubbles"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "bluebubbles")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"network_listen": ["*"], "network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

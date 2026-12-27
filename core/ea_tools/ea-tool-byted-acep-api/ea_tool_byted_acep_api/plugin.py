@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# You may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
+from encre.pluginapi import SkillPlugin
+
+
+def create_plugin() -> SkillPlugin:
+    """Build the byted-acep-api tool plugin for registration.
+
+    The plugin loader invokes this factory at activation time to obtain the
+    plugin instance. Wrapping construction in a factory keeps imports free of
+    side effects and gives the loader a single stable entry point independent
+    of the internal class layout.
+
+    Returns:
+        A fully configured ``_SkillPlugin`` instance ready to be registered
+        with the Encre Agent plugin system.
+    """
+    return _SkillPlugin()
+
+
+class _SkillPlugin(SkillPlugin):
+    """SkillPlugin registration for ea-tool-byted-acep-api."""
+
+    name = 'ea-tool-byted-acep-api'
+    display_name = 'Byted Acep API'
+    category = 'dev'

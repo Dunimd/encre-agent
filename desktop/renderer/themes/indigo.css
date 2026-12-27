@@ -5,7 +5,7 @@
  * The Encre project belongs to the Dunimd Team.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
+ * You may not use this file except in compliance with the License.
  *
  *     http://www.apache.org/licenses/LICENSE-2.0
  *
@@ -19,94 +19,100 @@
  * Non-compliance may result in service termination or legal liability.
  */
 
-/* Theme skin "indigo" (靛青) — cool indigo light: the whole surface ramp
- * carries real blue-slate pigment (Qoder-style tinted paper), text ink is
- * indigo-black in the same hue, and the accent is Apple's system indigo.
- * Dark mode stays on the neutral charcoal ladder (only a whisper of slate)
- * with Linear's brand indigo as accent. One file per skin; the mode
- * ("light" / "dark") stays on [data-theme], the skin on [data-skin]. */
+/* Theme skin "indigo" (潮汐 / Tide) — seawater from shallows to depth: cool
+ * sea-salt chassis, deep-sea ink controls and text, and a muted blue accent
+ * blended only between neighbouring sea tones. The content paper itself is a
+ * global white / #0e0e0e invariant owned by tokens.css and never set here;
+ * the skin styles the chassis, controls, text, status tones and glass. One
+ * file per skin; the mode ("light" / "dark") stays on [data-theme], the skin
+ * on [data-skin]. */
 
-/* ═══ 靛青 · 浅（冷蓝灰纸面 / 蓝墨 / 靛蓝）═══ */
+/* ═══ 潮汐 · 浅（海盐白 / 海水蓝）═══ */
 html[data-skin="indigo"]:not([data-theme="dark"]) {
-  --paper-primary: #ffffff;
-  --surface-chassis: #e6e8f0;
-  --surface-secondary: #f2f3f8;
+  --surface-chassis: #f1f4f6;
+  --surface-secondary: #f6f9fb;
   --surface-input: #ffffff;
-  --surface-tertiary: #d9dbe7;
-  --text-primary: #1d2130;
-  --text-secondary: #5d6375;
-  --text-tertiary: #7a8093;
-  --text-muted: #878da0;
-  --tool-text: #3f4557;
-  --accent: #5856d6;
-  --accent-hover: #4544bd;
-  --accent-light: rgba(88, 86, 214, 0.12);
-  --accent-contrast: #ffffff;
-  --success: #208368;
-  --error: #ce2c31;
-  --warning: #ab6400;
-  --info-accent: #3a5bc7;
-  --focus-ring-accent: rgba(88, 86, 214, 0.55);
-  --focus-ring-halo-accent: rgba(88, 86, 214, 0.22);
+  --surface-tertiary: #e9eff3;
+  --text-primary: #122736;
+  --text-secondary: #48606e;
+  --text-tertiary: #566d7c;
+  --text-muted: #788c99;
+  --tool-text: #48606e;
+  --accent: #3b6478;
+  --accent-from: #3e6679;
+  --accent-to: #386074;
+  --accent-hover: #33596c;
+  --accent-light: rgba(59, 100, 120, 0.11);
+  --accent-contrast: #f5fbfd;
+  --success: #42715c;
+  --error: #9f4b44;
+  --warning: #886330;
+  --info-accent: #3b6478;
+  --focus-ring-accent: rgba(59, 100, 120, 0.55);
+  --focus-ring-halo-accent: rgba(59, 100, 120, 0.22);
   --page: var(--surface-chassis);
-  --border: #ccd0dd;
-  --border-light: #d9dce6;
-  --card-border: #ccd0dd;
+  --border: #d6e1e8;
+  --border-light: #e3ebf0;
+  --card-border: #dde6ec;
   --card-fill: rgba(255, 255, 255, 0.66);
-  --border-control: #c1c5d4;
-  --checkbox-border: #a9adc0;
-  --selection-bg: rgba(88, 86, 214, 0.16);
-  --seg-track: #dcdeea;
-  --seg-inactive-text: #5d6375;
-  --seg-hover-text: #1d2130;
-  --seg-active-text-color: #1d2130;
+  --border-control: #c5d2db;
+  --checkbox-border: #afbfc9;
+  --selection-bg: rgba(59, 100, 120, 0.15);
+  --seg-track: #e9eff3;
+  --seg-pill: #ffffff;
+  --seg-inactive-text: #48606e;
+  --seg-hover-text: #122736;
+  --seg-active-text-color: #122736;
   --elev-sm: 0 1px 2px hsl(220 15% 8% / 0.06), 0 1px 1px hsl(220 15% 8% / 0.04);
   --elev-md: 0 2px 4px hsl(220 15% 8% / 0.05), 0 8px 24px -8px hsl(220 15% 8% / 0.12);
   --elev-lg: 0 4px 8px hsl(220 15% 8% / 0.04), 0 20px 48px -16px hsl(220 15% 8% / 0.18);
   --elev-xl: 0 8px 16px hsl(220 15% 8% / 0.05), 0 32px 80px -24px hsl(220 15% 8% / 0.24);
-  /* ONE tint for every pane. Tiered densities were what made neighbouring
-     surfaces come out a different shade; the backdrop is blurred, so a single
-     value stays readable everywhere. */
-  --glass-tint: rgba(244, 245, 249, 0.45);
+  /* ONE tint for every pane: sea-salt light warmed by the blue accent, so
+     glass keeps a faint cool cast instead of collapsing into neutral grey. */
+  --glass-tint: rgba(249, 250, 251, 0.56);
 }
 
-/* ═══ 靛青 · 深（靛青调黑：色相干净的深蓝阶）═══ */
+/* ═══ 潮汐 · 深（深海炭黑 / 浅海蓝）═══ */
 html[data-skin="indigo"][data-theme="dark"] {
-  --paper-primary: #0e0e0e;
-  --surface-chassis: #17181b;
-  --surface-secondary: #1e1f23;
-  --surface-input: #1e1f23;
-  --surface-tertiary: #26272c;
-  --text-primary: #eeeeee;
-  --text-secondary: #b4b4b4;
-  --text-tertiary: #8a8a8a;
-  --text-muted: #6e6e6e;
-  --tool-text: #eeeeee;
-  --accent: #5e6ad2;
-  --accent-hover: #515dc2;
-  --accent-light: rgba(94, 106, 210, 0.15);
-  --accent-contrast: #ffffff;
-  --success: #6fbf9a;
-  --error: #e08c82;
-  --warning: #d9b36c;
-  --info-accent: #93a9d6;
-  --focus-ring-accent: rgba(94, 106, 210, 0.58);
-  --focus-ring-halo-accent: rgba(94, 106, 210, 0.23);
+  --surface-chassis: #131619;
+  --surface-secondary: #262d32;
+  --surface-input: #262d32;
+  --surface-tertiary: #30383e;
+  --text-primary: #ecf0f3;
+  --text-secondary: #b2bbc1;
+  --text-tertiary: #8b959c;
+  --text-muted: #717b82;
+  --tool-text: #ecf0f3;
+  --accent: #7fb1cb;
+  --accent-from: #87b6ce;
+  --accent-to: #76acc9;
+  --accent-hover: #8fbbd2;
+  --accent-light: rgba(127, 177, 203, 0.16);
+  --accent-contrast: #061b27;
+  --success: #84ab9b;
+  --error: #c7968e;
+  --warning: #c5a576;
+  --info-accent: #7fb1cb;
+  --focus-ring-accent: rgba(127, 177, 203, 0.55);
+  --focus-ring-halo-accent: rgba(127, 177, 203, 0.24);
   --page: var(--surface-chassis);
-  --border: #38393e;
-  --border-light: #303136;
-  --card-border: #38393e;
-  --card-fill: rgba(255, 255, 255, 0.035);
-  --border-control: #44454b;
-  --checkbox-border: #5b5c62;
-  --selection-bg: rgba(94, 106, 210, 0.20);
-  --seg-track: #242529;
-  --seg-inactive-text: #b4b4b4;
-  --seg-hover-text: #eeeeee;
-  --seg-active-text-color: #eeeeee;
+  --border: #323b41;
+  --border-light: #283036;
+  --card-border: #323b41;
+  --card-fill: rgba(255, 255, 255, 0.03);
+  --border-control: #404b53;
+  --checkbox-border: #54626b;
+  --selection-bg: rgba(127, 177, 203, 0.18);
+  --seg-track: #262d32;
+  --seg-pill: #323e46;
+  --seg-inactive-text: #b2bbc1;
+  --seg-hover-text: #ecf0f3;
+  --seg-active-text-color: #ecf0f3;
   --elev-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
   --elev-md: 0 2px 6px rgba(0, 0, 0, 0.35), 0 10px 28px -10px rgba(0, 0, 0, 0.55);
   --elev-lg: 0 4px 10px rgba(0, 0, 0, 0.35), 0 22px 52px -16px rgba(0, 0, 0, 0.65);
   --elev-xl: 0 10px 24px rgba(0, 0, 0, 0.40), 0 36px 88px -24px rgba(0, 0, 0, 0.75);
-  --glass-tint: rgba(23, 24, 27, 0.52);
+  /* Dark glass carries the sea accent as a faint tint, like light bleeding
+     through frosted glass, so it never settles into a dead grey slab. */
+  --glass-tint: rgba(49, 65, 75, 0.56);
 }

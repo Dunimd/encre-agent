@@ -141,6 +141,7 @@ _EXPORTS = {
     'create_question_request': 'encre.utils.types',
     'create_retry_notice': 'encre.utils.types',
     'create_review_data': 'encre.utils.types',
+    'create_sub_agent_task_divider': 'encre.utils.types',
     'create_subprocess_run': 'encre.sub_agent.worktree',
     'create_system_message': 'encre.utils.types',
     'create_text_delta': 'encre.utils.types',
@@ -154,9 +155,14 @@ _EXPORTS = {
     'delegate': 'encre.delegation',
     'get_execution_kernel': 'encre.dag.executor',
     'get_logger': 'encre.swarm.planner',
+    'get_parent_cache_context': 'encre.tools.runtime',
+    'get_sub_agent_depth': 'encre.tools.runtime',
+    'list_sub_agents': 'encre.tools.runtime',
     'makedirs': 'encre.sub_agent.worktree',
     'remove_dir': 'encre.sub_agent.worktree',
     'remove_tree': 'encre.sub_agent.worktree',
+    'spawn_background_sub_agent': 'encre.tools.runtime',
+    'submit_delegation': 'encre.tools.runtime',
     'temp_dir': 'encre.sub_agent.worktree',
 }
 __all__ = sorted(_EXPORTS)

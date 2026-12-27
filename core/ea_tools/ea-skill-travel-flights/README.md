@@ -8,12 +8,12 @@ A travel-research skill for air travel. It searches flights, compares fares acro
 
 ## How to use
 
-Trigger it when the user asks about flights, fares, or flight routes. Run the search workflow, compare options, and present the best choices with prices and connection details.
+Trigger it when the user asks about flights, fares, or flight routes. Run the search workflow with `web_search`, fetch the result pages with `web_fetch`, and render the comparison card with the `info` tool (`display: "base"`, self-contained HTML). Compare options and present the best choices with prices and connection details.
 
 ## Configuration
 
-None required; relies on the agent's web search and fetch tools.
+None required; relies on the agent's `web_search`, `web_fetch`, and `info` tools. Schedules and fares come from fetched pages — never fabricated.
 
 ## Requirements
 
-Bundled with Encre Agent; no extra setup.
+Bundled with Encre Agent; no extra setup, no CLI, no package install.

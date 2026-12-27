@@ -1,11 +1,10 @@
 ---
 name: travel-transit
 description: "Local transit and navigation guidance - city metro, buses, taxi/ride-hail, walking directions, real-time traffic."
-aliases:
 aliases: [transit, navigation, directions, metro]
+when_to_use: The user asks how to get between two points in a city by metro, bus, taxi, walking, or driving.
 argument_hint: "[transit request: from A to B, mode, city]"
 user_invocable: true
-hidden: true
 ---
 
 ## Local Transit Guidance
@@ -38,14 +37,15 @@ You are helping the user navigate within a city: **{{args}}**
 
 ### Search Workflow
 1. **Confirm the request** -> origin address/landmark, destination address/landmark, city, preferred mode (walk / transit / drive / cycle), departure time (or "now"). Ask if any are ambiguous - "the station" is not enough in a city with several.
-2. **Search the right map** -> International: `web_fetch` the Google Maps directions URL. China: `web_search` ` <> <> ` (Amap <origin> to <destination> transit) or construct an Amap/Baidu query. Use `web_search` when a direct URL is hard to build.
+2. **Search the right map** -> International: `web_fetch` the Google Maps directions URL. China: `web_search` `Amap <origin> to <destination> transit` or construct an Amap/Baidu query. Use `web_search` when a direct URL is hard to build.
 3. **Parse the route** -> for the chosen mode: total time, distance, step-by-step (walk to X station -> take line Y -> transfer at Z -> ...), fare, number of transfers, real-time disruption notes.
 4. **Offer 1-2 alternatives** -> transit often has a "fastest" and a "fewest transfers" option; surface both with the tradeoff.
 5. **Flag practical details** -> last train time, weekend schedule differences, accessibility (elevators), paid vs free transfer areas.
 
 ### Rendering
-- `info` tool `display: base` -> a route card: chosen mode + total time/distance/fare + numbered steps + a short note. For multi-mode comparison, a small table (mode / time / fare / transfers).
+- `info` tool with `display: "base"` and a self-contained HTML `content` (inline CSS, no external scripts or fetches) -> a route card: chosen mode + total time/distance/fare + numbered steps + a short note. For multi-mode comparison, a small table (mode / time / fare / transfers). Pass a short `title` for the card heading.
 - For a simple "how do I get from A to B", a compact step list card.
+- If no web tool result is available, say so and ask for the endpoints/mode — never invent routes, fares, or last-train times.
 
 ### Best Practices
 - Always state total time + fare + number of transfers for transit

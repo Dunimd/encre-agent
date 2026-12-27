@@ -8,12 +8,12 @@ A travel-research skill for getting around a city. It provides metro and bus rou
 
 ## How to use
 
-Trigger it when the user asks how to get between two points in a city. Run the search workflow, compare transit modes, and present the best route with realistic travel time.
+Trigger it when the user asks how to get between two points in a city. Run the search workflow with `web_search` + `web_fetch`, compare transit modes, and render the best route with the `info` tool (`display: "base"`, self-contained HTML) including realistic travel time and transfers.
 
 ## Configuration
 
-None required; relies on the agent's web search and fetch tools.
+None required; relies on the agent's `web_search`, `web_fetch`, and `info` tools. Routes, fares, and schedules come from fetched pages — never fabricated.
 
 ## Requirements
 
-Bundled with Encre Agent; no extra setup.
+Bundled with Encre Agent; no extra setup, no CLI, no package install.

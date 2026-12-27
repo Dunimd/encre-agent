@@ -90,7 +90,7 @@ class _MediaPlugin(EncrePlugin):
         # ffmpeg/ffprobe are spawned (downloaded from the ``ffmpeg_bins``
         # release on ``github.com`` when missing) and both read the input and
         # write the output path.
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={

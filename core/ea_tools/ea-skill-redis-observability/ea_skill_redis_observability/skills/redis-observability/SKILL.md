@@ -7,6 +7,8 @@ description: Redis observability guidance — which metrics to monitor (memory, 
 
 What to watch, what to run, and what to alert on. Covers the metrics every Redis deployment should monitor and the built-in commands for ad-hoc diagnosis.
 
+This is a guidance-only skill: it bundles no scripts and installs no CLI. Commands are shown in `redis-cli` / RESP form and work through any Redis client (`redis-cli` if present, redis-py, Jedis, etc.).
+
 ## When to apply
 
 - Setting up monitoring or alerts for a Redis instance.

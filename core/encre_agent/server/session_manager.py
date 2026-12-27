@@ -1922,6 +1922,32 @@ class SessionManager:
         """
         return self.get_session_state(session_id) != SessionState.IDLE.value
 
+    def has_session(self, session_id: str) -> bool:
+        """Report whether *session_id* is an existing conversation session.
+
+        Checks the live pools first and then the persisted ``sessions/`` tree
+        (``meta.json`` is the atomic commit marker). Unlike
+        :meth:`load_or_create_session`, this never creates a session, so resume
+        can distinguish a conversation id from a sub-agent transcript id.
+
+        Args:
+            session_id: Session id to probe.
+
+        Returns:
+            ``True`` when a live or persisted conversation session exists.
+        """
+        if not session_id:
+            return False
+        if session_id in self._sessions:
+            return True
+        for sess_dict in self._dir_sessions.values():
+            if session_id in sess_dict:
+                return True
+        try:
+            return (self._session_dir_path(session_id) / "meta.json").is_file()
+        except Exception:
+            return False
+
     def load_or_create_session(self, session_id: str, config: EncreConfig | None = None, mode: Any = None) -> SessionInfo:
         """Return the live session for *session_id*, loading it from disk when needed.
 

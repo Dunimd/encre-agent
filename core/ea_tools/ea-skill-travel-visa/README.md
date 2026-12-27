@@ -8,12 +8,12 @@ A travel-research skill for entry requirements. It determines visa policy for a 
 
 ## How to use
 
-Trigger it when the user asks about visas or entry requirements for a trip. Run the search workflow against official sources and present the requirements clearly, including any e-visa options and document checklists.
+Trigger it when the user asks about visas or entry requirements for a trip. Run the search workflow with `web_search` + `web_fetch` against aggregator and official sources and render the requirements clearly, including any e-visa options and document checklists, in an `info` card (`display: "base"`, self-contained HTML).
 
 ## Configuration
 
-None required; relies on the agent's web search and fetch tools.
+None required; relies on the agent's `web_search`, `web_fetch`, and `info` tools. Visa rules, fees, and processing times come from fetched pages — never fabricated.
 
 ## Requirements
 
-Bundled with Encre Agent; no extra setup.
+Bundled with Encre Agent; no extra setup, no CLI, no package install.

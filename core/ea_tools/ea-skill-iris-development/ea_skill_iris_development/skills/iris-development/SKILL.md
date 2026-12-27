@@ -27,6 +27,13 @@ All code samples use the official SDKs:
 
 Both SDKs read the bearer token from `AGENT_MEMORY_API_KEY` and the default store ID from `AGENT_MEMORY_STORE_ID`. The production data-plane URL is `https://gcp-us-east4.memory.redis.io`; the exact URL for your service is also shown in the Cloud console after provisioning.
 
+## Prerequisites
+
+- A Redis Cloud **Agent Memory** service provisioned in the [Redis Cloud console](https://cloud.redis.io/#/agent-memory); copy its server URL, store ID and store API key.
+- Environment variables set for the process that runs the code: `AGENT_MEMORY_BASE_URL`, `AGENT_MEMORY_STORE_ID`, `AGENT_MEMORY_API_KEY`.
+- The official SDK installed in the **project you are writing code for** (`pip install redis-agent-memory` or `npm add @redis-iris/agent-memory`). This plugin (`ea-skill-iris-development`) is guidance only: it ships no CLI binary and does not install SDKs on activation.
+- Never fabricate SDK output, API responses, store IDs or API keys when the SDK or credentials are missing — say what is missing and how to obtain it.
+
 ## When to Apply
 
 Reference these guidelines when:

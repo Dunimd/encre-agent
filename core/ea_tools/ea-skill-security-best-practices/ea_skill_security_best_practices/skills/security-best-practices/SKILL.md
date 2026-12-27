@@ -37,13 +37,30 @@ From there it can operate in a few ways.
 - If matching guidance exists in `references/`, load only the relevant files and follow their instructions.
 - If no matching guidance exists, consider if you know any well known security best practices for the chosen language and or frameworks, but if asked to generate a report, let the user know that concrete guidance is not available (you can still generate the report or detect for sure critical vulnerabilities)
 
+## Bundled references
+
+Load every file that matches the detected stack:
+
+| Stack | Reference file |
+|---|---|
+| Go (general backend) | `references/golang-general-backend-security.md` |
+| JavaScript / TypeScript — general frontend | `references/javascript-general-web-frontend-security.md` |
+| JavaScript / TypeScript — jQuery frontend | `references/javascript-jquery-web-frontend-security.md` |
+| JavaScript / TypeScript — React frontend | `references/javascript-typescript-react-web-frontend-security.md` |
+| JavaScript / TypeScript — Vue frontend | `references/javascript-typescript-vue-web-frontend-security.md` |
+| JavaScript / TypeScript — Next.js server | `references/javascript-typescript-nextjs-web-server-security.md` |
+| JavaScript — Express server | `references/javascript-express-web-server-security.md` |
+| Python — Django server | `references/python-django-web-server-security.md` |
+| Python — FastAPI server | `references/python-fastapi-web-server-security.md` |
+| Python — Flask server | `references/python-flask-web-server-security.md` |
+
 # Overrides
 
 While these references contain the security best practices for languages and frameworks, customers may have cases where they need to bypass or override these practices. Pay attention to specific rules and instructions in the project's documentation and prompt files which may require you to override certain best practices. When overriding a best practice, you MAY report it to the user, but do not fight with them. If a security best practice needs to be bypassed / ignored for some project specific reason, you can also suggest to add documentation about this to the project so it is clear why the best practice is not being followed and to follow that bypass in the future.
 
 # Report Format
 
-When producing a report, you should write the report as a markdown file in `security_best_practices_report.md` or some other location if provided by the user. You can ask the user where they would like the report to be written to.
+When producing a report, you should write the report as a markdown file in `security_best_practices_report.md` in the project (workspace) root, or some other location if provided by the user. You can ask the user where they would like the report to be written to. Do not write reports outside the workspace.
 
 The report should have a short executive summary at the top.
 
@@ -83,4 +100,4 @@ When assigning an ID for some resource, which will then be used by exposed to th
 
 ### A note on TLS
 
-While TLS is important for production deployments, most development work will be with TLS disabled or provided by some out-of-scope TLS proxy. Due to this, be very careful about not reporting lack of TLS as a security issue. Also be very careful around use of "secure" cookies. They should only be set if the application will actually be over TLS. If they are set on non-TLS applications (such as when deployed for local dev or testing), it will break the application. You can provide a env or other flag to override setting secure as a way to keep it off until on a TLS production deployment. Additionally avoid recommending HSTS. It is dangerous to use without full understanding of the lasting impacts (can cause major outages and user lockout) and it is not generally recommended for the scope of projects being reviewed by codex.
+While TLS is important for production deployments, most development work will be with TLS disabled or provided by some out-of-scope TLS proxy. Due to this, be very careful about not reporting lack of TLS as a security issue. Also be very careful around use of "secure" cookies. They should only be set if the application will actually be over TLS. If they are set on non-TLS applications (such as when deployed for local dev or testing), it will break the application. You can provide an env var or other flag to override setting secure as a way to keep it off until on a TLS production deployment. Additionally avoid recommending HSTS. It is dangerous to use without full understanding of the lasting impacts (can cause major outages and user lockout) and is not generally recommended as a default recommendation for application code.

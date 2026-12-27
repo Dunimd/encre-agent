@@ -89,7 +89,9 @@ def save_architecture_contract(
 
     The artifact is capped to avoid bloating the per-turn context; a
     truncated marker is appended so downstream readers know the contract
-    is a digest, not the full transcript.
+    is a digest, not the full transcript.  Host-owned persistence runs under
+    :func:`encre.sandbox.guard.host_scope` so a plugin calling this SDK seam
+    is not blocked by its own narrow writable roots.
     """
     if not workspace or not os.path.isdir(workspace):
         return None
@@ -97,27 +99,30 @@ def save_architecture_contract(
     if not content:
         return None
 
-    rel = _ROLE_FILES[0][1]  # default PLAN.md
-    for role_name, rel_file in _ROLE_FILES:
-        if role_name == role:
-            rel = rel_file
-            break
+    from encre.sandbox.guard import host_scope
 
-    if len(content) > _MAX_CONTRACT_CHARS:
-        content = content[:_MAX_CONTRACT_CHARS] + "\n\n[TRUNCATED: contract is a digest of a longer sub-agent output]"
+    with host_scope():
+        rel = _ROLE_FILES[0][1]  # default PLAN.md
+        for role_name, rel_file in _ROLE_FILES:
+            if role_name == role:
+                rel = rel_file
+                break
 
-    cdir = _contract_dir(workspace)
-    path = os.path.join(cdir, rel)
-    header_parts = [f"# {rel.rsplit('.', 1)[0]} Contract"]
-    if parent_task:
-        header_parts.append(f"\n> Parent task: {parent_task[:500]}")
-    header_parts.append(f"> Updated: {format_datetime(seconds=True)}\n")
-    body = "\n".join(header_parts) + "\n" + content
-    try:
-        _cap_fs.atomic_write(path, body.encode("utf-8"), root=workspace)
-    except OSError:
-        return None
-    return path
+        if len(content) > _MAX_CONTRACT_CHARS:
+            content = content[:_MAX_CONTRACT_CHARS] + "\n\n[TRUNCATED: contract is a digest of a longer sub-agent output]"
+
+        cdir = _contract_dir(workspace)
+        path = os.path.join(cdir, rel)
+        header_parts = [f"# {rel.rsplit('.', 1)[0]} Contract"]
+        if parent_task:
+            header_parts.append(f"\n> Parent task: {parent_task[:500]}")
+        header_parts.append(f"> Updated: {format_datetime(seconds=True)}\n")
+        body = "\n".join(header_parts) + "\n" + content
+        try:
+            _cap_fs.atomic_write(path, body.encode("utf-8"), root=workspace)
+        except OSError:
+            return None
+        return path
 
 
 def load_architecture_contract(workspace: str) -> str:

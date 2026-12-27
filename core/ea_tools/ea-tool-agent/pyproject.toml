@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ea-tool-agent"
 version = "0.5.1"
-description = "EA (Encre Agent) — system-default agent tool(s)."
+description = "EA (Encre Agent) — system-default agent tool(s): delegation, workflow and team orchestration."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [
@@ -17,6 +17,8 @@ authors = [
 keywords = [
     "ea",
     "agent",
+    "workflow",
+    "team",
     "tool",
     "system-default",
 ]

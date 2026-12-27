@@ -76,7 +76,6 @@ except ImportError:  # pragma: no cover - exercised by the no-extra smoke test
         return span
 
     _OTEL_AVAILABLE = False
-    logger.info("[tracing] opentelemetry-api not installed; traces are no-ops")
 
 
 # ---------------------------------------------------------------------------
@@ -144,7 +143,6 @@ class _RealTracer:
         self._mem_exporter: Any = None
         try:
             if not _OTEL_AVAILABLE:
-                logger.info("[tracing] opentelemetry-api not installed; traces are no-ops")
                 return
             from opentelemetry.sdk.resources import Resource
             from opentelemetry.sdk.trace import TracerProvider

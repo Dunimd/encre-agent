@@ -28,8 +28,14 @@
 //! plugin sandboxing, tokenization, path guarding, memory math, and the
 //! ledger).
 use pyo3::prelude::*;
+use pyo3::IntoPyObjectExt;
 use pyo3::types::PyDict;
 use pyo3::types::PyList;
+use pyo3::types::PyTuple;
+use pyo3::types::PyFrozenSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use encre::diff;
 use encre::embedding;
 use encre::fs;
@@ -335,6 +341,7 @@ fn capabilities_to_py(py: Python, caps: &sandbox::SandboxCapabilities) -> PyResu
     d.set_item("net_outbound_block", caps.net_outbound_block)?;
     d.set_item("net_inbound_block", caps.net_inbound_block)?;
     d.set_item("process_limit", caps.process_limit)?;
+    d.set_item("process_spawn_blocked", caps.process_spawn_blocked)?;
     d.set_item("memory_limit", caps.memory_limit)?;
     d.set_item("cpu_limit", caps.cpu_limit)?;
     d.set_item("privilege_restriction", caps.privilege_restriction)?;
@@ -861,10 +868,15 @@ fn permission_check_plugin_ui(plugin: &str, face: &str, kind: &str) -> PyResult<
 /// variables (TOKEN/KEY/SECRET/PASSWORD/CREDENTIAL) are stripped from the
 /// parent environment; *extra* entries are applied last and unfiltered.
 #[pyfunction]
+#[pyo3(signature = (extra, allow=None))]
 fn plugin_sandbox_prepare_env(
     extra: std::collections::HashMap<String, String>,
+    allow: Option<Vec<String>>,
 ) -> PyResult<std::collections::HashMap<String, String>> {
-    Ok(encre::plugin_sandbox::plugin_sandbox_prepare_env(extra))
+    Ok(encre::plugin_sandbox::plugin_sandbox_prepare_env(
+        extra,
+        allow.as_deref().unwrap_or(&[]),
+    ))
 }
 
 /// Resolve manifest resource limits into concrete per-OS values.
@@ -965,35 +977,80 @@ impl PySandboxSession {
         ))
     }
 
-    /// Spawn *argv* under the platform sandbox with an explicit environment
-    /// and a policy:
-    ///   - `workspace` -> workspace confinement policy;
-    ///   - non-empty `read_paths` / `write_paths` -> plugin worker policy
-    ///     (read-only runtime/package, read-write state, no network);
+    /// Single native confinement entry point for every confined child.
+    ///
+    /// Policy selection:
+    ///   - non-empty `read_paths` / `write_paths` -> plugin worker policy;
+    ///   - otherwise `workspace` -> workspace policy;
     ///   - all empty -> trusted policy with no filesystem confinement.
+    ///
+    /// When `grants_json` is provided the policy is widened/shrunk by the
+    /// plugin's effective resource grants (network, network_listen, file_read,
+    /// file_write, process_spawn, environment) through the shared Rust policy
+    /// builder.  `limits_json` may carry `memory_bytes` / `cpu_rate` resolved
+    /// from the manifest.
     #[staticmethod]
+    #[pyo3(signature = (argv, cwd=None, env=None, workspace=None, read_paths=None, write_paths=None, grants_json=None, limits_json=None))]
     fn spawn_confined(
         py: Python<'_>,
         argv: Vec<String>,
         cwd: Option<String>,
-        env: std::collections::HashMap<String, String>,
+        env: Option<std::collections::HashMap<String, String>>,
         workspace: Option<String>,
-        read_paths: Vec<String>,
-        write_paths: Vec<String>,
+        read_paths: Option<Vec<String>>,
+        write_paths: Option<Vec<String>>,
+        grants_json: Option<String>,
+        limits_json: Option<String>,
     ) -> PyResult<(PySandboxSession, String)> {
-        let policy = if !read_paths.is_empty() || !write_paths.is_empty() {
-            encre::sandbox::SandboxPolicy::plugin(&read_paths, &write_paths)
-        } else if let Some(ws) = workspace {
-            encre::sandbox::SandboxPolicy::workspace(&ws)
+        let read_paths = read_paths.unwrap_or_default();
+        let write_paths = write_paths.unwrap_or_default();
+        let grants = match grants_json.as_deref() {
+            Some(raw) => encre::sandbox::SandboxGrants::from_json(raw)
+                .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e))?,
+            None => encre::sandbox::SandboxGrants::default(),
+        };
+        let has_grants = grants_json.is_some();
+        let argv0 = argv.first().map(|s| s.as_str());
+        let mut policy = if !read_paths.is_empty() || !write_paths.is_empty() {
+            if has_grants {
+                encre::sandbox::SandboxPolicy::plugin_with_grants(
+                    &read_paths,
+                    &write_paths,
+                    &grants,
+                    argv0,
+                )
+            } else {
+                encre::sandbox::SandboxPolicy::plugin(&read_paths, &write_paths)
+            }
+        } else if let Some(ws) = workspace.as_deref() {
+            if has_grants {
+                encre::sandbox::SandboxPolicy::workspace_with_grants(ws, &grants, argv0)
+            } else {
+                encre::sandbox::SandboxPolicy::workspace(ws)
+            }
         } else {
             encre::sandbox::SandboxPolicy::none()
         };
+        if let Some(raw) = limits_json.as_deref() {
+            let value: serde_json::Value = serde_json::from_str(raw)
+                .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("invalid sandbox limits: {e}")))?;
+            if let Some(memory) = value.get("memory_bytes").and_then(|v| v.as_u64()) {
+                if memory > 0 {
+                    policy.resources.memory_bytes = memory;
+                }
+            }
+            if let Some(rate) = value.get("cpu_rate").and_then(|v| v.as_u64()) {
+                if rate > 0 {
+                    policy.resources.cpu_rate = rate.clamp(1, 10_000);
+                }
+            }
+        }
         let (session, level) = py
             .allow_threads(|| {
                 sandbox::SandboxSession::spawn_with_env(
                     &argv,
                     cwd.as_deref(),
-                    Some(&env),
+                    env.as_ref(),
                     &policy,
                 )
             })
@@ -1397,6 +1454,1564 @@ fn tool_budget_plan(request_json: &str) -> PyResult<String> {
 // Module registration
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Plugin facade indirection
+//
+// ``encre.pluginapi`` wrappers never hold the real callable in a Python
+// closure, default or global.  ``pluginapi_bind`` keeps it in native memory and
+// returns an opaque numeric token; the wrapper only calls
+// ``pluginapi_dispatch(token, args, kwargs)``.  Introspection of the wrapper
+// (``__closure__``, ``__defaults__``, ``__globals__``) therefore yields no
+// module, function or builtins object.
+// ---------------------------------------------------------------------------
+
+static FACADE_TARGETS: OnceLock<Mutex<HashMap<u64, Py<PyAny>>>> = OnceLock::new();
+static FACADE_NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
+
+/// Store *target* behind an opaque token and return that token.
+#[pyfunction]
+fn pluginapi_bind(target: Py<PyAny>) -> u64 {
+    let token = FACADE_NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+    let table = FACADE_TARGETS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = table.lock() {
+        guard.insert(token, target);
+    }
+    token
+}
+
+/// Invoke the callable bound to *token* with positional *args* and optional *kwargs*.
+fn dispatch_facade(
+    py: Python<'_>,
+    token: u64,
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Py<PyAny>> {
+    let target: Py<PyAny> = {
+        let table = FACADE_TARGETS.get_or_init(|| Mutex::new(HashMap::new()));
+        let guard = table
+            .lock()
+            .map_err(|_| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>("pluginapi target table poisoned"))?;
+        guard
+            .get(&token)
+            .map(|obj| obj.clone_ref(py))
+            .ok_or_else(|| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>("unknown pluginapi token"))?
+    };
+    let result = target.bind(py).call(args, kwargs)?;
+    Ok(result.unbind())
+}
+
+/// Callable handle resolving tokenised plugin facade targets.
+///
+/// A PyO3 pyclass singleton (never a module-level function) is exported as
+/// ``pluginapi_dispatcher`` so wrapper defaults hold an opaque object without
+/// a ``__self__`` module reference or else anything exposing the ``_native``
+/// module dictionary to introspection.
+#[pyclass(module = "encre._native", frozen)]
+struct FacadeDispatcher;
+
+#[pymethods]
+impl FacadeDispatcher {
+    #[pyo3(signature = (token, args, kwargs=None))]
+    fn __call__(
+        &self,
+        py: Python<'_>,
+        token: u64,
+        args: &Bound<'_, PyTuple>,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Py<PyAny>> {
+        dispatch_facade(py, token, args, kwargs)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Native sandbox-guard policy state
+//
+// The guard policy stack is owned by this Rust extension.  Python never holds
+// the mutable state: lookups are keyed by the running asyncio task (or OS
+// thread) and protected by a frame-bound ownership check for every push/pop/
+// bind/exit/deactivate operation.  A hidden ContextVar carries only an
+// authenticated policy hint used to propagate policy into child asyncio tasks.
+// Nested scopes are intersected monotonically in Rust and can never widen.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+struct GuardPolicyData {
+    writable_roots: Vec<String>,
+    network_patterns: Vec<(String, String)>,
+    network_default: String,
+    listen_hosts: Vec<String>,
+    allowed_commands: Vec<String>,
+    plugin_root: String,
+}
+
+struct GuardEntry {
+    token: u64,
+    manual: bool,
+    inherited: bool,
+    push_frame: Option<Py<PyAny>>,
+    owner_frame: Option<Py<PyAny>>,
+    policy: GuardPolicyData,
+    view: Option<Py<PyAny>>,
+    stack: Option<Py<PyAny>>,
+}
+
+struct GuardState {
+    entries: Vec<GuardEntry>,
+    base_len: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct GuardKey {
+    kind: u8,
+    id: u64,
+}
+
+struct GuardScopeState {
+    token: u64,
+    stack: Py<PyAny>,
+}
+
+struct GuardHostSuspension {
+    key: GuardKey,
+    entries: Vec<GuardEntry>,
+    base_len: usize,
+}
+
+static GUARD_STATES: OnceLock<Mutex<HashMap<GuardKey, GuardState>>> = OnceLock::new();
+static GUARD_HOST_SUSPENSIONS: OnceLock<Mutex<HashMap<u64, GuardHostSuspension>>> = OnceLock::new();
+static GUARD_HINT_VAR: OnceLock<Py<PyAny>> = OnceLock::new();
+static GUARD_HINT_SECRET: OnceLock<u64> = OnceLock::new();
+static GUARD_ASYNCIO_FNS: OnceLock<Py<PyAny>> = OnceLock::new();
+static GUARD_TOKEN_COUNTER: AtomicU64 = AtomicU64::new(1);
+static GUARD_TOKEN_SEED: OnceLock<u64> = OnceLock::new();
+static GUARD_THREAD_COUNTER: AtomicU64 = AtomicU64::new(1);
+thread_local! {
+    static GUARD_THREAD_KEY: u64 = GUARD_THREAD_COUNTER.fetch_add(1, Ordering::Relaxed);
+}
+
+fn guard_next_token() -> u64 {
+    let seed = *GUARD_TOKEN_SEED.get_or_init(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9E37_79B9_7F4A_7C15);
+        nanos ^ ((std::process::id() as u64).rotate_left(17))
+    });
+    let n = GUARD_TOKEN_COUNTER.fetch_add(1, Ordering::Relaxed);
+    seed.wrapping_add(n.wrapping_mul(0x9E37_79B9_7F4A_7C15)) | 1
+}
+
+fn guard_hint_secret() -> u64 {
+    *GUARD_HINT_SECRET.get_or_init(|| {
+        guard_next_token() ^ 0xA5A5_5A5A_C3C3_3C3C
+    })
+}
+
+fn guard_states() -> &'static Mutex<HashMap<GuardKey, GuardState>> {
+    GUARD_STATES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn guard_host_suspensions() -> &'static Mutex<HashMap<u64, GuardHostSuspension>> {
+    GUARD_HOST_SUSPENSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn guard_ctx_var(py: Python<'_>, name: &str) -> PyResult<Py<PyAny>> {
+    let contextvars = py.import("contextvars")?;
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("default", py.None())?;
+    let var = contextvars
+        .getattr("ContextVar")?
+        .call((name,), Some(&kwargs))?;
+    Ok(var.unbind())
+}
+
+fn guard_hint_var(py: Python<'_>) -> PyResult<Py<PyAny>> {
+    if let Some(var) = GUARD_HINT_VAR.get() {
+        return Ok(var.clone_ref(py));
+    }
+    let opaque = guard_hint_secret().wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let name = format!("_encre_ctx_{opaque:016x}");
+    let var = guard_ctx_var(py, &name)?;
+    let _ = GUARD_HINT_VAR.set(var.clone_ref(py));
+    Ok(var)
+}
+
+fn guard_ffi_caller_frame(py: Python<'_>) -> PyResult<Py<PyAny>> {
+    unsafe {
+        let ptr = pyo3::ffi::PyEval_GetFrame();
+        if ptr.is_null() {
+            return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
+                "guard: no active Python frame",
+            ));
+        }
+        Ok(Py::from_borrowed_ptr(py, ptr as *mut pyo3::ffi::PyObject))
+    }
+}
+
+fn guard_current_key(py: Python<'_>) -> PyResult<(GuardKey, Option<Py<PyAny>>)> {
+    let fns = if let Some(cached) = GUARD_ASYNCIO_FNS.get() {
+        cached.clone_ref(py)
+    } else {
+        let asyncio = py.import("_asyncio")?;
+        let get_loop = asyncio.getattr("_get_running_loop")?.unbind();
+        let current_task = asyncio.getattr("current_task")?.unbind();
+        let owned = py_tuple(py, vec![get_loop.into_any(), current_task.into_any()])?;
+        let _ = GUARD_ASYNCIO_FNS.set(owned.clone_ref(py));
+        owned
+    };
+    let t = fns.bind(py).downcast::<PyTuple>()?;
+    if let Ok(loop_obj) = t.get_item(0)?.call0() {
+        if !loop_obj.is_none() {
+            if let Ok(task) = t.get_item(1)?.call1((loop_obj,)) {
+                if !task.is_none() {
+                    let key = GuardKey {
+                        kind: 1,
+                        id: task.as_ptr() as usize as u64,
+                    };
+                    return Ok((key, Some(task.unbind())));
+                }
+            }
+        }
+    }
+    let thread_id = GUARD_THREAD_KEY.with(|key| *key);
+    Ok((
+        GuardKey {
+            kind: 0,
+            id: thread_id,
+        },
+        None,
+    ))
+}
+
+fn guard_violation_error(py: Python<'_>, message: &str) -> PyErr {
+    let class = if let Some(runtime) = GUARD_RUNTIME.get() {
+        runtime.violation_cls.clone_ref(py)
+    } else {
+        match py
+            .import("encre.sandbox.guard")
+            .and_then(|module| module.getattr("SandboxViolation"))
+        {
+            Ok(class) => class.unbind(),
+            Err(err) => return err,
+        }
+    };
+    let instance = match class.bind(py).call1((message,)) {
+        Ok(instance) => instance,
+        Err(err) => return err,
+    };
+    PyErr::from_value(instance)
+}
+
+fn guard_clone_entry(py: Python<'_>, entry: &GuardEntry) -> GuardEntry {
+    GuardEntry {
+        token: entry.token,
+        manual: entry.manual,
+        inherited: entry.inherited,
+        push_frame: entry.push_frame.as_ref().map(|f| f.clone_ref(py)),
+        owner_frame: entry.owner_frame.as_ref().map(|f| f.clone_ref(py)),
+        policy: entry.policy.clone(),
+        view: entry.view.as_ref().map(|v| v.clone_ref(py)),
+        stack: entry.stack.as_ref().map(|s| s.clone_ref(py)),
+    }
+}
+
+fn guard_clone_entries(py: Python<'_>, entries: &[GuardEntry]) -> Vec<GuardEntry> {
+    entries.iter().map(|e| guard_clone_entry(py, e)).collect()
+}
+
+fn py_tuple(py: Python<'_>, items: Vec<Py<PyAny>>) -> PyResult<Py<PyAny>> {
+    Ok(PyTuple::new(py, items)?.unbind().into_any())
+}
+
+fn fields_to_py(py: Python<'_>, policy: &GuardPolicyData) -> PyResult<Py<PyAny>> {
+    py_tuple(
+        py,
+        vec![
+            policy.writable_roots.clone().into_py_any(py)?,
+            policy.network_patterns.clone().into_py_any(py)?,
+            policy.network_default.clone().into_py_any(py)?,
+            policy.listen_hosts.clone().into_py_any(py)?,
+            policy.allowed_commands.clone().into_py_any(py)?,
+            policy.plugin_root.clone().into_py_any(py)?,
+        ],
+    )
+}
+
+fn fields_to_dict(py: Python<'_>, policy: &GuardPolicyData) -> PyResult<Py<PyAny>> {
+    let out = PyDict::new(py);
+    out.set_item("writable_roots", policy.writable_roots.clone())?;
+    out.set_item("network_patterns", policy.network_patterns.clone())?;
+    out.set_item("network_default", policy.network_default.clone())?;
+    out.set_item("listen_hosts", policy.listen_hosts.clone())?;
+    out.set_item("allowed_commands", policy.allowed_commands.clone())?;
+    out.set_item("plugin_root", policy.plugin_root.clone())?;
+    Ok(out.into_any().unbind())
+}
+
+fn guard_policy_view(py: Python<'_>, policy: &GuardPolicyData) -> PyResult<Py<PyAny>> {
+    let guard_mod = py.import("encre.sandbox.guard")?;
+    let fields = fields_to_dict(py, policy)?;
+    Ok(guard_mod
+        .getattr("_policy_from_fields")?
+        .call1((fields,))?
+        .unbind())
+}
+
+/// Opaque policy hint carried in a process-private context variable.
+#[pyclass(module = "encre._native", name = "_GuardHint", frozen)]
+struct GuardHintToken {
+    policies: Vec<GuardPolicyData>,
+}
+
+fn guard_set_hint(py: Python<'_>, entries: &[GuardEntry]) -> PyResult<()> {
+    let var = guard_hint_var(py)?;
+    if entries.is_empty() {
+        var.bind(py).call_method1("set", (py.None(),))?;
+        return Ok(());
+    }
+    let token = GuardHintToken {
+        policies: entries.iter().map(|entry| entry.policy.clone()).collect(),
+    };
+    let value = Py::new(py, token)?.into_any();
+    var.bind(py).call_method1("set", (value,))?;
+    Ok(())
+}
+
+fn guard_read_hint(py: Python<'_>) -> PyResult<Vec<GuardEntry>> {
+    let var = guard_hint_var(py)?;
+    let value = var.bind(py).call_method0("get")?.unbind();
+    if value.is_none(py) {
+        return Ok(Vec::new());
+    }
+    let policies = match value.bind(py).downcast::<GuardHintToken>() {
+        Ok(token) => token.borrow().policies.clone(),
+        Err(_) => return Ok(Vec::new()),
+    };
+    let mut out: Vec<GuardEntry> = Vec::with_capacity(policies.len());
+    for policy in policies {
+        let view = guard_policy_view(py, &policy)?;
+        out.push(GuardEntry {
+            token: 0,
+            manual: false,
+            inherited: true,
+            push_frame: None,
+            owner_frame: None,
+            policy,
+            view: Some(view),
+            stack: None,
+        });
+    }
+    Ok(out)
+}
+
+fn guard_state_read(py: Python<'_>) -> PyResult<(GuardKey, Vec<GuardEntry>, usize)> {
+    let (key, current_task) = guard_current_key(py)?;
+    {
+        let states = guard_states()
+            .lock()
+            .map_err(|_| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>("guard state lock poisoned"))?;
+        if let Some(state) = states.get(&key) {
+            return Ok((key, guard_clone_entries(py, &state.entries), state.base_len));
+        }
+    }
+    let inherited = guard_read_hint(py)?;
+    if inherited.is_empty() && key.kind == 1 {
+        if let (Some(task), Some(runtime)) = (current_task.as_ref(), GUARD_RUNTIME.get()) {
+            if let Some(managed) = &runtime.task_class {
+                let is_managed =
+                    task.bind(py).get_type().as_ptr() == managed.bind(py).as_ptr();
+                if !is_managed {
+                    let mut allowed_preexisting = false;
+                    if let Ok(mut refs) = runtime.preexisting_tasks.lock() {
+                        refs.retain(|weak| match weak.bind(py).call0() {
+                            Ok(obj) if !obj.is_none() => {
+                                if obj.as_ptr() == task.bind(py).as_ptr() {
+                                    allowed_preexisting = true;
+                                }
+                                true
+                            }
+                            _ => false,
+                        });
+                    }
+                    if !allowed_preexisting {
+                        return Err(guard_violation_error(
+                            py,
+                            "sandbox guard: unmanaged asyncio task",
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    let base_len = inherited.len();
+    Ok((key, inherited, base_len))
+}
+
+fn guard_state_write(
+    py: Python<'_>,
+    key: GuardKey,
+    base_len: usize,
+    entries: &[GuardEntry],
+) -> PyResult<()> {
+    guard_set_hint(py, entries)?;
+    let mut states = guard_states()
+        .lock()
+        .map_err(|_| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>("guard state lock poisoned"))?;
+    if entries.len() > base_len {
+        states.insert(
+            key,
+            GuardState {
+                entries: guard_clone_entries(py, entries),
+                base_len,
+            },
+        );
+    } else {
+        states.remove(&key);
+    }
+    Ok(())
+}
+
+fn frame_matches(py: Python<'_>, caller: &Py<PyAny>, frame: &Option<Py<PyAny>>) -> bool {
+    frame
+        .as_ref()
+        .map(|stored| stored.bind(py).as_ptr() == caller.bind(py).as_ptr())
+        .unwrap_or(false)
+}
+
+fn glob_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut i, mut j) = (0usize, 0usize);
+    let mut star: Option<usize> = None;
+    let mut mark = 0usize;
+    while j < t.len() {
+        if i < p.len() && (p[i] == '?' || p[i] == t[j]) {
+            i += 1;
+            j += 1;
+        } else if i < p.len() && p[i] == '*' {
+            star = Some(i);
+            mark = j;
+            i += 1;
+        } else if let Some(s) = star {
+            i = s + 1;
+            mark += 1;
+            j = mark;
+        } else {
+            return false;
+        }
+    }
+    while i < p.len() && p[i] == '*' {
+        i += 1;
+    }
+    i == p.len()
+}
+
+fn norm_guard_path(py: Python<'_>, path: &str) -> PyResult<String> {
+    let os = py.import("os")?;
+    let path_mod = os.getattr("path")?;
+    let abs = path_mod.getattr("abspath")?.call1((path,))?;
+    let norm = path_mod.getattr("normcase")?.call1((abs,))?;
+    let mut text: String = norm.extract()?;
+    text = text.replace('\\', "/");
+    while text.len() > 1 && text.ends_with('/') {
+        if text.len() == 3 && text.as_bytes()[1] == b':' {
+            break;
+        }
+        text.pop();
+    }
+    Ok(text)
+}
+
+fn path_within(child: &str, parent: &str) -> bool {
+    let p = parent.trim_end_matches('/');
+    if p.is_empty() {
+        return child.starts_with('/');
+    }
+    child == p || child.starts_with(&format!("{p}/"))
+}
+
+fn narrow_guard_policy(
+    py: Python<'_>,
+    outer: Option<&GuardPolicyData>,
+    mut req: GuardPolicyData,
+) -> PyResult<GuardPolicyData> {
+    req.network_default = if req.network_default == "allow" {
+        "allow".to_string()
+    } else {
+        "deny".to_string()
+    };
+    let Some(outer) = outer else {
+        if req.writable_roots.is_empty() && !req.plugin_root.is_empty() {
+            req.writable_roots.push(req.plugin_root.clone());
+        }
+        return Ok(req);
+    };
+
+    let roots = if req.writable_roots.is_empty() {
+        outer.writable_roots.clone()
+    } else {
+        let mut outer_norm = Vec::with_capacity(outer.writable_roots.len());
+        for root in &outer.writable_roots {
+            outer_norm.push(norm_guard_path(py, root)?);
+        }
+        let mut narrowed: Vec<String> = Vec::new();
+        for root in &req.writable_roots {
+            let rn = norm_guard_path(py, root)?;
+            for (idx, on) in outer_norm.iter().enumerate() {
+                let chosen = if path_within(&rn, on) {
+                    Some(root.clone())
+                } else if path_within(on, &rn) {
+                    Some(outer.writable_roots[idx].clone())
+                } else {
+                    None
+                };
+                if let Some(item) = chosen {
+                    if !narrowed.contains(&item) {
+                        narrowed.push(item);
+                    }
+                }
+            }
+        }
+        narrowed
+    };
+
+    let plugin_root = if req.plugin_root.is_empty() {
+        outer.plugin_root.clone()
+    } else if outer.plugin_root.is_empty() {
+        req.plugin_root.clone()
+    } else {
+        let inner_norm = norm_guard_path(py, &req.plugin_root)?;
+        let outer_norm = norm_guard_path(py, &outer.plugin_root)?;
+        if path_within(&inner_norm, &outer_norm) {
+            req.plugin_root.clone()
+        } else {
+            outer.plugin_root.clone()
+        }
+    };
+
+    let outer_wildcard = outer.allowed_commands.iter().any(|c| c == "*");
+    let req_wildcard = req.allowed_commands.iter().any(|c| c == "*");
+    let mut commands: Vec<String> = Vec::new();
+    if outer_wildcard && req_wildcard {
+        commands.push("*".to_string());
+    } else if outer_wildcard {
+        commands = req.allowed_commands.clone();
+    } else if req_wildcard {
+        commands = outer.allowed_commands.clone();
+    } else if !outer.allowed_commands.is_empty() {
+        let outer_lower: Vec<String> = outer
+            .allowed_commands
+            .iter()
+            .map(|c| c.to_lowercase())
+            .collect();
+        for cmd in &req.allowed_commands {
+            let lower = cmd.to_lowercase();
+            if outer_lower.iter().any(|prefix| lower.starts_with(prefix)) && !commands.contains(cmd) {
+                commands.push(cmd.clone());
+            }
+        }
+    }
+
+    let mut patterns: Vec<(String, String)> = Vec::new();
+    for (pattern, verdict) in &req.network_patterns {
+        if verdict == "allow" {
+            let lower_pat = pattern.to_lowercase();
+            let blocked = outer
+                .network_patterns
+                .iter()
+                .any(|(op, ov)| ov == "deny" && glob_match(&op.to_lowercase(), &lower_pat));
+            let allowed = !blocked
+                && (outer.network_default == "allow"
+                    || outer.network_patterns.iter().any(|(op, ov)| {
+                        ov == "allow" && glob_match(&op.to_lowercase(), &lower_pat)
+                    }));
+            if !allowed {
+                continue;
+            }
+        }
+        if !patterns.iter().any(|(p, v)| p == pattern && v == verdict) {
+            patterns.push((pattern.clone(), verdict.clone()));
+        }
+    }
+
+    let listen_hosts: Vec<String> = req
+        .listen_hosts
+        .iter()
+        .filter(|host| {
+            outer
+                .listen_hosts
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(host))
+        })
+        .cloned()
+        .collect();
+
+    Ok(GuardPolicyData {
+        writable_roots: roots,
+        network_patterns: patterns,
+        network_default: if outer.network_default == "allow" && req.network_default == "allow" {
+            "allow".to_string()
+        } else {
+            "deny".to_string()
+        },
+        listen_hosts,
+        allowed_commands: commands,
+        plugin_root,
+    })
+}
+
+/// Push a new guard scope, intersecting it with the active outer scope.
+///
+/// The calling Python frame owns the scope.  Manual scopes (``manual=True``)
+/// are additionally owned by the caller's caller frame, which is the only
+/// frame allowed to pop them via ``sandbox_guard_deactivate``.
+#[pyfunction]
+#[pyo3(signature = (writable_roots, network_patterns, network_default, listen_hosts, allowed_commands, plugin_root, manual=false))]
+fn sandbox_guard_push(
+    py: Python<'_>,
+    writable_roots: Vec<String>,
+    network_patterns: Vec<(String, String)>,
+    network_default: String,
+    listen_hosts: Vec<String>,
+    allowed_commands: Vec<String>,
+    plugin_root: String,
+    manual: bool,
+) -> PyResult<Py<PyAny>> {
+    let caller = guard_ffi_caller_frame(py)?;
+    let (key, mut entries, base_len) = guard_state_read(py)?;
+    let req = GuardPolicyData {
+        writable_roots,
+        network_patterns,
+        network_default,
+        listen_hosts,
+        allowed_commands,
+        plugin_root,
+    };
+    let effective = narrow_guard_policy(py, entries.last().map(|e| &e.policy), req)?;
+    let token = guard_next_token();
+    let (push_frame, owner_frame) = if manual {
+        let parent = caller.bind(py).getattr("f_back")?;
+        if parent.is_none() {
+            return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
+                "guard manual activate requires a caller frame",
+            ));
+        }
+        (
+            Some(caller.clone_ref(py)),
+            Some(parent.unbind()),
+        )
+    } else {
+        (
+            Some(caller.clone_ref(py)),
+            Some(caller.clone_ref(py)),
+        )
+    };
+    entries.push(GuardEntry {
+        token,
+        manual,
+        inherited: false,
+        push_frame,
+        owner_frame,
+        policy: effective.clone(),
+        view: None,
+        stack: None,
+    });
+    guard_state_write(py, key, base_len, &entries)?;
+    let out = fields_to_dict(py, &effective)?;
+    out.bind(py).downcast::<PyDict>()?.set_item("token", token)?;
+    Ok(out)
+}
+
+/// Bind the immutable Python ``GuardPolicy`` view (and optional local scope
+/// stack) to the top scope owned by the current calling frame.
+#[pyfunction]
+#[pyo3(signature = (token, view, stack=None))]
+fn sandbox_guard_bind_view(
+    py: Python<'_>,
+    token: u64,
+    view: Py<PyAny>,
+    stack: Option<Py<PyAny>>,
+) -> PyResult<bool> {
+    let caller = guard_ffi_caller_frame(py)?;
+    let (key, mut entries, base_len) = guard_state_read(py)?;
+    let Some(top) = entries.last_mut() else {
+        return Ok(false);
+    };
+    if top.inherited || top.token != token || !frame_matches(py, &caller, &top.push_frame) {
+        return Ok(false);
+    }
+    top.view = Some(view.clone_ref(py));
+    top.stack = stack;
+    guard_state_write(py, key, base_len, &entries)?;
+    Ok(true)
+}
+
+/// Return the current immutable policy view (``None`` outside any scope).
+#[pyfunction]
+fn sandbox_guard_current_view(py: Python<'_>) -> PyResult<Py<PyAny>> {
+    let (_, entries, _) = guard_state_read(py)?;
+    Ok(entries
+        .last()
+        .and_then(|entry| entry.view.as_ref().map(|v| v.clone_ref(py)))
+        .unwrap_or_else(|| py.None().into_any()))
+}
+
+/// Return the authoritative current policy fields as an immutable tuple.
+#[pyfunction]
+fn sandbox_guard_current_fields(py: Python<'_>) -> PyResult<Py<PyAny>> {
+    let (_, entries, _) = guard_state_read(py)?;
+    match entries.last() {
+        Some(entry) => fields_to_py(py, &entry.policy),
+        None => Ok(py.None().into_any()),
+    }
+}
+
+/// Pop the scope identified by *token* from its owning frame only.
+#[pyfunction]
+fn sandbox_guard_pop(py: Python<'_>, token: u64) -> PyResult<Py<PyAny>> {
+    let caller = guard_ffi_caller_frame(py)?;
+    let (key, mut entries, base_len) = guard_state_read(py)?;
+    let Some(top) = entries.last() else {
+        return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
+            "guard scope pop refused: no active scope",
+        ));
+    };
+    if top.inherited || top.token != token || !frame_matches(py, &caller, &top.push_frame) {
+        return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
+            "guard scope pop refused: not owned by caller",
+        ));
+    }
+    let entry = entries.pop().expect("checked top");
+    guard_state_write(py, key, base_len, &entries)?;
+    Ok(entry.stack.unwrap_or_else(|| py.None().into_any()))
+}
+
+/// Deactivate the innermost manual ``activate()`` scope, but only when called
+/// from the exact frame that called ``activate()``.
+#[pyfunction]
+fn sandbox_guard_deactivate(py: Python<'_>) -> PyResult<()> {
+    let caller = guard_ffi_caller_frame(py)?;
+    let (key, mut entries, base_len) = guard_state_read(py)?;
+    let can_pop = entries
+        .last()
+        .map(|top| {
+            top.manual
+                && !top.inherited
+                && frame_matches(py, &caller, &top.owner_frame)
+        })
+        .unwrap_or(false);
+    if !can_pop {
+        return Ok(());
+    }
+    let entry = entries.pop().expect("checked top");
+    guard_state_write(py, key, base_len, &entries)?;
+    if let Some(stack) = entry.stack {
+        stack.bind(py).call_method0("close")?;
+    }
+    Ok(())
+}
+
+/// Clear the hidden context hint only when no scope is active in this context.
+#[pyfunction]
+fn sandbox_guard_reset_vacant(py: Python<'_>) -> PyResult<bool> {
+    let (key, entries, _) = guard_state_read(py)?;
+    if !entries.is_empty() {
+        return Ok(false);
+    }
+    let var = guard_hint_var(py)?;
+    var.bind(py).call_method1("set", (py.None(),))?;
+    guard_states()
+        .lock()
+        .map_err(|_| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>("guard state lock poisoned"))?
+        .remove(&key);
+    Ok(true)
+}
+
+/// Active guard scope depth in the current context (diagnostics/tests).
+#[pyfunction]
+fn sandbox_guard_depth(py: Python<'_>) -> PyResult<usize> {
+    Ok(guard_state_read(py)?.1.len())
+}
+
+fn guard_host_scope_caller_allowed(py: Python<'_>) -> PyResult<()> {
+    let mut current = guard_ffi_caller_frame(py)?;
+    loop {
+        let module = {
+            let bound = current.bind(py);
+            let globals = bound.getattr("f_globals")?;
+            globals
+                .get_item("__name__")
+                .ok()
+                .and_then(|value| value.extract::<String>().ok())
+                .unwrap_or_default()
+        };
+        if module == "contextlib" || module == "encre.sandbox.guard" {
+            let back = current.bind(py).getattr("f_back")?.unbind();
+            if back.is_none(py) {
+                break;
+            }
+            current = back;
+            continue;
+        }
+        if module.starts_with("encre.")
+            && !module.starts_with("encre.pluginapi")
+            && !module.starts_with("encre.plugins")
+        {
+            return Ok(());
+        }
+        break;
+    }
+    Err(PyErr::new::<pyo3::exceptions::PyPermissionError, _>(
+        "guard host scope refused: caller is not a trusted host module",
+    ))
+}
+
+/// Suspend the current context's native guard scopes for host-owned work.
+///
+/// Only trusted host modules may call this (via ``guard.host_scope``).  The
+/// active state and propagation hint are cleared so child tasks created while
+/// suspended inherit no plugin policy; :func:`sandbox_guard_resume_host`
+/// restores the saved entries and hint.
+#[pyfunction]
+fn sandbox_guard_suspend_host(py: Python<'_>) -> PyResult<u64> {
+    guard_host_scope_caller_allowed(py)?;
+    let (key, entries, base_len) = guard_state_read(py)?;
+    if entries.is_empty() {
+        return Ok(0);
+    }
+    let token = guard_next_token();
+    guard_host_suspensions()
+        .lock()
+        .map_err(|_| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>("guard host suspension lock poisoned"))?
+        .insert(
+            token,
+            GuardHostSuspension {
+                key,
+                entries,
+                base_len,
+            },
+        );
+    if let Err(err) = guard_state_write(py, key, 0, &[]) {
+        if let Ok(mut map) = guard_host_suspensions().lock() {
+            map.remove(&token);
+        }
+        return Err(err);
+    }
+    Ok(token)
+}
+
+/// Restore the native guard scopes saved by :func:`sandbox_guard_suspend_host`.
+#[pyfunction]
+fn sandbox_guard_resume_host(py: Python<'_>, token: u64) -> PyResult<()> {
+    if token == 0 {
+        return Ok(());
+    }
+    guard_host_scope_caller_allowed(py)?;
+    let suspension = guard_host_suspensions()
+        .lock()
+        .map_err(|_| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>("guard host suspension lock poisoned"))?
+        .remove(&token);
+    let Some(suspension) = suspension else {
+        return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
+            "guard host resume refused: unknown or already-resumed token",
+        ));
+    };
+    let (key, _, _) = guard_state_read(py)?;
+    if key != suspension.key {
+        return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
+            "guard host resume refused: execution context changed",
+        ));
+    }
+    guard_state_write(py, key, suspension.base_len, &suspension.entries)
+}
+
+fn guard_domain_matches(pattern: &str, host: &str) -> bool {
+    if pattern == "*" {
+        return true;
+    }
+    if let Some(domain) = pattern.strip_prefix("*.") {
+        return host == domain || host.ends_with(&format!(".{domain}"));
+    }
+    host == pattern
+}
+
+/// Decide egress for raw socket destinations from authoritative native policy.
+#[pyfunction]
+fn sandbox_guard_check_net(py: Python<'_>, host: String, port: i64) -> PyResult<bool> {
+    let (_, entries, _) = guard_state_read(py)?;
+    let Some(top) = entries.last() else {
+        return Ok(false);
+    };
+    if port != 0 && !(0 < port && port < 65536) {
+        return Ok(false);
+    }
+    if !host.is_empty() {
+        let looks_ip = host.parse::<std::net::IpAddr>().is_ok();
+        if looks_ip {
+            if ssrf::is_blocked_ip(&host, &[], &[]) {
+                return Ok(false);
+            }
+        } else {
+            let verdict = ssrf::check_hostname(&host, &[], &[], &[], &[]);
+            if !verdict.allowed {
+                return Ok(false);
+            }
+        }
+    } else {
+        return Ok(false);
+    }
+    let lower = host.to_lowercase();
+    let hostname = lower.trim_end_matches('.');
+    let mut matched_allow = false;
+    for (pattern, verdict) in &top.policy.network_patterns {
+        let pat = pattern.to_lowercase();
+        if guard_domain_matches(&pat, hostname) {
+            if verdict == "deny" {
+                return Ok(false);
+            }
+            if verdict == "allow" {
+                matched_allow = true;
+            }
+        }
+    }
+    if matched_allow {
+        return Ok(true);
+    }
+    Ok(top.policy.network_default == "allow")
+}
+
+/// Decide whether an inbound listener may bind *host* under native policy.
+#[pyfunction]
+fn sandbox_guard_check_listen(py: Python<'_>, host: String) -> PyResult<bool> {
+    let (_, entries, _) = guard_state_read(py)?;
+    let Some(top) = entries.last() else {
+        return Ok(false);
+    };
+    Ok(top
+        .policy
+        .listen_hosts
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(&host)))
+}
+
+/// Native context manager returned by :func:`encre.sandbox.guard.use_policy`.
+///
+/// ``__enter__`` / ``__exit__`` run as C methods bound to the hosting Python
+/// frame: another frame cannot pop or close the scope.
+#[pyclass(name = "GuardScope")]
+struct PyGuardScope {
+    config: Mutex<Option<GuardPolicyData>>,
+    state: Mutex<Option<GuardScopeState>>,
+}
+
+#[pymethods]
+impl PyGuardScope {
+    #[new]
+    #[pyo3(signature = (writable_roots, network_patterns, network_default, listen_hosts, allowed_commands, plugin_root))]
+    fn new(
+        writable_roots: Vec<String>,
+        network_patterns: Vec<(String, String)>,
+        network_default: String,
+        listen_hosts: Vec<String>,
+        allowed_commands: Vec<String>,
+        plugin_root: String,
+    ) -> Self {
+        PyGuardScope {
+            config: Mutex::new(Some(GuardPolicyData {
+                writable_roots,
+                network_patterns,
+                network_default,
+                listen_hosts,
+                allowed_commands,
+                plugin_root,
+            })),
+            state: Mutex::new(None),
+        }
+    }
+
+    fn __enter__(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let config = self
+            .config
+            .lock()
+            .map_err(|_| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>("guard scope lock poisoned"))?
+            .take()
+            .ok_or_else(|| {
+                PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
+                    "guard scope is single-use and was already entered",
+                )
+            })?;
+        let caller = guard_ffi_caller_frame(py)?;
+        let (key, mut entries, base_len) = guard_state_read(py)?;
+        let effective = narrow_guard_policy(py, entries.last().map(|e| &e.policy), config)?;
+        let view = guard_policy_view(py, &effective)?;
+        let token = guard_next_token();
+        entries.push(GuardEntry {
+            token,
+            manual: false,
+            inherited: false,
+            push_frame: Some(caller.clone_ref(py)),
+            owner_frame: Some(caller.clone_ref(py)),
+            policy: effective.clone(),
+            view: Some(view.clone_ref(py)),
+            stack: None,
+        });
+        guard_state_write(py, key, base_len, &entries)?;
+        let guard_mod = py.import("encre.sandbox.guard")?;
+        let stack_result = guard_mod
+            .getattr("_enter_local_scope")?
+            .call1((view.clone_ref(py),));
+        let stack = match stack_result {
+            Ok(value) if !value.is_none() => value.unbind(),
+            Ok(_) => {
+                entries.pop();
+                let _ = guard_state_write(py, key, base_len, &entries);
+                return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
+                    "guard local scope helper returned no stack",
+                ));
+            }
+            Err(error) => {
+                entries.pop();
+                let _ = guard_state_write(py, key, base_len, &entries);
+                return Err(error);
+            }
+        };
+        if let Some(top) = entries.last_mut() {
+            top.stack = Some(stack.clone_ref(py));
+        }
+        if let Err(error) = guard_state_write(py, key, base_len, &entries) {
+            entries.pop();
+            let _ = guard_state_write(py, key, base_len, &entries);
+            let _ = stack.bind(py).call_method0("close");
+            return Err(error);
+        }
+        *self
+            .state
+            .lock()
+            .map_err(|_| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>("guard scope lock poisoned"))? =
+            Some(GuardScopeState {
+                token,
+                stack: stack.clone_ref(py),
+            });
+        Ok(view)
+    }
+
+    #[pyo3(signature = (_exc_type=None, _exc_value=None, _traceback=None))]
+    fn __exit__(
+        &self,
+        py: Python<'_>,
+        _exc_type: Option<Py<PyAny>>,
+        _exc_value: Option<Py<PyAny>>,
+        _traceback: Option<Py<PyAny>>,
+    ) -> PyResult<bool> {
+        let Some(scope_state) = self
+            .state
+            .lock()
+            .map_err(|_| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>("guard scope lock poisoned"))?
+            .take()
+        else {
+            return Ok(false);
+        };
+        let caller = guard_ffi_caller_frame(py)?;
+        let (key, entries, base_len) = guard_state_read(py)?;
+        let Some(pos) = entries
+            .iter()
+            .position(|entry| !entry.inherited && entry.token == scope_state.token)
+        else {
+            let _ = scope_state.stack.bind(py).call_method0("close");
+            return Ok(false);
+        };
+        if !frame_matches(py, &caller, &entries[pos].push_frame) {
+            *self
+                .state
+                .lock()
+                .map_err(|_| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>("guard scope lock poisoned"))? =
+                Some(scope_state);
+            return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
+                "guard scope exit refused: not owned by calling frame",
+            ));
+        }
+        let mut stacks: Vec<Py<PyAny>> = Vec::new();
+        for entry in entries[pos..].iter() {
+            if let Some(stack) = &entry.stack {
+                stacks.push(stack.clone_ref(py));
+            }
+        }
+        let own_ptr = scope_state.stack.bind(py).as_ptr();
+        if !stacks.iter().any(|stack| stack.bind(py).as_ptr() == own_ptr) {
+            stacks.push(scope_state.stack.clone_ref(py));
+        }
+        let remaining = guard_clone_entries(py, &entries[..pos]);
+        let new_base = base_len.min(remaining.len());
+        if let Err(error) = guard_state_write(py, key, new_base, &remaining) {
+            for stack in stacks.into_iter().rev() {
+                let _ = stack.bind(py).call_method0("close");
+            }
+            return Err(error);
+        }
+        let mut first_error: Option<PyErr> = None;
+        for stack in stacks.into_iter().rev() {
+            if let Err(error) = stack.bind(py).call_method0("close") {
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+            }
+        }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        Ok(false)
+    }
+}
+
+
+#[derive(Clone, Copy)]
+struct GuardTrustArm {
+    record: usize,
+    snapshot_modules: usize,
+    snapshot_frozen: usize,
+    register_verified: usize,
+    proxy_exec: usize,
+}
+
+struct TrustedGuardModule {
+    module: Py<PyAny>,
+    origin: String,
+    ids: HashSet<u64>,
+    _codes: Vec<Py<PyAny>>,
+}
+
+static GUARD_TRUSTED_MODULES: OnceLock<Mutex<HashMap<String, TrustedGuardModule>>> = OnceLock::new();
+static GUARD_TRUST_ARM: OnceLock<GuardTrustArm> = OnceLock::new();
+
+fn guard_trust_map() -> &'static Mutex<HashMap<String, TrustedGuardModule>> {
+    GUARD_TRUSTED_MODULES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn guard_frame_code_ptr(frame: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+    let code = frame.getattr("f_code")?;
+    if code.is_none() {
+        Ok(None)
+    } else {
+        Ok(Some(code.as_ptr() as usize))
+    }
+}
+
+fn guard_frame_back<'py>(
+    frame: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    let back = frame.getattr("f_back")?;
+    if back.is_none() {
+        Ok(None)
+    } else {
+        Ok(Some(back))
+    }
+}
+
+fn guard_object_code_ptr(obj: &Bound<'_, PyAny>) -> PyResult<usize> {
+    Ok(obj.getattr("__code__")?.as_ptr() as usize)
+}
+
+fn guard_trust_loader_frame_verified(
+    py: Python<'_>,
+    frame: &Bound<'_, PyAny>,
+) -> PyResult<bool> {
+    let globals = frame.getattr("f_globals")?;
+    let name: String = match globals.get_item("__name__") {
+        Ok(value) => value.extract().unwrap_or_default(),
+        Err(_) => String::new(),
+    };
+    if name != "encre.plugins._ea_loader" {
+        return Ok(false);
+    }
+    let sys = py.import("sys")?;
+    let modules = sys.getattr("modules")?;
+    let module_obj = modules.get_item("encre.plugins._ea_loader")?;
+    if module_obj.is_none() {
+        return Ok(false);
+    }
+    let mod_dict = module_obj.getattr("__dict__")?;
+    if mod_dict.as_ptr() != globals.as_ptr() {
+        return Ok(false);
+    }
+    let Some(code_ptr) = guard_frame_code_ptr(frame)? else {
+        return Ok(false);
+    };
+    let map = guard_trust_map()
+        .lock()
+        .map_err(|_| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>("guard trust lock poisoned"))?;
+    Ok(map
+        .get("encre.plugins._ea_loader")
+        .map(|entry| entry.ids.contains(&(code_ptr as u64)))
+        .unwrap_or(false))
+}
+
+/// One-time snapshot of the trusted-module registry and guard code identities.
+#[pyfunction]
+fn sandbox_guard_trust_arm(
+    py: Python<'_>,
+    guard_module: Py<PyAny>,
+    entries: Vec<(String, Py<PyAny>, String, Vec<Py<PyAny>>)>,
+) -> PyResult<()> {
+    if GUARD_TRUST_ARM.get().is_some() {
+        return Ok(());
+    }
+    let gm = guard_module.bind(py);
+    let record = guard_object_code_ptr(&gm.getattr("_record_trusted_module")?)?;
+    let snapshot_modules = guard_object_code_ptr(&gm.getattr("_snapshot_trusted_modules")?)?;
+    let snapshot_frozen = guard_object_code_ptr(&gm.getattr("_snapshot_frozen_modules")?)?;
+    let register_verified = guard_object_code_ptr(&gm.getattr("_register_verified_module")?)?;
+    let proxy_exec = guard_object_code_ptr(
+        &gm.getattr("_TrustedLoaderProxy")?.getattr("exec_module")?,
+    )?;
+    let arm = GuardTrustArm {
+        record,
+        snapshot_modules,
+        snapshot_frozen,
+        register_verified,
+        proxy_exec,
+    };
+    {
+        let mut map = guard_trust_map()
+            .lock()
+            .map_err(|_| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>("guard trust lock poisoned"))?;
+        for (name, module, origin, codes) in entries {
+            let mut ids: HashSet<u64> = HashSet::new();
+            for code in &codes {
+                ids.insert(code.bind(py).as_ptr() as u64);
+            }
+            match map.get(&name) {
+                Some(existing) if existing.module.as_ptr() != module.as_ptr() => continue,
+                _ => {}
+            }
+            map.insert(
+                name,
+                TrustedGuardModule {
+                    module,
+                    origin,
+                    ids,
+                    _codes: codes,
+                },
+            );
+        }
+    }
+    let _ = GUARD_TRUST_ARM.set(arm);
+    Ok(())
+}
+
+/// Register a genuine module loaded by trusted import machinery.
+#[pyfunction]
+fn sandbox_guard_trust_record(
+    py: Python<'_>,
+    name: String,
+    module: Py<PyAny>,
+    origin: String,
+    codes: Vec<Py<PyAny>>,
+) -> PyResult<bool> {
+    let Some(arm) = GUARD_TRUST_ARM.get() else {
+        return Ok(true);
+    };
+    let caller = guard_ffi_caller_frame(py)?;
+    if guard_frame_code_ptr(caller.bind(py))? != Some(arm.record) {
+        return Ok(false);
+    }
+    let Some(caller_frame) = guard_frame_back(caller.bind(py))? else {
+        return Ok(false);
+    };
+    let Some(caller_code) = guard_frame_code_ptr(&caller_frame)? else {
+        return Ok(false);
+    };
+    let allowed = if caller_code == arm.snapshot_modules
+        || caller_code == arm.snapshot_frozen
+        || caller_code == arm.proxy_exec
+    {
+        true
+    } else if caller_code == arm.register_verified {
+        match guard_frame_back(&caller_frame)? {
+            Some(external) => guard_trust_loader_frame_verified(py, &external)?,
+            None => false,
+        }
+    } else {
+        false
+    };
+    if !allowed {
+        return Ok(false);
+    }
+    let mut ids: HashSet<u64> = HashSet::new();
+    for code in &codes {
+        ids.insert(code.bind(py).as_ptr() as u64);
+    }
+    let mut map = guard_trust_map()
+        .lock()
+        .map_err(|_| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>("guard trust lock poisoned"))?;
+    if let Some(existing) = map.get(&name) {
+        if existing.module.as_ptr() != module.as_ptr() {
+            return Ok(false);
+        }
+    }
+    map.insert(
+        name,
+        TrustedGuardModule {
+            module,
+            origin,
+            ids,
+            _codes: codes,
+        },
+    );
+    Ok(true)
+}
+
+/// Return the frozen set of trusted code-object ids for *(name, module, origin)*.
+#[pyfunction]
+fn sandbox_guard_trust_lookup(
+    py: Python<'_>,
+    name: String,
+    module: Py<PyAny>,
+    origin: String,
+) -> PyResult<Py<PyAny>> {
+    let map = guard_trust_map()
+        .lock()
+        .map_err(|_| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>("guard trust lock poisoned"))?;
+    let Some(entry) = map.get(&name) else {
+        return Ok(py.None().into_any());
+    };
+    if entry.module.as_ptr() != module.as_ptr() || entry.origin != origin {
+        return Ok(py.None().into_any());
+    }
+    let set = PyFrozenSet::new(py, entry.ids.iter().copied())?;
+    Ok(set.into_any().unbind())
+}
+
+// ---------------------------------------------------------------------------
+// Native guard propagation runtime
+//
+// Original threading / executor / asyncio entry points live in Rust so they
+// never appear as restorable module globals in Python.  Every guarded callable
+// re-installs the captured policy fields at the boundary and Python's audit
+// hook supplies the managed-thread binder.
+// ---------------------------------------------------------------------------
+
+struct GuardRuntime {
+    thread_start: Py<PyAny>,
+    pool_submit: Py<PyAny>,
+    create_task: Option<Py<PyAny>>,
+    sync_runner: Py<PyAny>,
+    async_runner: Py<PyAny>,
+    task_class: Option<Py<PyAny>>,
+    violation_cls: Py<PyAny>,
+    preexisting_tasks: Mutex<Vec<Py<PyAny>>>,
+}
+
+static GUARD_RUNTIME: OnceLock<GuardRuntime> = OnceLock::new();
+
+fn guard_runtime() -> PyResult<&'static GuardRuntime> {
+    GUARD_RUNTIME.get().ok_or_else(|| {
+        PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
+            "sandbox guard runtime is not armed",
+        )
+    })
+}
+
+fn guard_call_with_self(
+    py: Python<'_>,
+    func: &Py<PyAny>,
+    self_obj: &Py<PyAny>,
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Py<PyAny>> {
+    let mut items: Vec<Py<PyAny>> = Vec::with_capacity(args.len() + 1);
+    items.push(self_obj.clone_ref(py));
+    for item in args.iter() {
+        items.push(item.unbind());
+    }
+    let full = PyTuple::new(py, items)?;
+    let result = func.bind(py).call(&full, kwargs)?;
+    Ok(result.unbind())
+}
+
+/// Callable wrapper that re-establishes a native guard scope before invoking
+/// the wrapped target.  Used across worker threads and asyncio tasks.
+#[pyclass(module = "encre._native")]
+struct GuardedPolicyCallable {
+    func: Py<PyAny>,
+    policy: GuardPolicyData,
+}
+
+#[pymethods]
+impl GuardedPolicyCallable {
+    #[pyo3(signature = (*args, **kwargs))]
+    fn __call__(
+        &self,
+        py: Python<'_>,
+        args: &Bound<'_, PyTuple>,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Py<PyAny>> {
+        let runtime = guard_runtime()?;
+        let fields = fields_to_py(py, &self.policy)?;
+        let args_obj = args.clone().into_any().unbind();
+        let kwargs_obj: Py<PyAny> = match kwargs {
+            Some(dict) => dict.clone().into_any().unbind(),
+            None => PyDict::new(py).into_any().unbind(),
+        };
+        let result = runtime.sync_runner.bind(py).call1((
+            fields,
+            self.func.clone_ref(py),
+            args_obj,
+            kwargs_obj,
+        ))?;
+        Ok(result.unbind())
+    }
+}
+
+fn guard_bind_thread_inner(py: Python<'_>, thread: &Py<PyAny>) -> PyResult<bool> {
+    let (_, entries, _) = guard_state_read(py)?;
+    let Some(entry) = entries.last() else {
+        return Ok(true);
+    };
+    let policy = entry.policy.clone();
+    let t = thread.bind(py);
+    let already = t
+        .getattr("_encre_sandbox_policy_bound")
+        .ok()
+        .map(|v| v.is_truthy().unwrap_or(false))
+        .unwrap_or(false);
+    if already {
+        return Ok(true);
+    }
+    let run = t.getattr("run")?;
+    let callable = Py::new(
+        py,
+        GuardedPolicyCallable {
+            func: run.unbind(),
+            policy,
+        },
+    )?
+    .into_any();
+    t.setattr("run", callable)?;
+    t.setattr("_encre_sandbox_policy_bound", true)?;
+    Ok(true)
+}
+
+/// Arm the process-wide propagation runtime exactly once.
+#[pyfunction]
+#[pyo3(signature = (thread_start, pool_submit, create_task, sync_runner, async_runner, task_class, violation_class, preexisting_tasks))]
+fn sandbox_guard_arm_runtime(
+    thread_start: Py<PyAny>,
+    pool_submit: Py<PyAny>,
+    create_task: Option<Py<PyAny>>,
+    sync_runner: Py<PyAny>,
+    async_runner: Py<PyAny>,
+    task_class: Option<Py<PyAny>>,
+    violation_class: Py<PyAny>,
+    preexisting_tasks: Vec<Py<PyAny>>,
+) -> PyResult<bool> {
+    Ok(GUARD_RUNTIME
+        .set(GuardRuntime {
+            thread_start,
+            pool_submit,
+            create_task,
+            sync_runner,
+            async_runner,
+            task_class,
+            violation_cls: violation_class,
+            preexisting_tasks: Mutex::new(preexisting_tasks),
+        })
+        .is_ok())
+}
+
+/// Bind a managed thread target to the active policy (audit-hook entry).
+#[pyfunction]
+fn sandbox_guard_bind_thread(py: Python<'_>, thread: Py<PyAny>) -> PyResult<bool> {
+    if GUARD_RUNTIME.get().is_none() {
+        return Ok(false);
+    }
+    guard_bind_thread_inner(py, &thread)
+}
+
+/// Safe `threading.Thread.start` dispatcher backed by stored Rust original.
+#[pyfunction]
+#[pyo3(signature = (thread, args, kwargs=None))]
+fn sandbox_guard_thread_start(
+    py: Python<'_>,
+    thread: Py<PyAny>,
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Py<PyAny>> {
+    let runtime = guard_runtime()?;
+    let active = !guard_state_read(py)?.1.is_empty();
+    if active && !guard_bind_thread_inner(py, &thread)? {
+        return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
+            "sandbox guard refused unmanaged thread",
+        ));
+    }
+    guard_call_with_self(py, &runtime.thread_start, &thread, args, kwargs)
+}
+
+/// Safe `concurrent.futures.ThreadPoolExecutor.submit` dispatcher.
+#[pyfunction]
+#[pyo3(signature = (executor, func, args, kwargs=None))]
+fn sandbox_guard_pool_submit(
+    py: Python<'_>,
+    executor: Py<PyAny>,
+    func: Py<PyAny>,
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Py<PyAny>> {
+    let runtime = guard_runtime()?;
+    let (_, entries, _) = guard_state_read(py)?;
+    let target: Py<PyAny> = match entries.last() {
+        Some(entry) if func.bind(py).is_callable() => Py::new(
+            py,
+            GuardedPolicyCallable {
+                func: func.clone_ref(py),
+                policy: entry.policy.clone(),
+            },
+        )?
+        .into_any(),
+        _ => func,
+    };
+    let mut items: Vec<Py<PyAny>> = Vec::with_capacity(args.len() + 2);
+    items.push(executor);
+    items.push(target);
+    for item in args.iter() {
+        items.push(item.unbind());
+    }
+    let full = PyTuple::new(py, items)?;
+    let result = runtime.pool_submit.bind(py).call(&full, kwargs)?;
+    Ok(result.unbind())
+}
+
+/// Safe `asyncio.BaseEventLoop.create_task` dispatcher.
+#[pyfunction]
+#[pyo3(signature = (loop_obj, coro, kwargs=None))]
+fn sandbox_guard_create_task(
+    py: Python<'_>,
+    loop_obj: Py<PyAny>,
+    coro: Py<PyAny>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Py<PyAny>> {
+    let runtime = guard_runtime()?;
+    let Some(original) = &runtime.create_task else {
+        return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
+            "sandbox guard create_task runtime unavailable",
+        ));
+    };
+    let (_, entries, _) = guard_state_read(py)?;
+    let target: Py<PyAny> = match entries.last() {
+        Some(entry) => {
+            let fields = fields_to_py(py, &entry.policy)?;
+            runtime
+                .async_runner
+                .bind(py)
+                .call1((fields, coro))?
+                .unbind()
+        }
+        None => coro,
+    };
+    let full = PyTuple::new(py, vec![loop_obj, target])?;
+    let result = original.bind(py).call(&full, kwargs)?;
+    Ok(result.unbind())
+}
+
 /// Register every `#[pyfunction]` and the [`PySandboxSession`] type on the
 /// `_native` module, grouped by subsystem.
 #[pymodule]
@@ -1520,6 +3135,34 @@ fn _native(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(tool_ledger_snapshot, m)?)?;
     m.add_function(wrap_pyfunction!(tool_budget_plan, m)?)?;
 
+    // Plugin facade callable indirection (opaque native-held targets)
+    m.add_function(wrap_pyfunction!(pluginapi_bind, m)?)?;
+    m.add("pluginapi_dispatcher", Py::new(_py, FacadeDispatcher)?)?;
+
+    // Native sandbox-guard policy control plane (task/thread-scoped state)
+    m.add_function(wrap_pyfunction!(sandbox_guard_push, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_bind_view, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_current_view, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_current_fields, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_pop, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_deactivate, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_reset_vacant, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_depth, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_suspend_host, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_resume_host, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_check_net, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_check_listen, m)?)?;
+    m.add_class::<PyGuardScope>()?;
+    m.add_class::<GuardedPolicyCallable>()?;
+    m.add_class::<GuardHintToken>()?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_arm_runtime, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_bind_thread, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_thread_start, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_pool_submit, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_create_task, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_trust_arm, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_trust_record, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_guard_trust_lookup, m)?)?;
 
     Ok(())
 }

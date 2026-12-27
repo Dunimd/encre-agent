@@ -85,7 +85,7 @@ class _ApplyPatchPlugin(EncrePlugin):
         # The patch engine opens the target file, writes through a temp
         # sibling, then renames/deletes it, so both directions are needed
         # for whatever path the caller names.
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={

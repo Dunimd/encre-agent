@@ -24,9 +24,10 @@
 """EA images skill plugin.
 
 This plugin registers the ``images`` skill with the Encre Agent plugin system.
-The skill reads, inspects and transforms image files — extracting metadata,
-resizing and converting formats — so the agent can prepare images for use
-elsewhere without a dedicated graphics pipeline.
+The skill works with the ``image``, ``file_read`` and ``terminal`` tools to
+inspect image metadata, OCR printed text, convert formats and read images
+visually, so the agent can handle image files without a dedicated graphics
+pipeline.
 """
 
 from __future__ import annotations

@@ -136,15 +136,13 @@
   position: absolute;
   inset: 0;
   margin: auto;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  /* Palette: used arc = fixed mid gray (readable on every theme/skin);
-     unused track = one faint step off the current paper so it reads as
-     "nothing counted yet" (near-white in light, near-black in dark);
-     hole = the session bar's paper, so the ring grows out of the strip. */
-  --ctx-arc: #7d838d;
-  --ctx-track: #f1f2f4;
+  /* Used arc = live theme accent; track = quiet opaque mix of text tone and
+     paper so the ring stays readable in light and dark; hole = bar paper. */
+  --ctx-arc: var(--accent);
+  --ctx-track: color-mix(in srgb, var(--text-muted) 26%, var(--bg-primary));
   --ctx-hole: var(--bg-primary);
   background: conic-gradient(
     var(--ctx-arc) calc(var(--ring-pct) * 1%),
@@ -152,14 +150,10 @@
   );
 }
 
-html:root[data-theme="dark"] #btn-context-ring .ctx-ring {
-  --ctx-track: #2c2c2e;
-}
-
 #btn-context-ring .ctx-ring::after {
   content: "";
   position: absolute;
-  inset: 2px;
+  inset: 3px;
   border-radius: 50%;
   background: var(--ctx-hole);
 }
@@ -421,15 +415,15 @@ html:root[data-theme="dark"] #btn-context-ring .ctx-ring {
 }
 
 .si-diff-add {
-  color: var(--success);
+  color: var(--diff-add-ln);
 }
 
 .si-diff-remove {
-  color: var(--error);
+  color: var(--diff-del-ln);
 }
 
 .si-diff-review {
-  display: none;
+  display: inline-flex;
   align-items: center;
   gap: 2px;
   margin-inline-start: auto;
@@ -438,10 +432,16 @@ html:root[data-theme="dark"] #btn-context-ring .ctx-ring {
   text-decoration: none;
   white-space: nowrap;
   flex-shrink: 0;
+  /* Reserve the slot: reveal by paint only so the row never reflows on hover. */
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease, visibility 0s linear 0.12s;
 }
 
 .si-diff-file:hover .si-diff-review {
-  display: inline-flex;
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.12s ease, visibility 0s linear 0s;
 }
 
 .si-diff-review:hover {

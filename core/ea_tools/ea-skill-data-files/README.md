@@ -24,4 +24,4 @@ None required.
 
 ## Requirements
 
-Bundled with Encre Agent; stdlib parsing plus `PyYAML`/`openpyxl` where needed.
+Bundled with Encre Agent; uses the built-in `bash`, `file_read`, and `file_write` tools with the Python standard library (`csv`, `json`). `PyYAML` or `pandas` are optional and installed only when a task needs them.

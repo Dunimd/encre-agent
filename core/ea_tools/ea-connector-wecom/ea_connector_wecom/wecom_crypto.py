@@ -300,8 +300,8 @@ class WXBizMsgCrypt:
             # 16 random bytes precede the length-prefixed payload.
             content = plain[16:]
             xml_length = socket.ntohl(struct.unpack("I", content[:4])[0])
-            xml_content = content[4:4 + xml_length]
-            receive_id = content[4 + xml_length:].decode("utf-8")
+            xml_content = content[4 : 4 + xml_length]
+            receive_id = content[4 + xml_length :].decode("utf-8")
         except WeComCryptoError:
             raise
         except Exception as exc:

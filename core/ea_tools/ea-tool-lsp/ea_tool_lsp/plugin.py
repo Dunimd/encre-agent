@@ -78,7 +78,7 @@ class _LspPlugin(EncrePlugin):
         provides_tools=['lsp'],
         provides_skills=["tool-lsp"],
         activation_events=[],
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
     )
 
     def get_tools(self) -> list:

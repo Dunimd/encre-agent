@@ -36,7 +36,10 @@ A structured workflow for building a durable document together with the user. Ac
 | Fetch a linked page | `web_fetch` | `url` |
 | Ask structured questions | `question` | numbered options |
 | Search prior decisions | `grep` | `pattern`, `path` |
-| Import into a shared doc | `notion` / `feishu` skill | only if installed and linked |
+| Import into a shared doc | `feishu` tool (or another document tool) | only when installed and linked |
+
+If a referenced tool is unavailable, ask the user for the missing material instead of
+inventing it.
 
 ## How to Start
 
@@ -60,7 +63,7 @@ Tell them they can answer in shorthand or dump context in whatever order works.
 
 Ask for: background on the problem, related team discussions, why the alternatives were rejected, organizational context, timeline pressure, technical dependencies, and stakeholder concerns. Advise them not to organize it — just get it out. Offer the options: a stream-of-consciousness dump, links to channels or threads, or links to shared documents.
 
-If they point to files, read them. If they point to a URL, use `web_fetch`. If they reference another integrated workspace (Notion, Feishu, email) and the corresponding skill is installed, offer to pull it in — then wait for confirmation before searching or reading anything outside the workspace.
+If they point to files, read them. If they point to a URL, use `web_fetch`. If they reference another integrated workspace (Feishu, Notion, email) and a corresponding tool or skill is installed, offer to pull it in — then wait for confirmation before searching or reading anything outside the workspace.
 
 ### Ask clarifying questions
 
@@ -157,8 +160,8 @@ List the gaps as a short numbered list, patch the ones you can fix from context,
 
 ## Pairing with Other Tools
 
-- `write-docs` — technical documentation derived from source code.
-- `writing-guidelines` — final prose and style pass.
-- `internal-comms` — the announcement that goes out with the doc.
-- `consulting-analysis` / `market-research` — evidence to back the proposal.
-- `question` — structured clarification instead of open-ended pinging.
+- `write-docs` skill — technical documentation derived from source code.
+- `writing-guidelines` skill — final prose and style pass.
+- `internal-comms` skill — the announcement that goes out with the doc.
+- `consulting-analysis` / `market-research` skills — evidence to back the proposal.
+- `question` tool — structured clarification instead of open-ended pinging.

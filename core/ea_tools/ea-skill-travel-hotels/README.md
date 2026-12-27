@@ -8,12 +8,12 @@ A travel-research skill for accommodation. It compares hotel prices, reads guest
 
 ## How to use
 
-Trigger it when the user asks about hotels, lodging, or short-stay rentals. Run the search workflow, compare options by price and review quality, and present a shortlist with the key details.
+Trigger it when the user asks about hotels, lodging, or short-stay rentals. Run the search workflow with `web_search`, fetch the listing/review pages with `web_fetch`, compare options by price and review quality, and render a shortlist with the `info` tool (`display: "base"`, self-contained HTML).
 
 ## Configuration
 
-None required; relies on the agent's web search and fetch tools.
+None required; relies on the agent's `web_search`, `web_fetch`, and `info` tools. Prices and guest scores come from fetched pages — never fabricated.
 
 ## Requirements
 
-Bundled with Encre Agent; no extra setup.
+Bundled with Encre Agent; no extra setup, no CLI, no package install.

@@ -7,6 +7,8 @@ description: Core Redis modeling guidance — choose the right data structure (S
 
 Foundational guidance for modeling data in Redis. Covers data-type selection and key-name conventions — the two decisions that most directly drive memory, performance, and maintainability.
 
+This is a guidance-only skill: it bundles no scripts and installs no CLI. Examples are shown in `redis-cli` / RESP form and can be issued through any Redis client (redis-py, Jedis, `redis-cli` if present).
+
 ## When to apply
 
 - Caching objects, sessions, or per-user state.

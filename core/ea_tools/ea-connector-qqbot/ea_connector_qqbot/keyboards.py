@@ -92,9 +92,7 @@ UPDATE_PROMPT_PREFIX = "update_prompt:"
 # session_key may itself contain colons (e.g. agent:main:qqbot:c2c:OPENID),
 # so the session_key group is greedy but trails the decision.
 # This regex captures exactly three groups: full_session_key and decision.
-_APPROVAL_DATA_RE = re.compile(
-    r"^approve:(.+):(allow-once|allow-always|deny)$"
-)
+_APPROVAL_DATA_RE = re.compile(r"^approve:(.+):(allow-once|allow-always|deny)$")
 
 # Pattern: update_prompt:y | update_prompt:n
 # Simple two-option pattern -- only accepts 'y' or 'n'.
@@ -102,6 +100,7 @@ _UPDATE_PROMPT_RE = re.compile(r"^update_prompt:(y|n)$")
 
 
 # Keyboard dataclasses
+
 
 @dataclass
 class KeyboardButtonPermission:
@@ -148,9 +147,7 @@ class KeyboardButtonAction:
 
     type: int
     data: str
-    permission: KeyboardButtonPermission = field(
-        default_factory=KeyboardButtonPermission
-    )
+    permission: KeyboardButtonPermission = field(default_factory=KeyboardButtonPermission)
     click_limit: int = 1
 
     def to_dict(self) -> Dict[str, Any]:
@@ -280,6 +277,7 @@ class InlineKeyboard:
 
 # INTERACTION_CREATE parsing
 
+
 def parse_approval_button_data(button_data: str) -> Optional[tuple[str, str]]:
     """Decode an approval ``button_data`` string into ``(session_key, decision)``.
 
@@ -338,6 +336,7 @@ def parse_update_prompt_button_data(button_data: str) -> Optional[str]:
 
 
 # Keyboard builders
+
 
 def _make_callback_button(
     btn_id: str,
@@ -417,24 +416,37 @@ def build_approval_keyboard(session_key: str, *, allow_permanent: bool = True) -
     buttons = [
         # Primary action: allow once (blue, single-use).
         _make_callback_button(
-            btn_id="allow", label="Allow once", visited_label="Already allowed",
+            btn_id="allow",
+            label="Allow once",
+            visited_label="Already allowed",
             data=f"{APPROVAL_BUTTON_PREFIX}{session_key}:allow-once",
-            style=1, group_id="approval",
+            style=1,
+            group_id="approval",
         )
     ]
     if allow_permanent:
         # Secondary action: allow always (blue, single-use).
-        buttons.append(_make_callback_button(
-            btn_id="always", label="Always allow", visited_label="Already allowed",
-            data=f"{APPROVAL_BUTTON_PREFIX}{session_key}:allow-always",
-            style=1, group_id="approval",
-        ))
+        buttons.append(
+            _make_callback_button(
+                btn_id="always",
+                label="Always allow",
+                visited_label="Already allowed",
+                data=f"{APPROVAL_BUTTON_PREFIX}{session_key}:allow-always",
+                style=1,
+                group_id="approval",
+            )
+        )
     # Tertiary action: deny (grey, single-use -- visually distinct).
-    buttons.append(_make_callback_button(
-        btn_id="deny", label="Deny", visited_label="Already denied",
-        data=f"{APPROVAL_BUTTON_PREFIX}{session_key}:deny",
-        style=0, group_id="approval",
-    ))
+    buttons.append(
+        _make_callback_button(
+            btn_id="deny",
+            label="Deny",
+            visited_label="Already denied",
+            data=f"{APPROVAL_BUTTON_PREFIX}{session_key}:deny",
+            style=0,
+            group_id="approval",
+        )
+    )
     return InlineKeyboard(content=KeyboardContent(rows=[KeyboardRow(buttons=buttons)]))
 
 
@@ -457,32 +469,35 @@ def build_update_prompt_keyboard() -> InlineKeyboard:
     return InlineKeyboard(
         content=KeyboardContent(
             rows=[
-                KeyboardRow(buttons=[
-                    # Confirm button (blue).
-                    _make_callback_button(
-                        btn_id="yes",
-                        label="Confirm",
-                        visited_label="Confirmed",
-                        data=f"{UPDATE_PROMPT_PREFIX}y",
-                        style=1,
-                        group_id="update_prompt",
-                    ),
-                    # Cancel button (grey).
-                    _make_callback_button(
-                        btn_id="no",
-                        label="Cancel",
-                        visited_label="Cancelled",
-                        data=f"{UPDATE_PROMPT_PREFIX}n",
-                        style=0,
-                        group_id="update_prompt",
-                    ),
-                ]),
+                KeyboardRow(
+                    buttons=[
+                        # Confirm button (blue).
+                        _make_callback_button(
+                            btn_id="yes",
+                            label="Confirm",
+                            visited_label="Confirmed",
+                            data=f"{UPDATE_PROMPT_PREFIX}y",
+                            style=1,
+                            group_id="update_prompt",
+                        ),
+                        # Cancel button (grey).
+                        _make_callback_button(
+                            btn_id="no",
+                            label="Cancel",
+                            visited_label="Cancelled",
+                            data=f"{UPDATE_PROMPT_PREFIX}n",
+                            style=0,
+                            group_id="update_prompt",
+                        ),
+                    ]
+                ),
             ]
         )
     )
 
 
 # ApprovalRequest + text builder
+
 
 @dataclass
 class ApprovalRequest:
@@ -599,11 +614,7 @@ def _build_plugin_text(req: ApprovalRequest) -> str:
         anything else -> yellow icon.
     """
     # Select icon color based on severity level.
-    icon = (
-        "🔴" if req.severity == "critical"
-        else "🔵" if req.severity == "info"
-        else "🟡"
-    )
+    icon = "🔴" if req.severity == "critical" else "🔵" if req.severity == "info" else "🟡"
     lines: List[str] = [f"{icon} **瀹¨壒璇锋眰**", ""]
     lines.append(f"📋 {req.title}")
     if req.description:
@@ -702,7 +713,10 @@ class ApprovalSender:
 
         logger.info(
             "[%s] Sending approval request to %s:%s (session=%.20s—",
-            self._log_tag, chat_type, chat_id, req.session_key,
+            self._log_tag,
+            chat_type,
+            chat_id,
+            req.session_key,
         )
 
         try:
@@ -715,23 +729,30 @@ class ApprovalSender:
                 # Guild channels don't support inline keyboards.
                 logger.warning(
                     "[%s] Approval: unsupported chat_type %r",
-                    self._log_tag, chat_type,
+                    self._log_tag,
+                    chat_type,
                 )
                 return False
             logger.info(
                 "[%s] Approval message sent to %s:%s",
-                self._log_tag, chat_type, chat_id,
+                self._log_tag,
+                chat_type,
+                chat_id,
             )
             return True
         except Exception as exc:
             logger.error(
                 "[%s] Failed to send approval message to %s:%s: %s",
-                self._log_tag, chat_type, chat_id, exc,
+                self._log_tag,
+                chat_type,
+                chat_id,
+                exc,
             )
             return False
 
 
 # INTERACTION_CREATE event shape
+
 
 @dataclass
 class InteractionEvent:
@@ -743,7 +764,7 @@ class InteractionEvent:
     decoding -- QQ does not populate every field for every scene.
 
     Reference:
-    https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/interface-framework/event-emit.html
+    https://bot.qq.com/wiki/develop/api-v2/dev-prepare/interface-framework/event-emit.html
 
     Attributes:
         id: Interaction event id. Required to send the
@@ -804,11 +825,7 @@ class InteractionEvent:
             The tapping user's openid, or an empty string when none of the
             fields were populated.
         """
-        return (
-            self.group_member_openid
-            or self.user_openid
-            or self.resolver_user_id
-        )
+        return self.group_member_openid or self.user_openid or self.resolver_user_id
 
 
 def parse_interaction_event(raw: Dict[str, Any]) -> InteractionEvent:

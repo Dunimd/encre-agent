@@ -112,17 +112,21 @@ _CPU_OVER_LIMIT_POLLS = 3
 _IS_WINDOWS = sys.platform == "win32"
 
 
-def _prepare_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+def _prepare_env(
+    extra: dict[str, str] | None = None,
+    allow: list[str] | None = None,
+) -> dict[str, str]:
     """Build the child-process environment via the Rust sandbox policy.
 
     Sensitive variables (TOKEN/KEY/SECRET/PASSWORD/CREDENTIAL) never cross
-    the plugin boundary — the filtering itself lives in the native core so
-    every platform shares one implementation.
+    the plugin boundary unless the plugin's effective ``resource/environment``
+    grant lists them in *allow* — the filtering itself lives in the native
+    core so every platform shares one implementation.
     """
     try:
         from encre import native_api as _native
 
-        return dict(_native.plugin_sandbox_prepare_env(dict(extra or {})))
+        return dict(_native.plugin_sandbox_prepare_env(dict(extra or {}), list(allow or [])))
     except Exception as exc:
         # The native core is the authoritative filter; if it is somehow
         # unavailable, fail closed — spawn no child with a dirty environment.
@@ -196,6 +200,7 @@ def _spawn_native_worker(
     plugin_name: str,
     grants: dict[str, Any] | None,
     timeout: float = 120.0,
+    limits_json: str | None = None,
 ) -> _NativeSandboxProcess | None:
     """Spawn through the native OS sandbox; ``None`` means unavailable/failed.
 
@@ -221,6 +226,8 @@ def _spawn_native_worker(
                     None,
                     _plugin_read_paths(pkg_dir, grants),
                     _plugin_write_paths(plugin_name, grants),
+                    json.dumps(grants or {}, ensure_ascii=False),
+                    limits_json,
                 )
                 result["value"] = value
                 if result.get("abandoned"):
@@ -358,7 +365,12 @@ class ProcessTransport(_ProcessTransportRpcMixin, PluginTransport):
         }
         if self._module_file:
             env_extra["ENCRE_PLUGIN_MODULE_FILE"] = self._module_file
-        env = _prepare_env(env_extra)
+        env_allow = [
+            str(name)
+            for name in (self._resource_grants.get("environment") or [])
+            if str(name).strip()
+        ]
+        env = _prepare_env(env_extra, env_allow)
         env["ENCRE_PLUGIN_PKG_DIR"] = str(self._pkg_dir)
         if self._module_file:
             env["ENCRE_PLUGIN_MODULE_FILE"] = self._module_file
@@ -372,10 +384,16 @@ class ProcessTransport(_ProcessTransportRpcMixin, PluginTransport):
             # force, so import-time I/O is arbitrated too.
             env["ENCRE_PLUGIN_NAME"] = self._plugin_name
             env["ENCRE_PLUGIN_RESOURCES"] = json.dumps(self._resource_grants, ensure_ascii=False)
+        memory_bytes, cpu_rate, _cpu_fraction = self._resolve_limits()
+        limits_json: str | None = None
+        if memory_bytes > 0 or cpu_rate > 0:
+            limits_json = json.dumps(
+                {"memory_bytes": memory_bytes, "cpu_rate": cpu_rate},
+                ensure_ascii=False,
+            )
         if not _IS_WINDOWS:
             # POSIX sandbox: the worker self-applies RLIMIT_AS before any
             # plugin code runs; the byte cap is resolved by Rust.
-            memory_bytes = self._resolve_limits()[0]
             if memory_bytes > 0:
                 env["ENCRE_PLUGIN_MEMORY_BYTES"] = str(memory_bytes)
         pkg_dir_str = str(self._pkg_dir)
@@ -395,6 +413,7 @@ class ProcessTransport(_ProcessTransportRpcMixin, PluginTransport):
                     self._plugin_name,
                     self._resource_grants,
                     timeout=self._native_spawn_timeout,
+                    limits_json=limits_json,
                 )
                 if not native_path_unsafe
                 else None
@@ -760,7 +779,10 @@ def create_transport(
         if pkg_dir is None:
             manifest_pkg = str(getattr(manifest, "pkg_dir", "") or "")
             pkg_dir = Path(manifest_pkg) if manifest_pkg else Path(".")
-        payload_fn = getattr(manifest, "resources_payload", None)
+        from encre.plugins.options import manifest_with_resource_options
+
+        effective_manifest = manifest_with_resource_options(manifest)
+        payload_fn = getattr(effective_manifest, "resources_payload", None)
         raw_grants = payload_fn() if callable(payload_fn) else "{}"
         resource_grants = json.loads(raw_grants) if isinstance(raw_grants, str) else dict(raw_grants or {})
         return ProcessTransport(
@@ -770,7 +792,11 @@ def create_transport(
             resource_grants=resource_grants,
             plugin_name=plugin_name,
             require_isolation=bool(getattr(manifest, "require_isolation", True)),
-            allow_unisolated=bool(getattr(manifest, "allow_unisolated", False)),
+            allow_unisolated=bool(getattr(manifest, "allow_unisolated", False))
+            and (
+                is_trusted_manifest(manifest)
+                or os.environ.get("ENCRE_ALLOW_UNISOLATED_PLUGINS", "") == "1"
+            ),
             module_file=str(getattr(manifest, "module_file", "") or ""),
         )
     if effective_mode == "remote":

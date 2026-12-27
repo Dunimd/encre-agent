@@ -1,0 +1,65 @@
+# `desktop/renderer/src/settings/general.ts`
+
+| Field | Value |
+|---|---|
+| Size | 1132 lines |
+| Source | [general.ts](../../../../desktop/renderer/src/settings/general.ts) |
+
+## Exports
+
+| Symbol | Kind | Declaration | Visibility |
+|---|---|---|---|
+| `modeHintImpl` | function | `export function modeHintImpl(this: any, modeKey: string): string {` | PUBLIC |
+| `renderGeneralImpl` | function | `export function renderGeneralImpl(this: any): void {` | PUBLIC |
+| `renderFlowImpl` | function | `export function renderFlowImpl(this: any): void {` | PUBLIC |
+| `shortcutsRowsHtmlImpl` | function | `export function shortcutsRowsHtmlImpl(this: any): string {` | PUBLIC |
+| `openShortcutsEditorImpl` | function | `export function openShortcutsEditorImpl(this: any): void {` | PUBLIC |
+| `refreshOpenShortcutsEditorImpl` | function | `export function refreshOpenShortcutsEditorImpl(this: any): void {` | PUBLIC |
+| `renderShortcutsImpl` | function | `export function renderShortcutsImpl(this: any): void {` | PUBLIC |
+| `bindShortcutsCardImpl` | function | `export function bindShortcutsCardImpl(this: any, card: HTMLElement): void {` | PUBLIC |
+| `saveSettingImpl` | function | `export function saveSettingImpl(this: any, key: string, value: string): void {` | PUBLIC |
+| `saveThemeImpl` | function | `export function saveThemeImpl(this: any, value: string): void {` | PUBLIC |
+| `saveSkinImpl` | function | `export function saveSkinImpl(this: any, value: string): void {` | PUBLIC |
+| `openNetworkProxyEditorImpl` | function | `export function openNetworkProxyEditorImpl(this: any): void {` | PUBLIC |
+| `escImpl` | function | `export function escImpl(s: string): string {` | PUBLIC |
+| `_maxTokensDefaultImpl` | function | `export function _maxTokensDefaultImpl(backendType: string, context?: number): number {` | PUBLIC |
+
+## Notes
+
+`renderFlowImpl` renders the Flow panel. Its reply section carries the
+`dd-timeline-mode` dropdown (`folded` / `full`), which persists
+`tool_timeline_mode` through `saveSetting`; the chat renderer reads that same key
+to decide how assistant execution segments are grouped and folded. `full` emits
+no segment at all and keeps the plain per-step layout — see
+[`../chat/timeline.md`](../chat/timeline.md).
+
+`renderGeneralImpl` also renders the "Time & Date" section with three
+dropdowns: `dd-timezone` (`timezone`: `system` or an IANA zone), `dd-date-format`
+(`date_format`: `YYYY-MM-DD`, `MM/DD/YYYY`, `DD/MM/YYYY`, `YYYY/MM/DD`,
+`DD.MM.YYYY`) and `dd-time-format` (`time_format`: `24h` or `12h`). Each
+persists through `saveSettingImpl` (`configure` WS message) and re-renders the
+General page. Renderer timestamp display reads the same keys through
+`core/format.ts`. The 24h/12h dropdown labels include live examples formatted
+from the current time in the configured timezone and refresh every second
+while the General panel is open. Changing `language` also applies that locale's
+default `timezone`, `date_format` and `time_format` (see
+`LOCALE_TIME_DEFAULTS` in `core/format.ts`) in the same configure patch.
+
+The "Device Permissions" section is an app-wide authority: its single row
+(`#open-device-permissions`) opens `openDevicePermissionsEditorImpl` as an
+inline panel editor, the same sub-page pattern as the network proxy. The
+sub-page holds the master toggle (`#device-context-enabled`, persisted as
+`device_context_enabled`) plus nine category toggles
+(`.device-permission-toggle[data-category]`) that persist the
+`device_permissions` dict: `system`, `hardware`, `gpu`, `display`, `network`,
+`location`, `sensors`, `battery`, `input`. Every switch applies immediately
+(there is no draft footer; the back arrow is the only exit), and the master
+gates the categories while preserving their values, so re-enabling restores
+the previous selection. The values are mirrored to the harness, product layer,
+plugins, tools and the desktop browser; the backend clears the system prompt
+cache because the Device Context block is part of it.
+
+The General page order is Service → Device Permissions → Domain Fetch Policy →
+Network. The domain fetch policy field uses the shared `settings-text-input`
+control in a wide settings item (`settings-item-control--wide`), matching the
+project's standard inline input instead of a one-off class.

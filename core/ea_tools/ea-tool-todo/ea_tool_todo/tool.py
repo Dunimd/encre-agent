@@ -34,7 +34,7 @@ with stable per-item ids preserved across calls.
 
 ISOLATION: each session owns its own list.  The active session is resolved
 per call through the active-loop context variable, so the main agent, a
-``workflow``/team teammate, and an ``agent`` sub-agent each see only their
+``team`` teammate, and an ``agent`` sub-agent each see only their
 own list -- a sub-agent's todo updates can never overwrite the parent's
 plan, and sibling sub-agents run in their own sessions too.  Nothing is
 merged back on completion: the parent's list is the delivery list.

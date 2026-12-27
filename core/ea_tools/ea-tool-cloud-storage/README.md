@@ -16,8 +16,12 @@ Call `cloud_storage` with the provider action plus the operation, bucket/contain
 
 ## Configuration
 
-Provider credentials via the standard cloud SDK environment variables or gateway config (`aws`, `gcp`, `azure` sections). Optional dependency group `all`: `azure-storage-blob>=12.19`, `google-cloud-storage>=2.10`.
+Provider credentials come from the standard SDK environment variables (or explicit tool arguments that override them):
+
+- S3 — `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` / `AWS_DEFAULT_REGION` (default `us-east-1`); `access_key` / `secret_key` / `region` args override.
+- GCS — `GOOGLE_APPLICATION_CREDENTIALS` (`credentials_path` arg overrides).
+- Azure — `AZURE_STORAGE_CONNECTION_STRING` (`connection_string` arg overrides).
 
 ## Requirements
 
-Bundled with Encre Agent; the target cloud's SDK is installed on demand when the tool is first used.
+Bundled with Encre Agent. SDKs declared in `pyproject.toml`: `boto3>=1.34`, `google-cloud-storage>=2.10`, `azure-storage-blob>=12.19`; each provider SDK is imported lazily when its provider is used. Manual fallback if an import fails: `python -m pip install boto3` (or the matching provider package). No CLI binary is required or declared.

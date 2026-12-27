@@ -13,6 +13,11 @@ You are verifying code quality and correctness for: {{args}}
 
 If no scope was provided above, assume all modified files in the current workspace.
 
+## Prerequisites
+
+- No external CLI is installed by this plugin. Each step runs the project's own toolchain (e.g. `python`, `cargo`, `npm`) through the `bash` tool, plus the `test_run`, `lint_format`, `grep`, and `git` tools when available.
+- If a project command or tool is unavailable, mark that step as `SKIPPED` with the reason instead of claiming a pass. Never fabricate command output, test counts, or lint results.
+
 Execute the following verification pipeline systematically. Do not skip steps.
 
 ## Step 1: Identify Verification Targets
@@ -116,9 +121,9 @@ If verification fails at any step, provide clear, actionable guidance on how to 
 - **Marking SKIPPED to avoid a red** - skipping build/lint because "it's probably fine" hides real issues. Only skip when the step genuinely doesn't apply (e.g. no tests for a docs-only change).
 
 ## Pairing with Other Tools
-- `terminal` - run build / compile checks (`npm run build`, `python -m py_compile`)
-- `test_run` - execute the test suite
+- `bash` - run build / compile checks (`npm run build`, `python -m py_compile`, `cargo check`)
+- `test_run` - execute the project's test suite
 - `lint_format` - lint and format checks
 - `grep` - confirm no leftover debug code, TODOs, or hardcoded values
 - `git` - `git diff` to scope verification to actual changes
-- `code-review` - qualitative review complements the mechanical pipeline above
+- `code-review` skill - qualitative review complements the mechanical pipeline above

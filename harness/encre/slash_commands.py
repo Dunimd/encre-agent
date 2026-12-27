@@ -32,14 +32,12 @@ are modelled as :class:`SlashCommandDef` records and aggregated in
 aliases are not supported.  This module also parses terminal-only commands
 and exposes helpers used by the desktop UI to render the command palette.
 
-The registry supports two kinds of commands:
-
-- **Modes** — change the agent's execution mode (e.g. ``goal``, ``spec``).
-  Only the two built-in commands are modes; file-based commands are always
-  actions, even if their frontmatter says ``kind: mode``, to prevent user
-  error from accidentally enabling mode-switching behaviour.
-- **Actions** — execute a single prompt or perform a discrete operation
-  (e.g. ``init``, ``new``, ``clear``).
+Every entry in the registry is a slash command. A built-in command may
+carry a ``session_mode`` effect (only the two built-in ``goal`` / ``spec``
+commands do); file-based and settings-based commands never select a session
+mode, even if their frontmatter mentions a mode, so a user command can never
+rewrite the agent's execution mode. All other commands execute a prompt or
+perform a discrete operation (e.g. ``init``, ``new``, ``clear``).
 
 Commands are loaded from multiple sources:
 
@@ -67,11 +65,40 @@ from encre.skills.registry import parse_yaml_frontmatter
 # indirection avoids a circular dependency between the two packages.
 _CUSTOM_COMMANDS_PROVIDER = None
 
-#: Built-in mode commands are part of the product contract: a user/project
-#: command with the same name must never replace them (that would swap the
-#: mode's icon, metadata and behaviour from under the UI).
-_RESERVED_MODE_NAMES = frozenset({"goal", "spec"})
+#: Session-mode slash triggers are part of the mode contract: a
+#: user/project/plugin command with these names must never be registered as a
+#: command (Goal / Spec live in encre.session_modes, not in this registry).
+_RESERVED_COMMAND_NAMES = frozenset({"goal", "spec"})
+# Product-layer built-ins (session/model/help commands) are registered through
+# register_builtin_commands() at product startup.  They live beside the core
+# builtins in every EncreCommandRegistry and share the same reservation rule.
+_EXTRA_BUILTIN_COMMANDS: list[SlashCommandDef] = []
 _logger = logging.getLogger(__name__)
+
+
+def register_builtin_commands(commands: tuple[SlashCommandDef, ...] | list[SlashCommandDef]) -> None:
+    """Register product-layer built-in commands into the shared definition set.
+
+    The harness owns the registry, parsing and metadata contract; the product
+    layer owns the definitions for session/config/host commands and injects
+    them here once at startup.  Re-registering the same name replaces the
+    previous extension so module reloads stay idempotent.
+    """
+    incoming = {cmd.name: cmd for cmd in commands}
+    _EXTRA_BUILTIN_COMMANDS[:] = [
+        cmd for cmd in _EXTRA_BUILTIN_COMMANDS if cmd.name not in incoming
+    ]
+    _EXTRA_BUILTIN_COMMANDS.extend(incoming.values())
+
+
+def all_builtin_commands() -> tuple[SlashCommandDef, ...]:
+    """Return every bundled command: core built-ins plus product extensions."""
+    return (*BUILTIN_SLASH_COMMANDS, *_EXTRA_BUILTIN_COMMANDS)
+
+
+def is_builtin_command_name(name: str) -> bool:
+    """Whether *name* is reserved by a core or product built-in command."""
+    return name in _RESERVED_COMMAND_NAMES or any(cmd.name == name for cmd in _EXTRA_BUILTIN_COMMANDS)
 
 
 def set_custom_commands_provider(provider) -> None:
@@ -147,9 +174,10 @@ class SlashCommandDef:
         name: The command name (e.g. ``"goal"``, ``"init"``).
         title: Display name for the UI (e.g. ``"Goal Mode"``).
         description: Short summary of what the command does.
-        kind: ``"mode"`` for mode-switching commands or ``"action"`` for
-            single-operation commands.
         icon: Icon identifier used by the UI (defaults to ``"wand-2"``).
+        session_mode: If non-empty, activating this command selects the given
+            persistent session mode (``"goal"`` or ``"spec"``). Every slash
+            command is still a command; ``session_mode`` is only its effect.
         argument_hint: Usage hint for the argument string.
         prompt_body: The rendered prompt body (for file-backed commands).
         source: Provenance of this command definition.
@@ -159,7 +187,6 @@ class SlashCommandDef:
     name: str
     title: str
     description: str
-    kind: Literal["mode", "action"]
     # Default glyph for user-defined commands mirrors the sidebar "Skills"
     # panel.  ``command`` (macOS ⌘) is intentionally never used.
     icon: str = "wand-2"
@@ -171,25 +198,25 @@ class SlashCommandDef:
     source: CommandSource = CommandSource.BUNDLED
     file_path: str = ""
     availability: tuple[str, ...] = ()  # empty = all modes; e.g. ("workspace",)
+    aliases: tuple[str, ...] = ()
+    layer: Literal["core", "product", "custom"] = "core"
 
     def to_dict(self) -> dict:
         """Serialise this command definition into a plain dict for the frontend.
 
         Returns a JSON-serialisable representation suitable for the desktop
-        UI command palette.  The ``has_prompt_body`` boolean lets the frontend
-        distinguish between commands that have a prompt to render and those
-        that are purely mode switches or actions.
+        UI command palette.  Every entry has ``kind: "command"``; the optional
+        ``session_mode`` records whether the command activates goal/spec.
 
         Returns:
             A dict with keys: ``name``, ``title``, ``description``, ``kind``,
-            ``icon``, ``argument_hint``, ``source``, ``has_prompt_body``,
-            ``prompt``, ``file_path``, and ``availability``.
+            ``session_mode``, ``icon``, ``argument_hint``, ``source``,
+            ``has_prompt_body``, ``prompt``, ``file_path``, and ``availability``.
         """
         return {
             "name": self.name,
             "title": self.title,
             "description": self.description,
-            "kind": self.kind,
             "icon": self.icon,
             "argument_hint": self.argument_hint,
             "source": self.source.value,
@@ -197,6 +224,8 @@ class SlashCommandDef:
             "prompt": self.prompt_body,
             "file_path": self.file_path,
             "availability": list(self.availability),
+            "aliases": list(self.aliases),
+            "layer": self.layer,
         }
 
     def render_prompt(self, args: str = "") -> str:
@@ -227,35 +256,47 @@ _prompt_loader = PromptLoader()
 
 BUILTIN_SLASH_COMMANDS: tuple[SlashCommandDef, ...] = (
     SlashCommandDef(
-        "goal", "Goal Mode",
-        "Set a one-line goal and drive it to done, no approval",
-        "mode", "mode-goal",
+        "steer", "Steer",
+        "Inject a mid-run instruction without interrupting the current turn",
+        icon="navigation",
+        argument_hint="<instruction>",
     ),
     SlashCommandDef(
-        "spec", "Spec Mode",
-        "Write a five-file spec package, approve, then implement",
-        "mode", "mode-plan",
+        "stop", "Stop",
+        "Stop the running turn",
+        icon="square",
     ),
     SlashCommandDef(
-        "new", "New Session",
-        "Start a fresh conversation",
-        "action", "plus-circle",
+        "compact", "Compact",
+        "Compact the current conversation context",
+        icon="archive",
+        aliases=("compress",),
+    ),
+    SlashCommandDef(
+        "approve", "Approve",
+        "Approve the pending tool-permission request",
+        icon="check-circle",
+        argument_hint="[always]",
+    ),
+    SlashCommandDef(
+        "deny", "Deny",
+        "Deny the pending tool-permission request",
+        icon="x-circle",
     ),
     SlashCommandDef(
         "init", "Init Project",
         "Analyze project and generate workspace configuration",
-        "action", "wand-sparkles",
-        availability=("workspace",),
+        icon="wand-sparkles",
         prompt_body=_prompt_loader.load("init", category=""),
     ),
 )
 
 
 TERMINAL_SLASH_COMMANDS: tuple[SlashCommandDef, ...] = (
-    SlashCommandDef("exit", "Exit", "Exit the terminal", "action"),
-    SlashCommandDef("quit", "Quit", "Quit the terminal", "action"),
-    SlashCommandDef("new", "New Session", "Start a fresh session", "action"),
-    SlashCommandDef("clear", "Clear Session", "Clear the current session", "action"),
+    SlashCommandDef("exit", "Exit", "Exit the terminal"),
+    SlashCommandDef("quit", "Quit", "Quit the terminal"),
+    SlashCommandDef("new", "New Session", "Start a fresh session"),
+    SlashCommandDef("clear", "Clear Session", "Clear the current session"),
 )
 
 
@@ -300,7 +341,7 @@ class EncreCommandRegistry:
     def __init__(self) -> None:
         """Initialise the registry and seed builtin commands."""
         self._commands: dict[str, SlashCommandDef] = {}
-        for cmd in BUILTIN_SLASH_COMMANDS:
+        for cmd in all_builtin_commands():
             self.register(cmd)
 
     def register(self, command: SlashCommandDef) -> None:
@@ -312,11 +353,11 @@ class EncreCommandRegistry:
         bundles from accidentally clobbering user-managed overrides.
         """
         if (
-            command.name in _RESERVED_MODE_NAMES
+            (is_builtin_command_name(command.name) or command.name in _RESERVED_COMMAND_NAMES)
             and command.source is not CommandSource.BUNDLED
         ):
             _logger.warning(
-                "[slash] ignoring %s command %r: built-in mode names are reserved",
+                "[slash] ignoring %s command %r: built-in command names are reserved",
                 command.source.value, command.name,
             )
             return
@@ -335,7 +376,13 @@ class EncreCommandRegistry:
             The :class:`SlashCommandDef` for the given name, or ``None``
             when no such command is registered.
         """
-        return self._commands.get(name)
+        direct = self._commands.get(name)
+        if direct is not None:
+            return direct
+        for command in self._commands.values():
+            if name in command.aliases:
+                return command
+        return None
 
     def list_all(self) -> list[SlashCommandDef]:
         """Return all registered commands as a list.
@@ -418,10 +465,10 @@ def _command_from_markdown(
     """Build a :class:`SlashCommandDef` from a markdown file's frontmatter.
 
     Parses YAML frontmatter to extract the command name, title, description,
-    icon, and argument hint.  The ``kind`` field is always set to
-    ``"action"`` regardless of what the frontmatter says, because user-defined
-    modes could accidentally enable mode-switching behaviour (tool interception,
-    spec gates, etc.) that would be confusing or unsafe.
+    icon, and argument hint. Every file-backed command is a plain slash
+    command (``session_mode`` is always empty); a frontmatter ``kind`` hint is
+    ignored because only the built-in goal/spec commands may select a session
+    mode.
 
     The ``icon`` field is normalised: ``"command"`` is remapped to
     ``"wand-2"`` because the ``command`` glyph is reserved for the macOS
@@ -443,13 +490,6 @@ def _command_from_markdown(
     name = raw_name.lower().replace("_", "-")
     title = str(metadata.get("title", name)).strip() or name
     description = str(metadata.get("description", "")).strip()
-    kind_raw = str(metadata.get("kind", "action")).strip().lower()
-    # There are no user-defined modes -- only the two built-ins (goal/spec)
-    # are modes.  File-based commands are always actions (commands), even if
-    # a frontmatter ``kind: mode`` is present, so they never get mistaken for
-    # modes (no tool interception, no spec gate, no set_mode).
-    kind: Literal["mode", "action"] = "action"
-    _ = kind_raw  # kept for clarity; intentionally ignored
     icon = str(metadata.get("icon", "wand-2")).strip() or "wand-2"
     if icon == "command":
         icon = "wand-2"
@@ -458,7 +498,6 @@ def _command_from_markdown(
         name=name,
         title=title,
         description=description,
-        kind=kind,
         icon=icon,
         argument_hint=argument_hint,
         prompt_body=body.strip(),
@@ -497,8 +536,9 @@ def _command_from_settings_dict(d: dict, source: CommandSource,
     :class:`SlashCommandDef`.  The ``prompt`` and ``prompt_body`` keys
     are both accepted for backwards compatibility.
 
-    Like :func:`_command_from_markdown`, the ``kind`` is always set to
-    ``"action"`` and the ``"command"`` icon is remapped to ``"wand-2"``.
+    Like :func:`_command_from_markdown`, settings-sourced commands are plain
+    slash commands (no ``session_mode``) and the ``"command"`` icon is
+    remapped to ``"wand-2"``.
 
     Args:
         d: The raw dict from settings.json.
@@ -519,12 +559,12 @@ def _command_from_settings_dict(d: dict, source: CommandSource,
         icon = "wand-2"
     argument_hint = str(d.get("argument_hint", "")).strip()
     prompt_body = str(d.get("prompt", "") or d.get("prompt_body", "")).strip()
-    # No user-defined modes -- settings commands are always actions.
+    # Settings commands are ordinary slash commands; only built-in goal/spec
+    # carry a session_mode effect.
     return SlashCommandDef(
         name=name,
         title=title,
         description=description,
-        kind="action",
         icon=icon,
         argument_hint=argument_hint,
         prompt_body=prompt_body,
@@ -591,7 +631,7 @@ def get_slash_command_defs(
         List of command dicts suitable for JSON serialisation.
     """
     if registry is None:
-        return [cmd.to_dict() for cmd in BUILTIN_SLASH_COMMANDS]
+        return [cmd.to_dict() for cmd in all_builtin_commands()]
     return [cmd.to_dict() for cmd in registry.list_all()]
 
 

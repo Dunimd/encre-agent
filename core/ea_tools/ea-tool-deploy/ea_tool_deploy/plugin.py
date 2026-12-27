@@ -80,7 +80,7 @@ class _DeployPlugin(EncrePlugin):
         # which the host gates on ``tools:register``.
         # ``_build_command`` maps target/action onto a fixed CLI table; the
         # caller never supplies a program name.
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={

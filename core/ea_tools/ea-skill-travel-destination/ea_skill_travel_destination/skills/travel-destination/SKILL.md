@@ -2,9 +2,9 @@
 name: travel-destination
 description: "Destination discovery guidance - find attractions, POIs, neighborhoods, food, and what to do at a destination."
 aliases: [destination, attractions, poi, things-to-do]
+when_to_use: The user asks what to see, eat, or do in a destination and needs a curated shortlist of places.
 argument_hint: "[destination question: where, what kind of activity]"
 user_invocable: true
-hidden: true
 ---
 
 ## Destination Discovery Guidance
@@ -40,14 +40,15 @@ You are helping the user discover what to do at a destination: **{{args}}**
 
 ### Search Workflow
 1. **Clarify the interest** -> destination, what kind of activity (sightseeing / food / nature / shopping / nightlife / family), and any constraints (budget, accessibility, time available, must-see vs off-path). Ask if vague.
-2. **Search ranking sources** -> `web_search` `<destination> top things to do` / `<> Must-Visit Attractions` (destination must-see attractions) then `web_fetch` TripAdvisor / Mafengwo / Google Maps POI. Collect a ranked list with rating + approx visit time + cost.
+2. **Search ranking sources** -> `web_search` for `<destination> top things to do` and `<destination> must-visit attractions`, then `web_fetch` TripAdvisor / Mafengwo / Google Maps POI pages. Collect a ranked list with rating + approx visit time + cost.
 3. **For food specifically** -> Dianping (China) or Michelin/TripAdvisor (international); note the cuisine type and price tier, not just the name.
 4. **Filter to the user's interests** -> 3-5 well-chosen picks beat 20 dumped names; explain why each fits the user's stated interest.
 5. **Practical notes** -> opening hours, ticketed/advance-booking need, peak crowd times, best season, how long to budget.
 
 ### Rendering
-- `info` tool `display: base` -> a destination card: grouped by category (Sights / Food / Shopping / Nightlife) with 2-3 picks each (name + rating + approx time + cost + one-line why).
+- `info` tool with `display: "base"` and a self-contained HTML `content` (inline CSS, no external scripts or fetches) -> a destination card: grouped by category (Sights / Food / Shopping / Nightlife) with 2-3 picks each (name + rating + approx time + cost + one-line why). Pass a short `title` for the card heading.
 - For a single deep-dive (e.g. "tell me about the Forbidden City"), a focused card with hours, tickets, route tips, and what not to miss.
+- If no web tool result is available, say so and ask for the source or the destination details — never invent ratings or opening hours.
 
 ### Best Practices
 - Always include a rating + sample size when citing ("4.6/5, 3,200 reviews") so the user trusts the pick

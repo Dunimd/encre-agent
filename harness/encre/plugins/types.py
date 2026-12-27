@@ -66,6 +66,115 @@ class PluginState(Enum):
     PENDING = "pending"
 
 
+class PluginKind(Enum):
+    """The four package kinds of the Encre Agent plugin system.
+
+    ``SKILL`` is a pure skill package (SKILL.md and references only),
+    ``CONNECTOR`` bundles connectors (the ``im`` and ``mcp`` subtypes) and
+    sub-agents, ``TOOL`` gives the agent callable tools (tool functions,
+    CLI + skill, skill bundles or UI helpers) and ``CORE`` is a core plugin
+    that applies directly to the agent base, the product layer or the desktop
+    client.  The package-name prefix encodes the kind so every layer (scanner,
+    registry, packaging, market) can classify a package without extra
+    metadata.
+    """
+
+    SKILL = "skill"
+    CONNECTOR = "connector"
+    TOOL = "tool"
+    CORE = "core"
+
+
+class ConnectorKind(str, Enum):
+    """The two connector subtypes carried by a ``CONNECTOR`` plugin.
+
+    Every connector contribution is described by one uniform entry
+    ``{"kind": <ConnectorKind>, "name": <name>, ...}``.  ``IM`` is the
+    messaging/communicator subtype (Telegram, Slack, WeChat, ...); ``MCP`` is
+    the Model Context Protocol server subtype.  Both live in the same
+    ``provides_connectors`` manifest surface so the backend never has to
+    classify them as separate top-level plugin types, while the ``kind``
+    discriminator keeps their runtime handling distinct.
+    """
+
+    IM = "im"
+    MCP = "mcp"
+
+
+def connector_entry(kind: ConnectorKind | str, name: str, **fields: Any) -> dict[str, Any]:
+    """Build one canonical connector descriptor for ``provides_connectors``.
+
+    Args:
+        kind: Connector subtype (``ConnectorKind`` member or its value).
+        name: Connector identity (platform key for ``im``, server name for
+            ``mcp``).  Must be non-empty.
+        **fields: Subtype-specific fields (for MCP: ``command``/``url``/
+            ``type``/``args``/``env``/...).
+
+    Returns:
+        A new descriptor dict with canonical ``kind`` and ``name`` keys.
+
+    Raises:
+        ValueError: If *kind* is not a known connector subtype or *name* is
+            empty.
+    """
+    try:
+        resolved = (
+            kind if isinstance(kind, ConnectorKind) else ConnectorKind(str(kind).strip().lower())
+        )
+    except ValueError as exc:
+        raise ValueError(f"unsupported connector kind '{kind}'") from exc
+    clean_name = str(name or "").strip()
+    if not clean_name:
+        raise ValueError("connector entry requires a non-empty 'name'")
+    entry = dict(fields)
+    entry["kind"] = resolved.value
+    entry["name"] = clean_name
+    return entry
+
+
+def connector_is(entry: Any, kind: ConnectorKind | str | None = None) -> bool:
+    """True when *entry* is a connector descriptor, optionally of *kind*."""
+    if not isinstance(entry, dict):
+        return False
+    raw_kind = str(entry.get("kind", "") or "").strip().lower()
+    if raw_kind not in {member.value for member in ConnectorKind}:
+        return False
+    if kind is None:
+        return True
+    expected = kind.value if isinstance(kind, ConnectorKind) else str(kind).strip().lower()
+    return raw_kind == expected
+
+
+#: Canonical package-name prefix for each plugin kind.  This mapping is the
+#: single source of truth: scanners, packaging, templates and the market all
+#: derive their prefix lists from it instead of keeping local copies.
+PLUGIN_KIND_PREFIXES: dict[PluginKind, str] = {
+    PluginKind.SKILL: "ea-skill-",
+    PluginKind.CONNECTOR: "ea-connector-",
+    PluginKind.TOOL: "ea-tool-",
+    PluginKind.CORE: "ea-plugin-",
+}
+
+#: Every package-name prefix accepted as an EA plugin package.
+PLUGIN_PACKAGE_PREFIXES: tuple[str, ...] = tuple(PLUGIN_KIND_PREFIXES.values())
+
+
+def plugin_kind_for_name(name: str) -> PluginKind | None:
+    """Return the kind encoded by *name*'s package prefix, or ``None``."""
+    text = str(name or "").strip().lower()
+    for kind, prefix in PLUGIN_KIND_PREFIXES.items():
+        if text.startswith(prefix):
+            return kind
+    return None
+
+
+def plugin_package_prefix(kind: PluginKind | str) -> str:
+    """Return the canonical package prefix for *kind* (enum member or value)."""
+    resolved = kind if isinstance(kind, PluginKind) else PluginKind(str(kind).strip().lower())
+    return PLUGIN_KIND_PREFIXES[resolved]
+
+
 @dataclass
 class PluginManifest:
     """Metadata describing a plugin.
@@ -98,7 +207,13 @@ class PluginManifest:
     #: undeclared icon — renders the shared ``layout-grid`` default (the same
     #: four-square glyph used by Settings → Plugins).
     icon: str = ""
+    #: First author (the original author of the underlying platform/tool).
+    #: The market displays this author by default.
     author: str = ""
+    #: Co-creators (共创者), ordered from the second author onwards.  A
+    #: package built on an official platform/CLI names that platform as
+    #: ``author`` and the Encre team as its second author here.
+    co_authors: list[str] = field(default_factory=list)
     license: str = ""
     tags: list[str] = field(default_factory=list)
 
@@ -119,7 +234,7 @@ class PluginManifest:
     # activate`` control when its schema enters the prompt.
     # "manual" is the only value with teeth: it opts the whole plugin out of
     # automatic startup, so it stays DISCOVERED until an explicit
-    # ``manage(plugin_activate)`` or a matching activation event.
+    # ``activation_events``, a matching automatic activation path, etc.
     activation: str = "deferred"
     activation_events: list[str] = field(default_factory=list)
     permissions: list[str] = field(default_factory=list)
@@ -185,21 +300,50 @@ class PluginManifest:
     # the registry aggregates regardless of these listings.
     provides_context: list[str] = field(default_factory=list)
     provides_ui: list[str] = field(default_factory=list)
-    provides_gateways: list[str] = field(default_factory=list)
     provides_memory: list[str] = field(default_factory=list)
 
-    # MCP / agent contributions (v0.7+).  ``provides_mcp`` entries are MCP
-    # server configs (``{"name", "command"|"url", ...}``) merged into
-    # ``config.mcp_servers`` at activation; ``provides_agent`` entries are
-    # sub-agent definitions (``SubAgentConfig`` dict shape) appended to
-    # ``config.sub_agents`` — they never touch the main agent's identity.
-    provides_mcp: list[dict[str, Any]] = field(default_factory=list)
+    # Connector and agent contributions.  ``provides_connectors`` is the one
+    # declarative surface for every connector subtype: each entry is a
+    # canonical descriptor ``{"kind": "im"|"mcp", "name": ..., ...}`` built by
+    # :func:`connector_entry`.  ``im`` entries name a gateway platform; ``mcp``
+    # entries are MCP server configs merged into ``config.mcp_servers`` at
+    # activation.  ``provides_agent`` entries are sub-agent definitions
+    # (``SubAgentConfig`` dict shape) appended to ``config.sub_agents`` — they
+    # never touch the main agent's identity.
+    provides_connectors: list[dict[str, Any]] = field(default_factory=list)
     provides_agent: list[dict[str, Any]] = field(default_factory=list)
     #: Rule contributions (v0.8+).  ``provides_rules`` lists the rule names a
     #: plugin declares under ``contributes.rules``; the rule documents
     #: themselves are loaded from the package via ``get_rules()``.  Rules are
     #: plugin-only — there is no file-system (global/project) rule scan.
     provides_rules: list[str] = field(default_factory=list)
+
+    #: Environment provisioning (v0.9+).  ``requires_bins`` lists
+    #: executables the plugin's tools drive (e.g. ``["wecom-cli"]``);
+    #: ``binaries`` declares downloadable artifacts per platform
+    #: (``{"name", "path", "platforms": {"win32-x64": {"urls": [...],
+    #: "sha256": "...", "size": 123}}}``); ``bootstrap`` is the general
+    #: environment-initialisation step list, each step
+    #: (``{"when": "bin_missing:wecom-cli" | "always", "command": [...],
+    #: "platforms": [...], "timeout": 300}``) executed on activation for
+    #: trusted tiers; CLI installation is one case, ``"always"`` steps run
+    #: even without ``requires_bins``.  ``bin_probes`` maps a required bin to
+    #: its custom version probe (command string, argv list, or
+    #: ``{"command": [...], "pattern": "regex"}``; default ``--version``).
+    #: ``env`` adds environment variables for child processes spawned by the
+    #: plugin's tools.
+    requires_bins: list[str] = field(default_factory=list)
+    binaries: list[dict[str, Any]] = field(default_factory=list)
+    bootstrap: list[dict[str, Any]] = field(default_factory=list)
+    bin_probes: dict[str, Any] = field(default_factory=dict)
+    env: dict[str, str] = field(default_factory=dict)
+    #: Declarative login / credential contract (see :mod:`encre.plugins.auth`).
+    #: ``fields`` describe the inputs (secret fields are masked in snapshots);
+    #: ``env`` / field-level ``env`` map saved values into child-process env;
+    #: ``apply`` / ``logout`` steps write or clear the CLI's own profile file;
+    #: ``status`` runs a probe and optionally extracts an account name;
+    #: ``connector`` delegates auth to a provided MCP/IM connector instead.
+    auth: dict[str, Any] = field(default_factory=dict)
 
     #: Declarative tool presentation overrides (v0.6+).  Each entry is
     #: ``{"name": str, "meta": {"icon"|"label"|"card"|"body"|"hidden"|"prefix"
@@ -394,6 +538,7 @@ class PluginManifest:
             "icon": self.icon,
             "hidden": self.hidden,
             "author": self.author,
+            "co_authors": self.co_authors,
             "license": self.license,
             "homepage": self.homepage,
             "email": self.email,
@@ -422,11 +567,16 @@ class PluginManifest:
             "pkg_dir": self.pkg_dir,
             "provides_context": self.provides_context,
             "provides_ui": self.provides_ui,
-            "provides_gateways": self.provides_gateways,
             "provides_memory": self.provides_memory,
-            "provides_mcp": self.provides_mcp,
+            "provides_connectors": self.provides_connectors,
             "provides_agent": self.provides_agent,
             "provides_rules": self.provides_rules,
+            "requires_bins": self.requires_bins,
+            "binaries": self.binaries,
+            "bootstrap": self.bootstrap,
+            "bin_probes": self.bin_probes,
+            "env": self.env,
+            "auth": self.auth,
             "tools_meta": self.tools_meta,
             "danger_levels": self.danger_levels,
             "resources": self.resources,

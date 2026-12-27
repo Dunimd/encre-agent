@@ -325,9 +325,7 @@ class AuthorizationChecker:
         # 2. Platform allowlist. Settings win over env here: the settings value
         # is preferred when both are set, so an operator can narrow a broad env
         # allowlist per platform without removing the env var.
-        allowed_raw = self._cfg(f"adapter_{adapter_name}_allowed_users") or os.environ.get(
-            f"{upper}_ALLOWED_USERS", ""
-        )
+        allowed_raw = self._cfg(f"adapter_{adapter_name}_allowed_users") or os.environ.get(f"{upper}_ALLOWED_USERS", "")
         if allowed_raw:
             allowed = set(self._split_ids(allowed_raw))
             matched = next((u for u in user_ids if u and u in allowed), None)

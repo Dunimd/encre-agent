@@ -8,12 +8,12 @@ A travel-planning skill that assembles complete multi-day itineraries. It combin
 
 ## How to use
 
-Trigger it when the user asks for a trip plan or itinerary. Gather the destination and dates, research the transport/stays/activities, then lay out each day with sensible pacing and travel time between stops.
+Trigger it when the user asks for a trip plan or itinerary. Gather the destination and dates, research transport/stays/activities with `web_search` + `web_fetch`, then lay out each day with sensible pacing and travel time between stops in an `info` card (`display: "base"`, self-contained HTML).
 
 ## Configuration
 
-None required; relies on the agent's web search and fetch tools.
+None required; relies on the agent's `web_search`, `web_fetch`, and `info` tools. Opening hours, prices, and travel times come from fetched pages — never fabricated.
 
 ## Requirements
 
-Bundled with Encre Agent; no extra setup.
+Bundled with Encre Agent; no extra setup, no CLI, no package install.

@@ -32,10 +32,56 @@ This module defines the ``_DockerPlugin`` class, which extends
 The ``create_plugin`` factory is the entry point called by the plugin
 loader. It returns a fully configured plugin instance without requiring
 the caller to know about the internal ``_DockerPlugin`` class.
+
+The tool spawns the external ``docker`` CLI, so the manifest declares it in
+``requires_bins`` and installs it on activation through the platform
+``bootstrap`` steps when missing.
 """
+
+from typing import Any
 
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
 from ea_tool_docker.tool import docker_tool
+
+_BOOTSTRAP: list[dict[str, Any]] = [
+    {
+        "when": "bin_missing:docker",
+        "platforms": ["win32"],
+        "command": [
+            "winget",
+            "install",
+            "--id",
+            "Docker.DockerDesktop",
+            "--exact",
+            "--silent",
+            "--accept-package-agreements",
+            "--accept-source-agreements",
+        ],
+        "timeout": 900,
+    },
+    {
+        "when": "bin_missing:docker",
+        "platforms": ["darwin"],
+        "command": ["brew", "install", "--cask", "docker"],
+        "timeout": 900,
+    },
+    {
+        "when": "bin_missing:docker",
+        "platforms": ["linux"],
+        "command": [
+            "sh",
+            "-c",
+            (
+                "if command -v apt-get >/dev/null 2>&1; then "
+                "sudo apt-get update -y && sudo apt-get install -y docker.io; "
+                "elif command -v dnf >/dev/null 2>&1; then sudo dnf install -y docker; "
+                "elif command -v pacman >/dev/null 2>&1; then sudo pacman -S --noconfirm docker; "
+                "else echo 'no supported package manager for docker' >&2; exit 1; fi"
+            ),
+        ],
+        "timeout": 900,
+    },
+]
 
 
 def create_plugin() -> EncrePlugin:
@@ -77,7 +123,8 @@ class _DockerPlugin(EncrePlugin):
         icon="assets/icon.svg",
         version="0.5.1",
         description="EA (Encre Agent) system-default tools: docker.",
-        author="Dunimd Team <dunimd@outlook.com>",
+        author="Docker",
+        co_authors=["Dunimd Team <dunimd@outlook.com>"],
         license="Apache-2.0",
         homepage="https://github.com/mf2023/Encre",
         source=PluginSource.BUNDLED,
@@ -90,13 +137,15 @@ class _DockerPlugin(EncrePlugin):
         activation_events=[],
         # Surface token: this package contributes tools through ``get_tools()``,
         # which the host gates on ``tools:register``.
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={
             # ``tool.py`` spawns the ``docker`` CLI for every action.
             "process_spawn": ["docker"],
         },
+        requires_bins=["docker"],
+        bootstrap=_BOOTSTRAP,
     )
 
     def get_tools(self) -> list:

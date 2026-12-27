@@ -42,11 +42,53 @@ from typing import Any
 
 from encre.logging_config import get_logger
 from encre.plugins.guard import absorb
+from encre.plugins.context import surface_permitted
 from encre.plugins.tool_meta import collect_tool_meta as _collect_tool_meta
 from encre.plugins.transport import RemoteToolProxy
-from encre.plugins.types import PluginManifest, PluginSource, PluginState
+from encre.plugins.types import (
+    ConnectorKind,
+    PluginManifest,
+    PluginSource,
+    PluginState,
+    connector_is,
+)
 
 logger = get_logger("encre.plugins")
+
+# Image suffixes a plugin manifest's ``icon`` may name as a package asset.
+_IMAGE_ICON_SUFFIXES = (".svg", ".png", ".webp", ".gif", ".jpg", ".jpeg", ".ico")
+
+
+def _plugin_tool_defaults(manifest: PluginManifest, tool_name: str) -> dict[str, Any]:
+    """Presentation a plugin manifest supplies for its tools by default.
+
+    A plugin tool without its own ``ui`` declaration (or a matching builtin
+    catalog entry) used to reach the renderer with no metadata at all — the
+    transcript then drew a bare name with no glyph. The manifest already
+    carries the plugin's icon and official display name, so inherit both as
+    the lowest-precedence defaults: any per-tool ``ui`` / ``tools_meta`` /
+    builtin catalog field still wins.
+
+    Package-relative asset paths (``assets/icon.svg``) are qualified with the
+    plugin id (``<plugin>/assets/icon.svg``) because the manual catalog's
+    asset entries use the fully-qualified form and the renderer resolves the
+    owning plugin from that prefix. The display name is only used for
+    single-tool plugins (or when it names the tool itself); multi-tool plugins
+    rely on their per-tool declarations and the renderer's title-cased fallback.
+    """
+    out: dict[str, Any] = {}
+    icon = str(getattr(manifest, "icon", "") or "").strip()
+    if icon:
+        is_asset = "/" in icon or icon.lower().endswith(_IMAGE_ICON_SUFFIXES)
+        plugin_name = str(getattr(manifest, "name", "") or "")
+        if is_asset and plugin_name and not icon.startswith(f"{plugin_name}/"):
+            icon = f"{plugin_name}/{icon.lstrip('/')}"
+        out["icon"] = icon
+    provided = getattr(manifest, "provides_tools", None) or []
+    display = str(getattr(manifest, "display_name", "") or "").strip()
+    if display and len(provided) <= 1:
+        out["label"] = display
+    return out
 
 
 def _guard_local_items(registry: Any, name: str, plugin: Any, items: Any) -> list[Any]:
@@ -75,6 +117,30 @@ class PluginResources:
     per-resource caches, plus :meth:`list_activated`.
     """
 
+    def _active_contributor_names(self) -> list[str]:
+        """Activated plugins whose contributions are currently enabled.
+
+        Activation and enablement are independent: a disabled plugin stays
+        runtime-activated, but its tools/skills/hooks/agents/etc. are withheld
+        from every effective surface until the user enables it again.
+        """
+        return [name for name in self.list_activated() if not self.is_plugin_disabled(name)]
+
+    def _permitted_contributor_names(self, surface: str) -> list[str]:
+        """Enabled plugins that are also permitted to contribute *surface*.
+
+        Aggregation is fail-closed: a plugin whose manifest does not declare
+        the surface's permission token (or whose token the engine policy
+        denies) contributes nothing on that surface.
+        """
+        permitted: list[str] = []
+        for name in self._active_contributor_names():
+            manifest = self._manifests.get(name)
+            if manifest is None or not surface_permitted(manifest, surface):
+                continue
+            permitted.append(name)
+        return permitted
+
     def _gather_tool_candidates(self) -> list[tuple[PluginManifest, str, Any]]:
         """Every activated plugin's tools as ``(manifest, owner, tool)`` triples.
 
@@ -85,7 +151,7 @@ class PluginResources:
         the model-facing payload nor smuggle an unusable schema past it.
         """
         candidates: list[tuple[PluginManifest, str, Any]] = []
-        for name in self.list_activated():
+        for name in self._permitted_contributor_names("tools"):
             manifest = self._manifests.get(name)
             if manifest is None:
                 continue
@@ -198,7 +264,7 @@ class PluginResources:
             return self._skill_cache
         skills: list[Any] = []
         seen: set[str] = set()
-        for name in self.list_activated():
+        for name in self._permitted_contributor_names("skills"):
             transport = self._transports.get(name)
             if transport is not None:
                 for skill in absorb(
@@ -238,13 +304,11 @@ class PluginResources:
             return self._rule_cache
         rules: list[dict[str, Any]] = []
         seen: set[str] = set()
-        for name in self.list_activated():
+        for name in self._permitted_contributor_names("rules"):
             if name in self._transports:
                 continue
             plugin = self._plugins[name]
-            for rule in absorb(
-                plugin.get_rules, default=(), context=f"plugin {name!r} get_rules"
-            ):
+            for rule in absorb(plugin.get_rules, default=(), context=f"plugin {name!r} get_rules"):
                 if not isinstance(rule, dict):
                     continue
                 rule_name = str(rule.get("name", "") or "").strip()
@@ -270,7 +334,7 @@ class PluginResources:
         if self._hook_cache is not None:
             return self._hook_cache
         hooks: dict[str, list[dict[str, Any]]] = {}
-        for name in self.list_activated():
+        for name in self._permitted_contributor_names("loop"):
             transport = self._transports.get(name)
             if transport is not None:
                 for event_type, hook_meta in absorb(
@@ -295,7 +359,7 @@ class PluginResources:
         # Declarative manifest hooks (resolved handlers with priority /
         # timeout metadata), keyed per plugin so deactivation drops them.
         for name, descs in self._decl_hooks.items():
-            if self._states.get(name) != PluginState.ACTIVATED:
+            if self._states.get(name) != PluginState.ACTIVATED or self.is_plugin_disabled(name):
                 continue
             for desc in descs:
                 hooks.setdefault(str(desc["event"]), []).append(dict(desc))
@@ -307,7 +371,7 @@ class PluginResources:
         if self._backend_cache is not None:
             return self._backend_cache
         backends: dict[str, type[Any]] = {}
-        for name in self.list_activated():
+        for name in self._permitted_contributor_names("backends"):
             transport = self._transports.get(name)
             if transport is not None:
                 # Distributed plugins cannot register backend classes
@@ -320,32 +384,37 @@ class PluginResources:
         # Declarative manifest backends (``contributes.backends`` name ->
         # "module:Class", resolved at activation).
         for name, decl in self._decl_backends.items():
-            if self._states.get(name) == PluginState.ACTIVATED:
+            if self._states.get(name) == PluginState.ACTIVATED and not self.is_plugin_disabled(
+                name
+            ):
                 backends.update(decl)
         self._backend_cache = backends
         return backends
 
-    def get_all_mcp_servers(self) -> list[dict[str, Any]]:
-        """Merge MCP server configs from every activated plugin (dedup by name).
+    def get_all_connectors(self, kind: ConnectorKind | str) -> list[dict[str, Any]]:
+        """Merge connector descriptors of *kind* from activated plugins.
 
-        Sources are the manifest's ``provides_mcp`` entries (declarative
-        ``contributes.mcp_servers`` or ``[tool.ea]`` mirror).  Entries are
-        injected into ``config.mcp_servers`` by the agent's plugin loader;
-        the aggregation is intentionally uncached because the MCP set is
-        reconciled on every plugin reload.
+        Every connector subtype is declared in the manifest's unified
+        ``provides_connectors`` surface (``contributes.connectors`` or the
+        ``[tool.ea]`` mirror); *kind* selects ``im`` or ``mcp`` while keeping
+        the aggregation path identical.  Entries are deduplicated by connector
+        name in activation order and returned as canonical descriptors (with
+        their ``kind`` field intact).  The aggregation is intentionally
+        uncached because the connector set is reconciled on every plugin
+        reload.
         """
-        servers: list[dict[str, Any]] = []
+        connectors: list[dict[str, Any]] = []
         seen: set[str] = set()
-        for name in self.list_activated():
+        for name in self._permitted_contributor_names("connectors"):
             manifest = self._manifests.get(name)
-            for entry in getattr(manifest, "provides_mcp", None) or []:
-                if not isinstance(entry, dict):
+            for entry in getattr(manifest, "provides_connectors", None) or []:
+                if not connector_is(entry, kind):
                     continue
-                srv_name = str(entry.get("name", ""))
-                if srv_name and srv_name not in seen:
-                    seen.add(srv_name)
-                    servers.append(dict(entry))
-        return servers
+                connector_name = str(entry.get("name", ""))
+                if connector_name and connector_name not in seen:
+                    seen.add(connector_name)
+                    connectors.append(dict(entry))
+        return connectors
 
     def get_all_sub_agent_defs(self) -> list[dict[str, Any]]:
         """Merge sub-agent definitions from every activated plugin (dedup by name).
@@ -356,7 +425,7 @@ class PluginResources:
         """
         defs: list[dict[str, Any]] = []
         seen: set[str] = set()
-        for name in self.list_activated():
+        for name in self._permitted_contributor_names("sub_agents"):
             manifest = self._manifests.get(name)
             for entry in getattr(manifest, "provides_agent", None) or []:
                 if not isinstance(entry, dict):
@@ -379,7 +448,7 @@ class PluginResources:
         if self._context_cache is not None:
             return self._context_cache
         providers: list[Any] = []
-        for name in self.list_activated():
+        for name in self._permitted_contributor_names("context_providers"):
             plugin = self._plugins[name]
             raw_items = absorb(
                 plugin.get_context_providers,
@@ -399,7 +468,7 @@ class PluginResources:
         if self._ui_cache is not None:
             return self._ui_cache
         providers: list[Any] = []
-        for name in self.list_activated():
+        for name in self._permitted_contributor_names("ui_providers"):
             plugin = self._plugins[name]
             providers.extend(
                 absorb(
@@ -423,11 +492,15 @@ class PluginResources:
         if self._tool_meta_cache is not None:
             return self._tool_meta_cache
         contributions: dict[str, dict[str, Any]] = {}
-        for _manifest, owner, tool in self._resolve_tools():
+        for manifest, owner, tool in self._resolve_tools():
             ui = getattr(tool, "ui", None)
-            if isinstance(ui, dict) and ui:
-                contributions[tool.name] = {"name": tool.name, "meta": ui, "source": owner}
-        for name in self.list_activated():
+            contributions[tool.name] = {
+                "name": tool.name,
+                "meta": dict(ui) if isinstance(ui, dict) else {},
+                "source": owner,
+                "defaults": _plugin_tool_defaults(manifest, tool.name),
+            }
+        for name in self._permitted_contributor_names("tools"):
             declared = absorb(
                 self._plugins[name].get_tool_meta,
                 default=(),
@@ -439,9 +512,16 @@ class PluginResources:
                 tool_name = str(item.get("name", ""))
                 if not tool_name:
                     continue
-                meta = dict(contributions.get(tool_name, {}).get("meta", {}))
+                existing = contributions.get(tool_name, {})
+                meta = dict(existing.get("meta", {}))
                 meta.update(item.get("meta") or {})
-                contributions[tool_name] = {"name": tool_name, "meta": meta, "source": name}
+                defaults = existing.get("defaults")
+                if defaults is None and name in self._manifests:
+                    defaults = _plugin_tool_defaults(self._manifests[name], tool_name) or None
+                entry: dict[str, Any] = {"name": tool_name, "meta": meta, "source": name}
+                if defaults:
+                    entry["defaults"] = defaults
+                contributions[tool_name] = entry
         entries = _collect_tool_meta(
             plugin_entries=[contributions[key] for key in sorted(contributions)],
             include_builtin=True,
@@ -450,15 +530,17 @@ class PluginResources:
         return entries
 
     def get_all_gateway_adapters(self) -> list[Any]:
-        """Return IM platform gateway adapters (S8).
+        """Return ``im`` connector gateway adapters.
 
         Each adapter implements ``connect()`` / ``disconnect()`` /
-        ``send_message()`` / ``receive_message()``.
+        ``send_message()`` / ``receive_message()``.  The surface permission
+        token is the unified ``connectors:register`` token shared with the
+        other connector subtype.
         """
         if self._gateway_cache is not None:
             return self._gateway_cache
         adapters: list[Any] = []
-        for name in self.list_activated():
+        for name in self._permitted_contributor_names("gateway_adapters"):
             plugin = self._plugins[name]
             adapters.extend(
                 absorb(
@@ -479,7 +561,7 @@ class PluginResources:
         if self._memory_cache is not None:
             return self._memory_cache
         stores: list[Any] = []
-        for name in self.list_activated():
+        for name in self._permitted_contributor_names("memory_stores"):
             plugin = self._plugins[name]
             stores.extend(
                 absorb(

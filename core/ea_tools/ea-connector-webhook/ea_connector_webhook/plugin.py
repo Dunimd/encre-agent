@@ -21,8 +21,6 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-from __future__ import annotations
-
 """Plugin registration for the ``ea-connector-webhook`` connector.
 
 This module defines ``_WebhookConnectorPlugin``, which extends ``EncrePlugin``
@@ -35,7 +33,17 @@ fully configured plugin instance so callers never need to reference the
 internal ``_WebhookConnectorPlugin`` class directly.
 """
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from __future__ import annotations
+
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .adapter import WebhookAdapter, check_webhook_requirements
 
@@ -55,22 +63,8 @@ WEBHOOK_ADAPTER_SPEC = GatewayAdapterSpec(
     ui={
         "name": "Webhook",
         "desc": "Start a Webhook listener to receive HTTP callbacks from external systems",
-        "docs": "",
+        "docs": "https://docs.github.com/en/webhooks",
         "qr": False,
-        "auth": {
-            "permissions": [
-                {
-                    "icon": "webhook",
-                    "label": "Receive HTTP callbacks",
-                    "desc": "Accept webhook events sent to your endpoint",
-                },
-                {
-                    "icon": "key-round",
-                    "labelKey": "connector.permCfg",
-                    "descKey": "connector.permCfgDesc",
-                },
-            ],
-        },
         "fields": [
             {
                 "key": "listen_path",
@@ -112,8 +106,8 @@ class _WebhookConnectorPlugin(EncrePlugin):
 
     * A ``manifest`` (class-level ``PluginManifest``) describing the plugin's
       identity, capabilities, dependency graph, and safety classification,
-      including the ``provides_gateways`` declaration and the
-      ``gateways:register`` permission the gateway-adapter surface gates on.
+      including the ``provides_connectors`` declaration and the
+      ``connectors:register`` permission the gateway-adapter surface gates on.
     * An ``on_activate`` hook that registers ``WEBHOOK_ADAPTER_SPEC`` so the
       gateway runner bridges it into the platform registry.
     """
@@ -132,9 +126,10 @@ class _WebhookConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["webhook"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "webhook")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"process_spawn": ["*"], "network_listen": ["*"]},
     )
 
     def on_activate(self, context) -> None:

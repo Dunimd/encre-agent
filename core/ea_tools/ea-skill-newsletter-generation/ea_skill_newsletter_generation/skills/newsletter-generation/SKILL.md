@@ -33,9 +33,9 @@ Produce a complete, ready-to-publish newsletter in Markdown: curated items from 
 | Task | Tool | Key params |
 |------|------|------------|
 | Find current items | `web_search` | `query` |
-| Read a source in full | `web_fetch` | `url`, `format` |
-| Draft the issue | `file_write` | `path`, `content` |
-| Send it | `email` | subject, to, body |
+| Read a source in full | `web_fetch` | `url`, `format` (`text`/`markdown`/`html`) |
+| Draft the issue | `file_write` | `file_path`, `content` |
+| Send it | `email` | `action=send`, `to`, `subject`, `body` |
 | Verify facts and dates | `grep` | `pattern`, `path` |
 
 ## Phase 1: Planning
@@ -86,7 +86,7 @@ The newsletter is only worth reading if it says something the sources do not. Fo
 
 ## Phase 3: Writing
 
-### 2.1 Write each item in three parts
+### 3.1 Write each item in three parts
 
 1. **Headline** — specific, not clever; name the thing that changed.
 2. **Summary** — 2-4 sentences with the numbers and the date.
@@ -94,11 +94,11 @@ The newsletter is only worth reading if it says something the sources do not. Fo
 
 Brief items get one tight sentence plus a link.
 
-### 2.2 Keep the voice constant
+### 3.2 Keep the voice constant
 
 Decide the tone once and hold it. Witty works in one register and sounds forced in another; if the piece would sound different read aloud, cut it.
 
-### 2.3 Format for scanning
+### 3.3 Format for scanning
 
 - Headings per section, no more than four words.
 - Bullet lists only for enumerable facts.

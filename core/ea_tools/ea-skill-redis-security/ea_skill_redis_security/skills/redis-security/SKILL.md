@@ -7,6 +7,8 @@ description: Redis security guidance covering authentication (requirepass and AC
 
 Production hardening for Redis: authentication, ACL-based access control, and network exposure. Cover all three together — any one of them on its own leaves an exploitable gap.
 
+This is a guidance-only skill: it bundles no scripts and installs no CLI. Commands are shown in `redis-cli` / RESP form and `redis.conf` directives; apply them with any Redis client or your deployment tooling (`redis-cli` if present).
+
 ## When to apply
 
 - Deploying or reviewing a Redis instance destined for production.

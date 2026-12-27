@@ -65,16 +65,16 @@ Public API:
 
 from typing import Callable
 
-from encre import BUILTIN_SLASH_COMMANDS, EncreCommandRegistry, SlashCommandDef
+from encre import EncreCommandRegistry, SlashCommandDef
+from encre.slash_commands import all_builtin_commands
+from encre.session_modes import SESSION_MODES, find_session_mode_slash
+from encre_agent.slash_commands import ensure_product_commands  # noqa: F401  (registers product built-ins)
 
-# Process-wide command registry. This module is imported early by the
-# gateway, so this object is created once at import time and shared for
-# the lifetime of the process. The registry is a dict under the hood;
-# concurrent writes from multiple threads are not guarded, but the
-# command set is effectively frozen after startup -- new registrations
-# only happen during late-loading of optional platform adapters, which
-# runs single-threaded during process boot.
+# Product-layer command definitions are registered into the harness built-in
+# set at import time by `encre_agent.slash_commands`; `_registry` seeds the
+# same core + product catalogue for gateway membership checks.
 _registry = EncreCommandRegistry()
+ensure_product_commands(_registry)
 
 
 def register_command(
@@ -86,12 +86,12 @@ def register_command(
     """Add a new slash-command definition to the shared gateway registry.
 
     This is the *gateway-side* registration hook. It is intentionally
-    simple: it builds a :class:`SlashCommandDef` with ``kind="action"``
-    and registers it in :data:`_registry`. The more elaborate definitions
-    in :data:`BUILTIN_SLASH_COMMANDS` (which specify ``kind="info"``,
-    ``kind="toggle"``, subcommand trees, and so on) are seeded by the
-    harness before this module is imported, so this function is only used
-    for commands that need to be added at runtime.
+    simple: it builds a plain :class:`SlashCommandDef` (a command with no
+    session-mode effect) and registers it in :data:`_registry`. Richer
+    definitions from the unified core + product built-ins (prompt bodies, aliases
+    and the built-in goal/spec session-mode effect) are seeded by the harness
+    before this module is imported, so this function is only used for commands
+    that need to be added at runtime.
 
     The ``handler`` and ``subcommand_of`` arguments are accepted for
     signature compatibility with the harness-side registration surface but
@@ -117,7 +117,6 @@ def register_command(
         name=name,
         title=name,
         description=description,
-        kind="action",
     )
     _registry.register(cmd)
 
@@ -147,6 +146,8 @@ def is_gateway_known_command(name: str) -> bool:
         name; ``False`` otherwise, including when a lookup raises.
     """
     try:
+        if find_session_mode_slash(name) is not None:
+            return True
         return _registry.lookup(name) is not None
     except Exception:
         return False
@@ -195,7 +196,7 @@ def slack_native_slashes() -> list[tuple[str, str, Callable | None]]:
 
     Slack requires each command to be registered with Slack's platform
     API before it can be invoked. This function walks
-    :data:`BUILTIN_SLASH_COMMANDS` and reshapes each entry into Slack's
+    :func:`all_builtin_commands` (core + product commands) and reshapes each entry into Slack's
     ``(command_string, description, handler_or_None)`` tuple form. The
     handler is always ``None`` here because the Slack adapter receives
     the Slack HTTP callback and forwards it into the gateway, which
@@ -214,8 +215,10 @@ def slack_native_slashes() -> list[tuple[str, str, Callable | None]]:
         entry so Slack always has something to install.
     """
     result: list[tuple[str, str, Callable | None]] = []
-    for cmd in BUILTIN_SLASH_COMMANDS:
+    for cmd in all_builtin_commands():
         result.append((f"/{cmd.name}", cmd.description, None))
+    for mode in SESSION_MODES:
+        result.append((f"/{mode.slash}", mode.description, None))
     return result or [("/encre", "Encre Agent", None)]
 
 

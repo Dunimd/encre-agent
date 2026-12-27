@@ -517,12 +517,11 @@ def record_user_feedback(
         source: Origin tag for the ledger.
 
     Returns:
-        ``{"recorded", "queued", "task_id", "feedback_key"}``; ``recorded``
-        is ``False`` only when the rating is invalid.
+        ``{"recorded", "queued", "task_id", "feedback_key", "message_id",
+        "rating", "error"}``; ``recorded`` is ``False`` when the rating is
+        invalid or the durable ledger append fails, and ``error`` carries the
+        reason so the client never reports a record that was not written.
     """
-    import hashlib
-    import time
-
     from encre.paths import get_data_dir
     from encre.storage.io import append_jsonl
 
@@ -548,12 +547,14 @@ def record_user_feedback(
         "answer": " ".join(str(answer or "").split())[:8000],
         "source": str(source or "desktop"),
     }
+    ledger_error = ""
     try:
         append_jsonl(
             str(get_data_dir() / "memory" / "evolution" / "feedback.jsonl"),
             record,
         )
-    except Exception:
+    except Exception as exc:
+        ledger_error = str(exc) or "feedback ledger append failed"
         logger.warning("[evolution.engine] feedback ledger append failed", exc_info=True)
     try:
         from encre.improve.evolution.answer_lessons import get_shared_lesson_store
@@ -579,10 +580,13 @@ def record_user_feedback(
             except Exception:
                 logger.warning("[evolution.engine] feedback enqueue failed", exc_info=True)
     return {
-        "recorded": True,
+        "recorded": not ledger_error,
         "queued": task is not None,
         "task_id": str(getattr(task, "task_id", "") or ""),
         "feedback_key": feedback_key,
+        "message_id": str(message_id or ""),
+        "rating": rating_value,
+        "error": ledger_error,
     }
 
 

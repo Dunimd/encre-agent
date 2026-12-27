@@ -18,13 +18,11 @@ Surfaces (Task 9.3):
 Permission enforcement (fail-closed, Task P0.2):
 Plugins whose manifest does not declare the capability required by a
 surface have that surface *blocked*: registration attempts log a warning
-and become no-ops instead of silently succeeding.  Trusted tiers
-(``mandatory`` / ``system-default``) are exempt — they ship with the app
-and their declared permissions are informational only.  Every other
-tier (``user`` / project / user-directory plugins) must declare e.g.
-``"tools:register"`` before ``context.tools.register(...)`` works.
+and become no-ops instead of silently succeeding.  Only the ``mandatory``
+tier (hardcoded runtime built-ins) is exempt.  Every packaged plugin,
+including bundled ``system-default`` packages, must declare e.g.
+``"tools:register"`` before its tools are aggregated.
 """
-
 
 from collections.abc import Callable
 
@@ -35,9 +33,28 @@ from typing import Any
 from encre.logging_config import get_logger
 
 
-
-
-from ._context_part import _UNDO as _UNDO, _noop_undo as _noop_undo, _ToolsApi as _ToolsApi, _BackendsApi as _BackendsApi, _LoopApi as _LoopApi, _EventsApi as _EventsApi, _PermissionsApi as _PermissionsApi, _CommandsApi as _CommandsApi, _SubAgentsApi as _SubAgentsApi, _TemplatesApi as _TemplatesApi, _ContextProvidersApi as _ContextProvidersApi, _UIProvidersApi as _UIProvidersApi, _UIContributionsApi as _UIContributionsApi, _GatewayAdaptersApi as _GatewayAdaptersApi, _MemoryStoresApi as _MemoryStoresApi, _WSHandlersApi as _WSHandlersApi, _HTTPRoutesApi as _HTTPRoutesApi, _LifecycleApi as _LifecycleApi, _BroadcastApi as _BroadcastApi, _ServicesApi as _ServicesApi
+from ._context_part import (
+    _UNDO as _UNDO,
+    _noop_undo as _noop_undo,
+    _ToolsApi as _ToolsApi,
+    _BackendsApi as _BackendsApi,
+    _LoopApi as _LoopApi,
+    _EventsApi as _EventsApi,
+    _PermissionsApi as _PermissionsApi,
+    _CommandsApi as _CommandsApi,
+    _SubAgentsApi as _SubAgentsApi,
+    _TemplatesApi as _TemplatesApi,
+    _ContextProvidersApi as _ContextProvidersApi,
+    _UIProvidersApi as _UIProvidersApi,
+    _UIContributionsApi as _UIContributionsApi,
+    _GatewayAdaptersApi as _GatewayAdaptersApi,
+    _MemoryStoresApi as _MemoryStoresApi,
+    _WSHandlersApi as _WSHandlersApi,
+    _HTTPRoutesApi as _HTTPRoutesApi,
+    _LifecycleApi as _LifecycleApi,
+    _BroadcastApi as _BroadcastApi,
+    _ServicesApi as _ServicesApi,
+)
 from ._context_part import _ApiBase as _ApiBase  # noqa: F401
 from ._context_part import _adapt_ws_handler as _adapt_ws_handler  # noqa: F401
 
@@ -47,6 +64,7 @@ logger = get_logger("encre.plugins")
 
 SURFACE_PERMISSIONS: dict[str, str] = {
     "tools": "tools:register",
+    "skills": "skills:register",
     "backends": "backends:register",
     "loop": "loop:intercept",
     "permissions": "permissions:register",
@@ -55,9 +73,11 @@ SURFACE_PERMISSIONS: dict[str, str] = {
     "templates": "templates:register",
     # S6-S9: extension surfaces (v0.5+)
     "context_providers": "context:register",
+    "connectors": "connectors:register",
+    "rules": "rules:register",
     "ui_providers": "ui:register",
     "ui_contributions": "ui:register",
-    "gateway_adapters": "gateways:register",
+    "gateway_adapters": "connectors:register",
     "memory_stores": "memory:register",
     # Server integration surfaces (v0.5+)
     "ws_handlers": "ws:register",
@@ -70,7 +90,7 @@ SURFACE_PERMISSIONS: dict[str, str] = {
 }
 
 
-_PERMISSION_EXEMPT_TIERS = frozenset({"mandatory", "system-default"})
+_PERMISSION_EXEMPT_TIERS = frozenset({"mandatory"})
 
 
 def _permission_granted(surface: str, permissions: list[str]) -> bool:
@@ -88,6 +108,7 @@ def _permission_granted(surface: str, permissions: list[str]) -> bool:
        is also honoured so a plugin can explicitly opt into full power.
     """
     from encre import native_api as _native
+
     required = SURFACE_PERMISSIONS.get(surface)
     if required is not None and _native.permission_capability_policy(required) == "deny":
         return False
@@ -95,6 +116,30 @@ def _permission_granted(surface: str, permissions: list[str]) -> bool:
         return True
     wildcard = f"{surface}:*"
     return "*" in permissions or required in permissions or wildcard in permissions
+
+
+def surface_permitted(manifest: Any, surface: str) -> bool:
+    """Return True when *manifest* may contribute *surface*.
+
+    Only ``mandatory`` plugins (hardcoded runtime built-ins) are exempt.
+    Every packaged plugin — bundled ``system-default`` included — must
+    declare the surface's token and pass the engine's capability policy,
+    so a denied or undeclared surface is never aggregated.
+    """
+    tier = str(getattr(manifest, "tier", "user") or "user")
+    if tier in _PERMISSION_EXEMPT_TIERS:
+        return True
+    permissions = [str(item) for item in (getattr(manifest, "permissions", None) or [])]
+    if not _permission_granted(surface, permissions):
+        return False
+    required = SURFACE_PERMISSIONS.get(surface)
+    if required is not None:
+        from encre.plugins.options import option_enabled
+
+        plugin_name = str(getattr(manifest, "name", "") or "")
+        if plugin_name and not option_enabled(plugin_name, "surface", required):
+            return False
+    return True
 
 
 class PermissionError(Exception):
@@ -674,7 +719,9 @@ class _ResourceApi:
         honours fallback swaps.  Messages use OpenAI format.
         """
         self._check("llm_call", "")
-        gateway = getattr(self._llm_host, "llm_gateway", None) if self._llm_host is not None else None
+        gateway = (
+            getattr(self._llm_host, "llm_gateway", None) if self._llm_host is not None else None
+        )
         if gateway is None:
             raise RuntimeError("host LLM gateway is not available (no active loop yet)")
         return await gateway(list(messages), max_tokens=max_tokens, system=system)

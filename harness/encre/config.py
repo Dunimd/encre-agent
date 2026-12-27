@@ -20,6 +20,9 @@ from __future__ import annotations
 import os
 
 
+import weakref
+
+
 import random as random
 
 
@@ -195,8 +198,8 @@ class EncreConfig(_EncreConfigMethodsMixin):
 
     trust_project_hooks: bool = False
 
-    # One-way compatibility projection of RunMode (authoritative state lives in
-    # ModeManager; runtime objects derive slash_command_mode read-only from it).
+    # Initial seed for RunMode; once bound to a ModeManager, ``slash_command_mode``
+    # is a read-only derived view of ``ModeManager.run_mode`` (writes raise).
     slash_command_mode: str = ""
 
     active_command: dict[str, Any] | None = None
@@ -516,6 +519,53 @@ class EncreConfig(_EncreConfigMethodsMixin):
     network_proxy_password: str = ""
 
     network_proxy_bypass: str = ""
+
+    ssh_default_user: str = config_store.SSH_SETTING_DEFAULTS["ssh_default_user"]
+
+    ssh_default_port: int = config_store.SSH_SETTING_DEFAULTS["ssh_default_port"]
+
+    ssh_connect_timeout: int = config_store.SSH_SETTING_DEFAULTS["ssh_connect_timeout"]
+
+    ssh_command_timeout: int = config_store.SSH_SETTING_DEFAULTS["ssh_command_timeout"]
+
+    ssh_transfer_timeout: int = config_store.SSH_SETTING_DEFAULTS["ssh_transfer_timeout"]
+
+    ssh_host_key_policy: str = config_store.SSH_SETTING_DEFAULTS["ssh_host_key_policy"]
+
+    ssh_known_hosts_path: str = config_store.SSH_SETTING_DEFAULTS["ssh_known_hosts_path"]
+
+    ssh_default_key_path: str = config_store.SSH_SETTING_DEFAULTS["ssh_default_key_path"]
+
+    ssh_hosts: dict[str, dict[str, Any]] = field(
+        default_factory=lambda: dict(config_store.SSH_SETTING_DEFAULTS["ssh_hosts"])
+    )
+
+    def __getattribute__(self, name: str) -> Any:
+        if name == "slash_command_mode":
+            d = object.__getattribute__(self, "__dict__")
+            ref = d.get("_run_mode_ref")
+            if ref is not None:
+                src = ref()
+                if src is not None:
+                    return src.slash_command_mode
+        return object.__getattribute__(self, name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == "slash_command_mode":
+            ref = object.__getattribute__(self, "__dict__").get("_run_mode_ref")
+            if ref is not None and ref() is not None:
+                raise AttributeError(
+                    "config.slash_command_mode is a read-only projection of run_mode; "
+                    "use set_run_mode() / set_mode() to change modes"
+                )
+        object.__setattr__(self, name, value)
+
+    def _bind_run_mode_source(self, source: Any) -> None:
+        """Bind the owning ModeManager so ``slash_command_mode`` derives from it."""
+        ref = self.__dict__.get("_run_mode_ref")
+        existing = ref() if ref is not None else None
+        if existing is None or existing is source:
+            object.__setattr__(self, "_run_mode_ref", weakref.ref(source))
 
     @property
     def models(self) -> list[ModelConfig]:

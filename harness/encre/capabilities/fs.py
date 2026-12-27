@@ -250,6 +250,21 @@ def use_roots(
         _ROOTS_VAR.set(prev)
 
 
+@contextlib.contextmanager
+def _use_process_roots() -> Iterator[tuple[str, ...]]:
+    """Temporarily ignore the task-scoped mount and use the process mount table.
+
+    Used by the host guard boundary for trusted host-owned work (delegation
+    engines, contract persistence) that must run outside a calling plugin's
+    scoped writable roots.  The previous task scope is restored on exit.
+    """
+    token = _ROOTS_VAR.set(None)
+    try:
+        yield writable_roots()
+    finally:
+        _ROOTS_VAR.reset(token)
+
+
 def add_root(path: str | os.PathLike[str]) -> bool:
     """Mount one additional directory writable for this process.
 
@@ -335,8 +350,8 @@ _PERSISTENCE_BASENAMES = frozenset({
 def _active_guard_policy() -> Any:
     """Current guard policy object via ``sys.modules`` (no import edge to guard)."""
     guard = sys.modules.get("encre.sandbox.guard")
-    policy_var = getattr(guard, "_POLICY_VAR", None) if guard is not None else None
-    return policy_var.get() if policy_var is not None else None
+    singleton = getattr(guard, "guard", None) if guard is not None else None
+    return getattr(singleton, "policy", None) if singleton is not None else None
 
 
 def protected_plugin_write_reason(path: Any) -> str | None:

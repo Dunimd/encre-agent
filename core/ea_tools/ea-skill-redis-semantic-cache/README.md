@@ -18,8 +18,8 @@ Trigger when caching LLM completions or RAG answers to cut API cost and latency,
 
 ## Configuration
 
-Uses Redis Cloud LangCache credentials and a configurable similarity threshold per cache.
+Uses Redis Cloud LangCache credentials from `LANGCACHE_HOST` (host only, no scheme), `LANGCACHE_CACHE_ID`, and `LANGCACHE_API_KEY`, plus a configurable similarity threshold per cache. The Python path imports the `langcache` SDK (`pip install langcache`, not installed automatically); the REST path needs no extra package.
 
 ## Requirements
 
-Bundled with Encre Agent; requires a Redis Cloud LangCache instance.
+Bundled with Encre Agent; requires a Redis Cloud LangCache instance. Guidance-only — no CLI or package is installed on activation.

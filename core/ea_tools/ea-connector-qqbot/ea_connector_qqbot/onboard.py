@@ -81,6 +81,7 @@ logger = logging.getLogger(__name__)
 # BindStatus -- result codes from poll_bind_result
 # ---------------------------------------------------------------------------
 
+
 class BindStatus(IntEnum):
     """Result codes for the bind task reported by ``poll_bind_result``.
 
@@ -157,6 +158,7 @@ def _render_qr(url: str) -> bool:
 # ---------------------------------------------------------------------------
 # Synchronous HTTP helpers
 # ---------------------------------------------------------------------------
+
 
 def _create_bind_task(timeout: float = ONBOARD_API_TIMEOUT) -> Tuple[str, str]:
     """Create a bind task and return ``(task_id, aes_key_base64)``.

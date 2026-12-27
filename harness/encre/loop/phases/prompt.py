@@ -99,9 +99,6 @@ class PhasePromptMixin(PromptBuildMixin):
         _compiler = getattr(self, "_ctx_compiler", None)
         if _compiler is not None:
             _compiler.reset()
-        _discovery = getattr(self, "discovery", None)
-        if _discovery is not None:
-            _discovery.reset_session(self.session.id)
         _sanitized = getattr(self, "_sanitized_branches", None)
         if _sanitized is not None:
             _sanitized.clear()

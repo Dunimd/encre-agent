@@ -51,7 +51,7 @@ _EXPORTS = {
     'SignificanceJudge': 'encre.memdir.judgment',
     'SubAgentConfig': 'encre.config',
     'bridge_gateway_hooks': 'encre.improve.evolution.engine',
-    'build_profile_system': 'encre.pluginapi.memory',
+    'build_profile_system': ('@registered', 'profile'),
     'cfg_get': 'encre.config',
     'data_root': 'encre.paths',
     'decay_half_life_seconds': 'encre.memdir.layers',
@@ -84,13 +84,6 @@ def lexicon_tokenize(text: str) -> list[str]:
     import importlib
 
     return importlib.import_module("encre.memdir.judgment")._lexicon_tokenize(text)
-
-
-def build_profile_system(config):
-    """Build the profile system for memory hooks (optional product bridge)."""
-    import importlib
-
-    return importlib.import_module("encre_agent.profile.system").build_profile_system(config)
 
 
 install_facade(globals(), _EXPORTS, __all__)

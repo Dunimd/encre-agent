@@ -60,11 +60,10 @@ class ModeManager:
 
     Single source of truth for :class:`~encre.modes.run_mode.RunMode` is
     ``_run_mode``, mutated exclusively by :meth:`set_run_mode`.
-    ``slash_command_mode`` on this manager and on ``StateManager`` is a
-    read-only derived view of ``run_mode.wire``.  ``config.slash_command_mode``
-    and ``session.metadata["slash_command_mode"]`` are one-way compatibility
-    projections for external UI/persistence readers, never read back as mode
-    truth by the loop.  Approval policy (``config.permission_mode``) is a
+    ``slash_command_mode`` on this manager, ``StateManager`` and ``config``
+    is a read-only derived view of ``run_mode.wire``.  Only
+    ``session.metadata["slash_command_mode"]`` is a one-way persistence
+    projection for UI reload, never read back as runtime mode truth by the loop.  Approval policy (``config.permission_mode``) is a
     separate axis and is never mutated by ``set_run_mode``.
     """
 
@@ -84,6 +83,9 @@ class ModeManager:
         self._run_mode: RunMode = RunMode.parse(
             getattr(config, "slash_command_mode", "")
         )
+        bind_cfg_source = getattr(config, "_bind_run_mode_source", None)
+        if callable(bind_cfg_source):
+            bind_cfg_source(self)
         bind_mode_source = getattr(self._state_mgr, "bind_run_mode_source", None)
         if callable(bind_mode_source):
             bind_mode_source(self)
@@ -203,6 +205,8 @@ class ModeManager:
         ``Bash(npm test:*)``) when supplied, else a rule matching this pending
         request, else the bare tool name.  One-off decisions are not recorded.
         """
+        if not isinstance(decision, bool) or not isinstance(remember, bool):
+            raise TypeError("resolve_permission requires boolean decision and remember values")
         pending_rule = (
             rule
             or str(self._pending_permission_context.get("rule") or "")
@@ -275,8 +279,8 @@ class ModeManager:
         """Transition the run-mode axis and sync compatibility projections.
 
         Never touches ``config.permission_mode`` (approval axis is orthogonal).
-        ``_run_mode`` is the only mutable runtime state; the string slots below
-        are one-way external projections, never read back as mode truth.
+        ``_run_mode`` is the only mutable runtime state; ``config.slash_command_mode``
+        derives live from it and ``session.metadata`` is a persistence mirror.
         """
         rm = RunMode.parse(mode)
         wire = rm.wire
@@ -288,7 +292,6 @@ class ModeManager:
                 self.abandon_goal(reason=f"mode -> {wire or 'normal'}")
             self._state_mgr.slash_command_drive = None
             self._state_mgr.mode_run_paused = False
-        self._config.slash_command_mode = wire
         updater = getattr(self._state_mgr, "update", None)
         if callable(updater):
             updater(slash_command_mode=wire)

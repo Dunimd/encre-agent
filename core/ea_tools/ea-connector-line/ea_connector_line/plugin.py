@@ -37,7 +37,15 @@ a configured plugin instance, so loaders never need to construct
 `_LineConnectorPlugin` directly and the class can stay private.
 """
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .adapter import (
     LINE_SAFE_BUBBLE_CHARS,
@@ -68,20 +76,6 @@ LINE_ADAPTER_SPEC = GatewayAdapterSpec(
         "desc": "Connect to the LINE Messaging API to handle friend and group chat messages",
         "docs": "https://developers.line.biz/en/services/messaging-api/",
         "qr": False,
-        "auth": {
-            "permissions": [
-                {
-                    "icon": "message-circle",
-                    "labelKey": "connector.permMsg",
-                    "descKey": "connector.permMsgDesc",
-                },
-                {
-                    "icon": "key-round",
-                    "labelKey": "connector.permCfg",
-                    "descKey": "connector.permCfgDesc",
-                },
-            ],
-        },
         "fields": [
             {
                 "key": "channel_access_token",
@@ -124,8 +118,8 @@ class _LineConnectorPlugin(EncrePlugin):
 
     * A `manifest` (class-level `PluginManifest`) that describes the plugin's
       identity, capabilities, dependency graph, and safety classification,
-      including the `provides_gateways` declaration and the
-      `gateways:register` permission the gateway-adapter surface gates on.
+      including the `provides_connectors` declaration and the
+      `connectors:register` permission the gateway-adapter surface gates on.
     * An `on_activate` hook that registers `LINE_ADAPTER_SPEC` so the gateway
       runner bridges it into the platform registry.
     """
@@ -144,9 +138,10 @@ class _LineConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["line"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "line")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"network_listen": ["*"], "network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

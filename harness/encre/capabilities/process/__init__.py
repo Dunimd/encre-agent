@@ -64,8 +64,10 @@ from encre.capabilities.process.spawn import (
     kill_process_tree,
     kill_tree,
     pid_exists,
+    read_process_cmdline,
     run_oneshot,
     run_oneshot_text,
+    windows_hide_flags,
 )
 from encre.capabilities.process.terminal_manager import (
     SHELL_LAUNCH,
@@ -99,10 +101,12 @@ __all__ = [
     "kill_tree",
     "marker_cmd",
     "pid_exists",
+    "read_process_cmdline",
     "remap_path",
     "remap_tool_path",
     "run_oneshot",
     "run_oneshot_text",
+    "windows_hide_flags",
     "spawn_plain",
     "spawn_confined",
     "spawn_confined_shell",

@@ -334,8 +334,8 @@
   font-size: 13px;
   font-family: var(--font-mono, "SF Mono", "Fira Code", monospace);
   color: var(--text-primary);
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border);
+  background: var(--bg-input);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
   outline: none;
   transition: var(--transition-control-base);

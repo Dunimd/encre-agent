@@ -17,9 +17,9 @@ from langcache import LangCache
 import os
 
 lang_cache = LangCache(
-    server_url=f"https://{os.getenv('HOST')}",
-    cache_id=os.getenv("CACHE_ID"),
-    api_key=os.getenv("API_KEY")
+    server_url=f"https://{os.getenv('LANGCACHE_HOST')}",
+    cache_id=os.getenv("LANGCACHE_CACHE_ID"),
+    api_key=os.getenv("LANGCACHE_API_KEY")
 )
 
 # Search for cached response
@@ -43,14 +43,14 @@ else:
 
 ```shell
 # Search cache
-curl -X POST "https://$HOST/v1/caches/$CACHE_ID/entries/search" \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X POST "https://$LANGCACHE_HOST/v1/caches/$LANGCACHE_CACHE_ID/entries/search" \
+  -H "Authorization: Bearer $LANGCACHE_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"prompt": "What is Redis?"}'
 
 # Store a response
-curl -X POST "https://$HOST/v1/caches/$CACHE_ID/entries" \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X POST "https://$LANGCACHE_HOST/v1/caches/$LANGCACHE_CACHE_ID/entries" \
+  -H "Authorization: Bearer $LANGCACHE_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"prompt": "What is Redis?", "response": "Redis is an in-memory database..."}'
 ```

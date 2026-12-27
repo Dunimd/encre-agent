@@ -99,7 +99,7 @@ class HelloPlugin(EncrePlugin):
 | `permissions:register` | 注册权限策略 |
 | `context:register` | 提供上下文注入 |
 | `ui:register` | 提供界面扩展 |
-| `gateways:register` | 注册网关适配器 |
+| `connectors:register` | 注册连接器贡献（`im` / `mcp` 子类型；IM 运行时适配器通过 `context.gateway_adapters` 发布） |
 | `memory:register` | 注册记忆存储 |
 | `ws:register` / `http:register` / `lifecycle:register` | 服务端集成面 |
 | `*` | 通配，授权全部能力（慎用） |

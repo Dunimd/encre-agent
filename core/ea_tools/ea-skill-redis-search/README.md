@@ -24,4 +24,4 @@ None required beyond the Redis connection.
 
 ## Requirements
 
-Bundled with Encre Agent; requires Redis with the Search module enabled.
+Bundled with Encre Agent; requires Redis with the Search module enabled (Redis 8+ built-in, or Redis Stack / a Redis server with the RediSearch module). Guidance-only — no CLI or extra package is installed on activation.

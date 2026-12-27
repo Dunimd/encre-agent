@@ -10,12 +10,12 @@ A `theme-showcase.pdf` renders all ten themes side by side so the user can compa
 
 ## How to use
 
-Show the showcase PDF as-is, recommend one or two themes with a one-line reason, then **wait for the user's explicit choice** (a brand decision). Once chosen, read that theme's spec hex values and fonts verbatim, apply the same color roles consistently on every page with no drift, and verify the palette landed with readable contrast. A custom theme can be built on the fly if the curated set doesn't fit.
+Show the showcase PDF as-is (`theme-showcase.pdf`, never edited), recommend one or two themes with a one-line reason, then **wait for the user's explicit choice** (a brand decision). Once chosen, read that theme's spec hex values and fonts verbatim from `themes/<kebab-name>.md`, apply the same color roles consistently on every page with no drift, and verify the palette landed with readable contrast. A custom theme can be built on the fly if the curated set doesn't fit; save it in the workspace (e.g. `themes/<kebab-name>.md`), not inside the installed skill directory.
 
 ## Configuration
 
-None required.
+None required. Styling is applied through the `presentation` / `document` tools or by writing CSS custom properties with `file_write`.
 
 ## Requirements
 
-Bundled with Encre Agent; no extra setup.
+Bundled with Encre Agent; no extra setup, no CLI, no package install.

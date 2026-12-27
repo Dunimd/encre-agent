@@ -16,7 +16,7 @@ Enable the Matrix connector in the gateway config and set the homeserver URL and
 
 ## Configuration
 
-Required environment variables: `MATRIX_HOMESERVER`, `MATRIX_ACCESS_TOKEN`. Optional dependency group `all`: `mautrix[encryption]>=0.20`, `aiohttp>=3.9`, `aiohttp-socks>=0.8`, `markdown>=3.4`, `asyncpg>=0.27`, `aiosqlite>=0.19`.
+Configure the connector fields (`homeserver`, `token`) or the equivalent environment variables: `MATRIX_HOMESERVER` and `MATRIX_ACCESS_TOKEN`. Optional dependency group `all`: `mautrix[encryption]>=0.20`, `aiohttp>=3.9`, `aiohttp-socks>=0.8`, `markdown>=3.4`, `asyncpg>=0.27`, `aiosqlite>=0.19`.
 
 ## Requirements
 

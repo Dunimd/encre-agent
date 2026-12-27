@@ -4,7 +4,7 @@ Improves React component architecture by configuring behavior through compositio
 
 ## What it does
 
-This skill enforces the principle that **every boolean prop doubles a component's behavior matrix**, so configuration should come from composition instead. It provides 7 rule files under `rules/` plus `_sections/` and `_template/` scaffolding, covering:
+This skill enforces the principle that **every boolean prop doubles a component's behavior matrix**, so configuration should come from composition instead. It provides 7 rule files under `rules/`, covering:
 
 - **Compound components** — parent/child components sharing implicit state.
 - **Lifted state** — hoisting state to where it can be shared without prop drilling.

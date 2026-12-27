@@ -378,9 +378,6 @@ def truncate_text(text: str, max_length: int, suffix: str = "...") -> str:
     return text[: max_length - len(suffix)] + suffix
 
 
-
-
-
 def _redact_phone_free_text(text: str) -> str:
     """Mask internationally-formatted phone numbers found inside free text.
 
@@ -401,7 +398,8 @@ def _redact_phone_free_text(text: str) -> str:
         tolerated rather than raising.
     """
     import re
-    return re.sub(r'\+\d{10,15}', lambda m: m.group(0)[:4] + '****' + m.group(0)[-4:], str(text))
+
+    return re.sub(r"\+\d{10,15}", lambda m: m.group(0)[:4] + "****" + m.group(0)[-4:], str(text))
 
 
 # --- Media cache helpers ---
@@ -471,7 +469,9 @@ def cache_media_from_bytes(
     if not extension.startswith("."):
         extension = f".{extension}"
     handle = temp_file(
-        prefix=f"encre_{prefix}_", suffix=extension, directory=media_cache_dir(prefix),
+        prefix=f"encre_{prefix}_",
+        suffix=extension,
+        directory=media_cache_dir(prefix),
     )
     with handle:
         handle.write(data)
@@ -506,7 +506,9 @@ def cache_media_from_url(url: str, extension: str = ".bin") -> str | None:
     try:
         data = fetch_bytes_sync(url, timeout=120.0, max_bytes=64 * 1024 * 1024)
         handle = temp_file(
-            prefix="encre_media_", suffix=extension, directory=media_cache_dir("media"),
+            prefix="encre_media_",
+            suffix=extension,
+            directory=media_cache_dir("media"),
         )
         path = handle.name
         with handle:

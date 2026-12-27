@@ -39,36 +39,50 @@
    the tinted skins, whose paper is warm or cool rather than neutral, so
    a fixed grey rectangle read as a foreign object.  A low-alpha black/
    white overlay instead tints WHATEVER surface it lands on, so one
-   token stays correct on paper, chassis and raised plates across all
-   eight skins, and the wash keeps its "faintest step" rank below
+   token stays correct on paper, chassis and raised plates across all four
+   skins, and the wash keeps its "faintest step" rank below
    --item-target-bg and --item-selected-bg. */
 /* --focus-ring is the keyboard-focus ring.  Its colour comes from the
-   skin: every themes/<skin>.css sets --focus-ring (and the soft
-   --focus-ring-halo) inside its own light and dark blocks, so clicking a
-   control outlines it in a shade of the current theme, never in a fixed
-   blue.
-   The ring is NOT --accent, though.  Every skin's --warning is amber
-   (hue 36-42°) and zhu's vermilion accent sits close to it, so a raw
-   accent ring would read as a permanently stuck alert frame in the warm
-   skin.  Each skin therefore keeps its accent hue in light mode but
-   deepens/saturates it, and in dark mode lifts it and rotates away from
-   that skin's own warning.  ink is neutral, so it gets a quiet indigo.
-   Every value clears 4.5:1 against the skin's own paper (measured
-   ring/paper: light 4.61-6.32:1, dark 6.60-12.39:1).  The two blocks
-   below are only the fallback for a page with no data-skin yet (before
-   the skin is restored); they follow --accent. */
+   skin: every themes/<skin>.css sets --focus-ring-accent (and the soft
+   --focus-ring-halo-accent) inside its own light and dark blocks, so
+   clicking a control outlines it in a shade of the current theme, never
+   in a fixed blue.  The ring follows the skin's own accent hue rather
+   than borrowing a foreign hue: light mode keeps the accent colour deep
+   enough to read on paper, dark mode lifts it away from the dark
+   surface.  Ink is strictly neutral, so its ring is neutral grey too.
+   The two blocks below are only the fallback for a page with no
+   data-skin yet (before the skin is restored); they follow --accent. */
 /* ── Surface roles ───────────────────────────────────────────────────
-   --bg-primary is the CONTENT PAPER: chat, settings, the session panels
-   and editors. It stays white / near-black in every skin. The chassis and
-   control ramp are separate so a theme can tint the window frame without
-   dyeing the reading surface. Every skin overrides the --surface-* and
-   --seg-* steps in its own file; the values below are the fallbacks. */
+   --paper-primary is the CONTENT PAPER: the background of chat, settings,
+   session panels and editors. It is a GLOBAL invariant — pure white in light
+   mode, #0e0e0e in dark mode — and NO skin overrides it, so the content-area
+   background never takes a themed tint. Everything layered on that paper
+   (controls, cards, inputs, text, borders, segments, accents) IS skinned:
+   each skin overrides those tokens in its own file; the values below are the
+   neutral ink fallback before a skin is applied. */
 :root[data-theme="light"] {
   --paper-primary: #ffffff;
-  --surface-chassis: #f5f5f5;
-  --surface-secondary: #f5f5f5;
+  --surface-chassis: #f4f4f4;
+  --surface-secondary: #f7f7f7;
   --surface-input: #ffffff;
-  --surface-tertiary: #f0f0f0;
+  --surface-tertiary: #e6e6e6;
+  --text-primary: #1c1c1c;
+  --text-secondary: #5e5e5e;
+  --text-tertiary: #6c6c6c;
+  --text-muted: #7e7e7e;
+  --tool-text: #4a4a4a;
+  --border: #d9d9d9;
+  --border-light: #e6e6e6;
+  --card-border: #dcdcdc;
+  --card-fill: rgba(255, 255, 255, 0.66);
+  --border-control: #c8c8c8;
+  --checkbox-border: #b4b4b4;
+  --selection-bg: rgba(74, 74, 74, 0.16);
+  --seg-track: #e9e9e9;
+  --seg-pill: #ffffff;
+  --seg-inactive-text: #5e5e5e;
+  --seg-hover-text: #1c1c1c;
+  --seg-active-text-color: #1c1c1c;
   --bg-primary: var(--paper-primary);
   --bg-secondary: var(--surface-secondary);
   --bg-input: var(--surface-input);
@@ -86,18 +100,34 @@
      visible in every skin. Concrete colors, never a colour-mix chain, so a
      missing token can never resolve to a transparent bubble. */
   --bubble-bg: #ececec;
-  /* Glass fallbacks for skins that do not declare their own ramp. The ink
-     skin overrides every one of these; anything else still gets a sane
-     material instead of a transparent surface on the first frame. */
-  --glass-tint: rgba(252, 252, 252, 0.45);
+  /* Glass fallback before a skin is restored (matches ink's neutral material).
+     Every skin declares its own accent-tinted --glass-tint. */
+  --glass-tint: rgba(250, 250, 250, 0.56);
 }
 
 :root[data-theme="dark"] {
   --paper-primary: #0e0e0e;
-  --surface-chassis: #1a1a1a;
-  --surface-secondary: #1a1a1a;
-  --surface-input: #1f1f1f;
-  --surface-tertiary: #222222;
+  --surface-chassis: #121212;
+  --surface-secondary: #262626;
+  --surface-input: #262626;
+  --surface-tertiary: #303030;
+  --text-primary: #ededed;
+  --text-secondary: #b3b3b3;
+  --text-tertiary: #8f8f8f;
+  --text-muted: #757575;
+  --tool-text: #ededed;
+  --border: #383838;
+  --border-light: #2d2d2d;
+  --card-border: #383838;
+  --card-fill: rgba(255, 255, 255, 0.035);
+  --border-control: #484848;
+  --checkbox-border: #5e5e5e;
+  --selection-bg: rgba(194, 194, 194, 0.20);
+  --seg-track: #262626;
+  --seg-pill: #333333;
+  --seg-inactive-text: #b3b3b3;
+  --seg-hover-text: #ededed;
+  --seg-active-text-color: #ededed;
   --bg-primary: var(--paper-primary);
   --bg-secondary: var(--surface-secondary);
   --bg-input: var(--surface-input);
@@ -112,7 +142,7 @@
   --shadow-lg: var(--elev-lg, 0 8px 30px rgba(0, 0, 0, 0.25));
   --shadow-xl: var(--elev-xl, 0 16px 48px rgba(0, 0, 0, 0.40));
   --bubble-bg: #242424;
-  --glass-tint: rgba(28, 28, 28, 0.52);
+  --glass-tint: rgba(67, 67, 67, 0.56);
 }
 
 html:root[data-theme="light"] {
@@ -139,6 +169,17 @@ html:root[data-theme="dark"] {
 html:root {
   --control-on-accent: var(--accent-contrast, #fff);
   --control-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+  /* Filled accent surfaces (primary buttons, selected pills) blend the skin's
+     two neighbouring accent tones across one axis instead of sitting on a
+     single flat pigment. Tiny indicators and color-mix tints keep using the
+     flat --accent token. */
+  --accent-fill: linear-gradient(90deg, var(--accent-from, var(--accent)), var(--accent-to, var(--accent)));
+  /* Hover keeps the gradient shape on purpose: switching from a gradient to a
+     flat background-color made the image vanish for one frame, revealing the
+     paper under the button (a white flash) while the colour transitioned. */
+  --accent-fill-hover: linear-gradient(90deg,
+    color-mix(in srgb, var(--accent-from, var(--accent)) 60%, var(--accent-hover)),
+    color-mix(in srgb, var(--accent-to, var(--accent)) 60%, var(--accent-hover)));
 }
 html:root[data-theme="dark"] {
   --control-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
@@ -149,20 +190,20 @@ html:root[data-theme="dark"] {
    chart series in the app MUST read one of these tokens instead of a literal
    hex, so a state reads the same way everywhere and follows the active skin.
 
-     --success  green   task executing / completed / healthy
-     --warning  amber   needs the user's attention or action (the "orange/yellow"
+     --success  healthy / completed / positive state
+     --warning  needs the user's attention or action (the "orange/yellow"
                         dot); also the caution/degraded state
-     --info     blue    selected / informational / neutral in-progress hint
-     --error    red     failure / danger / destructive
+     --info     informational / selected / in-progress hint
+     --error    failure / danger / destructive
 
-   --success / --warning / --error are hue-tuned per skin (themes/<skin>.css)
-   so they sit right against that skin's paper. --info is a fixed blue that
-   does not shift with the skin hue, so it stays a consistent "informational"
-   cue across all eight skins; both modes are set below. Consume via
-   .badge-success / -warning / -info / -error or color-mix(...) for tints. */
+   --success / --warning / --error / --info are tuned per skin
+   (themes/<skin>.css) so they sit right against that skin's paper. Ink keeps
+   all four as neutral greys so its monochrome promise holds; both modes are
+   set below. Consume via .badge-success / -warning / -info / -error or
+   color-mix(...) for tints. */
 html:root[data-theme="light"] {
-  --info: var(--info-accent, hsl(212 72% 42%));
+  --info: var(--info-accent, #4e4e4e);
 }
 html:root[data-theme="dark"] {
-  --info: var(--info-accent, hsl(212 80% 62%));
+  --info: var(--info-accent, #9a9a9a);
 }

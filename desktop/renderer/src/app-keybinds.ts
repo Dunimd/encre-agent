@@ -221,7 +221,6 @@ export function initKeybindActionsImpl(this: any): void {
   a["settings_general"] = () => openSetting("general");
   a["settings_models"] = () => openSetting("model");
   a["settings_skills"] = () => openSetting("skills");
-  a["settings_mcp"] = () => openSetting("mcp");
   a["settings_agent"] = () => openSetting("agent");
   a["settings_library"] = () => openSetting("library");
   // The four auxiliary surfaces share the Assist panel settings page;
@@ -252,29 +251,29 @@ export function initKeybindActionsImpl(this: any): void {
   a["view_automation"] = () => this.toggleAutomationPage();
 
   // ── Input Area ───────────────────────────────────────────────────
-  a["attach_file"] = () => { this.files.promptForFiles(); };
-  a["upload_file"] = () => { this.files.promptForFiles(); };
+  a["attach_file"] = () => { this.files.promptForAttachments(); };
+  a["upload_file"] = () => { this.files.promptForAttachments(); };
   a["history_prev"] = () => {
     if (this._inputHistory.length === 0) return;
     if (this._inputHistoryIdx > 0) {
       this._inputHistoryIdx--;
-      const mode = this.getCurrentMode();
+      const mode = this.getSessionMode();
       this.input.innerHTML = "";
-      if (mode) this.insertModeChip(mode);
+      if (mode) this.insertModeCommandChip(mode);
       document.execCommand("insertText", false, this._inputHistory[this._inputHistoryIdx]);
     }
   };
   a["history_next"] = () => {
-    const mode = this.getCurrentMode();
+    const mode = this.getSessionMode();
     if (this._inputHistoryIdx < this._inputHistory.length - 1) {
       this._inputHistoryIdx++;
       this.input.innerHTML = "";
-      if (mode) this.insertModeChip(mode);
+      if (mode) this.insertModeCommandChip(mode);
       document.execCommand("insertText", false, this._inputHistory[this._inputHistoryIdx]);
     } else {
       this._inputHistoryIdx = this._inputHistory.length;
       this.input.innerHTML = "";
-      if (mode) this.insertModeChip(mode);
+      if (mode) this.insertModeCommandChip(mode);
     }
   };
 

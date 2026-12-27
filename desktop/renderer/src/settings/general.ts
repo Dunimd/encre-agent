@@ -38,7 +38,6 @@ import {
 import { t, initLocale, setLocale, getLocale, getIntlLocale, clearLocaleCache, onLocaleChange, LOCALES, type Locale } from "../features/i18n.js";
 import { generalSectionsHtml, bindGeneralSections } from "../features/plugin_contributions.js";
 import { settingsCard, lucideIcon, settingsItemDivider, settingsItemInfo, settingsItemRow, settingsItemControl, modelFormRow, modelFormLabel, modelFormHelpButton, spinnerHtml } from "../ui/primitives.js";
-import { applyServerCommands } from "../ui/slash-commands.js";
 import { normalizeToolTimelineMode } from "../chat/timeline.js";
 import { platformIconHtml, searchEngineIconSrc } from "../ui/icons.js";
 import { formatShortcut } from "../ui/shortcut-display.js";
@@ -274,6 +273,7 @@ export function renderGeneralImpl(this: any): void {
           </button>
         </div>`)}
     </div>
+
     ${generalSectionsHtml(this)}`;
 
   // Bind dropdowns
@@ -1118,7 +1118,7 @@ export function openNetworkProxyEditorImpl(this: any): void {
 }
 
 export function escImpl(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 export function _maxTokensDefaultImpl(_backendType: string, context?: number): number {

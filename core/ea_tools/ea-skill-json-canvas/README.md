@@ -11,10 +11,11 @@ Key conventions:
 - Text nodes use `\n` for line breaks (a literal `\\n` renders as backslash + n).
 - Groups nest nodes visually.
 - Colors and connections are expressed per the spec.
+- Complete sample canvases (mind map, project board, research canvas, flowchart) live in `references/EXAMPLES.md`.
 
 ## How to use
 
-Create or load the `.canvas` file, then add/update nodes, edges, and groups. Preserve array ordering to control stacking.
+Read or create the `.canvas` file with `file_read` / `file_write`, then add or update nodes, edges, and groups. Preserve array ordering to control stacking, and validate ids and edge references with `terminal` before finishing.
 
 ## Configuration
 
@@ -22,4 +23,4 @@ None required.
 
 ## Requirements
 
-Bundled with Encre Agent; no extra setup.
+Bundled with Encre Agent; uses the built-in `file_read`, `file_write`, and `terminal` tools — no extra CLI or setup.

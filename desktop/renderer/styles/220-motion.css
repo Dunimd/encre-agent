@@ -80,7 +80,7 @@
    `:where()` keeps the specificity at zero, so a site that shows its control
    permanently — `.media-viewer-toolbar--special` — simply overrides these
    values with its own class instead of needing a more specific selector. */
-:where(.media-viewer-toolbar, .media-volume-slider, .si-editor-head-actions) {
+:where(.media-viewer-toolbar, .media-volume-slider, .si-editor-head-actions, .mention-dir-add) {
   opacity: 0;
   visibility: hidden;
   transition:
@@ -120,6 +120,15 @@
 
  
 
+
+/* ── Shared list-item slide-in ─────────────────────────────────────────
+   The single entrance for rows/cards inserted by incremental snapshots.
+   The slot is already reserved in layout (so siblings FLIP into place via
+   animateListReflow using the same --motion-enter token); the new item
+   slides in from the shared --motion-travel offset. One-shot only. */
+.ea-list-enter {
+  animation: ea-motion-travel var(--motion-enter) both;
+}
 
 /* ── Animation performance hints ───────────────────────────────────
    Old GPUs drop frames when an opacity animation runs without a
@@ -176,7 +185,6 @@
    pure fade-backdrop motion since a backdrop should not slide. */
 .context-menu:not(.hidden),
 .tab-add-dropdown:not(.hidden),
-.dock-panel:not(.hidden),
 .toast-dialog:not(.hidden),
 #rename-dialog:not(.hidden),
 .context-menu[style*="display: block"],
@@ -186,17 +194,6 @@
 }
 .action-menu.mention-dropdown {
   animation: ea-motion-in var(--motion-enter) both;
-  
-}
-
-/* Same keyframes, different pivot: the dock panel hangs off the top of the
-   composer (anchored at its square on the inline-start side), so it grows
-   from the edge it is attached to instead of pivoting away like a menu. */
-.dock-panel:not(.hidden) {
-  
-}
-
-[dir="rtl"] .dock-panel:not(.hidden) {
   
 }
 

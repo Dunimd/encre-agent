@@ -795,7 +795,7 @@ _MCP_TOOL_PREFIX = "mcp__"
 #: Wire-name prefix of plugin-registered tools.
 _PLUGIN_TOOL_PREFIX = "plugin__"
 #: Tools whose schema carries the sub-agent delegation surface.
-_SUBAGENT_TOOL_NAMES = frozenset({"agent", "workflow"})
+_SUBAGENT_TOOL_NAMES = frozenset({"agent"})
 
 
 def tool_segment(name: str) -> str:

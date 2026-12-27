@@ -52,7 +52,7 @@ class _WebFetchPlugin(EncrePlugin):
         provides_tools=["web_fetch"],
         provides_skills=["tool-web_fetch"],
         activation_events=[],
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
     )
 
     def get_tools(self) -> list:

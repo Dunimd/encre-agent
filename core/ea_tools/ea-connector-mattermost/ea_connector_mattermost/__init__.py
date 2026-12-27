@@ -24,36 +24,39 @@
 from __future__ import annotations
 
 """
-Mattermost platform package for Encre's IM gateway layer.
+Mattermost platform package for Encre Agent's IM gateway layer.
 
 This package is the surface of the ``ea-connector-mattermost`` connector
 plugin. Its single adapter module, :mod:`ea_connector_mattermost.adapter`,
-implements :class:`encre.gateway.platforms.base.BasePlatformAdapter` against
-the Mattermost REST API. Inbound traffic is collected by the ``POST /hooks``
-webhook handler, verified with the incoming-webhook token, and converted into
-:class:`~encre.gateway.platforms.base.MessageEvent` objects; outbound traffic
-is posted through ``POST /api/v4/posts`` (with ``/files`` uploads for media),
-whose :class:`~encre.gateway.platforms.base.SendResult` values are consumed by
-:class:`encre.gateway.stream_consumer.GatewayStreamConsumer`. Only ``httpx``
-is required, so the adapter stays available on runtimes without a Mattermost
-SDK.
+implements :class:`encre.pluginapi.gateway.BasePlatformAdapter` against the
+Mattermost REST API v4 and WebSocket API (``/api/v4/websocket``). Inbound
+events arrive over the authenticated WebSocket ``posted`` stream, are
+deduplicated and gated by user/channel allowlists and mention rules, and are
+converted into :class:`~encre.pluginapi.gateway.MessageEvent` objects with
+attachments cached locally. Outbound traffic is posted through
+``POST /api/v4/posts`` (with ``POST /api/v4/files`` uploads for media), and
+message edits use ``PUT /api/v4/posts/{post_id}/patch``. The adapter relies on
+``aiohttp``, declared as a runtime dependency and imported at module load.
 
 Registration is declarative: ``ea_connector_mattermost.plugin`` bridges a
 ``GatewayAdapterSpec`` into the platform registry at plugin activation, which
-makes the ``mattermost`` platform discoverable to
-:class:`encre.gateway.run.GatewayRunner`, to ``encre gateway status``, and to
+makes the ``mattermost`` platform discoverable to the gateway runner and to
 the cron / send-message standalone-send paths.
 
-Credentials are read from ``MATTERMOST_TOKEN`` and ``MATTERMOST_URL``
-(plus ``MATTERMOST_ALLOWED_USERS`` and ``MATTERMOST_HOME_CHANNEL``) or from
-``config.yaml`` ``platforms.mattermost.extra``. Channel membership is enforced
-with the ``allowed_channels`` list, and replies are threaded when
-``thread_id`` is present in the outgoing metadata.
+Credentials are read from ``MATTERMOST_URL`` and ``MATTERMOST_TOKEN`` (plus
+``MATTERMOST_ALLOWED_USERS``, ``MATTERMOST_ALLOW_ALL_USERS``,
+``MATTERMOST_HOME_CHANNEL``, ``MATTERMOST_REPLY_MODE``,
+``MATTERMOST_REQUIRE_MENTION``, ``MATTERMOST_FREE_RESPONSE_CHANNELS`` and
+``MATTERMOST_ALLOWED_CHANNELS``) or from ``config.yaml`` under the
+``mattermost`` platform section, where ``config.extra`` takes precedence.
+Channel membership is enforced with the ``allowed_channels`` list, and replies
+are threaded when ``MATTERMOST_REPLY_MODE=thread`` and a thread root is known.
 
 Public API (re-exported for the platform registry):
     - :class:`MattermostAdapter` -- the adapter class registered for platform
       ``mattermost``.
-    - :func:`check_mattermost_requirements` -- runtime dependency probe.
+    - :func:`check_mattermost_requirements` -- dependency probe (aiohttp is
+      imported at module load).
     - :func:`validate_mattermost_config` -- config-shape probe.
     - ``_build_adapter`` -- registry factory constructing
       :class:`MattermostAdapter`.

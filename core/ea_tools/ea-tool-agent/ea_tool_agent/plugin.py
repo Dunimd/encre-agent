@@ -27,8 +27,10 @@ Plugin manifest and factory for the ``ea-tool-agent`` system-default plugin.
 
 The harness locates plugins by discovering a ``create_plugin`` callable inside
 each packaged plugin directory. This module registers the ``agent`` tool --
-the sub-agent delegation primitive -- and advertises it as a system-default,
-bundled plugin so it is always available in every Encre Agent session.
+the sub-agent delegation and orchestration primitive (single/parallel runs,
+detached background runs, DAG workflow mode and swarm team mode) -- and
+advertises it as a system-default, bundled plugin so it is always available in
+every Encre Agent session.
 """
 
 from __future__ import annotations
@@ -68,7 +70,7 @@ class _AgentPlugin(EncrePlugin):
         display_name="Agent",
         icon="assets/icon.svg",
         version="0.5.1",
-        description="EA (Encre Agent) system-default tools: agent.",
+        description="EA (Encre Agent) system-default tools: agent (delegation, workflow, team orchestration).",
         author="Dunimd Team <dunimd@outlook.com>",
         license="Apache-2.0",
         homepage="https://github.com/mf2023/Encre",
@@ -80,10 +82,23 @@ class _AgentPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "ai"],
-        provides_tools=['agent'],
+        provides_tools=["agent"],
         provides_skills=["tool-agent"],
         activation_events=[],
-        permissions=["tools:register"],
+        # Surface tokens: this package registers its tool through ``get_tools``
+        # (``tools:register``) and its bundled skill (``skills:register``).
+        permissions=["tools:register", "skills:register"],
+        # Resource envelope for delegated sub-agents: they call model
+        # backends (network), inspect and modify the active workspace
+        # (file_read/file_write), and run local commands (process_spawn)
+        # through the host SDK orchestration boundary. No direct file,
+        # network, or subprocess access exists in this package.
+        resources={
+            "network": ["*"],
+            "file_read": ["**"],
+            "file_write": ["**"],
+            "process_spawn": ["*"],
+        },
     )
 
     def get_tools(self) -> list:
@@ -95,4 +110,3 @@ class _AgentPlugin(EncrePlugin):
         shared reference and accidentally hide the tool from future lookups.
         """
         return [agent_tool]
-

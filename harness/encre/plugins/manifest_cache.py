@@ -127,8 +127,8 @@ def _flush_cache() -> None:
     """
     global _dirty
     guard = sys.modules.get("encre.sandbox.guard")
-    policy_var = getattr(guard, "_POLICY_VAR", None) if guard is not None else None
-    if _SHUTTING_DOWN or (policy_var is not None and policy_var.get() is not None):
+    is_active = getattr(guard, "is_active", None) if guard is not None else None
+    if _SHUTTING_DOWN or (callable(is_active) and is_active()):
         return
     if not _dirty or _mem_cache is None:
         return
@@ -278,8 +278,8 @@ def _on_atexit() -> None:
     """Best-effort flush of a dirty cache without logging during shutdown."""
     global _SHUTTING_DOWN, _dirty
     guard = sys.modules.get("encre.sandbox.guard")
-    policy_var = getattr(guard, "_POLICY_VAR", None) if guard is not None else None
-    in_guard = policy_var is not None and policy_var.get() is not None
+    is_active = getattr(guard, "is_active", None) if guard is not None else None
+    in_guard = bool(is_active()) if callable(is_active) else False
     try:
         if _dirty and _mem_cache is not None and not in_guard:
             _ensure_cache_dir()

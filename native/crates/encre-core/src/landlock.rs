@@ -205,7 +205,7 @@ mod linux_impl {
 
     // --- FFI: raw landlock syscalls and prctl ---
 
-    /// Raw libc `prctl` wrapper (used to set `NO_NEW_PRIVS`).
+    // Raw libc `prctl` wrapper (used to set `NO_NEW_PRIVS`).
     extern "C" {
         fn prctl(option: c_int, ...) -> c_int;
     }

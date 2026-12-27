@@ -35,32 +35,23 @@ profiles.
 
 Inbound, the adapter holds a single WebSocket to ``/api/websocket``,
 authenticates with a long-lived access token, and subscribes to
-``state_changed`` events.  Every event is funneled through
-:meth:`HomeAssistantAdapter._handle_ha_event`, which applies an allow-list of
-domains and entities, a deny-list, and a per-entity cooldown before mapping
-the change onto a
-:class:`encre.gateway.platforms.base.MessageEvent` and handing it to
-:meth:`encre.gateway.platforms.base.BasePlatformAdapter.handle_message`.
-Filtering happens here because a busy home reports hundreds of state
-changes a minute, and passing all of them to the agent would turn a
-presence sensor into a conversation spawner.
+``state_changed`` events.  Every event is filtered by
+:meth:`HomeAssistantAdapter._handle_ha_event` (allow-list of domains and
+entities, deny-list, per-entity cooldown) and mapped onto a
+:class:`encre.gateway.platforms.base.MessageEvent` on a tracked background task
+so the WebSocket reader never blocks on an agent turn.
 
 Outbound, :meth:`HomeAssistantAdapter.send` posts to the REST
 ``persistent_notification/create`` service on a separate HTTP session.  The
-split is deliberate: the WebSocket is being read by the listener loop, so a
-concurrent write on the same socket would race the reader and could be
-consumed as an event rather than sent.  The returned
-:class:`encre.gateway.platforms.base.SendResult` is read by
+returned :class:`encre.gateway.platforms.base.SendResult` is read by
 :class:`encre.gateway.stream_consumer.GatewayStreamConsumer`.
 
 :class:`encre.gateway.run.GatewayRunner` owns the lifecycle.  Credentials
-come from ``HASS_TOKEN`` (a long-lived access token) and the server address
-from ``HASS_URL`` (default ``http://homeassistant.local:8123``), with the
-config ``extra`` mapping taking precedence over the environment for both.
+resolve from connector UI fields in ``config.extra`` (``access_token``,
+``server_url``) first, then ``HASS_TOKEN`` / ``HASS_URL`` (default
+``http://homeassistant.local:8123``).
 
-Requires the ``aiohttp`` extra.  Without it the module still imports, but
-:meth:`HomeAssistantAdapter.connect` declines to start rather than failing at
-a random later point.
+``aiohttp`` is a declared hard dependency imported at module load.
 
 Public API:
     * :class:`HomeAssistantAdapter` -- the adapter contract implementation.
@@ -82,57 +73,221 @@ from typing import Any, Dict, Optional, Set
 
 import aiohttp
 
-AIOHTTP_AVAILABLE = True
-
 from encre.pluginapi import Platform, PlatformConfig
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageEvent,
     MessageType,
     SendResult,
+    classify_send_error,
 )
 
 logger = logging.getLogger(__name__)
 
+# Persistent notification service caps payloads; longer output is truncated.
+MAX_MESSAGE_LENGTH = 4096
 
-def check_ha_requirements() -> bool:
-    """Report whether the Home Assistant platform can be started.
 
-    Consulted through the platform registry before an adapter is
-    constructed, so a host missing the HTTP client never reaches a partially
-    initialized adapter.  The token is deliberately not part of this test:
-    :func:`validate_ha_config` covers credential completeness, and folding
-    the two together would make a missing token look like a missing
-    dependency in the UI.
+def _as_int(value: Any, default: int) -> int:
+    """Coerce *value* to an integer, returning *default* when invalid."""
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def _as_bool(value: Any, default: bool = False) -> bool:
+    """Coerce a boolean flag that may arrive as a string."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    text = str(value).strip().lower()
+    if text in {"1", "true", "yes", "on"}:
+        return True
+    if text in {"0", "false", "no", "off", ""}:
+        return False
+    return default
+
+
+def _as_str_set(value: Any) -> Set[str]:
+    """Normalize a comma-separated string or iterable into a set of strings.
+
+    A bare string must be split on commas; iterating it directly would turn
+    ``"light,switch"`` into a set of individual characters.
+    """
+    if value is None:
+        return set()
+    if isinstance(value, str):
+        return {item.strip() for item in value.split(",") if item.strip()}
+    if isinstance(value, (list, tuple, set)):
+        return {str(item).strip() for item in value if str(item).strip()}
+    return set()
+
+
+def _resolve_ha_settings(extra: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
+    """Resolve Home Assistant URL, WebSocket URL and access token.
+
+    Connector UI fields (``server_url``, ``access_token``) take precedence,
+    then ``HASS_URL`` / ``HASS_TOKEN`` environment variables.
 
     Args:
-        None.
+        extra: ``PlatformConfig.extra`` mapping.
 
     Returns:
-        ``True`` when ``aiohttp`` is importable in this process.
-
-    Raises:
-        Nothing.
+        Mapping with ``url`` (no trailing slash), ``ws_url`` and ``token``.
     """
-    return AIOHTTP_AVAILABLE
+    extra = extra or {}
+    resolved_token = str(extra.get("access_token") or os.getenv("HASS_TOKEN", "")).strip()
+    resolved_url = str(extra.get("server_url") or os.getenv("HASS_URL", "") or "http://homeassistant.local:8123").strip()
+    resolved_url = resolved_url.rstrip("/")
+    return {
+        "url": resolved_url,
+        "ws_url": _ws_url_for(resolved_url),
+        "token": resolved_token,
+    }
+
+
+def _ws_url_for(base_url: str) -> str:
+    """Derive the Home Assistant WebSocket API URL from the base HTTP URL."""
+    if base_url.startswith("https://"):
+        return "wss://" + base_url[len("https://") :] + "/api/websocket"
+    if base_url.startswith("http://"):
+        return "ws://" + base_url[len("http://") :] + "/api/websocket"
+    if base_url.startswith(("ws://", "wss://")):
+        return base_url + "/api/websocket"
+    return "ws://" + base_url + "/api/websocket"
+
+
+def check_ha_requirements() -> bool:
+    """Report whether the Home Assistant platform's dependencies are available.
+
+    ``aiohttp`` is declared in ``pyproject.toml`` and imported at module load,
+    so this probe only fails in a broken environment.  Credential completeness
+    is covered by :func:`validate_ha_config`.
+
+    Returns:
+        ``True`` when the module imported successfully.
+    """
+    return True
 
 
 def validate_ha_config(config: PlatformConfig) -> bool:
     """Check whether a config carries a usable Home Assistant token.
 
+    Reads ``config.extra`` connector fields (``access_token``) before falling
+    back to ``HASS_TOKEN``.
+
     Args:
-        config: Platform configuration to inspect.  The ``token`` attribute
-            is authoritative; the ``HASS_TOKEN`` environment variable is
-            only a fallback for callers that construct a config by hand.
+        config: Platform configuration to inspect.
 
     Returns:
         ``True`` when a non-empty token is present after stripping.
-
-    Raises:
-        Nothing; a ``None`` config attribute is treated as an empty token.
     """
-    token = (getattr(config, "token", None) or os.getenv("HASS_TOKEN", "")).strip()
-    return bool(token)
+    extra = getattr(config, "extra", None) or {}
+    return bool(_resolve_ha_settings(extra)["token"])
+
+
+def _parse_retry_after(value: Optional[str]) -> Optional[float]:
+    """Parse an HTTP ``Retry-After`` delay in seconds, or return ``None``."""
+    if not value:
+        return None
+    try:
+        return min(max(float(value.strip()), 0.0), 30.0)
+    except ValueError:
+        return None
+
+
+async def _post_persistent_notification(
+    session: Optional[aiohttp.ClientSession],
+    hass_url: str,
+    token: str,
+    message: str,
+) -> SendResult:
+    """Create a persistent notification through the Home Assistant REST API.
+
+    Posts ``message`` to ``/api/services/persistent_notification/create`` with
+    a Bearer token.  The persisted record is created by Home Assistant
+    itself (``persistent_notification.create`` takes ``message`` and an
+    optional ``title``).
+
+    Args:
+        session: Optional shared REST session.  A temporary session is
+            created and closed when none is provided.
+        hass_url: Base instance URL without a trailing slash.
+        token: Long-lived access token.
+        message: Notification body; truncated to :data:`MAX_MESSAGE_LENGTH`.
+
+    Returns:
+        :class:`SendResult` describing the outcome.  Errors are classified via
+        :func:`classify_send_error`; HTTP 429 and 5xx responses are marked
+        retryable and ``Retry-After`` is forwarded when present.
+    """
+    if not token:
+        return SendResult(
+            success=False,
+            error="Home Assistant access token is not configured",
+            retryable=False,
+            error_kind="forbidden",
+        )
+    url = f"{hass_url}/api/services/persistent_notification/create"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "title": "Encre Agent",
+        "message": message[:MAX_MESSAGE_LENGTH],
+    }
+    owns_session = session is None or session.closed
+    client = session if not owns_session else aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30))
+    try:
+        async with client.post(
+            url,
+            headers=headers,
+            json=payload,
+            timeout=aiohttp.ClientTimeout(total=10),
+        ) as resp:
+            if resp.status < 300:
+                return SendResult(success=True, message_id=uuid.uuid4().hex[:12])
+            body = (await resp.text())[:500]
+            error_text = f"HTTP {resp.status}: {body}"
+            if resp.status == 429:
+                kind = "rate_limited"
+            elif resp.status in {401, 403}:
+                kind = "forbidden"
+            elif resp.status == 404:
+                kind = "not_found"
+            elif resp.status >= 500 or resp.status == 408:
+                kind = "transient"
+            else:
+                kind = classify_send_error(error_text=error_text)
+            retry_after = _parse_retry_after(resp.headers.get("Retry-After"))
+            if retry_after is None and kind == "rate_limited":
+                retry_after = 1.0
+            return SendResult(
+                success=False,
+                error=error_text,
+                retryable=kind in {"rate_limited", "transient"},
+                retry_after=retry_after,
+                error_kind=kind,
+                raw=body,
+            )
+    except asyncio.TimeoutError as exc:
+        return SendResult(
+            success=False,
+            error=str(exc) or "Timeout sending notification to Home Assistant",
+            retryable=True,
+            error_kind="transient",
+        )
+    except aiohttp.ClientError as exc:
+        kind = classify_send_error(exc=exc)
+        return SendResult(success=False, error=str(exc), retryable=True, error_kind=kind)
+    finally:
+        if owns_session:
+            await client.close()
 
 
 class HomeAssistantAdapter(BasePlatformAdapter):
@@ -186,31 +341,29 @@ class HomeAssistantAdapter(BasePlatformAdapter):
             last forwarded.
     """
 
-    MAX_MESSAGE_LENGTH = 4096
+    SUPPORTS_MESSAGE_EDITING = False
+    max_message_length = MAX_MESSAGE_LENGTH
+    MAX_MESSAGE_LENGTH = MAX_MESSAGE_LENGTH
 
     # Backoff schedule in seconds between reconnect attempts.  The list is
     # bounded and the index is clamped, so a persistent outage settles onto
     # the final step instead of growing without limit.
     _BACKOFF_STEPS = [5, 10, 30, 60]
 
+    # A connection must stay up this long before the backoff ladder resets.
+    _HEALTHY_CONNECTION_SECONDS = 30.0
+
     def __init__(self, config: PlatformConfig):
         """Initialize adapter state and resolve configuration.
 
         Construction performs no I/O: the runner builds the adapter, wires in
-        collaborators, and only then calls :meth:`connect`.  Both the token
-        and the URL prefer the config value over the environment so a value
-        from ``config.yaml`` wins over a stale ambient variable.
+        collaborators, and only then calls :meth:`connect`.
 
         Args:
-            config: Platform configuration.  ``token`` supplies the
-                access token and ``extra`` supplies per-platform settings
-                including ``url``, ``watch_domains``, ``watch_entities``,
-                ``ignore_entities``, ``watch_all`` and
-                ``cooldown_seconds``.
-
-        Raises:
-            ValueError: When ``extra["cooldown_seconds"]`` is not coercible
-                to an integer.
+            config: Platform configuration.  ``extra`` supplies connector UI
+                fields (``server_url``, ``access_token``) plus
+                ``watch_domains``, ``watch_entities``, ``ignore_entities``,
+                ``watch_all`` and ``cooldown_seconds``.
         """
         super().__init__(config, Platform.HOMEASSISTANT)
 
@@ -223,21 +376,19 @@ class HomeAssistantAdapter(BasePlatformAdapter):
         self._listen_task: Optional[asyncio.Task] = None
         self._msg_id: int = 0
 
-        # Token and URL, with the config value taking precedence over the
-        # environment so a config.yaml entry beats a stale ambient variable.
-        extra = config.extra or {}
-        token = config.token or os.getenv("HASS_TOKEN", "")
-        url = extra.get("url") or os.getenv("HASS_URL", "http://homeassistant.local:8123")
-        self._hass_url: str = url.rstrip("/")
-        self._hass_token: str = token
+        extra = getattr(config, "extra", None) or {}
+        settings = _resolve_ha_settings(extra)
+        self._hass_url: str = settings["url"]
+        self._ws_url: str = settings["ws_url"]
+        self._hass_token: str = settings["token"]
 
         # Allow-lists and deny-list for the event stream, all evaluated in
         # _handle_ha_event before anything reaches the agent.
-        self._watch_domains: Set[str] = set(extra.get("watch_domains", []))
-        self._watch_entities: Set[str] = set(extra.get("watch_entities", []))
-        self._ignore_entities: Set[str] = set(extra.get("ignore_entities", []))
-        self._watch_all: bool = bool(extra.get("watch_all", False))
-        self._cooldown_seconds: int = int(extra.get("cooldown_seconds", 30))
+        self._watch_domains: Set[str] = _as_str_set(extra.get("watch_domains"))
+        self._watch_entities: Set[str] = _as_str_set(extra.get("watch_entities"))
+        self._ignore_entities: Set[str] = _as_str_set(extra.get("ignore_entities"))
+        self._watch_all: bool = _as_bool(extra.get("watch_all"), False)
+        self._cooldown_seconds: int = max(0, _as_int(extra.get("cooldown_seconds"), 30))
 
         # Per-entity last-forwarded timestamp, written only when an event
         # actually passes the filters so suppressed entities stay quiet.
@@ -267,12 +418,12 @@ class HomeAssistantAdapter(BasePlatformAdapter):
     async def connect(self, *, is_reconnect: bool = False) -> bool:
         """Open the event stream, subscribe, and start the listener.
 
-        Preflight checks for the HTTP client and the token happen before any
-        socket is opened, so a misconfigured host returns ``False`` without
-        leaving a half-open connection behind.  Filter configuration is
-        validated only as a warning rather than an error, because an adapter
-        with no filters is still a functioning adapter that simply forwards
-        nothing; refusing to start would hide that from the operator.
+        The access token is checked before any socket is opened, so a
+        misconfigured host returns ``False`` without leaving a half-open
+        connection behind.  Filter configuration is validated only as a
+        warning rather than an error, because an adapter with no filters is
+        still a functioning adapter that simply forwards nothing; refusing to
+        start would hide that from the operator.
 
         Args:
             is_reconnect: Accepted for base-contract signature compatibility.
@@ -287,12 +438,10 @@ class HomeAssistantAdapter(BasePlatformAdapter):
         Raises:
             Nothing; failures are logged and returned.
         """
-        if not AIOHTTP_AVAILABLE:
-            logger.warning("[%s] aiohttp not installed. Run: pip install aiohttp", self.name)
-            return False
-
         if not self._hass_token:
-            logger.warning("[%s] No HASS_TOKEN configured", self.name)
+            msg = ("[%s] No Home Assistant access token configured. Set the connector access_token field or HASS_TOKEN.") % self.name
+            logger.error(msg)
+            self._set_fatal_error("ha_missing_token", msg, retryable=False)
             return False
 
         try:
@@ -302,7 +451,11 @@ class HomeAssistantAdapter(BasePlatformAdapter):
 
             # A dedicated REST session keeps outbound writes off the socket
             # the listener is reading from.
-            self._rest_session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30))
+            try:
+                self._rest_session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30))
+            except Exception:
+                await self._cleanup_ws()
+                raise
 
             # No filters at all means nothing will ever be forwarded.  This
             # is reported loudly rather than as an error because the adapter
@@ -317,93 +470,115 @@ class HomeAssistantAdapter(BasePlatformAdapter):
 
             # The listener is the only task that owns the socket for reading,
             # so it must be created before the adapter reports itself running.
-            self._listen_task = asyncio.create_task(self._listen_loop())
-            self._running = True
+            self._listen_task = self._spawn_task(self._listen_loop(), name="ha-ws-listener")
+            self._mark_connected()
             logger.info("[%s] Connected to %s", self.name, self._hass_url)
             return True
 
         except Exception as e:
+            await self._cleanup_ws()
             logger.error("[%s] Failed to connect: %s", self.name, e)
             return False
+
+    async def _receive_ws_json(self, timeout: float = 15.0) -> Dict[str, Any]:
+        """Receive one JSON object from the WebSocket with a timeout.
+
+        Args:
+            timeout: Seconds to wait for the frame.
+
+        Returns:
+            The decoded JSON object.
+
+        Raises:
+            asyncio.TimeoutError: When no frame arrives in time.
+            RuntimeError: When the socket is not connected.
+            ValueError: When the frame is not a JSON object.
+        """
+        if self._ws is None:
+            raise RuntimeError("WebSocket is not connected")
+        raw = await asyncio.wait_for(self._ws.receive_json(), timeout=timeout)
+        if not isinstance(raw, dict):
+            raise ValueError(f"Expected JSON object from Home Assistant, got {type(raw).__name__}")
+        return raw
 
     async def _ws_connect(self) -> bool:
         """Open the WebSocket, authenticate, and subscribe to events.
 
-        The handshake is a fixed four-step exchange and each step validates
-        the response it received before sending the next.  Home Assistant
-        does not tolerate a reordered exchange, so the checks are ordered
-        rather than being collected and reported at the end.  Any failure
-        closes the socket and session before returning, which keeps a failed
-        attempt from leaking a connection that the reconnect loop would then
-        try to read.
-
-        Args:
-            None.
+        Implements the documented ``/api/websocket`` handshake:
+        ``auth_required`` -> ``auth`` -> ``auth_ok`` -> ``subscribe_events``
+        result.  Any failure closes the socket and session before returning so
+        a failed attempt never leaks a connection.
 
         Returns:
             ``True`` when the subscription acknowledgement arrived.
 
         Raises:
-            Exception: Propagated to the caller when the socket cannot be
-                opened at all, rather than returning ``False`` for that
-                case, so the caller can distinguish a network failure from a
-                protocol disagreement.
+            Exception: Propagated when the socket itself cannot be opened, so
+                the caller can distinguish a network failure from a protocol
+                rejection.
         """
-        ws_url = self._hass_url.replace("https://", "wss://").replace("http://", "ws://")
-        ws_url = f"{ws_url}/api/websocket"
-
+        await self._cleanup_ws()
         self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30))
-        self._ws = await self._session.ws_connect(ws_url, heartbeat=30, timeout=30)
+        try:
+            self._ws = await self._session.ws_connect(self._ws_url, heartbeat=30, timeout=30)
+        except Exception:
+            await self._cleanup_ws()
+            raise
 
-        # The handshake is a strict four-message exchange: the server
-        # announces it is ready for a token, the client presents one, the
-        # server confirms, and only then may an event subscription be
-        # requested.
-        msg = await self._ws.receive_json()
-        if msg.get("type") != "auth_required":
-            logger.error("Expected auth_required, got: %s", msg.get("type"))
+        try:
+            msg = await self._receive_ws_json()
+            if msg.get("type") != "auth_required":
+                logger.error("[%s] Expected auth_required, got: %s", self.name, msg.get("type"))
+                await self._cleanup_ws()
+                return False
+
+            # Present the long-lived access token.  It is sent over the socket
+            # only and never logged.
+            await self._ws.send_json({"type": "auth", "access_token": self._hass_token})
+            msg = await self._receive_ws_json()
+            if msg.get("type") == "auth_invalid":
+                logger.error(
+                    "[%s] Home Assistant rejected the access token: %s",
+                    self.name,
+                    msg.get("message", "auth_invalid"),
+                )
+                await self._cleanup_ws()
+                return False
+            if msg.get("type") != "auth_ok":
+                logger.error("[%s] Authentication failed: %s", self.name, msg.get("type"))
+                await self._cleanup_ws()
+                return False
+
+            sub_id = self._next_id()
+            await self._ws.send_json(
+                {
+                    "id": sub_id,
+                    "type": "subscribe_events",
+                    "event_type": "state_changed",
+                }
+            )
+
+            # The subscription only counts once the matching result arrives;
+            # an early event frame before the ack is skipped.
+            for _ in range(10):
+                msg = await self._receive_ws_json()
+                if msg.get("type") == "event":
+                    continue
+                if msg.get("type") != "result" or msg.get("id") != sub_id or not msg.get("success"):
+                    logger.error("[%s] Failed to subscribe to events: %s", self.name, msg)
+                    await self._cleanup_ws()
+                    return False
+                return True
+            logger.error("[%s] No subscription acknowledgement received", self.name)
             await self._cleanup_ws()
             return False
-
-        # Present the long-lived access token.  It is sent over a TLS or
-        # ws connection only, never logged.
-        await self._ws.send_json(
-            {
-                "type": "auth",
-                "access_token": self._hass_token,
-            }
-        )
-
-        # A failure here means the token was rejected.  The full response is
-        # logged rather than just the type, because Home Assistant reports
-        # the rejection reason in the error field.
-        msg = await self._ws.receive_json()
-        if msg.get("type") != "auth_ok":
-            logger.error("Auth failed: %s", msg)
+        except asyncio.CancelledError:
+            await self._cleanup_ws()
+            raise
+        except Exception as e:
+            logger.error("[%s] WebSocket handshake failed: %s", self.name, e)
             await self._cleanup_ws()
             return False
-
-        # Request the event stream, tagged with a fresh request id so the
-        # acknowledgement can be correlated.
-        sub_id = self._next_id()
-        await self._ws.send_json(
-            {
-                "id": sub_id,
-                "type": "subscribe_events",
-                "event_type": "state_changed",
-            }
-        )
-
-        # The subscription only counts once the server has acknowledged it.
-        # Returning before that point would leave the listener reading a
-        # stream it never subscribed to.
-        msg = await self._ws.receive_json()
-        if not msg.get("success"):
-            logger.error("Failed to subscribe to events: %s", msg)
-            await self._cleanup_ws()
-            return False
-
-        return True
 
     async def _cleanup_ws(self) -> None:
         """Close the WebSocket and the session that owns it.
@@ -452,10 +627,12 @@ class HomeAssistantAdapter(BasePlatformAdapter):
                 pass
             self._listen_task = None
 
+        await self._cancel_background_tasks()
         await self._cleanup_ws()
         if self._rest_session and not self._rest_session.closed:
             await self._rest_session.close()
         self._rest_session = None
+        self._mark_disconnected()
         logger.info("[%s] Disconnected", self.name)
 
     # ------------------------------------------------------------------
@@ -483,6 +660,7 @@ class HomeAssistantAdapter(BasePlatformAdapter):
         backoff_idx = 0
 
         while self._running:
+            started_at = time.monotonic()
             try:
                 await self._read_events()
             except asyncio.CancelledError:
@@ -493,19 +671,31 @@ class HomeAssistantAdapter(BasePlatformAdapter):
             if not self._running:
                 return
 
-            # Back off before retrying so a wedged instance is not hammered.
-            # The index is clamped to the last entry to cap the interval.
+            # Only reset the ladder after a connection stayed healthy; a
+            # connect-then-drop loop must keep backing off.
+            if time.monotonic() - started_at >= self._HEALTHY_CONNECTION_SECONDS:
+                backoff_idx = 0
+
+            await self._cleanup_ws()
+
             delay = self._BACKOFF_STEPS[min(backoff_idx, len(self._BACKOFF_STEPS) - 1)]
             logger.info("[%s] Reconnecting in %ds...", self.name, delay)
-            await asyncio.sleep(delay)
             backoff_idx += 1
+            try:
+                await asyncio.sleep(delay)
+            except asyncio.CancelledError:
+                return
+            if not self._running:
+                return
 
             try:
-                await self._cleanup_ws()
                 success = await self._ws_connect()
                 if success:
-                    backoff_idx = 0  # A clean reconnect starts the ladder over
                     logger.info("[%s] Reconnected", self.name)
+                else:
+                    logger.warning("[%s] Reconnection rejected during handshake", self.name)
+            except asyncio.CancelledError:
+                return
             except Exception as e:
                 logger.warning("[%s] Reconnection failed: %s", self.name, e)
 
@@ -534,11 +724,23 @@ class HomeAssistantAdapter(BasePlatformAdapter):
             if ws_msg.type == aiohttp.WSMsgType.TEXT:
                 try:
                     data = json.loads(ws_msg.data)
-                    if data.get("type") == "event":
-                        await self._handle_ha_event(data.get("event", {}))
                 except json.JSONDecodeError:
                     logger.debug("Invalid JSON from HA WS: %s", ws_msg.data[:200])
-            elif ws_msg.type in {aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR}:
+                    continue
+                event = data.get("event") if isinstance(data, dict) else None
+                if isinstance(data, dict) and data.get("type") == "event" and isinstance(event, dict):
+                    # Handle agent turns on a background task so the reader
+                    # keeps draining the socket; base.handle_message queues
+                    # events for the shared chat while a turn is running.
+                    self._spawn_task(
+                        self._handle_ha_event(event),
+                        name=f"ha-event-{event.get('time_fired', '')}",
+                    )
+            elif ws_msg.type in {
+                aiohttp.WSMsgType.CLOSED,
+                aiohttp.WSMsgType.CLOSING,
+                aiohttp.WSMsgType.ERROR,
+            }:
                 break
 
     async def _handle_ha_event(self, event: Dict[str, Any]) -> None:
@@ -569,8 +771,13 @@ class HomeAssistantAdapter(BasePlatformAdapter):
         Raises:
             Nothing; an event that fails filtering is dropped silently.
         """
-        event_data = event.get("data", {})
-        entity_id: str = event_data.get("entity_id", "")
+        if not isinstance(event, dict):
+            return
+        event_data = event.get("data")
+        if not isinstance(event_data, dict):
+            return
+        raw_entity_id = event_data.get("entity_id", "")
+        entity_id: str = raw_entity_id.strip() if isinstance(raw_entity_id, str) else ""
 
         if not entity_id:
             return
@@ -602,6 +809,9 @@ class HomeAssistantAdapter(BasePlatformAdapter):
         if (now - last) < self._cooldown_seconds:
             return
         self._last_event_time[entity_id] = now
+        if len(self._last_event_time) > 1024:
+            cutoff = now - max(float(self._cooldown_seconds), 3600.0)
+            self._last_event_time = {eid: ts for eid, ts in self._last_event_time.items() if ts >= cutoff}
 
         # Render the transition as prose for the agent.  Returning an empty
         # value here means the event is dropped, so formatting doubles as a
@@ -665,10 +875,10 @@ class HomeAssistantAdapter(BasePlatformAdapter):
             A formatted message string, or ``None`` when there is nothing
             meaningful to report.
         """
-        if not new_state:
+        if not isinstance(new_state, dict) or not new_state:
             return None
 
-        old_val = old_state.get("state", "unknown") if old_state else "unknown"
+        old_val = old_state.get("state", "unknown") if isinstance(old_state, dict) else "unknown"
         new_val = new_state.get("state", "unknown")
 
         # A state object with no value cannot have changed, so there is
@@ -676,14 +886,14 @@ class HomeAssistantAdapter(BasePlatformAdapter):
         if old_val == new_val:
             return None
 
-        friendly_name = new_state.get("attributes", {}).get("friendly_name", entity_id)
+        attrs = new_state.get("attributes") or {}
+        friendly_name = attrs.get("friendly_name", entity_id)
         domain = entity_id.split(".")[0] if "." in entity_id else ""
 
         # Domain selects the rendering, so the message matches the vocabulary
         # the agent will reason about.  The friendly name is preferred over
         # the raw entity id because it is what the owner calls the device.
         if domain == "climate":
-            attrs = new_state.get("attributes", {})
             temp = attrs.get("current_temperature", "?")
             target = attrs.get("temperature", "?")
             return (
@@ -691,7 +901,7 @@ class HomeAssistantAdapter(BasePlatformAdapter):
             )
 
         if domain == "sensor":
-            unit = new_state.get("attributes", {}).get("unit_of_measurement", "")
+            unit = attrs.get("unit_of_measurement", "")
             return f"[Home Assistant] {friendly_name}: changed from {old_val}{unit} to {new_val}{unit}"
 
         if domain == "binary_sensor":
@@ -759,62 +969,15 @@ class HomeAssistantAdapter(BasePlatformAdapter):
             Nothing; HTTP status failures, timeouts and transport errors are
             all converted to a failed result.
         """
-        url = f"{self._hass_url}/api/services/persistent_notification/create"
-        headers = {
-            "Authorization": f"Bearer {self._hass_token}",
-            "Content-Type": "application/json",
-        }
-        payload = {
-            "title": "Encre Agent",
-            "message": content[: self.MAX_MESSAGE_LENGTH],
-        }
-
-        try:
-            if self._rest_session:
-                async with self._rest_session.post(
-                    url,
-                    headers=headers,
-                    json=payload,
-                    timeout=aiohttp.ClientTimeout(total=10),
-                ) as resp:
-                    if resp.status < 300:
-                        return SendResult(success=True, message_id=uuid.uuid4().hex[:12])
-                    else:
-                        body = await resp.text()
-                        return SendResult(success=False, error=f"HTTP {resp.status}: {body}")
-            else:
-                async with aiohttp.ClientSession() as session:
-                    async with session.post(
-                        url,
-                        headers=headers,
-                        json=payload,
-                        timeout=aiohttp.ClientTimeout(total=10),
-                    ) as resp:
-                        if resp.status < 300:
-                            return SendResult(success=True, message_id=uuid.uuid4().hex[:12])
-                        else:
-                            body = await resp.text()
-                            return SendResult(success=False, error=f"HTTP {resp.status}: {body}")
-
-        except asyncio.TimeoutError:
-            return SendResult(success=False, error="Timeout sending notification to HA")
-        except Exception as e:
-            return SendResult(success=False, error=str(e))
-
-    async def send_typing(self, chat_id: str, metadata=None) -> None:
-        """No-op typing indicator.
-
-        Home Assistant has no equivalent of a typing signal, so the default
-        empty implementation is correct here.  Callers treat a no-op as
-        normal and must not treat it as a failure.
-
-        Args:
-            chat_id: Ignored; accepted for base-contract compatibility.
-            metadata: Ignored; accepted for base-contract compatibility.
-
-        Returns:
-            Nothing.
-        """
+        result = await _post_persistent_notification(
+            self._rest_session,
+            self._hass_url,
+            self._hass_token,
+            content,
+        )
+        if not result.success:
+            logger.warning("[homeassistant] notification send failed: %s", result.error)
+        return result
 
     async def get_chat_info(self, chat_id: str) -> Dict[str, Any]:
         """Describe the shared event channel for session and UI listing.
@@ -860,14 +1023,15 @@ async def _standalone_send(
 
     Serves callers that need Home Assistant delivery where the gateway
     runner is not running in the same process: scheduled work, out-of-process
-    send tools, and one-shot scripts.  It posts to the ``notify.notify``
-    service rather than the persistent notification service used by
-    :meth:`HomeAssistantAdapter.send`, because the notify service accepts a
-    ``target`` and therefore honours the ``chat_id`` the caller supplied.
+    send tools, and one-shot scripts.  It uses the same
+    ``persistent_notification/create`` REST service as
+    :meth:`HomeAssistantAdapter.send`; the notify service is integration
+    specific and its ``target`` semantics vary per integration, so it is not
+    a reliable chat-style destination.
 
-    Credentials are resolved from the config object first and the environment
-    as a fallback, mirroring the adapter's own precedence, so the two paths
-    agree about which value wins.
+    Credentials follow :func:`_resolve_ha_settings`: UI fields in
+    ``config.extra`` (``server_url``, ``access_token``) first, then
+    ``HASS_URL``/``HASS_TOKEN``.
 
     The trailing keyword arguments exist only for signature parity with
     other standalone senders.  Notifications have no threading or attachment
@@ -875,9 +1039,9 @@ async def _standalone_send(
     which keeps the caller uniform across platforms.
 
     Args:
-        pconfig: Minimal config object.  ``extra["url"]`` supplies the
-            instance address and ``token`` the access token.
-        chat_id: Notification target entity, forwarded as ``target``.
+        pconfig: Minimal config object carrying ``extra``.
+        chat_id: Accepted for contract parity; persistent notifications are
+            not addressed per chat.
         message: Notification body.
         thread_id: Ignored; accepted for contract parity.
         media_files: Ignored; accepted for contract parity.
@@ -892,65 +1056,24 @@ async def _standalone_send(
     Raises:
         Nothing.
     """
-    if not AIOHTTP_AVAILABLE:
-        return {"error": "aiohttp not installed. Run: pip install aiohttp"}
+    extra = getattr(pconfig, "extra", None) or {}
+    settings = _resolve_ha_settings(extra)
+    if not settings["token"]:
+        return {"error": "Home Assistant standalone send: access token must be configured"}
 
-    extra = getattr(pconfig, "extra", {}) or {}
-    hass_url = (extra.get("url") or os.getenv("HASS_URL", "")).rstrip("/")
-    token = (getattr(pconfig, "token", None) or os.getenv("HASS_TOKEN", "")).strip()
-    if not hass_url or not token:
-        return {"error": ("Home Assistant standalone send: HASS_URL and HASS_TOKEN must both be set")}
-
-    url = f"{hass_url}/api/services/notify/notify"
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
+    result = await _post_persistent_notification(
+        None,
+        settings["url"],
+        settings["token"],
+        message,
+    )
+    if not result.success:
+        return {"error": result.error or "Home Assistant send failed"}
+    return {
+        "success": True,
+        "platform": "homeassistant",
+        "chat_id": chat_id,
     }
-    payload = {"message": message, "target": chat_id}
-
-    try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
-            async with session.post(url, headers=headers, json=payload) as resp:
-                if resp.status not in {200, 201}:
-                    body = await resp.text()
-                    return {"error": (f"Home Assistant API error ({resp.status}): {body}")}
-        return {
-            "success": True,
-            "platform": "homeassistant",
-            "chat_id": chat_id,
-        }
-    except asyncio.TimeoutError:
-        return {"error": "Timeout sending notification to Home Assistant"}
-    except Exception as e:
-        return {"error": f"Home Assistant send failed: {e}"}
-
-
-# ---------------------------------------------------------------------------
-# Connected-check probe
-# ---------------------------------------------------------------------------
-# Supplies the platform registry with a cheap way to decide whether the
-# platform should be advertised as configured, without constructing an
-# adapter.
-
-
-def _is_connected(config) -> bool:
-    """Report whether the platform looks configured, for status display.
-
-    Consulted when building the list of platforms a user sees as connected.
-    The test is on token presence only, deliberately weaker than
-    :func:`validate_ha_config`, because the UI wants to show configuration
-    state even where the adapter is not running.  The lookup reads the
-    environment directly at call time so a test or operator that changes the
-    variable between checks sees the current value rather than a value frozen
-    at import.
-
-    Args:
-        config: Accepted for the connected-checker signature and unused.
-
-    Returns:
-        ``True`` when a non-empty ``HASS_TOKEN`` is present.
-    """
-    return bool((os.environ.get("HASS_TOKEN") or "").strip())
 
 
 # ---- Plugin registration glue ----

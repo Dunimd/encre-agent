@@ -18,22 +18,24 @@ Build a piece of visual art in exactly two steps. Step one writes a **design phi
 
 ## When NOT to Use
 
-- Information-dense documents with real paragraphs → `docx`, `pdf`, `write-docs`.
-- Slides, decks, or presentation pages → `pptx`, `theme-factory`, `slideshow`.
-- Data pictures (charts, graphs) → `chart-visualization`, `beautiful-mermaid`.
-- Generated imagery from a prompt → `generate_image`, `edit_image`. This skill is hand-crafted composition, not diffusion output.
-- Infographics that must carry data → `theme-factory` + HTML/landing-page work.
+- Information-dense documents with real paragraphs → `docx`, `pdf`, `write-docs` skills.
+- Slides, decks, or presentation pages → `pptx`, `theme-factory` skills.
+- Data pictures (charts, graphs) → `chart` tool.
+- Diagrams and flowcharts → `diagram` tool.
+- Generated imagery from a prompt → `generate_image`, `edit_image` tools. This skill is hand-crafted composition, not diffusion output.
 
 ## Tools You Use
 
 | Task | Tool | How |
 |------|------|-----|
 | Write the philosophy file | `file_write` | `PHILOSOPHY.md` next to the output |
-| Inspect available fonts | `terminal` | `ls canvas-fonts/` in this skill directory |
-| Render PNG | `terminal` | Python + Pillow (`PIL`); `pip install pillow` if missing |
-| Render PDF | `terminal` | Python + ReportLab (`pip install reportlab`) |
+| Inspect available fonts | `bash` | list this skill's `canvas-fonts/` directory |
+| Render PNG | `bash` | Python + Pillow (`PIL`) — Pillow ships with Encre Agent's Python environment |
+| Render PDF | `bash` | Python + ReportLab — install once with `python -m pip install --user reportlab` if missing |
 | Read back the result | `pdf` | `action: "extract_text"` on the PDF, or open the PNG |
-| Check output exists/size | `terminal` | `ls -l` plus a quick pixel check with Pillow |
+| Check output exists/size | `bash` | list the file plus a quick pixel check with Pillow |
+
+This skill ships `canvas-fonts/` next to `SKILL.md`; resolve that absolute directory path before loading a font, because relative paths depend on the shell's working directory.
 
 ## Step 1 — Design Philosophy (.md)
 

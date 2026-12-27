@@ -1,33 +1,132 @@
+# Consulting Analysis — Reference
 
-## Analysis Framework
+Complete reference for the two-phase workflow. Companion to
+[`../SKILL.md`](../SKILL.md).
 
-### Chapter 1: [Title]
-- **Analysis Objective**: [This chapter aims to...]
-- **Analysis Logic**: [Framework or reasoning chain used]
-- **Core Hypothesis**: [Hypotheses to validate]
-- **Data Requirements**: (see Step 1.4)
-- **Visualization Plan**: (see Step 1.5)
+## Phase 1: Analysis Framework Generation
 
-### Chapter 2: [Title]
-...
+### Step 1.1: Domain Dimensions
+
+| Domain | Typical Dimensions |
+|--------|--------------------|
+| Market Analysis | Market size, growth trends, market segmentation, growth drivers, competitive landscape, consumer profiling |
+| Brand Analysis | Brand positioning, market share, consumer perception, marketing strategy, competitor comparison |
+| Consumer Insights | Demographic profiling, purchase behavior, decision journey, pain points, scenario analysis |
+| Financial Analysis | Macro environment, industry trends, company fundamentals, financial metrics, valuation, risk assessment |
+| Industry Research | Value chain analysis, market size, competitive landscape, policy environment, technology trends, entry barriers |
+| Investment Due Diligence | Business model, financial health, management assessment, market opportunity, risk factors, exit pathways |
+| Competitive Intelligence | Competitor identification, strategic comparison, SWOT analysis, differentiated positioning, market dynamics |
+
+### Step 1.2: Framework Catalog
+
+Select one or more frameworks to structure the reasoning in each chapter; the chosen
+frameworks guide the **Analysis Logic** in the chapter skeleton.
+
+#### Strategic & Environmental Analysis
+
+| Framework | Description | Best For |
+|-----------|-------------|----------|
+| **SWOT Analysis** | Strengths, Weaknesses, Opportunities, Threats | Brand assessment, competitive positioning, strategic planning |
+| **PEST / PESTEL Analysis** | Political, Economic, Social, Technological (+ Environmental, Legal) | Macro-environment scanning, market entry assessment, policy impact analysis |
+| **Porter's Five Forces** | Supplier bargaining power, buyer bargaining power, threat of new entrants, threat of substitutes, industry rivalry | Industry competitive landscape, entry barrier assessment, profit margin analysis |
+| **Porter's Diamond Model** | Factor conditions, demand conditions, related industries, firm strategy & structure | National/regional competitive advantage analysis |
+| **VRIO Analysis** | Value, Rarity, Imitability, Organization | Core competency assessment, resource advantage analysis |
+
+#### Market & Growth Analysis
+
+| Framework | Description | Best For |
+|-----------|-------------|----------|
+| **STP Analysis** | Segmentation, Targeting, Positioning | Market segmentation, target market selection, brand positioning |
+| **BCG Matrix (Growth-Share Matrix)** | Stars, Cash Cows, Question Marks, Dogs | Product portfolio management, resource allocation decisions |
+| **Ansoff Matrix** | Market penetration, market development, product development, diversification | Growth strategy selection |
+| **Product Life Cycle (PLC)** | Introduction, growth, maturity, decline | Product strategy formulation, market timing decisions |
+| **TAM-SAM-SOM** | Total / Serviceable / Obtainable Market | Market sizing, opportunity quantification |
+| **Technology Adoption Lifecycle** | Innovators → Early Adopters → Early Majority → Late Majority → Laggards | Emerging technology/category penetration analysis |
+
+#### Consumer & Behavioral Analysis
+
+| Framework | Description | Best For |
+|-----------|-------------|----------|
+| **Consumer Decision Journey** | Awareness → Consideration → Evaluation → Purchase → Loyalty | Consumer behavior path mapping, touchpoint optimization |
+| **AARRR Funnel (Pirate Metrics)** | Acquisition, Activation, Retention, Revenue, Referral | User growth analysis, conversion rate optimization |
+| **RFM Model** | Recency, Frequency, Monetary | Customer value segmentation, precision marketing |
+| **Maslow's Hierarchy of Needs** | Physiological → Safety → Social → Esteem → Self-actualization | Consumer psychology analysis, product value proposition |
+| **Jobs-to-be-Done (JTBD)** | The "job" a user needs to accomplish in a specific context | Demand insight, product innovation direction |
+
+#### Financial & Valuation Analysis
+
+| Framework | Description | Best For |
+|-----------|-------------|----------|
+| **DuPont Analysis** | ROE = Net Profit Margin × Asset Turnover × Equity Multiplier | Profitability decomposition, financial health diagnosis |
+| **DCF (Discounted Cash Flow)** | Free cash flow discounting | Enterprise/project valuation |
+| **Comparable Company Analysis** | PE, PB, PS, EV/EBITDA multiples comparison | Relative valuation, peer benchmarking |
+| **EVA (Economic Value Added)** | After-tax operating profit - Cost of capital | Value creation capability assessment |
+
+#### Competitive & Strategic Positioning
+
+| Framework | Description | Best For |
+|-----------|-------------|----------|
+| **Benchmarking** | Key performance indicator item-by-item comparison | Competitor gap analysis, best practice identification |
+| **Strategic Group Mapping** | Cluster competitors along two key dimensions | Competitive landscape visualization, white-space identification |
+| **Value Chain Analysis** | Primary activities + support activities value decomposition | Cost advantage sources, differentiation opportunity identification |
+| **Blue Ocean Strategy** | Value curve, four-action framework (Eliminate-Reduce-Raise-Create) | Differentiated innovation, new market space creation |
+| **Perceptual Mapping** | Plot brand positions along two consumer-perceived dimensions | Brand positioning analysis, market gap discovery |
+
+#### Industry & Supply Chain Analysis
+
+| Framework | Description | Best For |
+|-----------|-------------|----------|
+| **Industry Value Chain** | Upstream → Midstream → Downstream decomposition | Industry structure understanding, profit distribution analysis |
+| **Gartner Hype Cycle** | Technology Trigger → Peak of Inflated Expectations → Trough of Disillusionment → Slope of Enlightenment → Plateau of Productivity | Emerging technology maturity assessment |
+| **GE-McKinsey Matrix** | Industry Attractiveness × Competitive Strength | Business portfolio prioritization, investment decisions |
+
+#### Selection Principles
+
+1. **Domain-First**: based on the domain identified in Step 1.1, select **2-4** most
+   relevant frameworks.
+2. **Complementary**: choose complementary rather than overlapping frameworks (e.g.,
+   PESTEL at macro level with Porter's Five Forces at micro level).
+3. **Depth over Breadth**: deeply apply 2 frameworks rather than superficially stack 6.
+4. **Data-Feasible**: selected frameworks must be supportable by downstream data
+   collection; downgrade or substitute if the required data cannot be obtained.
+5. **Explicit Mapping**: annotate which framework each chapter uses and how.
+
+#### Framework Selection Output Format
+
+```markdown
+## Framework Selection
+
+| Chapter | Selected Framework(s) | Application |
+|---------|----------------------|-------------|
+| Market Size & Growth Trends | TAM-SAM-SOM + Product Life Cycle | TAM-SAM-SOM to quantify market space, PLC to determine market stage |
+| Competitive Landscape Assessment | Porter's Five Forces + Strategic Group Mapping | Five Forces to assess competition intensity, Group Mapping to visualize positioning |
+| Consumer Profiling | RFM + Consumer Decision Journey | RFM to segment customer value, Decision Journey to identify conversion nodes |
+| Brand Strategy Recommendations | SWOT + Blue Ocean Strategy | SWOT to summarize the landscape, Blue Ocean to guide differentiation |
 ```
 
-### Step 1.4: Define Data Query Requirements Per Chapter
+## Phase 1 Workflow (continued)
 
-For each chapter, specify **exactly what data needs to be collected**. This is the bridge to downstream data collection skills.
+### Chapter Skeleton, Data Requirements, Visualization Plan
 
-Each data requirement entry must include:
+**Step 1.3 — Chapter skeleton.** Each chapter must include:
+
+1. **Chapter Title** — professional, concise, subject-based
+2. **Analysis Objective** — what this chapter aims to reveal
+3. **Analysis Logic** — the reasoning chain or framework (referencing Step 1.2 choices)
+4. **Core Hypothesis** — preliminary hypotheses to be validated or refuted by data
+
+**Step 1.4 — Data query requirements per chapter.** Each entry must include:
 
 | Field | Description |
 |-------|-------------|
-| **Data Metric** | The specific metric or data point needed (e.g., "China skincare market size 2020-2025 (in billion CNY)") |
+| **Data Metric** | The specific metric or data point needed (e.g., "China skincare market size 2020-2025 (billion CNY)") |
 | **Data Type** | Quantitative, Qualitative, or Mixed |
-| **Suggested Sources** | Suggested source categories: Industry reports, financial statements, government statistics, social media, e-commerce platforms, survey data, news |
+| **Suggested Sources** | Industry reports, financial statements, government statistics, social media, e-commerce platforms, survey data, news |
 | **Search Keywords** | Suggested search queries for data collection agents |
 | **Priority** | P0 (Required) / P1 (Important) / P2 (Supplementary) |
-| **Time Range** | The time period the data should cover |
+| **Time Range** | The period the data should cover |
 
-#### Data Requirements Output Format (per chapter)
+Data requirements output format (per chapter):
 
 ```markdown
 #### Data Requirements
@@ -40,19 +139,17 @@ Each data requirement entry must include:
 | 4 | Policy & regulatory updates | Qualitative | Government announcements, news | "cosmetics regulation 2024" | P2 | Past 1 year |
 ```
 
-### Step 1.5: Define Visualization & Content Structure Per Chapter
-
-For each chapter, specify the **planned visualization** and **content structure** for the final report:
+**Step 1.5 — Visualization & content plan per chapter.**
 
 | Field | Description |
 |-------|-------------|
-| **Visualization Type** | Chart type: Line chart, bar chart, pie chart, scatter plot, radar chart, heatmap, Sankey diagram, comparison table, etc. |
+| **Visualization Type** | Line chart, bar chart, pie chart, scatter plot, radar chart, heatmap, Sankey diagram, comparison table, etc. |
 | **Visualization Title** | Descriptive title for the chart |
 | **Visualization Data Mapping** | Which data indicators map to X/Y axes or segments |
 | **Comparison Table Design** | Column headers and comparison dimensions for the data contrast table |
-| **Argument Structure** | The planned "What → Why → So What" narrative outline |
+| **Argument Structure** | Planned "What → Why → So What" narrative outline |
 
-#### Visualization Plan Output Format (per chapter)
+Visualization plan output format (per chapter):
 
 ```markdown
 #### Visualization & Content Plan
@@ -71,9 +168,7 @@ For each chapter, specify the **planned visualization** and **content structure*
 3. **Implication (So What)**: [Strategic implications or recommended actions]
 ```
 
-### Step 1.6: Output Complete Analysis Framework
-
-Assemble all outputs into a single, structured **Analysis Framework Document**:
+**Step 1.6 — Assemble the Analysis Framework document:**
 
 ```markdown
 # [Research Subject] Analysis Framework
@@ -108,112 +203,88 @@ Assemble all outputs into a single, structured **Analysis Framework Document**:
 ### 2. [Chapter Title]
 ...
 
-### N. [Chapter Title]
-...
-
 ## Data Collection Task List
-[Consolidate all P0/P1 data requirements across chapters into a structured task list for downstream data collection skills to execute]
+[Consolidate all P0/P1 data requirements across chapters for downstream data collection]
 ```
 
-## Phase 1 Quality Checklist
+### Phase 1 Quality Checklist
 
-- [ ] Analysis framework covers all natural dimensions for the identified domain
+- [ ] Framework covers all natural dimensions for the identified domain
 - [ ] 2-4 professional analysis frameworks are selected and explicitly mapped to chapters
-- [ ] Selected frameworks are complementary (not overlapping) and data-feasible
-- [ ] Each chapter has clear Analysis Objective, Analysis Logic (referencing chosen framework), and Core Hypothesis
+- [ ] Selected frameworks are complementary and data-feasible
+- [ ] Each chapter has Analysis Objective, Analysis Logic, and Core Hypothesis
 - [ ] Data requirements are specific, measurable, and include search keywords
 - [ ] Every chapter has at least one visualization plan
 - [ ] Data priorities (P0/P1/P2) are assigned realistically
-- [ ] The framework is actionable — a data collection agent can execute on the Search Keywords directly
+- [ ] A data collection agent can execute directly on the Search Keywords
 - [ ] Data Collection Task List is comprehensive and deduplicated
 
 ---
 
-# Phase 1→2 Handoff: Data Collection & Chart Generation
+## Phase 1→2 Handoff: Data Collection & Chart Generation
 
-After the analysis framework is generated, it is handed off to **other data collection skills** (e.g., deep-research, data-analysis, web search agents) to:
+After the framework is generated, it is handed to **other skills or the user**
+(e.g., `deep-research`, `data-analysis`) to:
 
 1. Execute the **Search Keywords** from each chapter's data requirements
 2. Collect quantitative data, qualitative insights, and source URLs
 3. Generate charts based on the **Visualization & Content Plan**
-4. Return a **Data Package** containing:
-   - **Data Summary**: Raw numbers, metrics, and qualitative findings per chapter
-   - **Chart Files**: Generated chart images with local file paths
-   - **External Search Findings**: Source URLs and summaries for citations
+4. Return a **Data Package**:
+   - **Data Summary**: raw numbers, metrics, qualitative findings per chapter
+   - **Chart Files**: generated chart images with local file paths (e.g.,
+     `charts/chapter_2_1.png`)
+   - **External Search Findings**: source URLs and summaries for citations
 
-> **This skill does NOT perform data collection.** It only produces the framework (Phase 1) and the final report (Phase 2).
+> This skill does NOT perform data collection. It produces the framework (Phase 1) and
+> the final report (Phase 2).
 >
-> **Chart Generation**: If a visualization/charting skill is available (e.g., data-analysis, image-generation), chart generation can be deferred to the beginning of Phase 2 — see Step 2.3.
+> If a visualization skill or chart tool is available (e.g., the `chart` tool), chart
+> generation can be deferred to the beginning of Phase 2 — see Step 2.3.
 
 ---
 
-# Phase 2: Report Generation
+## Phase 2: Report Generation
 
-## Purpose
-
-Receive the completed **Analysis Framework** and **Data Package** from upstream, and synthesize them into a final consulting-grade report.
-
-## Phase 2 Inputs
+### Phase 2 Inputs
 
 | Input | Description | Required |
 |-------|-------------|----------|
 | **Analysis Framework** | The framework document produced in Phase 1 | Yes |
-| **Data Summary** | Collected data organized per chapter from the data collection phase | Yes |
-| **Chart Files** | Local file paths for generated chart images. If not provided, will be generated in Step 2.3 using available visualization skills | Optional |
+| **Data Summary** | Collected data organized per chapter | Yes |
+| **Chart Files** | Local paths for generated chart images; generated in Step 2.3 if absent | Optional |
 | **External Search Findings** | URLs and summaries for inline citations | Optional |
-
-## Phase 2 Workflow
 
 ### Step 2.1: Receive and Validate Inputs
 
-Verify that all required inputs are present:
+1. **Analysis Framework** — confirm chapter skeleton, data requirements, visualization plans
+2. **Data Summary** — confirm data per chapter and cross-reference P0 requirements
+3. **Chart Files** — confirm each path exists locally
 
-1. **Analysis Framework** — Confirm it contains chapter skeleton, data requirements, and visualization plans
-2. **Data Summary** — Confirm it contains data organized per chapter, cross-reference against P0 requirements
-3. **Chart Files** — Confirm file paths are valid local paths
-
-If any P0 data is missing, note it in the report and flag for the user.
+If any P0 data is missing, note it in the report and flag it for the user.
 
 ### Step 2.2: Map Report Structure
 
-Map the final report structure from the Analysis Framework:
-
-1. **Abstract** — Executive summary with key takeaways
-2. **Introduction** — Background, objectives, methodology
-3. **Main Body Chapters (2...N)** — Mapped from the Framework's chapter skeleton
-4. **Conclusion** — Pure, objective synthesis
+1. **Abstract** — executive summary with key takeaways
+2. **Introduction** — background, objectives, methodology
+3. **Main Body Chapters** — mapped from the framework's chapter skeleton
+4. **Conclusion** — pure, objective synthesis
 5. **References** — GB/T 7714-2015 formatted references
 
 ### Step 2.3: Generate Chapter Charts (Pre-Report Visualization)
 
-Before writing the report, generate all planned charts from the Analysis Framework's **Visualization & Content Plan**. This step ensures every sub-chapter has its "Visual Anchor" ready before narrative writing begins.
+- **Chart Files already provided**: skip to Step 2.4.
+- **No chart files, visualization available**: generate all planned charts first.
+- **No chart files, no visualization available**: skip; use comparison tables as the
+  visual anchor and note the absence of charts.
 
-#### When to Execute This Step
+Workflow:
 
-- **Chart Files already provided**: Skip this step — proceed directly to Step 2.4.
-- **Chart Files NOT provided but a visualization skill is available**: Execute this step to generate all charts first.
-- **No Chart Files and no visualization skill available**: Skip this step — use comparison tables as the primary visual anchor in Step 2.4, and note the absence of charts.
-
-#### Chart Generation Workflow
-
-1. **Extract Chart Tasks**: Parse all `Visualization & Content Plan` entries from the Analysis Framework to build a chart generation task list:
-
-| # | Chapter | Chart Type | Chart Title | Data Mapping | Data Source |
-|---|---------|------------|-------------|--------------|-------------|
-| 1 | 2.1 | Line chart | Market Size Trend 2020-2025 | X: Year, Y: Market Size (billion CNY) | Data Requirement #1, #2 |
-| 2 | 3.1 | Pie chart | Consumer Age Distribution | Segments: Age groups, Values: Share % | Data Requirement #5 |
-| ... | ... | ... | ... | ... | ... |
-
-2. **Prepare Chart Data**: For each chart task, extract the corresponding data points from the **Data Summary**.
-   > **CRITICAL**: Use ONLY the numbers provided in the Data Summary. Do NOT invent or "smooth" data to make charts look better. If data points are missing, the chart must reflect that reality (e.g., broken line or missing bar), or the chart type must be adjusted.
-
-3. **Delegate to Visualization Skill**: Invoke the available visualization/charting skill (e.g., `data-analysis`) for each chart task with:
-   - Chart type and title
-   - Structured data
-   - Axis labels and formatting preferences
-   - Output file path convention: `charts/chapter_{N}_{chart_index}.png`
-
-4. **Collect Chart File Paths**: Record all generated chart file paths for embedding in Step 2.4:
+1. **Extract chart tasks** from the framework's Visualization & Content Plan.
+2. **Prepare chart data** from the Data Summary only — never invent or smooth numbers.
+3. **Generate the charts** (via the `chart` tool or an available visualization skill)
+   with chart type, title, structured data, axis labels, and an output path such as
+   `charts/chapter_{N}_{chart_index}.png`.
+4. **Collect chart file paths** into a table:
 
 ```markdown
 ## Generated Charts
@@ -223,83 +294,91 @@ Before writing the report, generate all planned charts from the Analysis Framewo
 | 2 | 3.1 | Consumer Age Distribution | charts/chapter_3_1.png |
 ```
 
-5. **Validate**: Confirm all P0-priority charts have been generated. If any chart generation fails, note it and fall back to comparison tables for that sub-chapter.
-
-> **Principle**: Complete ALL chart generation before starting report writing. This ensures a consistent visual narrative and avoids interleaving generation with writing.
+5. **Validate**: confirm all P0-priority charts exist; if a chart fails, note it and
+   fall back to a comparison table for that sub-chapter.
 
 ### Step 2.4: Write the Report
 
-For each sub-chapter, follow the **"Visual Anchor → Data Contrast → Integrated Analysis"** flow:
+For each sub-chapter follow **"Visual Anchor → Data Contrast → Integrated Analysis"**:
 
-1. **Visual Evidence Block**: Embed charts using `![Image Description](Actual_File_Path)` — use the file paths collected in Step 2.3
-2. **Data Contrast Table**: Create a Markdown comparison table for key metrics
-   > **Source Rule**: Every number in the table must come from the Data Summary. No hallucinations.
-3. **Integrated Narrative Analysis**: Write analytical text following "What → Why → So What"
-   > **Narrative Rule**: Narrative must explain the *provided* data. Do not make claims unsupported by the inputs.
+1. **Visual Evidence Block** — embed charts with
+   `![Chart Description](charts/chapter_2_1.png)`, using the real path collected in
+   Step 2.3 (the filename above is an example; substitute the actual generated file).
+2. **Data Contrast Table** — a Markdown comparison table for key metrics; every number
+   must come from the Data Summary.
+3. **Integrated Narrative Analysis** — "What → Why → So What", explaining only the
+   provided data.
 
-Each sub-chapter must end with a robust analytical paragraph (min. 200 words) that:
-- Synthesizes conflicting or reinforcing data points
-- Reveals the underlying user tension or opportunity
-- Optionally ends with a punchy "One-Liner Truth" in a blockquote (`>`)
+Each sub-chapter ends with a robust analytical paragraph (min. 200 words) that
+synthesizes the data points, reveals the underlying tension or opportunity, and may
+close with a one-line strategic truth in a blockquote (`>`).
 
 ### Step 2.5: Final Structure Self-Check
 
-Before outputting, confirm the report contains **all sections in order**:
+Confirm the report contains all sections in order:
 
 ```
 Abstract → 1. Introduction → 2...N. Body Chapters → N+1. Conclusion → N+2. References
 ```
 
-Additionally verify:
+Also verify:
+
 - All charts generated in Step 2.3 are embedded in the correct sub-chapters
-- Chart file paths in `![](path)` references are valid
+- Chart links (`![...](charts/...)`) point to real files
 - Sub-chapters without charts have comparison tables as visual anchors
 
-The report **MUST NOT** stop after the Conclusion — it **MUST** include References as the final section.
+The report MUST NOT stop after the Conclusion — it MUST include References as the final
+section.
+
+---
 
 ## Formatting & Tone Standards
 
 ### Consulting Voice
-- **Tone**: McKinsey/BCG — Authoritative, Objective, Professional
-- **Language**: All headings and content in the language specified by `output_locale`
-- **Number Formatting**: Use English commas for thousands separators (`1,000` not `1，000`)
-- **Data emphasis**: **Bold** important viewpoints and key numbers
+
+- **Tone**: McKinsey/BCG — authoritative, objective, professional
+- **Language**: write in the user's language (match the user's request)
+- **Number Formatting**: English commas for thousands separators (`1,000` not `1，000`)
+- **Data emphasis**: **bold** important viewpoints and key numbers
 
 ### Titling Constraints
-- **Numbering**: Use standard numbering (`1.`, `1.1`) directly followed by the title
-- **Forbidden Prefixes**: Do NOT use "Chapter", "Part", "Section" as prefixes
+
+- **Numbering**: standard numbering (`1.`, `1.1`) directly followed by the title
+- **Forbidden Prefixes**: do NOT use "Chapter", "Part", "Section" as prefixes
 - **Allowed Tone Words**: Analysis, Profiling, Overview, Insights, Assessment
 - **Forbidden Words**: "Decoding", "DNA", "Secrets", "Mindscape", "Solar System", "Unlocking"
 
 ### Sub-Chapter Conclusions
-- **Requirement**: End each sub-chapter with a robust analytical paragraph (min. 200 words).
-- **Narrative Flow**: This paragraph must look like a natural continuation of the text. It must synthesize the section's findings into a strategic judgment.
-- **Content Logic**:
-    1.  Synthesize the conflicting or reinforcing data points above.
-    2.  Reveal the *underlying* user tension or opportunity.
-    3.  Key Insight: **Optional**: Only if you have a concise, punchy "One-Liner Truth", place it at the very end using a **Blockquote** (`>`) to anchor the section.
+
+- End each sub-chapter with an analytical paragraph (min. 200 words) that reads as a
+  natural continuation and synthesizes the findings into a strategic judgment.
+- Optional: close with a concise "One-Liner Truth" in a blockquote (`>`).
 
 ### Insight Depth (The "So What" Chain)
 
-Every insight must connect **Data → User Psychology → Strategy Implication**:
+Every insight connects **Data → User Psychology → Strategy Implication**:
 
 ```
-❌ Bad: "Females are 60%. Strategy: Target females."
+Bad:  "Females are 60%. Strategy: Target females."
 
-✅ Good: "Females constitute 60% with a high TGI of 180. **This suggests**
-   the purchase decision is driven by aesthetic and social validation
-   rather than pure utility. **Consequently**, media spend should pivot
-   towards visual-heavy platforms (e.g., RED/Instagram) to maximize CTR,
-   treating male audiences only as a secondary gift-giving segment."
+Good: "Females constitute 60% with a high TGI of 180. This suggests the purchase
+       decision is driven by aesthetic and social validation rather than pure
+       utility. Consequently, media spend should pivot towards visual-heavy
+       platforms to maximize CTR, treating male audiences as a secondary
+       gift-giving segment."
 ```
 
 ### References
-- **Inline**: Use markdown links for sources (e.g. `[Source Title](URL)`) when using External Search Findings
-- **References section**: Formatted strictly per **GB/T 7714-2015**
+
+- **Inline**: Markdown links for sources, e.g.
+  `[Source Title](https://example.com/source)` (replace with the real URL).
+- **References section**: formatted strictly per **GB/T 7714-2015**, e.g.
+  `[1] Author. Title[EB/OL]. https://example.com/source, 2026-01-15.`
 
 ### Markdown Rules
-- **Immediate Start**: Begin directly with `# Report Title` — no introductory text
-- **No Separators**: Do NOT use horizontal rules (`---`)
+
+- **Immediate Start**: begin directly with `# Report Title` — no introductory text
+- **No Separators**: do NOT use horizontal rules (`---`)
 
 ## Report Structure Template
 
@@ -314,27 +393,24 @@ Every insight must connect **Data → User Psychology → Strategy Implication**
 
 ## 2. [Body Chapter Title]
 ### 2.1 [Sub-chapter Title]
-![Chart Description](chart_file_path)
+![Chart Description](charts/chapter_2_1.png)
 
 | Metric | Brand A | Brand B |
-|--------|---------|--------|
+|--------|---------|---------|
 | ... | ... | ... |
 
 [Integrated narrative analysis: What → Why → So What, min. 200 words]
 
-> [Optional: One-liner strategic truth]
+> [Optional: one-liner strategic truth]
 
 ### 2.2 [Sub-chapter Title]
 ...
 
 ## N+1. Conclusion
-[Pure objective synthesis, NO bullet points, neutral tone]
-[Para 1: The fundamental nature of the group/market]
-[Para 2: Core tension or behavior pattern]
-[Final: One or two sentences stating the objective truth]
+[Pure objective synthesis, no bullet points, neutral tone]
 
 ## N+2. References
-[1] Author. Title[EB/OL]. URL, Date.
+[1] Author. Title[EB/OL]. https://example.com/source, 2026-01-15.
 [2] ...
 ```
 
@@ -342,9 +418,7 @@ Every insight must connect **Data → User Psychology → Strategy Implication**
 
 ### Phase 1 Example: Framework Generation
 
-User provides: Research subject "Gen-Z Skincare Market Analysis"
-
-**Phase 1 output (Analysis Framework):**
+Subject: "Gen-Z Skincare Market Analysis".
 
 ```markdown
 # Gen-Z Skincare Market Analysis Framework
@@ -355,13 +429,13 @@ User provides: Research subject "Gen-Z Skincare Market Analysis"
 - **Analysis Domain**: Market Analysis + Consumer Insights
 - **Core Research Questions**:
   1. What is the size and growth momentum of the Gen-Z skincare market?
-  2. What is unique about Gen-Z consumer skincare behavior patterns?
+  2. What is unique about Gen-Z consumer skincare behavior?
   3. How can brands effectively reach and convert Gen-Z consumers?
 
 ## Chapter Skeleton
 
 ### 1. Market Size & Growth Trends
-- **Analysis Objective**: Quantify Gen-Z skincare market size and identify growth drivers
+- **Analysis Objective**: Quantify market size and identify growth drivers
 - **Analysis Logic**: Total market → Segmentation → Growth rate → Driver decomposition
 - **Core Hypothesis**: Gen-Z is becoming the core engine of skincare consumption growth
 
@@ -375,8 +449,8 @@ User provides: Research subject "Gen-Z Skincare Market Analysis"
 **Chart 1**: Line chart — China Skincare Market Size Trend 2020-2025
 **Argument Structure**:
 1. What: Quantified status of market size and Gen-Z share
-2. Why: Consumption upgrade, ingredient-conscious consumers, social media driven
-3. So What: Brands should prioritize building youth-oriented product lines
+2. Why: Consumption upgrade, ingredient-conscious consumers, social-media driven
+3. So What: Brands should prioritize youth-oriented product lines
 
 ### 2. Consumer Profiling & Behavioral Insights
 ...
@@ -387,46 +461,43 @@ User provides: Research subject "Gen-Z Skincare Market Analysis"
 
 ### Phase 2 Example: Report Generation
 
-After data collection, user provides: Analysis Framework + Data Summary with brand metrics + chart file paths.
-
-**Phase 2 output (Final Report) follows this flow:**
+After data collection the user provides: Analysis Framework + Data Summary with brand
+metrics + chart file paths.
 
 1. Start with `# Gen-Z Skincare Market Deep Analysis Report`
 2. Abstract — 3-5 key takeaways in executive summary form
-3. 1. Introduction — Market context, research scope, data sources
-4. 2. Market Size & Growth Trend Analysis — Embed trend charts, comparison tables, strategic narrative
-5. 3. Consumer Profiling & Behavioral Insights — Demographics, purchase drivers, "So What" analysis
-6. 4. Brand Competitive Landscape Assessment — Brand positioning, share analysis, competitive dynamics
-7. 5. Marketing Strategy & Channel Insights — Channel effectiveness, content strategy implications
-8. 6. Conclusion — Objective synthesis in flowing prose (no bullets)
+3. 1. Introduction — market context, research scope, data sources
+4. 2. Market Size & Growth Trend Analysis — embed trend charts, comparison tables, narrative
+5. 3. Consumer Profiling & Behavioral Insights — demographics, purchase drivers, "So What"
+6. 4. Brand Competitive Landscape Assessment — positioning, share, competitive dynamics
+7. 5. Marketing Strategy & Channel Insights — channel effectiveness, content implications
+8. 6. Conclusion — objective synthesis in flowing prose (no bullets)
 9. 7. References — GB/T 7714-2015 formatted list
-
----
 
 ## Quality Checklists
 
 ### Phase 1 Quality Checklist (Analysis Framework)
 
 - [ ] Framework covers all natural analytical dimensions for the identified domain
-- [ ] Each chapter has clear Analysis Objective, Analysis Logic, and Core Hypothesis
+- [ ] Each chapter has Analysis Objective, Analysis Logic, and Core Hypothesis
 - [ ] Data requirements are specific, measurable, and include actionable Search Keywords
 - [ ] Every chapter has at least one visualization plan with chart type and data mapping
 - [ ] Data priorities (P0/P1/P2) are assigned — P0 items are essential for core arguments
-- [ ] Data Collection Task List is comprehensive, deduplicated, and ready for downstream execution
-- [ ] Framework adapts to the correct domain (market/finance/industry/consumer/etc.)
+- [ ] Data Collection Task List is comprehensive, deduplicated, and ready to execute
+- [ ] Framework adapts to the correct domain
 
 ### Phase 2 Quality Checklist (Final Report)
 
-- [ ] **NO HALLUCINATION**: All numbers and charts are verified against the input Data Summary
+- [ ] **NO HALLUCINATION**: all numbers and charts verified against the Data Summary
 - [ ] All planned charts generated before report writing (Step 2.3 completed first)
 - [ ] All sections present in correct order (Abstract → Introduction → Body → Conclusion → References)
 - [ ] Every sub-chapter follows "Visual Anchor → Data Contrast → Integrated Analysis"
 - [ ] Every sub-chapter ends with a min. 200-word analytical paragraph
 - [ ] All insights follow the "Data → User Psychology → Strategy Implication" chain
 - [ ] All headings use proper numbering (no "Chapter/Part/Section" prefixes)
-- [ ] Charts are embedded with `![Description](path)` syntax
+- [ ] Charts are embedded as `![Description](charts/...)` links to real files
 - [ ] Numbers use English commas for thousands separators
-- [ ] Inline references use markdown links where applicable
+- [ ] Inline references use Markdown links where applicable
 - [ ] References section follows GB/T 7714-2015
 - [ ] No horizontal rules (`---`) in the document
 - [ ] Conclusion uses flowing prose — no bullet points
@@ -435,25 +506,20 @@ After data collection, user provides: Analysis Framework + Data Summary with bra
 
 ## Output Format
 
-- **Phase 1**: Output the complete Analysis Framework in **Markdown** format
-- **Phase 2**: Output the complete Report in **Markdown** format
-
-## Settings
-
-```
-output_locale = zh_CN  # configurable per user request
-reasoning_locale = en
-```
+- **Phase 1**: the complete Analysis Framework in Markdown
+- **Phase 2**: the complete Report in Markdown
 
 ## Notes
 
-- This skill operates in **two phases** of a multi-step agentic workflow:
-  - **Phase 1** produces the analysis framework and data collection requirements
-  - **Data collection** is performed by other skills (deep-research, data-analysis, etc.)
-  - **Phase 2** receives the collected data and produces the final report
-- Dynamic titling: **Rewrite** topics from the Framework into professional, concise subject-based headers
-- The Conclusion section must contain **NO** detailed recommendations — those belong in the preceding body chapters
-- **ZERO HALLUCINATION POLICY**: Each statement, chart, and number in the report must be supported by data points from the input Data Summary. If data is missing, admit it.
-- **Traceability**: If requested, you must be able to point to the specific line in the Data Summary or External Search Findings that supports a claim.
-- The framework should adapt its analytical dimensions and depth to the specific domain (financial analysis uses different frameworks than consumer insights)
-- When the research subject is ambiguous, default to the broadest reasonable scope and note assumptions
+- Phase 1 produces the framework and data collection requirements; data collection is
+  performed by other skills (`deep-research`, `data-analysis`, etc.); Phase 2 produces
+  the final report.
+- Rewrite topics from the framework into professional, concise subject-based headers.
+- The Conclusion contains NO detailed recommendations — those belong in the body.
+- **Zero Hallucination Policy**: every statement, chart, and number must be supported by
+  the input Data Summary. If data is missing, admit it.
+- **Traceability**: when requested, point to the exact Data Summary or External Search
+  Findings entry that supports a claim.
+- Adapt analytical dimensions and depth to the domain.
+- When the research subject is ambiguous, default to the broadest reasonable scope and
+  note assumptions.

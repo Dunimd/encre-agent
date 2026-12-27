@@ -41,9 +41,14 @@ Message flow this package participates in:
       ``text`` fallback.
 
 Re-exported submodules:
-    * ``adapter`` -- Socket Mode connect and self-healing reconnect, event and
-      slash-command dispatch, threaded conversations, ACL gating, Web API
-      sending, plus the setup wizard, YAML-config and standalone-send hooks.
+    * ``adapter`` -- thin composed :class:`SlackAdapter` plus public hooks.
+    * ``common`` -- shared constants, retry helpers and text extraction.
+    * ``connection`` / ``setup`` -- Socket Mode lifecycle, YAML config and
+      standalone delivery.
+    * ``inbound`` / ``gating`` / ``threads`` -- event dispatch, ACL gating and
+      thread context.
+    * ``outbound`` / ``interactions`` / ``files`` -- Web API sending,
+      interactive prompts and file handling.
     * ``block_kit`` -- the markdown -> Block Kit renderer used for opt-in rich
       outbound messages (``slack.extra.rich_blocks``).
 
@@ -54,17 +59,15 @@ Configuration:
 
 Public API:
     :class:`SlackAdapter`, :func:`check_slack_requirements`,
-    :data:`SLACK_AVAILABLE`, :func:`interactive_setup`,
-    :func:`render_blocks`.
+    :func:`interactive_setup`, :func:`render_blocks`.
 
 Reference: https://docs.slack.dev/
 """
 
 # Adapter-facing names: the platform class, the dependency checker the
-# gateway-adapter spec consumes, the availability flag, and the hook invoked by
-# the ``encre setup`` wizard.
+# gateway-adapter spec consumes, and the hook invoked by the ``encre setup``
+# wizard.
 from .adapter import (  # noqa: F401
-    SLACK_AVAILABLE,
     SlackAdapter,
     check_slack_requirements,
     interactive_setup,
@@ -78,7 +81,6 @@ from .block_kit import render_blocks  # noqa: F401
 # Names exported for ``dir()`` and star-import consumers.
 __all__ = [
     # adapter-facing names
-    "SLACK_AVAILABLE",
     "SlackAdapter",
     "check_slack_requirements",
     "interactive_setup",

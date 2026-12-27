@@ -46,6 +46,7 @@ mod linux_impl {
     const BPF_ABS: u16 = 0x20;
     const BPF_JMP: u16 = 0x05;
     const BPF_JEQ: u16 = 0x10;
+    const BPF_JSET: u16 = 0x40;
     const BPF_K: u16 = 0x00;
     const BPF_RET: u16 = 0x06;
 
@@ -53,6 +54,12 @@ mod linux_impl {
     const OFFSET_NR: u32 = 0;
     /// Offset of ``seccomp_data.arch`` (second 32-bit field).
     const OFFSET_ARCH: u32 = 4;
+    /// Offset of the low 32 bits of ``seccomp_data.args[0]`` on 64-bit
+    /// little-endian architectures (nr + arch + instruction_pointer).
+    const OFFSET_ARGS0: u32 = 16;
+    /// ``CLONE_THREAD`` flag in ``clone``'s first argument.  Threads must stay
+    /// allowed when child-process creation is blocked.
+    const CLONE_THREAD: u32 = 0x0001_0000;
 
     #[cfg(target_arch = "x86_64")]
     const AUDIT_ARCH_CURRENT: u32 = 0xC000_003E;
@@ -108,8 +115,24 @@ mod linux_impl {
         ]
     }
 
+    fn deny_errno(nr: libc::c_long, errno: u32) -> [libc::sock_filter; 2] {
+        [
+            jump(BPF_JMP | BPF_JEQ | BPF_K, nr as u32, 0, 1),
+            stmt(
+                BPF_RET | BPF_K,
+                SECCOMP_RET_ERRNO | (errno & SECCOMP_RET_DATA),
+            ),
+        ]
+    }
+
     /// Build the deny-list program in the parent process.
-    pub fn build_plan() -> SeccompPlan {
+    ///
+    /// * `deny_dangerous` — install the Docker-like dangerous-syscall deny-list.
+    /// * `block_spawn` — deny child-process creation while still allowing
+    ///   threads: `fork`/`vfork` return `EPERM`, `clone3` returns `ENOSYS`
+    ///   (glibc falls back to `clone`), and `clone` is allowed only when the
+    ///   first argument carries `CLONE_THREAD`.
+    pub fn build_plan(deny_dangerous: bool, block_spawn: bool) -> SeccompPlan {
         let mut filter = Vec::new();
 
         // Architecture guard: anything else is killed, never allowed.
@@ -120,12 +143,31 @@ mod linux_impl {
         // Load the syscall number once.
         filter.push(stmt(BPF_LD | BPF_W | BPF_ABS, OFFSET_NR));
 
-        for nr in denied_syscalls() {
-            filter.push(jump(BPF_JMP | BPF_JEQ | BPF_K, nr as u32, 0, 1));
+        if deny_dangerous {
+            for nr in denied_syscalls() {
+                filter.extend(deny_errno(nr, libc::EPERM as u32));
+            }
+        }
+
+        if block_spawn {
+            // clone: allow only CLONE_THREAD.
+            filter.push(jump(
+                BPF_JMP | BPF_JEQ | BPF_K,
+                libc::SYS_clone as u32,
+                0,
+                3,
+            ));
+            filter.push(stmt(BPF_LD | BPF_W | BPF_ABS, OFFSET_ARGS0));
+            filter.push(jump(BPF_JMP | BPF_JSET | BPF_K, CLONE_THREAD, 1, 0));
             filter.push(stmt(
                 BPF_RET | BPF_K,
                 SECCOMP_RET_ERRNO | (libc::EPERM as c_uint & SECCOMP_RET_DATA),
             ));
+            filter.extend(deny_errno(libc::SYS_fork, libc::EPERM as u32));
+            filter.extend(deny_errno(libc::SYS_vfork, libc::EPERM as u32));
+            // ENOSYS makes glibc fall back to clone, whose CLONE_THREAD filter
+            // still applies while keeping pthread_create working.
+            filter.extend(deny_errno(libc::SYS_clone3, libc::ENOSYS as u32));
         }
 
         filter.push(stmt(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));

@@ -110,6 +110,19 @@
    rotation (designed for chevron-down) tipped it UPWARD. Keep the agent
    strip's arrow at its natural right pointing in every state. */
 .strip-item.agent-strip .arrow { transform: rotate(0deg); }
+
+/* Peer communication strip body: sent message and delivery receipt. */
+.peer-card-content,
+.peer-card-result {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.peer-card-result {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 .strip-icon {
   width: 12px;
   height: 12px;
@@ -225,6 +238,21 @@
   width: 14px;
   height: 14px;
   flex-shrink: 0;
+  /* Centre whatever glyph fills the slot: semantic svgs are 14px and fill it,
+     the sub-agent mark is smaller than the slot, and without explicit centring
+     its inline-flex baseline sits at the top-left and reads misaligned with
+     the label beside it. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+/* Plugin tool icons declared as emoji have no fixed viewBox; size them to the
+   strip icon slot so they align with lucide/asset glyphs. */
+.icon-wrap .plugin-emoji,
+.tool-item > .plugin-emoji {
+  font-size: 12px;
+  line-height: 1;
+  flex-shrink: 0;
 }
 .icon-wrap .semantic {
   width: 14px;
@@ -304,6 +332,14 @@
   flex-shrink: 0;
   color: var(--tool-text);
 }
+.detail-tool-icon.plugin-emoji,
+.detail-tool-icon .plugin-emoji {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1;
+}
 .detail-status {
   display: inline-flex;
   align-items: center;
@@ -361,8 +397,8 @@
   font-weight: 500;
   flex-shrink: 0;
 }
-.diff-add { color: var(--success); }
-.diff-del { color: var(--error); }
+.diff-add { color: var(--diff-add-ln); }
+.diff-del { color: var(--diff-del-ln); }
 
 /* ── Reference chips ────────────────────────────────────────────────
    A `<ref type target label />` from the model becomes one inline,
@@ -448,10 +484,12 @@
   width: 15px;
   height: 15px;
 }
-/* the chat row shrinks every strip icon to 12px · shrink the glyph too */
+/* the chat row shrinks every strip icon to fit the 11.5px label · the square
+   sub-agent glyph fills its viewBox edge to edge, so at 12px its ink stood
+   taller than the text beside it; 11px brings its height level with the label */
 .chat-view .sa-agent-mark svg {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
 }
 
 /* ── Settings mirrors the chat sub-agent glyph ─────────────────────
@@ -471,11 +509,6 @@
 .si-empty-center .sa-agent-mark svg {
   width: 26px;
   height: 26px;
-}
-#panel-mcp .si-empty-center > svg:not(.lucide) {
-  width: 28px;
-  height: 28px;
-  opacity: 0.35;
 }
 
 /* the hover chevron swap hides `.semantic`; hide the mark the same way */
@@ -753,7 +786,11 @@
 }
 
 /* The live status row is text only: a left-to-right light sweep across the
-   quote replaces the leading loading ring. */
+   quote replaces the leading loading ring.  The gradient carries two soft
+   peaks exactly one text-width apart (25% and 75% of the 200% tile) and the
+   keyframe travels one full period, so the end of a cycle matches its start:
+   the next highlight enters from the left as the previous one leaves the
+   right, instead of snapping back to the start of the line. */
 .chat-status-bar .status-text {
   display: inline-block;
   color: transparent;
@@ -761,9 +798,12 @@
   background-image: linear-gradient(
     90deg,
     var(--text-secondary) 0%,
-    var(--text-secondary) 35%,
-    var(--text-primary) 50%,
-    var(--text-secondary) 65%,
+    var(--text-secondary) 10%,
+    color-mix(in srgb, var(--text-primary) 75%, var(--text-secondary)) 25%,
+    var(--text-secondary) 40%,
+    var(--text-secondary) 60%,
+    color-mix(in srgb, var(--text-primary) 75%, var(--text-secondary)) 75%,
+    var(--text-secondary) 90%,
     var(--text-secondary) 100%
   );
   background-size: 200% 100%;

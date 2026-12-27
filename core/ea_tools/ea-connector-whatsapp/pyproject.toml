@@ -29,6 +29,8 @@ classifiers = [
 dependencies = [
     "encre-harness>=0.5.1",
     "encre-agent>=0.5.1",
+    "httpx>=0.27",
+    "aiohttp>=3.9",
 ]
 
 [project.license]
@@ -36,11 +38,6 @@ text = "Apache-2.0"
 
 [project.entry-points."ea.plugins"]
 whatsapp = "ea_connector_whatsapp.plugin:create_plugin"
-
-[project.optional-dependencies]
-all = [
-    "psutil>=5.9",
-]
 
 [tool.ea]
 icon = "message-circle"

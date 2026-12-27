@@ -135,26 +135,48 @@ html[data-theme="dark"] .dock-switchers.multi .dock-sw.selected {
   display: inline-flex;
 }
 
-/* ── The expanded panel (one per dock, mutually exclusive) ────── */
+/* ── The expanded panel (one per dock, mutually exclusive) ──────
+   ALWAYS floating: absolute above the dock layer, so opening/closing a panel
+   never pushes the composer or transcript.  Its height is driven from the
+   inner content by pending-dock.ts through the ONE shared height transition
+   (design-system.css, same `--motion-collapse` source as the expanded
+   composer), so open, close, sub-page swaps, empty states and async content
+   updates all glide identically — no snap. */
 .dock-panel {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  inset-inline: 0;
   width: 100%;
-  margin-bottom: 6px;
+  height: 0;
   background: var(--glass-tint);
   border: 1px solid var(--border-control);
   border-radius: var(--radius-md);
   box-sizing: border-box;
-  position: relative;
-  z-index: 1;
+  z-index: 20;
+  overflow: hidden;
+  transform-origin: bottom center;
+  /* One smooth fold for open/close and content-driven resizes; opacity
+     follows the same step so the card does not snap in at full weight. */
+  transition:
+    height var(--motion-collapse),
+    opacity var(--motion-enter);
+}
+
+.dock-panel-inner {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   overflow: hidden;
 }
 
+/* Override the global `.hidden { display:none !important }`: the panel must
+   stay laid out while its height glides to 0 so closing animates like
+   opening.  It is absolute, so its zero-height state occupies no space and
+   is invisible (opacity 0 + pointer-events none). */
 .dock-panel.hidden {
-  display: none;
-}
-
-/* The open task list enters exactly like the selection strip does. */
-.dock-panel:not(.hidden) {
-  animation: ea-motion-in var(--motion-enter) both;
+  display: block !important;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .dock-panel.dock-empty .dock-panel-foot {
@@ -162,29 +184,16 @@ html[data-theme="dark"] .dock-switchers.multi .dock-sw.selected {
 }
 
 /* ── The list ─────────────────────────────────────────────────
-   Folding is the tool-call strip's mechanism, not a re-invention:
-   interpolate-size: allow-keywords is set app-wide, so height 0·auto
-   interpolates for real and the rows travel with the container instead of
-   being clipped by a fixed max-height window. */
+   The content inside the fold clip keeps its natural height; the outer dock
+   panel's grid-row fold reveals/collapses the whole card (no second height
+   animation on the body). */
 .dock-panel-body {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  overflow: hidden;
-  height: 0;
-  padding: 0 6px;
-  opacity: 0;
-  /* Motion comes from the ONE shared fold rule on `.dock-panel-body` in
-     design-system.css; only the collapsed state values live here. */
-}
-
-.dock-panel:not(.hidden) .dock-panel-body {
-  height: auto;
-  /* Four 32px rows, then the list scrolls inside the card. */
-  max-height: 150px;
   padding: 4px 6px;
+  max-height: 150px;
   overflow-y: auto;
-  opacity: 1;
 }
 
 .dock-item-row {
@@ -519,11 +528,11 @@ html[data-theme="dark"] .dock-switchers.multi .dock-sw.selected {
 /* The bar keeps its mode accent even while the composer has already been
    cleared for a session switch (no data-input-mode on #input-area then). */
 .dock-mode-bar[data-mode="goal"] {
-  --mode-accent: #3b82f6;
+  --mode-accent: var(--mode-goal-accent);
 }
 
 .dock-mode-bar[data-mode="spec"] {
-  --mode-accent: #8b5cf6;
+  --mode-accent: var(--mode-spec-accent);
 }
 
 /* The leading mode glyph is NOT a button and has NO container of its own:

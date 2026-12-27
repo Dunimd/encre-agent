@@ -34,7 +34,15 @@ configured plugin instance without the caller needing to know about the internal
 ``_WeComConnectorPlugin`` class.
 """
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .adapter import _build_adapter, _check_requirements
 
@@ -57,20 +65,6 @@ WECOM_ADAPTER_SPEC = GatewayAdapterSpec(
         "desc": "Scan the QR code with WeCom to bind the bot and enable internal message notifications and collaboration",
         "docs": "https://developer.work.weixin.qq.com/document/path/91770",
         "qr": True,
-        "auth": {
-            "permissions": [
-                {
-                    "icon": "message-circle",
-                    "labelKey": "connector.permMsg",
-                    "descKey": "connector.permMsgDesc",
-                },
-                {
-                    "icon": "key-round",
-                    "labelKey": "connector.permCfg",
-                    "descKey": "connector.permCfgDesc",
-                },
-            ],
-        },
         "fields": [],
     },
 )
@@ -99,8 +93,8 @@ class _WeComConnectorPlugin(EncrePlugin):
 
     * A ``manifest`` (class-level `PluginManifest`) describing the plugin's
       identity, capabilities, dependency graph, and safety classification,
-      including the ``provides_gateways`` declaration and the
-      ``gateways:register`` permission the gateway-adapter surface gates on.
+      including the ``provides_connectors`` declaration and the
+      ``connectors:register`` permission the gateway-adapter surface gates on.
     * An ``on_activate`` hook that registers `WECOM_ADAPTER_SPEC` so the gateway
       runner bridges it into the platform registry.
     """
@@ -119,9 +113,10 @@ class _WeComConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["wecom"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "wecom")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"network_listen": ["*"], "network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

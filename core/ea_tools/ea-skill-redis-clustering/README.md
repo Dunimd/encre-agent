@@ -10,6 +10,8 @@ A skill for Redis Cluster correctness and performance:
 - **Read replicas** can serve read-heavy workloads (caches, analytics, dashboards) to offload the primary.
 - **16384 slots** are computed by hashing the key name (or its hash tag).
 
+Detailed examples live in `references/hash-tags.md` (Redis Cluster hash tags in redis-py and Jedis) and `references/read-replicas.md` (replica reads in cluster and standalone replication).
+
 ## How to use
 
 Trigger it when working with Redis Cluster. For any multi-key command, wrap the shared key prefix in `{}`; for read-heavy patterns, route reads to replicas.
@@ -20,4 +22,4 @@ None required.
 
 ## Requirements
 
-Bundled with Encre Agent; requires a Redis Cluster deployment.
+Bundled with Encre Agent as a guidance skill; a Redis Cluster deployment is only needed to run the examples. No CLI or extra setup.

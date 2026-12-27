@@ -236,6 +236,7 @@ class GatewayClient:
                 retried internally and never propagates.
         """
         import websockets
+
         self._running = True
         attempt = 0
         while self._running:
@@ -305,10 +306,7 @@ class GatewayClient:
         await self._msg_queue.put(None)
         for queue in self._pending.values():
             await queue.put(None)
-        tasks = [
-            t for t in list(self._background_tasks)
-            if t is not asyncio.current_task() and not t.done()
-        ]
+        tasks = [t for t in list(self._background_tasks) if t is not asyncio.current_task() and not t.done()]
         for t in tasks:
             t.cancel()
         if tasks:

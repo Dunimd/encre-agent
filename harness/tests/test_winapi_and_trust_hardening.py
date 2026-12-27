@@ -524,7 +524,7 @@ def test_local_transport_bare_manifest_never_inherits_ambient_roots(
 
     lt = _make_local_transport("bare-zero-grant-r5", lambda: None, pkg_dir="", resources={})
     with lt._guard_scope():
-        policy = guard._POLICY_VAR.get()
+        policy = guard.guard.policy
         assert policy is not None
         assert policy.writable_roots == (), policy.writable_roots
         with pytest.raises(PermissionError):

@@ -210,7 +210,7 @@ class PromptBuildMixin:
         tools = None
         if self.backend.supports_tool_calling():
             tools = self.discovery.get_active_tools_payload(
-                self.session.id, fmt="openai", profile=_model_profile
+                fmt="openai", profile=_model_profile
             )
 
         # Capture whether a custom system prompt was provided BEFORE it is
@@ -289,7 +289,7 @@ class PromptBuildMixin:
                     language_preference=self.config.language_preference,
                     app_language=self.config.language,
                     custom_instructions=custom_instructions,
-                    session_id=self.session.id,
+                    session_id=getattr(self, "files_session_id", "") or self.session.id,
                     slash_command_mode=slash_command_mode,
                     slash_commands=slash_commands,
                     active_command=getattr(self.config, "active_command", None),
@@ -314,7 +314,7 @@ class PromptBuildMixin:
                 language_preference=self.config.language_preference,
                 app_language=self.config.language,
                 custom_instructions=custom_instructions,
-                session_id=self.session.id,
+                session_id=getattr(self, "files_session_id", "") or self.session.id,
                 slash_command_mode=slash_command_mode,
                 slash_commands=slash_commands,
                 active_command=getattr(self.config, "active_command", None),
@@ -338,7 +338,7 @@ class PromptBuildMixin:
                 language_preference=self.config.language_preference,
                 app_language=self.config.language,
                 custom_instructions=custom_instructions,
-                session_id=self.session.id,
+                session_id=getattr(self, "files_session_id", "") or self.session.id,
                 slash_command_mode=slash_command_mode,
                 slash_commands=slash_commands,
                 active_command=getattr(self.config, "active_command", None),

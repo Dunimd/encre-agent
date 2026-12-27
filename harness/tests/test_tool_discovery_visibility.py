@@ -25,7 +25,14 @@ from __future__ import annotations
 import asyncio
 import json
 
-from encre.builtin_plugins.manage.tool import _activate, _discover
+import encre.builtin_plugins.manage.tool as manage_mod
+from encre.builtin_plugins.manage.tool import (
+    _discover,
+    _plugin_activate,
+    _plugin_restart,
+    manage_tool,
+)
+from encre.plugins.types import PluginState
 from encre.tools.discovery import BASE_TOOLS, ToolDiscovery
 
 
@@ -79,47 +86,35 @@ def test_base_tools_is_exactly_21() -> None:
     assert "plugin_api" in BASE_TOOLS and "web_search" in BASE_TOOLS
 
 
-def test_default_surface_is_base_tools_only() -> None:
+def test_default_surface_includes_every_registered_tool() -> None:
     discovery, _ = _build()
-    names = discovery.get_active_tool_names("sess-1")
-    assert set(names) == set(BASE_TOOLS)
-    assert "ea_extra_tool" not in names
-    payload_names = {t["function"]["name"] for t in discovery.get_active_tools_payload("sess-1")}
-    assert payload_names == set(BASE_TOOLS)
+    names = discovery.get_active_tool_names()
+    assert set(names) == set(BASE_TOOLS) | {"ea_extra_tool"}
+    assert "ea_extra_tool" in names
+    payload_names = {t["function"]["name"] for t in discovery.get_active_tools_payload()}
+    assert payload_names == set(names)
 
 
-def test_activate_tools_unlocks_hidden_tool() -> None:
-    discovery, _ = _build()
-    added = discovery.activate_tools("sess-1", ["ea_extra_tool"])
-    assert added == ["ea_extra_tool"]
-    assert "ea_extra_tool" in discovery.get_active_tool_names("sess-1")
+def test_visibility_follows_registry_membership_only() -> None:
+    discovery, registry = _build()
+    assert discovery.is_tool_visible("ea_extra_tool") is True
+    assert discovery.is_tool_visible("nope") is False
+    registry._tools.pop("ea_extra_tool")
+    assert discovery.is_tool_visible("ea_extra_tool") is False
+    assert "ea_extra_tool" not in discovery.get_active_tool_names()
 
 
-def test_activate_tools_ignores_unknown_and_base() -> None:
-    discovery, _ = _build()
-    added = discovery.activate_tools("sess-1", ["file_read", "nope"])
-    assert added == []
-    assert "file_read" in discovery.get_active_tool_names("sess-1")
-
-
-def test_reset_session_drops_unlocks() -> None:
-    discovery, _ = _build()
-    discovery.activate_tools("sess-1", ["ea_extra_tool"])
-    discovery.reset_session("sess-1")
-    assert "ea_extra_tool" not in discovery.get_active_tool_names("sess-1")
-
-
-def test_discover_reports_installed_and_never_suggests_install() -> None:
+def test_discover_reports_installed_and_active_without_activate_step() -> None:
     discovery, registry = _build()
     loop = _FakeLoop(discovery, registry)
     out = json.loads(asyncio.run(_discover(loop, {"query": "optional plugin capability"})))
     card = next(c for c in out["tools"] if c["name"] == "ea_extra_tool")
     assert card["installed"] is True
-    assert card["active"] is False
-    assert "activate" in card
+    assert card["active"] is True
+    assert "activate" not in card
     note = out["note"]
-    assert "already installed" in note
-    assert "nothing is installed by discover" in note
+    assert "already installed and active" in note
+    assert "disabled" in note.lower()
 
 
 def test_discover_marks_default_tools_active() -> None:
@@ -132,12 +127,167 @@ def test_discover_marks_default_tools_active() -> None:
     assert "activate" not in card
 
 
-def test_activate_action_unlocks_via_manage() -> None:
-    discovery, registry = _build()
-    loop = _FakeLoop(discovery, registry)
-    out = json.loads(
-        asyncio.run(_activate(loop, {"name": "ea_extra_tool"}))
-    )
+def test_discover_compacts_parameters_and_links_tool_guide() -> None:
+    tool = _FakeTool("agent", "Delegate work.\n" * 80)
+    tool.input_schema = {
+        "type": "object",
+        "properties": {
+            "prompt": {"type": "string", "description": "long " * 200},
+            "mode": {
+                "type": "string",
+                "enum": ["sync", "async", "workflow"],
+                "description": "mode " * 200,
+            },
+        },
+        "required": ["prompt"],
+    }
+    registry = _FakeRegistry([tool])
+    loop = _FakeLoop(ToolDiscovery(registry), registry)
+
+    class _Guides:
+        def lookup(self, name: str):
+            return object() if name == "tool-agent" else None
+
+    loop.skill_registry = _Guides()
+    out = json.loads(asyncio.run(_discover(loop, {"query": "agent", "kind": "tool"})))
+    card = next(c for c in out["tools"] if c["name"] == "agent")
+    assert card["parameters"] == [
+        "prompt: string required",
+        "mode: string one of sync|async|workflow",
+    ]
+    assert card["guide"] == "skill(name='tool-agent')"
+    assert "\n" not in card["description"]
+    assert len(card["description"]) <= 240
+
+
+def test_manage_keeps_guarded_plugin_activate_but_not_session_activate() -> None:
+    actions = manage_tool.input_schema["properties"]["action"]["enum"]
+    assert "activate" not in actions
+    assert "plugin_activate" in actions
+    assert "discover" in actions and "plugin_enable" in actions and "plugin_restart" in actions
+
+
+class _FakePluginRegistry:
+    def __init__(self, state: PluginState, *, disabled: bool = False) -> None:
+        self.state = state
+        self.disabled = disabled
+        self.activate_calls = 0
+
+    def get_manifest(self, name: str):
+        if name != "ea-tool-agent":
+            return None
+        return type(
+            "_Manifest",
+            (),
+            {"name": name, "provides_tools": ["agent"], "version": "0.5.1"},
+        )()
+
+    def tool_owner(self, _name: str):
+        return None
+
+    def snapshot_states(self) -> dict:
+        return {"ea-tool-agent": self.state}
+
+    def plugin_state(self, _name: str) -> PluginState:
+        return self.state
+
+    def is_builtin(self, _name: str) -> bool:
+        return False
+
+    def is_plugin_disabled(self, _name: str) -> bool:
+        return self.disabled
+
+    def activate(self, _name: str, host=None) -> bool:
+        self.activate_calls += 1
+        self.state = PluginState.ACTIVATED
+        return True
+
+    def default_host_dict(self) -> dict:
+        return {}
+
+    def list_failed(self) -> dict:
+        return {}
+
+
+def _call_plugin_activate(monkeypatch, registry: _FakePluginRegistry, name: str = "agent") -> dict:
+    monkeypatch.setattr(manage_mod, "_plugin_registry", lambda: registry)
+    return json.loads(asyncio.run(_plugin_activate(None, {"name": name})))
+
+
+def test_plugin_activate_is_noop_for_already_active_plugin(monkeypatch) -> None:
+    registry = _FakePluginRegistry(PluginState.ACTIVATED)
+    out = _call_plugin_activate(monkeypatch, registry)
+    assert out["status"] == "already_active"
+    assert registry.activate_calls == 0
+
+
+def test_plugin_activate_never_overrides_disabled_switch(monkeypatch) -> None:
+    registry = _FakePluginRegistry(PluginState.DISCOVERED, disabled=True)
+    out = _call_plugin_activate(monkeypatch, registry)
+    assert out["status"] == "disabled"
+    assert registry.activate_calls == 0
+
+
+def test_plugin_activate_activates_registered_inactive_plugin(monkeypatch) -> None:
+    registry = _FakePluginRegistry(PluginState.DISCOVERED)
+    out = _call_plugin_activate(monkeypatch, registry)
     assert out["status"] == "activated"
-    assert "ea_extra_tool" in out["newly_visible"]
-    assert "ea_extra_tool" in discovery.get_active_tool_names("sess-1")
+    assert out["tools"] == ["agent"]
+    assert registry.activate_calls == 1
+
+
+class _RestartRegistry:
+    """Fake registry for plugin_restart: discovery auto-activates only auto names."""
+
+    def __init__(self) -> None:
+        self.states = {
+            "auto-active": PluginState.ACTIVATED,
+            "manual-active": PluginState.ACTIVATED,
+            "disabled-pkg": PluginState.ACTIVATED,
+        }
+        self.disabled = {"disabled-pkg"}
+        self.activate_calls: list[str] = []
+
+    def list_activated(self) -> list[str]:
+        return [name for name, state in self.states.items() if state == PluginState.ACTIVATED]
+
+    def deactivate_all(self) -> None:
+        for name in self.states:
+            self.states[name] = PluginState.DISCOVERED
+
+    async def adiscover_all(self) -> int:
+        self.states["auto-active"] = PluginState.ACTIVATED
+        self.states["new-auto"] = PluginState.ACTIVATED
+        self.states["new-manual"] = PluginState.DISCOVERED
+        return 2
+
+    def is_plugin_disabled(self, name: str) -> bool:
+        return name in self.disabled
+
+    def plugin_state(self, name: str) -> PluginState:
+        return self.states[name]
+
+    def activate(self, name: str, host=None) -> bool:
+        self.activate_calls.append(name)
+        self.states[name] = PluginState.ACTIVATED
+        return True
+
+    def default_host_dict(self) -> dict:
+        return {}
+
+    def list_failed(self) -> dict:
+        return {}
+
+
+def test_plugin_restart_relies_on_discovery_and_restores_manual_only(monkeypatch) -> None:
+    registry = _RestartRegistry()
+    monkeypatch.setattr(manage_mod, "_plugin_registry", lambda: registry)
+    out = json.loads(asyncio.run(_plugin_restart(None, {})))
+    assert out["status"] == "restarted"
+    assert out["active_total"] == 3
+    assert out["restored_manual"] == 1
+    # Discovery activates auto-active and new-auto; restart only explicitly
+    # restores the previously active manual plugin. Disabled/new-manual stay off.
+    assert registry.activate_calls == ["manual-active"]
+    assert registry.states["new-manual"] == PluginState.DISCOVERED
+    assert registry.states["disabled-pkg"] == PluginState.DISCOVERED

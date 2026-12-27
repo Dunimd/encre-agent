@@ -25,8 +25,7 @@ from encre.sandbox import guard
 def _clean_contexts():
     yield
     fs._ROOTS_VAR.set(None)
-    guard._POLICY_VAR.set(None)
-    guard._SCOPE_STACK.set(())
+    guard._reset_context_state_if_vacant()
 
 
 def test_child_thread_cannot_escape_disk_exec_or_net(tmp_path: Path) -> None:
@@ -251,8 +250,10 @@ def test_sensitive_credential_reads_and_listings_denied_in_scope(tmp_path: Path)
         # Benign public bundles and .env templates are not over-blocked.
         assert fs.read_text(benign["ca_bundle"]) == "benign-ca_bundle"
         assert fs.read_text(benign["env_example"]) == "benign-env_example"
-        # Plugin's own bundled key material inside plugin_root is allowed.
-        assert fs.read_text(own_key) == "plugin-own-key"
+        # Credential-named files are denied even inside plugin_root (P2-2:
+        # plugin_root never exempts credential paths).
+        with pytest.raises(guard.SandboxViolation):
+            fs.read_text(own_key)
 
     # Outside scope reads work again (ContextVar restored).
     assert fs.read_text(secrets["aws_creds"]) == "secret-aws_creds"
@@ -363,25 +364,25 @@ def test_exec_name_and_filename_spoofing_get_no_capability_grant(tmp_path: Path)
         assert not (outside / marker).exists()
 
 
-def test_verified_module_grants_and_explicit_boundary_marker() -> None:
-    import importlib.util
+def test_verified_module_grants_and_explicit_boundary_marker(monkeypatch) -> None:
+    import importlib
     import tempfile
 
     # A real module whose name sits under a net-granted prefix earns stack
-    # attribution; anonymous exec namespaces claiming the same name do not.
+    # attribution through the guarded import path; anonymous exec namespaces
+    # and forged replacements claiming the same name do not.
+    import encre.backends as backends_pkg
+
     with tempfile.TemporaryDirectory() as tmp:
-        mod_path = Path(tmp) / "host_grant_mod.py"
+        mod_path = Path(tmp) / "host_grant_flagship_fixture.py"
         mod_path.write_text(
             "def run_boundary(fn):\n    return fn()\n",
             encoding="utf-8",
         )
         name = "encre.backends.host_grant_flagship_fixture"
-        spec = importlib.util.spec_from_file_location(name, str(mod_path))
-        assert spec is not None and spec.loader is not None
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
+        monkeypatch.setattr(backends_pkg, "__path__", [*backends_pkg.__path__, tmp])
+        mod = importlib.import_module(name)
         try:
-            spec.loader.exec_module(mod)
             ns: dict = {"__name__": name, "_stack_has": guard._stack_has}
             exec(
                 "def dispatch():\n"

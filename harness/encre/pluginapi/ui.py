@@ -15,6 +15,7 @@ _EXPORTS = {
     'CARD_FILE': 'encre.tools.tool_ui',
     'CARD_HIDDEN': 'encre.tools.tool_ui',
     'CARD_INFO': 'encre.tools.tool_ui',
+    'CARD_PEER': 'encre.tools.tool_ui',
     'CARD_ITEM': 'encre.tools.tool_ui',
     'CARD_PLUGIN_ERROR': 'encre.tools.tool_ui',
     'CARD_QUESTION': 'encre.tools.tool_ui',

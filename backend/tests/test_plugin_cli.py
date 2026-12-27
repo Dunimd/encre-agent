@@ -192,9 +192,9 @@ class TestInitCommand:
         assert '"mount_point": "sidebar"' in plugin_src
         assert 'provides_tools' in plugin_src
         readme = (pkg / "README.md").read_text(encoding="utf-8")
-        assert "plugin_activate" in readme
+        assert "plugin_restart" in readme
         out = capsys.readouterr().out
-        assert "plugin_activate" in out
+        assert "plugin_restart" in out
 
     def test_tool_scaffold_applies_prefix_once(self, tmp_path):
         cli_main(["init", "ea-tool-pomodoro", "--kind", "tool", "--dir", str(tmp_path)])

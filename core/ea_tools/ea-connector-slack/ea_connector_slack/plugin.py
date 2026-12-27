@@ -23,7 +23,15 @@
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .adapter import (
     SlackAdapter,
@@ -48,23 +56,9 @@ SLACK_ADAPTER_SPEC = GatewayAdapterSpec(
         "desc": "Integrate a Slack workspace to listen on and send channel messages via Bot Token",
         "docs": "https://api.slack.com/apps",
         "qr": False,
-        "auth": {
-            "permissions": [
-                {
-                    "icon": "message-circle",
-                    "labelKey": "connector.permMsg",
-                    "descKey": "connector.permMsgDesc",
-                },
-                {
-                    "icon": "key-round",
-                    "labelKey": "connector.permCfg",
-                    "descKey": "connector.permCfgDesc",
-                },
-            ],
-        },
         "fields": [
             {"key": "token", "labelKey": "fieldBotToken", "type": "password", "placeholderKey": "placeholderBotToken"},
-            {"key": "signing_secret", "labelKey": "fieldSigningSecret", "type": "password", "placeholderKey": "placeholderSigningSecret"},
+            {"key": "app_token", "labelKey": "fieldAppToken", "type": "password", "placeholderKey": "placeholderAppToken"},
         ],
     },
 )
@@ -91,8 +85,8 @@ class _SlackConnectorPlugin(EncrePlugin):
     Subclasses ``EncrePlugin`` and supplies two things:
 
     * A class-level ``manifest`` declaring identity, capabilities, dependency
-      graph, and safety classification, including the ``provides_gateways``
-      list and the ``gateways:register`` permission the gateway surface gates on.
+      graph, and safety classification, including the ``provides_connectors``
+      list and the ``connectors:register`` permission the gateway surface gates on.
     * An ``on_activate`` hook that publishes :data:`SLACK_ADAPTER_SPEC` into the
       host adapter accumulator for the gateway runner.
     """
@@ -111,9 +105,10 @@ class _SlackConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["slack"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "slack")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

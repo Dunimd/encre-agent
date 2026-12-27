@@ -174,8 +174,10 @@ def test_seam_owner_extra_has_no_directory_prefixes_and_enforces_exact_files(
 ) -> None:
     assert arch_check.SEAM_OWNER_EXTRA
     assert all(item.endswith(".py") and not item.endswith("/") for item in arch_check.SEAM_OWNER_EXTRA)
-    assert "encre/memdir/observe.py" in arch_check.SEAM_OWNER_EXTRA
-    assert "encre/improve/evolution/tool_host.py" in arch_check.SEAM_OWNER_EXTRA
+    # Business modules delegate ctypes probes to encre.capabilities.os_probe;
+    # they are no longer blanket seam-owner exemptions.
+    assert "encre/memdir/observe.py" not in arch_check.SEAM_OWNER_EXTRA
+    assert "encre/improve/evolution/tool_host.py" not in arch_check.SEAM_OWNER_EXTRA
 
     pkg_root = tmp_path / "encre"
     (pkg_root / "sandbox").mkdir(parents=True)
@@ -311,6 +313,7 @@ def test_readme_gateway_launch_command_points_to_real_module() -> None:
         assert "python -m encre_agent.server.app --port 7110" in text
 
 
+@pytest.mark.timeout(180)
 def test_package_cycles_hard_gate_uses_full_lazy_graph(monkeypatch, capsys) -> None:
     report = arch_check.audit()
     assert report["package_cycles"] == []

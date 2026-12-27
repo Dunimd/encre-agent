@@ -105,7 +105,7 @@ class _SpreadsheetPlugin(EncrePlugin):
         # Surface token: this package contributes tools through ``get_tools()``,
         # which the host gates on ``tools:register``.
         # CSV rows are read from the source file and written back to the target.
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={

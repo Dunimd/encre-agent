@@ -35,19 +35,27 @@ interface, translating between Telegram's wire protocol and Encre's shared
 :class:`~encre.gateway.platforms.base.SendResult` model.
 
 Public API (re-exported for the platform registry):
-    - :func:`check_telegram_requirements` -- probes whether the
-      ``python-telegram-bot`` SDK is importable and flips the module-level
-      ``TELEGRAM_AVAILABLE`` flag so the adapter's class-level type aliases get
-      rebound before instantiation.
+    - :func:`check_telegram_requirements` -- reports that the declared
+      ``python-telegram-bot`` dependency is loaded at module import time.
     - ``_build_adapter`` -- factory wrapper that constructs
       :class:`TelegramAdapter` and applies post-construction notification mode
       resolution from ``config.yaml`` display settings and env vars.
 
 Implementation modules:
-    - ``adapter.py`` -- the :class:`TelegramAdapter` class and all Bot API
-      send/receive logic, long-poll lifecycle, inline-keyboard handlers,
-      MarkdownV2 formatting, Bot API 10.1 rich-message rendering, media
-      upload/download, group/DM topic routing, and reaction lifecycle.
+    - ``adapter.py`` -- thin composed :class:`TelegramAdapter` class plus
+      re-exported helpers.
+    - ``core.py`` / ``auth_gating.py`` -- connection lifecycle, polling setup,
+      authorization and group/DM gating.
+    - ``polling.py`` -- long-poll loop, recovery and progress verification.
+    - ``inbound.py`` -- update handlers for messages, commands, media and
+      callbacks.
+    - ``messaging.py`` / ``rich_messages.py`` -- Bot API text delivery,
+      MarkdownV2 formatting, chunking and Bot API 10.1 rich-message rendering.
+    - ``keyboards_callbacks.py`` -- inline keyboards, approval prompts and
+      callback query handling.
+    - ``media.py`` -- media upload/download.
+    - ``dm_topics.py`` -- private DM topic routing.
+    - ``common.py`` -- shared constants, redaction and formatting helpers.
     - ``telegram_ids.py`` -- chat-id parsing helpers that distinguish numeric
       bot IDs (private DMs, channels, supergroups) from ``@username`` forms and
       provide stable string keys for persisted state dictionaries.

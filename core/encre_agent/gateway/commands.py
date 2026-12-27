@@ -62,7 +62,10 @@ from typing import Any
 
 from encre_agent.gateway.hooks import COMMAND_WILDCARD, SESSION_RESET, get_hook_registry
 from encre_agent.gateway.session import SessionSource, build_session_key
-from encre import BUILTIN_SLASH_COMMANDS
+from encre import EncreCommandRegistry, load_user_commands
+from encre.slash_commands import all_builtin_commands
+from encre.session_modes import SESSION_MODES
+from encre_agent.slash_commands import unified_command_defs
 
 logger = logging.getLogger("encre.gateway.commands")
 
@@ -192,6 +195,7 @@ def _resolve_custom_command(runner: Any, name: str, source: SessionSource | None
         registry = getattr(getattr(info, "agent", None), "command_registry", None) if info is not None else None
     if registry is None:
         registry = load_user_commands(EncreCommandRegistry())
+    unified_command_defs(registry)
     return registry.lookup(name)
 
 
@@ -278,6 +282,32 @@ async def dispatch_command(ctx: dict[str, Any], runner: Any, registry: GatewayCo
 
 
 # --- Built-in command handlers --------------------------------------------
+
+
+def _unified_definitions(runner: Any = None, source: SessionSource | None = None) -> list[Any]:
+    """Return the live unified command definitions for help/resolution.
+
+    Prefers the routed session's agent registry (which includes core,
+    product, user, project and plugin-loaded definitions); falls back to a
+    fresh registry plus user commands when no session is live.
+    """
+    registry = None
+    if runner is not None and source is not None:
+        store = getattr(runner, "session_store", None)
+        session_id = store.get(source) if store is not None else None
+        if session_id:
+            router = getattr(runner, "router", None)
+            info = router.session_manager.get_session(session_id) if router is not None else None
+            registry = getattr(getattr(info, "agent", None), "command_registry", None) if info is not None else None
+    if registry is None:
+        registry = load_user_commands(EncreCommandRegistry())
+    unified_command_defs(registry)
+    return registry.list_all()
+
+
+def init_def() -> Any:
+    """Return the unified ``init`` definition (prompt body lives in harness)."""
+    return next((c for c in all_builtin_commands() if c.name == "init"), None)
 
 
 async def _cmd_new(ctx: CommandContext) -> dict[str, Any]:
@@ -455,6 +485,46 @@ async def _cmd_set_mode(ctx: CommandContext, mode: str, label: str) -> dict[str,
     return {"decision": "handled"}
 
 
+async def _cmd_clear(ctx: CommandContext) -> dict[str, Any]:
+    """``/clear``: reset the conversation routing, same primitive as ``/new``."""
+    store = ctx.runner.session_store
+    store.reset(ctx.source)
+    store.set_preferred_model(ctx.session_key, None)
+    store.set_active_mode(ctx.session_key, None)
+    try:
+        await get_hook_registry().emit(
+            SESSION_RESET,
+            {
+                "session_key": ctx.session_key,
+                "adapter": ctx.adapter.name,
+                "chat_id": ctx.source.chat_id,
+                "user_id": ctx.source.user_id,
+                "reason": "command",
+            },
+        )
+    except Exception as e:
+        logger.warning("[commands] session:reset emit failed: %s", e)
+    await ctx.adapter.send(ctx.source.chat_id, "🧹 Session cleared.")
+    return {"decision": "handled"}
+
+
+async def _cmd_steer(ctx: CommandContext) -> dict[str, Any]:
+    """``/steer``: inject a mid-turn instruction without interrupting the turn."""
+    instruction = ctx.args.strip()
+    if not instruction:
+        await ctx.adapter.send(ctx.source.chat_id, "Usage: /steer <instruction>")
+        return {"decision": "handled"}
+    _sid, agent = _live_agent(ctx.runner, ctx)
+    loop = getattr(agent, "loop", None) if agent is not None else None
+    queue = getattr(loop, "_steer_queue", None) if loop is not None else None
+    if queue is None:
+        await ctx.adapter.send(ctx.source.chat_id, "No active turn to steer right now.")
+        return {"decision": "handled"}
+    queue.push(instruction)
+    await ctx.adapter.send(ctx.source.chat_id, "🧭 Instruction queued for the current turn.")
+    return {"decision": "handled"}
+
+
 async def _cmd_init(ctx: CommandContext) -> dict[str, Any]:
     """``/init``: run the workspace-initialization prompt through the agent.
 
@@ -471,8 +541,8 @@ async def _cmd_init(ctx: CommandContext) -> dict[str, Any]:
         A ``rewrite`` decision carrying the rendered prompt, or ``handled``
         if the prompt body is unavailable.
     """
-    init_def = next((c for c in BUILTIN_SLASH_COMMANDS if c.name == "init"), None)
-    body = init_def.render_prompt(ctx.args) if init_def is not None else ""
+    init_command = next((c for c in all_builtin_commands() if c.name == "init"), None)
+    body = init_command.render_prompt(ctx.args) if init_command is not None else ""
     if not body:
         await ctx.adapter.send(ctx.source.chat_id, "⚠️ Init prompt is not available.")
         return {"decision": "handled"}
@@ -623,8 +693,7 @@ async def _cmd_approve(ctx: CommandContext) -> dict[str, Any]:
     agent.respond_permission(True, remember)
     await ctx.adapter.send(
         ctx.source.chat_id,
-        "✅ Approved and remembered for this session."
-        if remember else "✅ Approved. Continuing.",
+        "✅ Approved and remembered for this session." if remember else "✅ Approved. Continuing.",
     )
     return {"decision": "handled"}
 
@@ -702,7 +771,7 @@ async def _cmd_compact(ctx: CommandContext) -> dict[str, Any]:
         )
         return {"decision": "handled"}
     loop = getattr(info.agent, "loop", None)
-    result = await loop.force_compact() if loop is not None else None
+    result = await loop.force_compact(force=True) if loop is not None else None
     if result:
         await ctx.adapter.send(
             ctx.source.chat_id,
@@ -749,10 +818,7 @@ async def _cmd_status(ctx: CommandContext) -> dict[str, Any]:
             ctx_msgs = session.get_context_messages()
             backend = getattr(loop, "backend", None)
             window = backend.context_window_size() if backend else 0
-            lines.append(
-                f"Context: {count_message_tokens(ctx_msgs) // 1000}k / "
-                f"{window // 1000}k tokens ({len(ctx_msgs)} messages)"
-            )
+            lines.append(f"Context: {count_message_tokens(ctx_msgs) // 1000}k / {window // 1000}k tokens ({len(ctx_msgs)} messages)")
             ws = (session.metadata or {}).get("workspace", "")
             lines.append(f"Workspace: {ws or '-'}")
     else:
@@ -762,112 +828,70 @@ async def _cmd_status(ctx: CommandContext) -> dict[str, Any]:
 
 
 def build_command_registry() -> GatewayCommandRegistry:
-    """Create the registry seeded with the built-in gateway commands.
+    """Bind product-layer handlers to the unified harness command definitions.
 
-    New commands are registered here (or via a later ``register`` call)
-    rather than by editing dispatch logic, which is why the built-ins are
-    plain data plus functions.
-
-    Returns:
-        A registry containing ``help``, ``new``, ``model``, ``goal``,
-        ``spec``, ``init``, ``sessions``, ``resume``, ``approve``,
-        ``deny``, ``stop``, ``compact`` and ``status``.
+    Metadata (name, description, argument hint, aliases, ordering) comes from
+    the harness registry; this function only attaches execution handlers, so
+    gateway /help and every endpoint expose the exact same command catalogue.
     """
+    handlers: dict[str, CommandHandler] = {
+        "new": _cmd_new,
+        "clear": _cmd_clear,
+        "model": _cmd_model,
+        "goal": lambda ctx: _cmd_set_mode(ctx, "goal", "Goal"),
+        "spec": lambda ctx: _cmd_set_mode(ctx, "spec", "Spec"),
+        "steer": _cmd_steer,
+        "init": _cmd_init,
+        "sessions": _cmd_sessions,
+        "resume": _cmd_resume,
+        "approve": _cmd_approve,
+        "deny": _cmd_deny,
+        "stop": _cmd_stop,
+        "compact": _cmd_compact,
+        "status": _cmd_status,
+    }
+
     registry = GatewayCommandRegistry()
 
     async def _cmd_help(ctx: CommandContext) -> dict[str, Any]:
-        """``/help``: list every registered command with its usage hint.
-
-        The registry itself is the source of truth, so newly registered
-        commands appear here automatically without touching this handler.
-
-        Args:
-            ctx: The resolved command context.
-
-        Returns:
-            ``{"decision": "handled"}`` -- always answered in-band.
-        """
+        """``/help``: list unified slash commands plus mode slash triggers."""
         lines = ["Available commands:"]
-        for action in registry.list_actions():
-            hint = f" {action.argument_hint}" if action.argument_hint else ""
-            lines.append(f"/{action.name}{hint} — {action.description}")
+        for definition in _unified_definitions(ctx.runner, ctx.source):
+            hint = f" {definition.argument_hint}" if definition.argument_hint else ""
+            lines.append(f"/{definition.name}{hint} — {definition.description}")
+        lines.append("Session modes:")
+        for mode in SESSION_MODES:
+            lines.append(f"/{mode.slash} — {mode.description}")
         lines.append("Send a command by itself for details; unknown /commands go to the agent.")
-        lines.append("Commands defined in settings or project *.md files work here too.")
-        # Paragraph breaks between entries: some IM clients (e.g. WeChat
-        # iLink) render single newlines unreliably, while blank-line
-        # separation always survives -- and the airy spacing reads better in
-        # mobile bubbles.
         await ctx.adapter.send(ctx.source.chat_id, "\n\n".join(lines))
         return {"decision": "handled"}
 
-    registry.register(CommandAction(
-        name="help",
-        description="Show available commands",
-        handler=_cmd_help,
-    ))
-    registry.register(CommandAction(
-        name="new",
-        description="Start a fresh conversation",
-        handler=_cmd_new,
-    ))
-    registry.register(CommandAction(
-        name="model",
-        description="Show or set the model for this conversation",
-        handler=_cmd_model,
-        argument_hint="<model-id>",
-    ))
-    registry.register(CommandAction(
-        name="goal",
-        description="Goal mode: set a one-line goal and drive it to done",
-        handler=lambda ctx: _cmd_set_mode(ctx, "goal", "Goal"),
-    ))
-    registry.register(CommandAction(
-        name="spec",
-        description="Spec mode: write a five-file spec package, then implement",
-        handler=lambda ctx: _cmd_set_mode(ctx, "spec", "Spec"),
-    ))
-    registry.register(CommandAction(
-        name="init",
-        description="Analyze the project and generate workspace configuration",
-        handler=_cmd_init,
-    ))
-    registry.register(CommandAction(
-        name="sessions",
-        description="List this conversation's sessions with their ids",
-        handler=_cmd_sessions,
-    ))
-    registry.register(CommandAction(
-        name="resume",
-        description="Switch this conversation to one of its own sessions",
-        handler=_cmd_resume,
-        argument_hint="<id>",
-    ))
-    registry.register(CommandAction(
-        name="approve",
-        description="Approve the pending tool-permission request (/approve always to remember)",
-        handler=_cmd_approve,
-        argument_hint="[always]",
-    ))
-    registry.register(CommandAction(
-        name="deny",
-        description="Refuse the pending tool-permission request",
-        handler=_cmd_deny,
-    ))
-    registry.register(CommandAction(
-        name="stop",
-        description="Cancel the running turn",
-        handler=_cmd_stop,
-    ))
-    registry.register(CommandAction(
-        name="compact",
-        description="Compact this conversation's context now",
-        handler=_cmd_compact,
-    ))
-    registry.register(CommandAction(
-        name="status",
-        description="Show session id, mode, model, context and workspace",
-        handler=_cmd_status,
-    ))
+    handlers["help"] = _cmd_help
+    for definition in all_builtin_commands():
+        handler = handlers.get(definition.name)
+        if handler is None:
+            continue
+        registry.register(
+            CommandAction(
+                name=definition.name,
+                description=definition.description,
+                handler=handler,
+                argument_hint=definition.argument_hint,
+            )
+        )
+    # Goal/Spec are session modes (defined in encre.session_modes), not slash
+    # commands; register only their slash-trigger dispatch actions here so the
+    # gateway can still switch modes via /goal and /spec.
+    for mode in SESSION_MODES:
+        handler = handlers.get(mode.slash)
+        if handler is not None:
+            registry.register(
+                CommandAction(
+                    name=mode.slash,
+                    description=mode.description,
+                    handler=handler,
+                )
+            )
     return registry
 
 

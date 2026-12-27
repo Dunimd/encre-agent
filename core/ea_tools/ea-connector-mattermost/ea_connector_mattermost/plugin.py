@@ -35,7 +35,15 @@ the caller to know about the internal ``_MattermostConnectorPlugin`` class.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .adapter import (
     MAX_POST_LENGTH,
@@ -65,23 +73,9 @@ MATTERMOST_ADAPTER_SPEC = GatewayAdapterSpec(
         "desc": "Integrate the Mattermost team collaboration platform to listen and send channel messages",
         "docs": "https://developers.mattermost.com/",
         "qr": False,
-        "auth": {
-            "permissions": [
-                {
-                    "icon": "message-circle",
-                    "labelKey": "connector.permMsg",
-                    "descKey": "connector.permMsgDesc",
-                },
-                {
-                    "icon": "key-round",
-                    "labelKey": "connector.permCfg",
-                    "descKey": "connector.permCfgDesc",
-                },
-            ],
-        },
         "fields": [
             {
-                "key": "server_url",
+                "key": "url",
                 "labelKey": "fieldServerUrl",
                 "type": "text",
                 "placeholderKey": "placeholderServerUrl",
@@ -121,8 +115,8 @@ class _MattermostConnectorPlugin(EncrePlugin):
 
     * A ``manifest`` (class-level ``PluginManifest``) that describes the
       plugin's identity, capabilities, dependency graph, and safety
-      classification, including the ``provides_gateways`` declaration and
-      the ``gateways:register`` permission the S8 surface gates on.
+      classification, including the ``provides_connectors`` declaration and
+      the ``connectors:register`` permission the S8 surface gates on.
     * An ``on_activate`` hook that registers
       :data:`MATTERMOST_ADAPTER_SPEC` so the gateway runner bridges it
       into the platform registry.
@@ -142,9 +136,10 @@ class _MattermostConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["mattermost"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "mattermost")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

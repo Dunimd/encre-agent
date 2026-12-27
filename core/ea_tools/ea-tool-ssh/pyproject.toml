@@ -36,9 +36,7 @@ text = "Apache-2.0"
 ssh = "ea_tool_ssh.plugin:create_plugin"
 
 [project.optional-dependencies]
-all = [
-    "paramiko>=3",
-]
+all = []
 
 [tool.ea]
 icon = "terminal"

@@ -37,7 +37,15 @@ during activation, after which the gateway runner adopts it as a first-class
 ``PlatformEntry`` in the platform registry.
 """
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .adapter import (
     MAX_MESSAGE_LENGTH,
@@ -64,32 +72,18 @@ SIGNAL_ADAPTER_SPEC = GatewayAdapterSpec(
     plugin_name="ea-connector-signal",
     ui={
         "name": "Signal",
-        "desc": "Connect to the Signal messaging service to send and receive encrypted messages via REST API",
+        "desc": "Connect to Signal through a signal-cli HTTP daemon (JSON-RPC + SSE) to send and receive encrypted messages",
         "docs": "",
         "qr": False,
-        "auth": {
-            "permissions": [
-                {
-                    "icon": "message-circle",
-                    "labelKey": "connector.permMsg",
-                    "descKey": "connector.permMsgDesc",
-                },
-                {
-                    "icon": "key-round",
-                    "labelKey": "connector.permCfg",
-                    "descKey": "connector.permCfgDesc",
-                },
-            ],
-        },
         "fields": [
             {
-                "key": "phone_number",
+                "key": "account",
                 "labelKey": "fieldPhoneNumber",
                 "type": "text",
                 "placeholderKey": "placeholderPhoneNumber",
             },
             {
-                "key": "api_url",
+                "key": "http_url",
                 "labelKey": "fieldApiUrl",
                 "type": "text",
                 "placeholderKey": "placeholderApiUrl",
@@ -122,7 +116,7 @@ class _SignalConnectorPlugin(EncrePlugin):
 
     * ``manifest`` -- a class-level ``PluginManifest`` declaring identity,
       capability, dependency, and safety metadata, including
-      ``provides_gateways`` and the ``gateways:register`` permission that the
+      ``provides_connectors`` and the ``connectors:register`` permission that the
       gateway-adapter surface checks.
     * ``on_activate`` -- the hook that publishes ``SIGNAL_ADAPTER_SPEC`` to
       the host accumulator.
@@ -146,9 +140,10 @@ class _SignalConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["signal"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "signal")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"process_spawn": ["ffmpeg"], "network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

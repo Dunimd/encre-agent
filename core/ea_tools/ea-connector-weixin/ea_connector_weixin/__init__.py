@@ -50,9 +50,10 @@ Re-exported sub-module:
   and deduplication, context-token persistence, typing tickets, media
   encryption/transfer, and the QR-code pairing flow.
 
-Configuration: set ``WEIXIN_BOT_TOKEN`` in the environment, or fill in the
-``weixin`` platform section of ``config.yaml``. Personal-account credentials are
-persisted under the data directory resolved by `get_data_dir`.
+Configuration: set ``WEIXIN_ACCOUNT_ID`` and ``WEIXIN_TOKEN`` in the
+environment, or fill in the ``weixin`` platform section of ``config.yaml``.
+Personal-account credentials are persisted under the data directory resolved
+by `get_data_dir`.
 
 Public API:
     `WeixinAdapter`, `ContextTokenStore`, `TypingTicketCache`,

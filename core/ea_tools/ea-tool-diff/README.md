@@ -23,4 +23,4 @@ None required.
 
 ## Requirements
 
-Bundled with Encre Agent; requires the compiled Rust core (`encre._native`) for the diff kernels, plus `hashlib` for binary comparison. Dev extras: `pytest>=8`, `ruff>=0.5`.
+Bundled with Encre Agent; the diff kernels come from the compiled Encre Agent Core Rust extension (reached through `encre.pluginapi.native_glob`), plus `hashlib` for binary comparison. Dev extras: `pytest>=8`, `ruff>=0.5`.

@@ -89,7 +89,7 @@ class _LintFormatPlugin(EncrePlugin):
         # Workspace detection stats manifests, the fixers rewrite files, and
         # the linters/formatters run through a fixed program set:
         # ``python -m ruff``, ``npx``/``npm`` for eslint+prettier, ``cargo``.
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={

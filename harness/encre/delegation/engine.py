@@ -135,52 +135,71 @@ class DelegationEngine:
         return await self.wait(self.spawn(request))
 
     def spawn(self, request: DelegationRequest) -> DelegationHandle:
-        """Start ``request`` in the background and return its handle."""
+        """Start ``request`` in the background and return its handle.
+
+        Runs the claim, durable state, and task creation under
+        :func:`encre.sandbox.guard.host_scope` so a delegated run started
+        from a plugin executes as trusted host work instead of inheriting
+        the calling plugin's in-process guard policy.
+        """
+        from encre.sandbox.guard import host_scope
+
         handle = DelegationHandle(
             kind=request.kind,
             status=DelegationStatus.RUNNING,
             session_id=request.session_id,
             request=request,
         )
-        try:
-            claim = self._kernel.claim(
-                handle.id,
-                kind=f"delegation:{request.kind.value}",
-                payload={
-                    "session_id": request.session_id or "",
-                    "name": request.name,
-                    "description": str(
-                        (request.origin_metadata or {}).get("description", "")
-                    ),
-                    "parent_id": str(
-                        (request.origin_metadata or {}).get("parent_id", "")
-                    ),
-                    "surface": str(
-                        (request.origin_metadata or {}).get("surface", "")
-                    ),
-                    "prompt_chars": len(request.prompt or ""),
-                },
+        with host_scope():
+            try:
+                claim = self._kernel.claim(
+                    handle.id,
+                    kind=f"delegation:{request.kind.value}",
+                    payload={
+                        "session_id": request.session_id or "",
+                        "name": request.name,
+                        "description": str(
+                            (request.origin_metadata or {}).get("description", "")
+                        ),
+                        "parent_id": str(
+                            (request.origin_metadata or {}).get("parent_id", "")
+                        ),
+                        "surface": str(
+                            (request.origin_metadata or {}).get("surface", "")
+                        ),
+                        "prompt_chars": len(request.prompt or ""),
+                    },
+                )
+            except Exception as exc:
+                handle.status = DelegationStatus.FAILED
+                handle.error = f"{type(exc).__name__}: {exc}"
+                logger.warning("[delegation] claim failed: %s", exc)
+                return handle
+            self._local[handle.id] = handle
+            self._heartbeats[handle.id] = asyncio.create_task(
+                self._heartbeat_claim(handle.id, claim)
             )
-        except Exception as exc:
-            handle.status = DelegationStatus.FAILED
-            logger.warning("[delegation] claim failed: %s", exc)
-            return handle
-        self._local[handle.id] = handle
-        self._heartbeats[handle.id] = asyncio.create_task(
-            self._heartbeat_claim(handle.id, claim)
-        )
-        handle.task = asyncio.create_task(self._execute(handle, claim))
-        handle.task.add_done_callback(lambda _task: self._forget(handle.id))
+            handle.task = asyncio.create_task(self._execute(handle, claim))
+            handle.task.add_done_callback(lambda _task: self._forget(handle.id))
         return handle
 
     async def wait(self, handle: DelegationHandle) -> DelegationResult:
         """Await ``handle`` and return its result (cancellation tolerated)."""
         if handle.task is None:
-            record = self._kernel.get(handle.id)
-            if record is None:
+            if handle.status == DelegationStatus.FAILED and handle.error:
                 return DelegationResult(
                     status=DelegationStatus.FAILED,
-                    error="Delegation handle has no durable record",
+                    error=handle.error,
+                    content=f"Error: {handle.error}",
+                    session_id=handle.session_id,
+                )
+            record = self._kernel.get(handle.id)
+            if record is None:
+                reason = handle.error or "Delegation handle has no durable record"
+                return DelegationResult(
+                    status=DelegationStatus.FAILED,
+                    error=reason,
+                    content=f"Error: {reason}",
                     session_id=handle.session_id,
                 )
             handle.status = _delegation_status(record)

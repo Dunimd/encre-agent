@@ -30,8 +30,8 @@ the adapter submodules' public symbols so callers can write
 ``from ea_connector_whatsapp import WhatsAppAdapter`` without naming a
 sub-module.
 
-The adapter talks to WhatsApp through a Node.js bridge subprocess
-(whatsapp-web.js / Baileys) and implements
+The adapter talks to the official WhatsApp Cloud API (Meta Graph API webhook
+intake + outbound messages/media) and implements
 ``encre.gateway.platforms.base.BasePlatformAdapter``. It is wired into the
 gateway runner through the ``GatewayAdapterSpec`` declared in
 ``ea_connector_whatsapp.plugin``, which the plugin system bridges into the
@@ -39,28 +39,25 @@ platform registry at activation time.
 
 Sub-modules:
 
-* ``whatsapp`` -- the adapter: bridge process lifecycle, health/staleness
-  handshake, media handling, and outbound delivery.
-* ``whatsapp_common`` -- transport-agnostic WhatsApp behaviour shared by the
-  bridge adapter and Cloud API variants (allow-list/DM/group gating, mention
-  detection, markdown conversion, chunk budgeting, bridge dir resolution).
-* ``whatsapp_identity`` -- the same shared behaviour surface, kept alongside the
-  adapter for parity with the built-in layout; the shared JID/identity helpers
-  remain in ``encre.gateway.whatsapp_identity``.
+* ``whatsapp`` -- the adapter: webhook server lifecycle, Cloud API delivery,
+  media download/upload, and inbound message normalisation.
+* ``whatsapp_common`` -- WhatsApp-specific formatting, phone-number alias
+  matching, and reply chunk budgeting.
 
-Configuration: set ``WHATSAPP_ENABLED=true`` in the environment. Optional env
-vars: ``WHATSAPP_MODE``, ``WHATSAPP_ALLOWED_USERS``,
-``WHATSAPP_ALLOW_ALL_USERS``, ``WHATSAPP_GROUP_POLICY``,
-``WHATSAPP_GROUP_ALLOWED_USERS``, ``WHATSAPP_REQUIRE_MENTION``,
-``WHATSAPP_MENTION_PATTERNS``, ``WHATSAPP_FREE_RESPONSE_CHATS``,
-``WHATSAPP_REPLY_PREFIX``.
-
-Requires a Node.js runtime for the bridge subprocess.
+Configuration: provide ``WHATSAPP_PHONE_NUMBER_ID``,
+``WHATSAPP_ACCESS_TOKEN``, ``WHATSAPP_VERIFY_TOKEN``, ``WHATSAPP_APP_SECRET``
+(also accepted as connector fields ``phone_number_id``, ``access_token``,
+``verify_token``, ``app_secret``; optional
+``WHATSAPP_API_VERSION`` default ``v27.0``, ``WHATSAPP_WEBHOOK_HOST`` /
+``WHATSAPP_WEBHOOK_PORT``). Optional policy env vars:
+``WHATSAPP_DM_POLICY``, ``WHATSAPP_ALLOWED_USERS``,
+``WHATSAPP_ALLOW_ALL_USERS``, ``WHATSAPP_REPLY_PREFIX``.
 """
 
 from .whatsapp import (
     WhatsAppAdapter,
     check_whatsapp_requirements,
+    validate_config,
 )
 from .whatsapp_common import WhatsAppBehaviorMixin
 
@@ -69,4 +66,5 @@ __all__ = [
     "WhatsAppAdapter",
     "WhatsAppBehaviorMixin",
     "check_whatsapp_requirements",
+    "validate_config",
 ]

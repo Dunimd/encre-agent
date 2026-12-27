@@ -84,6 +84,7 @@ from encre_agent.gateway.session import SessionSource, SessionStore, build_sessi
 from encre_agent.gateway.stream_consumer import GatewayStreamConsumer, StreamConsumerConfig
 from encre_agent.file_store import install_storage
 from encre_agent.persona import install_persona_provider
+from encre import Finish
 
 logger = logging.getLogger("encre.gateway.run")
 
@@ -273,6 +274,7 @@ class GatewayRunner:
         self._router = None
         if session_manager and config:
             from encre_agent.protocol.session_router import EventRouter
+
             self._router = EventRouter(session_manager, config)
         self._config = config
 
@@ -519,9 +521,7 @@ class GatewayRunner:
             try:
                 await self.start_adapter(name, dict(stored))
             except Exception as e:
-                logger.warning(
-                    "[gateway] plugin adapter %s auto-start failed: %s", name, e
-                )
+                logger.warning("[gateway] plugin adapter %s auto-start failed: %s", name, e)
 
         task = loop.create_task(_start())
         self._plugin_adapter_tasks.add(task)
@@ -536,9 +536,7 @@ class GatewayRunner:
         Args:
             plugin_name: Name of the plugin whose adapters should stop.
         """
-        names = [
-            n for n, p in self._plugin_adapter_specs.items() if p == plugin_name
-        ]
+        names = [n for n, p in self._plugin_adapter_specs.items() if p == plugin_name]
         for name in names:
             self._plugin_adapter_specs.pop(name, None)
             if name in self._instances:
@@ -571,6 +569,7 @@ class GatewayRunner:
         # Late-imported so that platforms missing an optional dependency do not
         # fail the whole gateway import.
         from encre_agent.gateway.platforms import discover_platforms
+
         discover_platforms()
 
         # Bridge plugin connector specs (S8) before the config load so
@@ -605,6 +604,7 @@ class GatewayRunner:
         # adapter panel.
         try:
             from encre_agent.gateway.relay import register_relay_adapter, relay_is_configured
+
             if relay_is_configured():
                 await register_relay_adapter(self)
         except Exception as e:
@@ -655,6 +655,7 @@ class GatewayRunner:
             port: TCP port for the bridge listener.
         """
         from encre_agent.gateway.ws_bridge.server import WsBridgeServer
+
         self._ws_bridge = WsBridgeServer(
             runner=self,
             host=host,
@@ -754,7 +755,7 @@ class GatewayRunner:
             # the runner, so all three must be wired before connect() runs.
             adapter.set_message_handler(self._handle_message)
             adapter.set_fatal_error_handler(self._handle_adapter_fatal_error)
-            if hasattr(adapter, 'set_session_store') and self._session_store is not None:
+            if hasattr(adapter, "set_session_store") and self._session_store is not None:
                 adapter.set_session_store(self._session_store)
 
             # connect() is the only point where the adapter can fail silently:
@@ -902,6 +903,7 @@ class GatewayRunner:
             restriction and the agent may pick any enabled model.
         """
         from encre_agent.model_selection import target_models_from_config_dict
+
         stored = self._stored_configs.get(adapter_id, {})
         raw = stored.get("models") or stored.get("model_ids")
         ids = target_models_from_config_dict(stored)
@@ -931,48 +933,49 @@ class GatewayRunner:
         # SDK module (feishu's lark_oapi alone costs ~11s).  Platforms still
         # deferred render from their labels as "disconnected"; their real
         # metadata appears once something actually loads them.
-        known_labels: dict[str, str] = {
-            entry.name: entry.label
-            for entry in platform_registry.all_entries(resolve=False)
-        }
+        known_labels: dict[str, str] = {entry.name: entry.label for entry in platform_registry.all_entries(resolve=False)}
         # Plugin connector cards: declarative UI definitions ride the same
         # registry payload so the renderer can build the settings card from
         # the adapter data alone (no renderer-side per-platform tables).
         known_ui: dict[str, dict] = {
-            entry.name: entry.ui
-            for entry in platform_registry.all_entries(resolve=False)
-            if getattr(entry, "ui", None)
+            entry.name: entry.ui for entry in platform_registry.all_entries(resolve=False) if getattr(entry, "ui", None)
         }
         for dname, dlabel in platform_registry.pending_labels().items():
             known_labels.setdefault(dname, dlabel)
         for name, label in known_labels.items():
             instance = self._instances.get(name)
             if instance:
-                adapters_list.append({
-                    "name": name,
-                    "connected": instance.running,
-                    "status": "connected" if instance.running else "error",
-                    "error": instance._fatal_error_message,
-                    "platform": label,
-                    "ui": known_ui.get(name, {}),
-                })
+                adapters_list.append(
+                    {
+                        "name": name,
+                        "connected": instance.running,
+                        "status": "connected" if instance.running else "error",
+                        "error": instance._fatal_error_message,
+                        "platform": label,
+                        "ui": known_ui.get(name, {}),
+                    }
+                )
             elif name in self._last_errors:
-                adapters_list.append({
-                    "name": name,
-                    "connected": False,
-                    "status": "error",
-                    "error": self._last_errors[name],
-                    "platform": label,
-                    "ui": known_ui.get(name, {}),
-                })
+                adapters_list.append(
+                    {
+                        "name": name,
+                        "connected": False,
+                        "status": "error",
+                        "error": self._last_errors[name],
+                        "platform": label,
+                        "ui": known_ui.get(name, {}),
+                    }
+                )
             else:
-                adapters_list.append({
-                    "name": name,
-                    "connected": False,
-                    "status": "disconnected",
-                    "platform": label,
-                    "ui": known_ui.get(name, {}),
-                })
+                adapters_list.append(
+                    {
+                        "name": name,
+                        "connected": False,
+                        "status": "disconnected",
+                        "platform": label,
+                        "ui": known_ui.get(name, {}),
+                    }
+                )
         return {
             "running": self._running,
             "adapters": adapters_list,
@@ -1018,24 +1021,17 @@ class GatewayRunner:
                 chat_id=chat_id,
                 user_id=None,
             )
-            logger.warning(
-                "[gateway] Message received without source, constructed from event: chat_id=%s",
-                chat_id
-            )
+            logger.warning("[gateway] Message received without source, constructed from event: chat_id=%s", chat_id)
 
         # Only gate when the platform does not already enforce access upstream.
         if not adapter.authorization_is_upstream and self._authz is not None:
             result = self._authz.is_authorized(source, adapter.name)
             if not result.authorized:
-                logger.info("[gateway] Unauthorized message from %s/%s: %s",
-                           source.platform, source.user_id, result.reason)
+                logger.info("[gateway] Unauthorized message from %s/%s: %s", source.platform, source.user_id, result.reason)
                 # The rejection reply is best-effort: the platform may reject it
                 # for the same reason the message was unauthorized.
                 try:
-                    await adapter.send(
-                        source.chat_id,
-                        "⛔ Not authorized. Please contact administrator or use /pair <code> to pair."
-                    )
+                    await adapter.send(source.chat_id, "⛔ Not authorized. Please contact administrator or use /pair <code> to pair.")
                 except Exception as send_err:
                     logger.warning("[gateway] Failed to send auth rejection notice: %s", send_err)
                 return
@@ -1090,10 +1086,7 @@ class GatewayRunner:
         if self._router is None:
             logger.error("[gateway] No router configured, cannot process message from %s", source.chat_id)
             try:
-                await adapter.send(
-                    source.chat_id,
-                    "⚠️ Gateway error: Router not configured. Please contact administrator."
-                )
+                await adapter.send(source.chat_id, "⚠️ Gateway error: Router not configured. Please contact administrator.")
             except Exception as send_err:
                 logger.warning("[gateway] Failed to send router error notice: %s", send_err)
             return
@@ -1109,7 +1102,11 @@ class GatewayRunner:
         # 3. Adapters without edit support (or with zero length) cannot stream
         # edits, so the consumer must buffer and send once.
         consumer_config = StreamConsumerConfig()
-        if not hasattr(adapter, "edit_message") or adapter.max_message_length == 0:
+        if (
+            not adapter.supports_message_editing_for(source.chat_id)
+            or not hasattr(adapter, "edit_message")
+            or adapter.max_message_length == 0
+        ):
             consumer_config.buffer_only = True
 
         consumer = GatewayStreamConsumer(
@@ -1135,12 +1132,29 @@ class GatewayRunner:
             ]
         try:
             async with asyncio.timeout(600):
-                async with self._router.router_context(timeout=30.0):
-                    async for agent_event in self._router.submit_stream(
-                        source.platform, event.text, session_id=session_id,
-                        target_model_ids=target_model_ids,
-                    ):
-                        await consumer.feed(agent_event)
+                busy_waits = 0
+                while True:
+                    busy = False
+                    async with self._router.router_context(timeout=30.0):
+                        async for agent_event in self._router.submit_stream(
+                            source.platform,
+                            event.text,
+                            session_id=session_id,
+                            target_model_ids=target_model_ids,
+                            queue_if_busy=False,
+                        ):
+                            # A busy session is waited out and retried below
+                            # rather than queued silently: a queued drain has
+                            # no consumer attached, so the IM user would never
+                            # receive the answer.
+                            if isinstance(agent_event, Finish) and agent_event.reason == "busy":
+                                busy = True
+                                break
+                            await consumer.feed(agent_event)
+                    if not busy:
+                        break
+                    busy_waits += 1
+                    await asyncio.sleep(min(0.2 * busy_waits, 2.0))
 
             # 5. flush any trailing buffer and return the final text.
             final_text = await consumer.finalize()
@@ -1193,8 +1207,7 @@ class GatewayRunner:
         message = adapter._fatal_error_message or "Unknown error"
         retryable = adapter._fatal_error_retryable
 
-        logger.error("[gateway] Adapter '%s' fatal error [%s]: %s (retryable=%s)",
-                      name, code, message, retryable)
+        logger.error("[gateway] Adapter '%s' fatal error [%s]: %s (retryable=%s)", name, code, message, retryable)
 
         # Remove from the active set first so the status snapshot is consistent.
         self._instances.pop(name, None)
@@ -1203,7 +1216,7 @@ class GatewayRunner:
         try:
             await self._notify_status()
         except Exception as e:
-                logger.warning("[gateway] Status callback error: %s", e)
+            logger.warning("[gateway] Status callback error: %s", e)
 
         # Keep the router's advertised adapter list in step with _instances.
         if self._router:
@@ -1227,6 +1240,7 @@ class GatewayRunner:
             The session id bound to ``source`` by the session store.
         """
         import uuid
+
         return self._session_store.get_or_create(
             source,
             create_fn=lambda: uuid.uuid4().hex,

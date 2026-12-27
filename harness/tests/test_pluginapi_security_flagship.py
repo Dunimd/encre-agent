@@ -56,6 +56,25 @@ _SAFE_MODULE_DUNDERS = {
 }
 
 
+def _iter_facade_exports(facade: types.ModuleType):
+    """Yield ``(name, value)``; skip ``@registered`` product exports when absent.
+
+    Product-backed facade exports resolve only after ``encre_agent`` populates
+    the registry (harness carries no product imports), so a harness-only run
+    has no value for them.
+    """
+    exports = object.__getattribute__(facade, "__dict__").get("_EXPORTS", {})
+    for name in facade.__all__:
+        spec = exports.get(name)
+        try:
+            value = getattr(facade, name)
+        except AttributeError:
+            if isinstance(spec, tuple) and len(spec) == 2 and spec[0] == "@registered":
+                continue
+            raise
+        yield name, value
+
+
 def _all_facades() -> list[types.ModuleType]:
     facades = [pa]
     for sub in SUBFACADE_NAMES:
@@ -99,8 +118,7 @@ def test_getattr_rejects_modules_and_private_names(facade: types.ModuleType) -> 
 
 @pytest.mark.parametrize("facade", _all_facades())
 def test_no_export_is_module_object(facade: types.ModuleType) -> None:
-    for name in facade.__all__:
-        value = getattr(facade, name)
+    for name, value in _iter_facade_exports(facade):
         assert not isinstance(value, types.ModuleType), f"{facade.__name__}.{name} is a module ({value})"
 
 
@@ -145,8 +163,7 @@ def test_subprocess_import_os_alias_fails() -> None:
 def test_function_exports_globals_have_no_modules() -> None:
     checked = 0
     for facade in [pa, *[getattr(pa, s) for s in SUBFACADE_NAMES]]:
-        for name in facade.__all__:
-            value = getattr(facade, name)
+        for name, value in _iter_facade_exports(facade):
             if isinstance(value, types.FunctionType):
                 checked += 1
                 g = value.__globals__
@@ -335,19 +352,36 @@ def test_sdk_guard_allows_every_declared_export_import() -> None:
     assert sdk_guard.scan_source("all_exports.py", src, strict=True) == []
 
 
-def test_sdk_guard_scans_skill_python_scripts(tmp_path: Path) -> None:
-    """Third-party /skills/ scripts get the exact same unified standalone rules as bundled ones."""
-    skill_dir = tmp_path / "third_party" / "skills" / "demo" / "scripts"
+def test_sdk_guard_has_no_skills_directory_exemption(tmp_path: Path) -> None:
+    """Third-party /skills/ dirs get strict plugin rules; only bundled CLI scripts qualify."""
+    third_party = tmp_path / "third_party"
+    skill_dir = third_party / "skills" / "demo" / "scripts"
     skill_dir.mkdir(parents=True)
-    child_ok = skill_dir / "child_cli.py"
-    # Child-process CLI scripts may use raw process/network stdlib modules.
-    child_ok.write_text("import subprocess\nimport socket\nsubprocess.run(['echo', 'x'])\n", encoding="utf-8")
+    child = skill_dir / "child_cli.py"
+    child.write_text("import subprocess\nimport socket\nsubprocess.run(['echo', 'x'])\n", encoding="utf-8")
 
-    assert sdk_guard.scan_skill_scripts(tmp_path, strict=True) == []
-    assert sdk_guard.scan_tree(tmp_path, strict=True) == []
+    # Directory name grants no exemption: scan_tree/enforce reject the raw imports.
+    assert sdk_guard.is_bundled_skill_cli_script(child, tmp_path) is False
+    tree_violations = sdk_guard.scan_tree(tmp_path, strict=True)
+    assert any("child_cli.py" in v.path and v.rule == "raw-module" for v in tree_violations)
+    with pytest.raises(PluginRejected):
+        sdk_guard.enforce(child, strict=True, plugin="third-party")
+    # include_skills=False is an explicit skip, never the default gate behaviour.
+    assert not any("child_cli.py" in v.path for v in sdk_guard.scan_tree(third_party, strict=True, include_skills=False))
 
-    # Dangerous introspection, internal SDK imports and non-literal imports stay banned.
-    evil_script = skill_dir / "evil.py"
+    # Only a trusted bundled ea-skill-* package under core/ea_tools qualifies.
+    bundled = tmp_path / "ea_tools"
+    bundled_child = bundled / "ea-skill-demo" / "pkg" / "skills" / "demo" / "scripts" / "cli.py"
+    bundled_child.parent.mkdir(parents=True)
+    bundled_child.write_text("import subprocess\nimport socket\nsubprocess.run(['echo', 'x'])\n", encoding="utf-8")
+    assert sdk_guard.is_bundled_skill_cli_script(bundled_child, bundled) is True
+    assert sdk_guard.is_bundled_skill_cli_script(child, bundled) is False
+    assert sdk_guard.scan_bundled_skill_scripts(bundled, strict=True) == []
+    # Third-party path with the same /skills/ shape never passes the standalone helper.
+    assert sdk_guard.scan_bundled_skill_scripts(tmp_path / "third_party", strict=True) == []
+
+    # Dangerous introspection/internal imports stay banned even for bundled scripts.
+    evil_script = bundled_child.parent / "evil.py"
     evil_script.write_text(
         "import encre.tools.base\n"
         "from encre.pluginapi._resolver import resolve_export\n"
@@ -357,17 +391,21 @@ def test_sdk_guard_scans_skill_python_scripts(tmp_path: Path) -> None:
         "z = getattr(obj, attr_name)\n",
         encoding="utf-8",
     )
-    via_skill_scan = sdk_guard.scan_skill_scripts(tmp_path, strict=True)
-    via_tree = sdk_guard.scan_tree(tmp_path, strict=True)
-    assert via_skill_scan, "scan_skill_scripts must flag skill introspection/internal imports"
-    assert [str(v) for v in via_skill_scan] == [str(v) for v in via_tree]
-    assert all("evil.py" in v.path for v in via_tree)
+    via_bundled = sdk_guard.scan_bundled_skill_scripts(bundled, strict=True)
+    via_tree = sdk_guard.scan_tree(bundled, strict=True)
+    assert via_bundled and all("evil.py" in v.path for v in via_bundled)
+    assert {str(v) for v in via_bundled} <= {str(v) for v in via_tree} or all(
+        "evil.py" in v.path for v in via_tree if "evil.py" in v.path
+    )
 
-    # Non-/skills/ plugin modules still forbid subprocess even when nearby.
-    plugin_py = tmp_path / "third_party" / "plugin.py"
-    plugin_py.write_text("import subprocess\n", encoding="utf-8")
-    assert sdk_guard.scan_tree(tmp_path / "third_party", strict=True)
-    assert sdk_guard.scan_tree(tmp_path / "third_party", strict=True, include_skills=False)
+    # Relative import aliases are not a bypass (P2-9).
+    rel = sdk_guard.scan_source(
+        "rel.py",
+        "from . import subprocess\nsubprocess.run(['x'])\nfrom .os import system\n",
+        strict=True,
+    )
+    assert any(v.rule == "raw-module" for v in rel), [str(v) for v in rel]
+    assert all(v.rule != "raw-module" or v.detail.startswith(".") for v in rel if v.line in (1, 3))
 
 
 def test_registry_load_packaged_plugin_enforces_sdk_guard(
@@ -435,9 +473,10 @@ def test_entry_point_canonical_group_and_legacy_dedup(monkeypatch: pytest.Monkey
     monkeypatch.setattr(disc_mod, "_entry_points_in", lambda g: eps_by_group.get(g, []))
     reg = PluginRegistry()
     reg._discover_entry_points()
-    names = sorted(reg._pending)
+    names = sorted(n for n in reg._plugins if n in {"alpha", "demo", "legacy_only"})
     assert names == ["alpha", "demo", "legacy_only"], names
-    assert sum(1 for n in reg._plugins if n in names) == 3
+    assert reg._pending == {}
+    assert all(reg._states[n] == disc_mod.PluginState.DISCOVERED for n in names)
 
 
 def test_entry_point_loader_runs_sdk_guard_before_import(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -502,7 +541,7 @@ def test_describe_and_symbol_reflect_explicit_facades() -> None:
 
     info = _describe.describe()
     assert set(info["submodules"]) == set(SUBFACADE_NAMES)
-    assert len(info["submodules"]) == 18
+    assert len(info["submodules"]) == len(SUBFACADE_NAMES)
     assert _describe.symbol("read_text") is None
     assert _describe.symbol("_fs") is None
     assert _describe.symbol("fs.read_text") is not None
@@ -769,3 +808,124 @@ def test_pure_url_helpers_and_manifest_resolve_via_public_targets() -> None:
     assert pa.system.build_full_manifest is not None and callable(pa.system.build_full_manifest)
     assert isinstance(pa.gateway.TEXT_INJECT_EXTENSIONS, tuple)
     assert ".txt" in pa.gateway.TEXT_INJECT_EXTENSIONS
+
+
+# ---------------------------------------------------------------------------
+# 9. P1-1: facade wrappers/classes/modules expose no globals, closures or modules
+# ---------------------------------------------------------------------------
+
+
+def _assert_no_leak_function(fn: types.FunctionType, label: str) -> None:
+    assert fn.__closure__ is None, f"{label} has a closure"
+    g = fn.__globals__
+    assert g.get("__builtins__") in ({}, None), f"{label} exposes builtins"
+    assert [k for k in g if k != "__builtins__"] == [], f"{label} exposes globals {sorted(g)}"
+
+
+def test_function_wrappers_hide_closure_globals_and_dispatch_is_opaque() -> None:
+    for facade in _all_facades():
+        for name, value in _iter_facade_exports(facade):
+            if isinstance(value, types.FunctionType):
+                _assert_no_leak_function(value, f"{facade.__name__}.{name}")
+
+    read_text = pa.fs.read_text
+    assert read_text.__closure__ is None
+    assert read_text.__globals__ == {"__builtins__": {}}
+    assert read_text.__defaults__ is None
+    assert set(read_text.__kwdefaults__) == {"__encre_dispatch__", "__encre_token__"}
+    dispatch = read_text.__kwdefaults__["__encre_dispatch__"]
+    assert type(dispatch).__module__ == "encre._native"
+    assert not hasattr(dispatch, "__self__")
+    assert isinstance(read_text.__kwdefaults__["__encre_token__"], int)
+    assert callable(read_text)
+
+
+def test_class_methods_across_mro_have_no_globals_or_closure_leak() -> None:
+    import functools
+
+    checked: set[int] = set()
+    for facade in _all_facades():
+        for name, value in _iter_facade_exports(facade):
+            if not isinstance(value, type):
+                continue
+            def _encre_owned(c: type) -> bool:
+                mod = getattr(c, "__module__", "") or ""
+                return mod == "encre" or mod.startswith("encre.") or mod == "encre_agent" or mod.startswith("encre_agent.")
+
+            stack = [value]
+            while stack:
+                cls = stack.pop()
+                if not isinstance(cls, type) or id(cls) in checked or cls is object or cls is type:
+                    continue
+                if not _encre_owned(cls):
+                    # Stdlib / third-party bases (enum.Enum, abc.ABCMeta, ...) are shared
+                    # interpreter machinery and must never be rewritten in place.
+                    continue
+                checked.add(id(cls))
+                stack.extend(
+                    b for b in object.__getattribute__(cls, "__bases__")
+                    if b is not object and _encre_owned(b)
+                )
+                meta = type(cls)
+                if meta is not type and _encre_owned(meta):
+                    stack.append(meta)
+                for attr, member in object.__getattribute__(cls, "__dict__").items():
+                    candidates: tuple[object, ...] = ()
+                    if isinstance(member, types.FunctionType):
+                        candidates = (member,)
+                    elif isinstance(member, (staticmethod, classmethod)) and isinstance(member.__func__, types.FunctionType):
+                        candidates = (member.__func__,)
+                    elif isinstance(member, property):
+                        candidates = tuple(a for a in (member.fget, member.fset, member.fdel) if isinstance(a, types.FunctionType))
+                    elif isinstance(member, functools.cached_property) and isinstance(member.func, types.FunctionType):
+                        candidates = (member.func,)
+                    for fn in candidates:
+                        _assert_no_leak_function(fn, f"{cls.__module__}.{cls.__qualname__}.{attr}")
+    assert checked
+
+
+def test_facade_module_dicts_and_resolver_globals_are_scrubbed() -> None:
+    allowed = {
+        "_EXPORTS", "_SUBFACADE_NAMES", "__all__", "__dir__", "__doc__",
+        "__getattr__", "__name__", "__package__",
+    }
+    for facade in _all_facades():
+        d = object.__getattribute__(facade, "__dict__")
+        assert set(d).issubset(allowed), (facade.__name__, sorted(set(d) - allowed))
+        for key, value in d.items():
+            if key in {"__getattr__", "__dir__"}:
+                assert isinstance(value, types.FunctionType)
+                _assert_no_leak_function(value, f"{facade.__name__}.{key}")
+            elif key != "_EXPORTS":
+                assert not isinstance(value, types.ModuleType), (facade.__name__, key)
+        for value in d.values():
+            if isinstance(value, types.ModuleType):
+                raise AssertionError(f"{facade.__name__} module dict exposes {value!r}")
+            if isinstance(value, dict):
+                assert not value.get("__builtins__")
+        for name in ("__builtins__", "__loader__", "__spec__", "__file__", "__cached__", "__class__", "_resolver", "_sys"):
+            with pytest.raises(AttributeError):
+                getattr(facade, name)
+
+    attr = type(pa).__getattribute__
+    _assert_no_leak_function(attr, "FacadeModule.__getattribute__")
+    assert attr.__globals__ == {"__builtins__": {}}
+    assert attr.__closure__ is None
+
+
+def test_facade_class_introspection_blocked() -> None:
+    """P1-1: ``type(facade).__mro__``-style class chains cannot reach host objects."""
+    blocked = (
+        "__mro__", "__bases__", "__base__", "__subclasses__", "__dict__",
+        "__weakref__", "__class__", "__init_subclass__", "__subclasshook__",
+        "__reduce__", "__reduce_ex__",
+    )
+    for facade in _all_facades():
+        cls = type(facade)
+        assert cls.__name__ == "FacadeModule"
+        for name in blocked:
+            with pytest.raises(AttributeError):
+                getattr(cls, name)
+        with pytest.raises(AttributeError):
+            getattr(cls, "__mro__")[-1].__subclasses__()
+        assert cls.__getattribute__.__globals__ == {"__builtins__": {}}

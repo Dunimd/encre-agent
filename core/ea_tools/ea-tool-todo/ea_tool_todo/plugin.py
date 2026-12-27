@@ -106,7 +106,7 @@ class _TodoPlugin(EncrePlugin):
         provides_tools=['todo'],
         provides_skills=["tool-todo"],
         activation_events=[],
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
     )
 
     def get_tools(self) -> list:

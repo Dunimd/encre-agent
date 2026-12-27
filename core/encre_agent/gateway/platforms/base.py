@@ -385,15 +385,17 @@ class SendResult:
 #: runtime by an adapter wanting a new category.  Adding a member is a
 #: consumer-visible change: anything branching on :attr:`SendResult.error_kind`
 #: must handle the new value.
-SEND_ERROR_KINDS = frozenset({
-    "too_long",
-    "bad_format",
-    "forbidden",
-    "not_found",
-    "rate_limited",
-    "transient",
-    "unknown",
-})
+SEND_ERROR_KINDS = frozenset(
+    {
+        "too_long",
+        "bad_format",
+        "forbidden",
+        "not_found",
+        "rate_limited",
+        "transient",
+        "unknown",
+    }
+)
 
 
 def classify_send_error(exc: BaseException | None = None, error_text: str = "") -> str:
@@ -476,22 +478,64 @@ class ProcessingOutcome(enum.Enum):
 #: listed here is treated as something the agent should reference in text
 #: rather than upload, which keeps arbitrary binaries out of a chat.
 _MEDIA_DELIVERY_EXTS: Tuple[str, ...] = (
-    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff", ".svg",
-    ".mp4", ".mov", ".avi", ".mkv", ".webm",
-    ".mp3", ".wav", ".ogg", ".opus", ".m4a", ".flac",
-    ".pdf", ".docx", ".doc", ".odt", ".rtf", ".txt", ".md", ".epub",
-    ".xlsx", ".xls", ".ods", ".csv", ".tsv", ".json", ".xml", ".yaml", ".yml",
-    ".pptx", ".ppt", ".odp", ".key",
-    ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".apk", ".ipa",
-    ".html", ".htm",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".bmp",
+    ".tiff",
+    ".svg",
+    ".mp4",
+    ".mov",
+    ".avi",
+    ".mkv",
+    ".webm",
+    ".mp3",
+    ".wav",
+    ".ogg",
+    ".opus",
+    ".m4a",
+    ".flac",
+    ".pdf",
+    ".docx",
+    ".doc",
+    ".odt",
+    ".rtf",
+    ".txt",
+    ".md",
+    ".epub",
+    ".xlsx",
+    ".xls",
+    ".ods",
+    ".csv",
+    ".tsv",
+    ".json",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".pptx",
+    ".ppt",
+    ".odp",
+    ".key",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".tgz",
+    ".bz2",
+    ".xz",
+    ".7z",
+    ".rar",
+    ".apk",
+    ".ipa",
+    ".html",
+    ".htm",
 )
 
 # Longest extension first.  A greedy alternation must try ".jpeg" before
 # ".jp" or a shorter sibling, or the match stops early and the path is
 # mis-classified as having no deliverable extension.
-_MEDIA_EXT_ALTERNATION = "|".join(
-    sorted((e.lstrip(".") for e in _MEDIA_DELIVERY_EXTS), key=len, reverse=True)
-)
+_MEDIA_EXT_ALTERNATION = "|".join(sorted((e.lstrip(".") for e in _MEDIA_DELIVERY_EXTS), key=len, reverse=True))
 
 # Matches a MEDIA: tag followed by a path that has a deliverable extension.
 # The path group accepts backtick, double-quoted, single-quoted, and bare
@@ -500,10 +544,10 @@ _MEDIA_EXT_ALTERNATION = "|".join(
 # working directory.  The trailing lookahead stops the match before
 # punctuation belonging to the surrounding sentence rather than the path.
 MEDIA_TAG_CLEANUP_RE = _re.compile(
-    r'''[`"']?MEDIA:\s*'''
-    r'''(?P<path>`[^`\n]+`|"[^"\n]+"|'[^'\n]+'|'''
-    r'''(?:~/|/|[A-Za-z]:[/\\])\S+(?:[^\S\n]+\S+)*?\.(?:''' + _MEDIA_EXT_ALTERNATION + r'''))'''
-    r'''(?=[\s`"',;:)\]}]|$)[`"']?''',
+    r"""[`"']?MEDIA:\s*"""
+    r"""(?P<path>`[^`\n]+`|"[^"\n]+"|'[^'\n]+'|"""
+    r"""(?:~/|/|[A-Za-z]:[/\\])\S+(?:[^\S\n]+\S+)*?\.(?:""" + _MEDIA_EXT_ALTERNATION + r"""))"""
+    r"""(?=[\s`"',;:)\]}]|$)[`"']?""",
     _re.IGNORECASE,
 )
 
@@ -513,10 +557,10 @@ MEDIA_TAG_CLEANUP_RE = _re.compile(
 # :func:`validate_media_delivery_path` proves they exist, which keeps this
 # broad pattern from becoming a file exfiltration shortcut.
 MEDIA_EXTENSIONLESS_TAG_RE = _re.compile(
-    r'''[`"']?MEDIA:\s*'''
-    r'''(?P<path>`[^`\n]+`|"[^"\n]+"|'[^'\n]+'|'''
-    r'''(?:~/|/|[A-Za-z]:[/\\])[^\s\n`"']+)'''
-    r'''[`"']?\s*''',
+    r"""[`"']?MEDIA:\s*"""
+    r"""(?P<path>`[^`\n]+`|"[^"\n]+"|'[^'\n]+'|"""
+    r"""(?:~/|/|[A-Za-z]:[/\\])[^\s\n`"']+)"""
+    r"""[`"']?\s*""",
     _re.IGNORECASE,
 )
 
@@ -609,24 +653,24 @@ def _mask_protected_spans(content: str) -> str:
     """
     chars = list(content)
     spans: list = []
-    for m in _re.finditer(r'```[^\n]*\n.*?```', content, _re.DOTALL):
+    for m in _re.finditer(r"```[^\n]*\n.*?```", content, _re.DOTALL):
         spans.append((m.start(), m.end()))
-    for m in _re.finditer(r'`[^`\n]+`', content):
+    for m in _re.finditer(r"`[^`\n]+`", content):
         start = m.start()
-        prefix = content[max(0, start - 20):start]
-        if _re.search(r'MEDIA:\s*$', prefix):
+        prefix = content[max(0, start - 20) : start]
+        if _re.search(r"MEDIA:\s*$", prefix):
             # The path is legitimately quoted in a MEDIA: tag, e.g.
             # MEDIA: `C:\tmp\report.pdf`.  Masking it would hide a real
             # attachment, so this span stays exempt.
             continue
         spans.append((start, m.end()))
-    for m in _re.finditer(r'^>.*$', content, _re.MULTILINE):
+    for m in _re.finditer(r"^>.*$", content, _re.MULTILINE):
         spans.append((m.start(), m.end()))
     for start, end in spans:
         for i in range(start, end):
-            if chars[i] != '\n':
-                chars[i] = ' '
-    return ''.join(chars)
+            if chars[i] != "\n":
+                chars[i] = " "
+    return "".join(chars)
 
 
 def _mask_json_string_media(content: str) -> str:
@@ -660,11 +704,11 @@ def _mask_json_string_media(content: str) -> str:
     chars = list(content)
     for m in _re.finditer(r'(?<=[:,{\[])\s*"((?:[^"\\\n]|\\.)*)"', content):
         seg = m.group(1)
-        if _re.search(r'MEDIA:\s*(?:~/|/|[A-Za-z]:[/\\])', seg):
+        if _re.search(r"MEDIA:\s*(?:~/|/|[A-Za-z]:[/\\])", seg):
             for i in range(m.start(1), m.end(1)):
-                if chars[i] != '\n':
-                    chars[i] = ' '
-    return ''.join(chars)
+                if chars[i] != "\n":
+                    chars[i] = " "
+    return "".join(chars)
 
 
 def validate_media_delivery_path(path: str) -> str | None:
@@ -742,7 +786,7 @@ def validate_media_delivery_path(path: str) -> str | None:
                 return None
         home = os.path.expanduser("~")
         if resolved_str.startswith(home):
-            rel = resolved_str[len(home):].strip("/\\")
+            rel = resolved_str[len(home) :].strip("/\\")
             for sub in _DENIED_HOME_SUBDIRS:
                 if rel == sub or rel.startswith(sub + "/") or rel.startswith(sub + "\\"):
                     return None
@@ -817,6 +861,7 @@ def is_network_accessible(host: str) -> bool:
         not accessible.
     """
     import ipaddress
+
     try:
         addr = ipaddress.ip_address(host)
         if addr.is_loopback:
@@ -828,6 +873,7 @@ def is_network_accessible(host: str) -> bool:
         pass
     try:
         import socket
+
         results = socket.getaddrinfo(host, 80, socket.AF_INET)
         for _, _, _, _, (ip, _) in results:
             if not is_network_accessible(ip):
@@ -847,38 +893,90 @@ def is_network_accessible(host: str) -> bool:
 #: MIME type.  Container sniffing is unreliable across vendors, so the
 #: extension decides.
 SUPPORTED_VIDEO_TYPES: tuple[str, ...] = (
-    ".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v", ".flv", ".wmv",
-    ".3gp", ".ogv", ".ts", ".mts", ".m2ts", ".divx", ".asf", ".rm",
-    ".rmvb", ".vob", ".mpg", ".mpeg", ".f4v", ".h264", ".h265", ".hevc",
+    ".mp4",
+    ".avi",
+    ".mov",
+    ".mkv",
+    ".webm",
+    ".m4v",
+    ".flv",
+    ".wmv",
+    ".3gp",
+    ".ogv",
+    ".ts",
+    ".mts",
+    ".m2ts",
+    ".divx",
+    ".asf",
+    ".rm",
+    ".rmvb",
+    ".vob",
+    ".mpg",
+    ".mpeg",
+    ".f4v",
+    ".h264",
+    ".h265",
+    ".hevc",
 )
 
 
 #: Extensions treated as documents, uploaded as attachments the user opens
 #: rather than views inline.
 SUPPORTED_DOCUMENT_TYPES: tuple[str, ...] = (
-    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt",
-    ".csv", ".json", ".xml", ".yaml", ".yml", ".md", ".rst", ".log",
-    ".py", ".js", ".ts", ".html", ".css", ".sh", ".bat", ".ps1",
-    ".zip", ".tar", ".gz", ".7z", ".rar",
+    ".pdf",
+    ".doc",
+    ".docx",
+    ".xls",
+    ".xlsx",
+    ".ppt",
+    ".pptx",
+    ".txt",
+    ".csv",
+    ".json",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".md",
+    ".rst",
+    ".log",
+    ".py",
+    ".js",
+    ".ts",
+    ".html",
+    ".css",
+    ".sh",
+    ".bat",
+    ".ps1",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".7z",
+    ".rar",
 )
 
 
 #: Image extensions that are also acceptable as document uploads on
 #: platforms where an image attachment needs an explicit opt-in.
 SUPPORTED_IMAGE_DOCUMENT_TYPES: tuple[str, ...] = (
-    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg", ".ico",
-    ".tiff", ".tif", ".heic", ".heif", ".avif",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".bmp",
+    ".webp",
+    ".svg",
+    ".ico",
+    ".tiff",
+    ".tif",
+    ".heic",
+    ".heif",
+    ".avif",
 )
 
 
 #: Extensions whose contents are inlined into the agent's context as text
 #: rather than uploaded as a file.  Keeping this list narrow prevents a
 #: large binary from being read as a string and blown up into tokens.
-_TEXT_INJECT_EXTENSIONS: tuple[str, ...] = (
-    ".txt", ".md", ".rst", ".json", ".xml", ".yaml", ".yml", ".csv",
-    ".log", ".py", ".js", ".ts", ".html", ".css", ".sh", ".bat",
-    ".ini", ".cfg", ".conf", ".toml",
-)
 
 
 # -- Proxy resolution -----------------------------------------------------------
@@ -921,6 +1019,7 @@ def resolve_proxy_url(platform_env_var: str = "", *, target_hosts: list[str] | N
         same tunnel.
     """
     import os
+
     candidates = []
     if platform_env_var:
         candidates.append(platform_env_var)
@@ -955,6 +1054,7 @@ def cache_image_from_bytes(data: bytes, ext: str = ".png") -> str:
         as a ``MEDIA:`` reference.
     """
     from encre_agent.gateway.platforms.helpers import cache_media_from_bytes
+
     return cache_media_from_bytes(data, ext, prefix="image")
 
 
@@ -969,6 +1069,7 @@ def cache_audio_from_bytes(data: bytes, ext: str = ".ogg") -> str:
         Path to the cached file.
     """
     from encre_agent.gateway.platforms.helpers import cache_media_from_bytes
+
     return cache_media_from_bytes(data, ext, prefix="audio")
 
 
@@ -983,6 +1084,7 @@ def cache_video_from_bytes(data: bytes, ext: str = ".mp4") -> str:
         Path to the cached file.
     """
     from encre_agent.gateway.platforms.helpers import cache_media_from_bytes
+
     return cache_media_from_bytes(data, ext, prefix="video")
 
 
@@ -1001,8 +1103,10 @@ def cache_document_from_bytes(data: bytes, filename: str = "document.bin") -> st
         filename has no extension.
     """
     import os
+
     ext = os.path.splitext(filename)[1] or ".bin"
     from encre_agent.gateway.platforms.helpers import cache_media_from_bytes
+
     return cache_media_from_bytes(data, ext, prefix="doc")
 
 
@@ -1020,8 +1124,10 @@ def cache_media_bytes(data: bytes, *, filename: str = "", mime_type: str = "", d
         Path to the cached file.
     """
     import os
+
     ext = os.path.splitext(filename)[1] or ""
     from encre_agent.gateway.platforms.helpers import cache_media_from_bytes
+
     return cache_media_from_bytes(data, ext, prefix=default_kind)
 
 
@@ -1037,6 +1143,7 @@ def get_image_cache_dir() -> str:
         Absolute path to the image cache directory, created when missing.
     """
     from encre_agent.gateway.platforms.helpers import media_cache_dir
+
     return str(media_cache_dir("image"))
 
 
@@ -1047,6 +1154,7 @@ def get_audio_cache_dir() -> str:
         Absolute path to the audio cache directory, created when missing.
     """
     from encre_agent.gateway.platforms.helpers import media_cache_dir
+
     return str(media_cache_dir("audio"))
 
 
@@ -1057,6 +1165,7 @@ def get_video_cache_dir() -> str:
         Absolute path to the video cache directory, created when missing.
     """
     from encre_agent.gateway.platforms.helpers import media_cache_dir
+
     return str(media_cache_dir("video"))
 
 
@@ -1067,6 +1176,7 @@ def get_document_cache_dir() -> str:
         Absolute path to the document cache directory, created when missing.
     """
     from encre_agent.gateway.platforms.helpers import media_cache_dir
+
     return str(media_cache_dir("document"))
 
 
@@ -1137,6 +1247,7 @@ def cache_image_from_url(url: str, ext: str = ".png") -> str | None:
         Path to the cached file, or ``None`` when the download fails.
     """
     from encre_agent.gateway.platforms.helpers import cache_media_from_url
+
     return cache_media_from_url(url, ext)
 
 
@@ -1151,63 +1262,22 @@ def cache_audio_from_url(url: str, ext: str = ".ogg") -> str | None:
         Path to the cached file, or ``None`` when the download fails.
     """
     from encre_agent.gateway.platforms.helpers import cache_media_from_url
+
     return cache_media_from_url(url, ext)
 
 
 def _prefix_within_utf16_limit(text: str, limit: int) -> str:
-    """Return the longest prefix of *text* within a UTF-16 code unit budget.
+    """Delegate to the single harness UTF-16 prefix helper."""
+    from encre.pluginapi.gateway import prefix_within_utf16_limit
 
-    Used to clip outbound messages to a vendor's limit expressed in code
-    units without producing an over-long payload.  Character-level slicing
-    would be wrong here: a 32-bit character encodes to two code units, so
-    a naive cut could land between the two halves of one character and
-    yield an unencodable string.
-
-    Args:
-        text: Text to clip.
-        limit: Maximum number of UTF-16 code units allowed.
-
-    Returns:
-        ``""`` when *limit* is not positive, the input unchanged when it
-        already fits, or the longest code-unit-safe prefix.
-
-    Note:
-        A binary search is used instead of encoding per character because
-        the predicate is monotonic in the prefix length: every shorter
-        prefix is at most as wide as a longer one.  That keeps the search
-        logarithmic in the character count rather than quadratic.
-    """
-    if limit <= 0:
-        return ""
-    encoded = text.encode("utf-16-le")
-    if len(encoded) // 2 <= limit:
-        return text
-    # Binary search for the truncation point.
-    lo, hi = 0, len(text)
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        if len(text[:mid].encode("utf-16-le")) // 2 <= limit:
-            lo = mid
-        else:
-            hi = mid - 1
-    return text[:lo]
+    return prefix_within_utf16_limit(text, limit)
 
 
 def utf16_len(text: str) -> int:
-    """Count UTF-16 code units (Telegram's length unit).
+    """Delegate to the single harness UTF-16 length helper."""
+    from encre.pluginapi.gateway import utf16_len as _canonical
 
-    Some vendors meter message size in code units rather than characters.
-    Using this instead of :func:`len` keeps those platforms from rejecting
-    a payload that looks short in Python or truncating one that would have
-    fit.
-
-    Args:
-        text: String to measure.
-
-    Returns:
-        Number of UTF-16 code units.
-    """
-    return len(text.encode("utf-16-le")) // 2
+    return _canonical(text)
 
 
 def validate_inbound_media_size(size_bytes: int, max_bytes: int = 128 * 1024 * 1024) -> bool:
@@ -1245,6 +1315,7 @@ def env_int(name: str, default: int) -> int:
         file cannot crash gateway startup.
     """
     import os
+
     try:
         return int(os.environ.get(name, default))
     except (TypeError, ValueError):
@@ -1265,6 +1336,7 @@ def env_float(name: str, default: float) -> float:
         Nothing; malformed values fall back silently.
     """
     import os
+
     try:
         return float(os.environ.get(name, default))
     except (TypeError, ValueError):
@@ -1288,6 +1360,7 @@ def env_bool(name: str, default: bool) -> bool:
         something else.
     """
     import os
+
     val = os.environ.get(name)
     if val is None:
         return default
@@ -1506,6 +1579,9 @@ class BasePlatformAdapter(ABC):
         self._active_sessions: dict[str, asyncio.Event] = {}
         self._pending_messages: dict[str, list[MessageEvent]] = {}
         self._background_tasks: set[asyncio.Task[Any]] = set()
+        # Most recent authorized inbound chat, used as the bare-target push
+        # destination for connectors without an explicit home channel.
+        self._default_push_chat_id: str | None = None
         # -- Properties --
         # Read-only views over state set by the lifecycle methods.
 
@@ -1525,7 +1601,7 @@ class BasePlatformAdapter(ABC):
         """
         if self.platform is not None:
             return self.platform.value
-        return getattr(self, '_name', 'unknown')
+        return getattr(self, "_name", "unknown")
 
     @property
     def running(self) -> bool:
@@ -1539,6 +1615,16 @@ class BasePlatformAdapter(ABC):
             disconnect or a fatal error clears it.
         """
         return self._running
+
+    @property
+    def default_push_chat_id(self) -> str | None:
+        """Most recent authorized inbound chat id for bare-target pushes.
+
+        Populated by :meth:`handle_message` after authorization succeeds, so a
+        request that omits an explicit chat id can still notify the connector's
+        active chat without reaching into adapter-specific internals.
+        """
+        return self._default_push_chat_id
 
     @property
     def has_fatal_error(self) -> bool:
@@ -1668,10 +1754,7 @@ class BasePlatformAdapter(ABC):
         # Third pass: add page indicators.
         total = len(final)
         if total > 1:
-            final = [
-                f"{c} ({i + 1}/{total})" if i > 0 else c
-                for i, c in enumerate(final)
-            ]
+            final = [f"{c} ({i + 1}/{total})" if i > 0 else c for i, c in enumerate(final)]
 
         return final
 
@@ -1763,7 +1846,7 @@ class BasePlatformAdapter(ABC):
                 for start, end in sorted(spans, reverse=True):
                     del chars[start:end]
                 cleaned = "".join(chars)
-                cleaned = _re.sub(r'\n{3,}', '\n\n', cleaned).strip()
+                cleaned = _re.sub(r"\n{3,}", "\n\n", cleaned).strip()
         return media, cleaned
 
     @staticmethod
@@ -1853,12 +1936,14 @@ class BasePlatformAdapter(ABC):
         """
         images = []
         cleaned = content
-        md_pattern = r'!\[([^\]]*)\]\((https?://[^\s\)]+)\)'
+        md_pattern = r"!\[([^\]]*)\]\((https?://[^\s\)]+)\)"
         for match in _re.finditer(md_pattern, content):
             alt_text = match.group(1)
             url = match.group(2)
-            if any(url.lower().endswith(ext) or ext in url.lower() for ext in
-                   ['.png', '.jpg', '.jpeg', '.gif', '.webp', 'fal.media', 'fal-cdn', 'replicate.delivery']):
+            if any(
+                url.lower().endswith(ext) or ext in url.lower()
+                for ext in [".png", ".jpg", ".jpeg", ".gif", ".webp", "fal.media", "fal-cdn", "replicate.delivery"]
+            ):
                 images.append((url, alt_text))
         html_pattern = r'<img\s+src=["\']?(https?://[^\s"\'<>]+)["\']?\s*/?>\s*(?:</img>)?'
         for match in _re.finditer(html_pattern, content):
@@ -1881,11 +1966,11 @@ class BasePlatformAdapter(ABC):
                     match text to leave it in place.
                 """
                 url = m.group(2) if m.lastindex and m.lastindex >= 2 else m.group(1)
-                return '' if url in extracted_urls else m.group(0)
+                return "" if url in extracted_urls else m.group(0)
 
             cleaned = _re.sub(md_pattern, _remove_if_extracted, cleaned)
             cleaned = _re.sub(html_pattern, _remove_if_extracted, cleaned)
-            cleaned = _re.sub(r'\n{3,}', '\n\n', cleaned).strip()
+            cleaned = _re.sub(r"\n{3,}", "\n\n", cleaned).strip()
         return images, cleaned
 
     @staticmethod
@@ -1913,15 +1998,15 @@ class BasePlatformAdapter(ABC):
             deduplicated on their expanded form so repeated mentions of
             the same file produce one attachment.
         """
-        ext_part = '|'.join(e.lstrip('.') for e in _MEDIA_DELIVERY_EXTS)
+        ext_part = "|".join(e.lstrip(".") for e in _MEDIA_DELIVERY_EXTS)
         path_re = _re.compile(
-            r'(?<![/:\w.])(?:~/|/|[A-Za-z]:[/\\])(?:[\w.\-]+[/\\])*[\w.\-]+\.(?:' + ext_part + r')\b',
+            r"(?<![/:\w.])(?:~/|/|[A-Za-z]:[/\\])(?:[\w.\-]+[/\\])*[\w.\-]+\.(?:" + ext_part + r")\b",
             _re.IGNORECASE,
         )
         code_spans = []
-        for m in _re.finditer(r'```[^\n]*\n.*?```', content, _re.DOTALL):
+        for m in _re.finditer(r"```[^\n]*\n.*?```", content, _re.DOTALL):
             code_spans.append((m.start(), m.end()))
-        for m in _re.finditer(r'`[^`\\n]+`', content):
+        for m in _re.finditer(r"`[^`\\n]+`", content):
             code_spans.append((m.start(), m.end()))
 
         def _in_code(pos: int) -> bool:
@@ -1957,8 +2042,8 @@ class BasePlatformAdapter(ABC):
             # Remove each raw spelling so the visible text no longer shows
             # a path the vendor already delivered as a file.
             for raw, _exp in unique:
-                cleaned = cleaned.replace(raw, '')
-            cleaned = _re.sub(r'\n{3,}', '\n\n', cleaned).strip()
+                cleaned = cleaned.replace(raw, "")
+            cleaned = _re.sub(r"\n{3,}", "\n\n", cleaned).strip()
         return paths, cleaned
 
     # -- Lifecycle --
@@ -2108,9 +2193,7 @@ class BasePlatformAdapter(ABC):
         """
         pass
 
-    async def send_image(
-        self, chat_id: str, image_url: str, caption: str = ""
-    ) -> SendResult:
+    async def send_image(self, chat_id: str, image_url: str, caption: str = "") -> SendResult:
         """Send an image.
 
         The default degrades to sending the caption and URL as text,
@@ -2128,9 +2211,7 @@ class BasePlatformAdapter(ABC):
         text = f"{caption}\n{image_url}" if caption else image_url
         return await self.send(chat_id, text)
 
-    async def send_document(
-        self, chat_id: str, file_path: str, caption: str = ""
-    ) -> SendResult:
+    async def send_document(self, chat_id: str, file_path: str, caption: str = "") -> SendResult:
         """Send a file or document.
 
         Args:
@@ -2160,9 +2241,32 @@ class BasePlatformAdapter(ABC):
         """
         return await self.send_document(chat_id, file_path, caption="[voice]")
 
-    async def edit_message(
-        self, chat_id: str, message_id: str, content: str
+    def supports_message_editing_for(self, chat_id: str) -> bool:
+        """Whether outbound streaming edits are supported for ``chat_id``.
+
+        Adapters whose streaming support depends on the chat type (QQ only
+        streams C2C chats) override this; the default follows the
+        ``SUPPORTS_MESSAGE_EDITING`` capability flag.
+        """
+        return bool(getattr(self, "SUPPORTS_MESSAGE_EDITING", True))
+
+    async def send_stream_start(
+        self,
+        chat_id: str,
+        content: str,
+        reply_to: Optional[str] = None,
+        metadata: Optional[dict[str, Any]] = None,
     ) -> SendResult:
+        """Send the first frame of a streaming reply.
+
+        Adapters with a native streaming endpoint (WeCom ``msgtype=stream``,
+        QQ C2C ``stream_messages``) override this to open a platform stream
+        and return its id, which subsequent ``edit_message`` calls address.
+        The default delegates to :meth:`send`, preserving existing behaviour.
+        """
+        return await self.send(chat_id, content, reply_to=reply_to, metadata=metadata)
+
+    async def edit_message(self, chat_id: str, message_id: str, content: str, *, finalize: bool = False) -> SendResult:
         """Edit an existing message.
 
         Args:
@@ -2203,9 +2307,7 @@ class BasePlatformAdapter(ABC):
         """
         self._message_handler = handler
 
-    def set_fatal_error_handler(
-        self, handler: Callable[["BasePlatformAdapter"], Awaitable[None] | None]
-    ) -> None:
+    def set_fatal_error_handler(self, handler: Callable[["BasePlatformAdapter"], Awaitable[None] | None]) -> None:
         """Register the callback invoked when a fatal error occurs.
 
         Fired asynchronously from :meth:`_set_fatal_error` via a spawned
@@ -2346,8 +2448,7 @@ class BasePlatformAdapter(ABC):
                 result = self._authz.is_authorized(source, self.name)
                 if not result.authorized:
                     chat_id = source.chat_id
-                    logger.info("[%s] Unauthorized message from %s/%s: %s",
-                               self.name, source.platform, source.user_id, result.reason)
+                    logger.info("[%s] Unauthorized message from %s/%s: %s", self.name, source.platform, source.user_id, result.reason)
                     await self.send(chat_id, "⛔ Not authorized. Use /pair <code> to pair.")
                     return
             elif source:
@@ -2355,21 +2456,23 @@ class BasePlatformAdapter(ABC):
                 # user policy, so it is logged and allowed through.  Some
                 # vendors identify only the chat, and rejecting such
                 # sources would make the adapter unusable.
-                logger.warning("[%s] Message from %s has no user_id, skipping auth check",
-                              self.name, source.chat_id)
+                logger.warning("[%s] Message from %s has no user_id, skipping auth check", self.name, source.chat_id)
+
+        if event.source and event.source.chat_id:
+            self._default_push_chat_id = str(event.source.chat_id)
 
         if self._message_handler is None:
-            logger.error("[%s] No message handler registered, dropping message from %s",
-                        self.name, event.source.chat_id if event.source else "unknown")
+            logger.error(
+                "[%s] No message handler registered, dropping message from %s",
+                self.name,
+                event.source.chat_id if event.source else "unknown",
+            )
             # Surface the misconfiguration to the user, but never let the
             # notification attempt itself raise: the message is dropped
             # either way.
             if event.source and event.source.chat_id:
                 try:
-                    await self.send(
-                        event.source.chat_id,
-                        "⚠️ Gateway error: Message handler not registered. Please contact administrator."
-                    )
+                    await self.send(event.source.chat_id, "⚠️ Gateway error: Message handler not registered. Please contact administrator.")
                 except Exception as send_err:
                     logger.warning("[%s] Failed to send handler error notice: %s", self.name, send_err)
             return
@@ -2434,6 +2537,7 @@ class BasePlatformAdapter(ABC):
         session_key = None
         if event.source:
             from encre_agent.gateway.session import build_session_key
+
             session_key = build_session_key(event.source)
 
         if session_key and session_key in self._active_sessions:
@@ -2673,9 +2777,7 @@ class BasePlatformAdapter(ABC):
             return
         logger.info("[%s] Disconnected", self.name)
 
-    def _set_fatal_error(
-        self, code: str, message: str, *, retryable: bool = True
-    ) -> None:
+    def _set_fatal_error(self, code: str, message: str, *, retryable: bool = True) -> None:
         """Record an unrecoverable error and stop the adapter.
 
         Subclasses call this instead of raising when a vendor failure
@@ -2807,7 +2909,7 @@ class BasePlatformAdapter(ABC):
     # -- Background task management --
     # asyncio tasks tracked for the adapter lifetime.
 
-    def _spawn_task(self, coro, *, name: str | None = None) -> asyncio.Task:
+    def _spawn_task(self, coro, *, name: str | None = None) -> asyncio.Task | None:
         """Spawn a background task tracked by this adapter.
 
         Every task an adapter creates goes through this helper.  The
@@ -2822,15 +2924,22 @@ class BasePlatformAdapter(ABC):
                 descriptively.
 
         Returns:
-            The created task.  Callers that need the result should await
-            it directly; the done callback only logs failures.
+            The created task, or ``None`` when no event loop is running
+            (synchronous callers/tests); the coroutine is closed in that
+            case so it does not leak a never-awaited warning.  Callers
+            that need the result should await it directly; the done
+            callback only logs failures.
 
         Note:
             Cancellation is not treated as a failure, because disconnect
             cancels every task and logging those would add noise to every
             restart.
         """
-        task = asyncio.create_task(coro, name=name)
+        try:
+            task = asyncio.create_task(coro, name=name)
+        except RuntimeError:
+            coro.close()
+            return None
         self._background_tasks.add(task)
 
         def _log_exception(t: asyncio.Task) -> None:
@@ -2851,8 +2960,7 @@ class BasePlatformAdapter(ABC):
             if not t.cancelled():
                 exc = t.exception()
                 if exc:
-                    logger.error("[%s] Background task %s failed: %s %s",
-                                 self.name, t.get_name(), type(exc).__name__, exc)
+                    logger.error("[%s] Background task %s failed: %s %s", self.name, t.get_name(), type(exc).__name__, exc)
 
         task.add_done_callback(_log_exception)
         return task
@@ -2909,6 +3017,7 @@ def is_host_excluded_by_no_proxy(host: str) -> bool:
         shells do not normalize them.
     """
     import os
+
     no_proxy = os.environ.get("NO_PROXY", "") or os.environ.get("no_proxy", "")
     if not no_proxy:
         return False
@@ -2988,6 +3097,7 @@ def safe_url_for_log(url: str) -> str:
     """
     try:
         from urllib.parse import urlparse, urlunparse
+
         parsed = urlparse(url)
         if parsed.password:
             return urlunparse(parsed._replace(netloc=f"{parsed.username}:****@{parsed.hostname}"))
@@ -2999,23 +3109,7 @@ def safe_url_for_log(url: str) -> str:
 
 
 def _ssrf_redirect_guard(url: str) -> str:
-    """Validate a redirect target against server-side request forgery rules.
+    """Delegate to the single harness SSRF redirect guard."""
+    from encre.pluginapi.gateway import ssrf_redirect_guard
 
-    An adapter that follows redirects can be turned into a scanner against
-    the local network or cloud metadata endpoints by a vendor response or
-    by the agent itself.  Redirect targets are revalidated instead of
-    being trusted.
-
-    Args:
-        url: Candidate redirect target.
-
-    Returns:
-        The URL unchanged when it passes validation, or an empty string
-        when it must be rejected.  Callers treat an empty string as
-        "do not follow", which is why rejection is silent rather than
-        raised: aborting a redirect mid-request is a normal outcome.
-    """
-    from encre import EncreSSRFGuard
-    if EncreSSRFGuard().validate_url(url):
-        return url
-    return ""
+    return ssrf_redirect_guard(url)

@@ -44,6 +44,7 @@ class _ContentWatchPlugin(EncrePlugin):
         name="ea-tool-content-watch",
         display_name="Content Watch",
         icon="eye",
+        hidden=True,
         version="0.5.1",
         description="Subscribe to webpage diffs and RSS feeds; fire content_changed on real change.",
         author="Dunimd Team <dunimd@outlook.com>",

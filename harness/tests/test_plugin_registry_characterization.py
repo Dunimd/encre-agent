@@ -222,15 +222,19 @@ def test_snapshot_states_shape(registry: PluginRegistry, isolated_ledger: Path) 
     assert snapshot["enabled"] is True
 
 
-def test_set_plugin_enabled_persists_and_gates_activation(
+def test_set_plugin_enabled_deactivates_and_reactivates(
     registry: PluginRegistry, isolated_ledger: Path
 ) -> None:
     registry.register(FakePlugin(name="switchy", source=PluginSource.PROJECT))
     assert registry.is_plugin_disabled("switchy") is False
+    assert registry.activate("switchy") is True
 
-    # Disabling deactivates immediately and persists to the ledger.
+    # Disabling deactivates the runtime immediately and hides contributions.
     assert registry.set_plugin_enabled("switchy", False) is True
     assert registry.is_plugin_disabled("switchy") is True
+    assert registry.plugin_state("switchy") is PluginState.DISCOVERED
+    assert registry.get_all_tools() == []
+
     # The ledger is written through the store seam (the harness persists
     # nothing by default), so assert through the same seam.
     from encre.storage.io import read_json
@@ -239,15 +243,63 @@ def test_set_plugin_enabled_persists_and_gates_activation(
     assert isinstance(persisted, dict)
     assert persisted.get("plugins", {}).get("switchy", {}).get("enabled") is False
 
-    # A disabled plugin refuses activation (the ledger is authoritative).
+    # A disabled plugin refuses activation until it is enabled again.
     assert registry.activate("switchy") is False
     assert registry.plugin_state("switchy") is PluginState.DISCOVERED
 
-    # Enabling re-activates through the registry's own host.
+    # Enabling activates the plugin so its features really become available.
     assert registry.set_plugin_enabled("switchy", True) is True
     assert registry.is_plugin_disabled("switchy") is False
-    assert registry.activate("switchy") is True
     assert registry.plugin_state("switchy") is PluginState.ACTIVATED
+    assert [t.name for t in registry.get_all_tools()] == ["fake_tool"]
+
+
+def test_global_auto_activate_does_not_activate_disabled_plugins(
+    registry: PluginRegistry, isolated_ledger: Path
+) -> None:
+    registry.register(FakePlugin(name="off", source=PluginSource.PROJECT))
+    assert registry.activate("off") is True
+    assert registry.set_plugin_enabled("off", False) is True
+    # One global switch must never override a plugin's disabled state.
+    assert registry.set_plugin_system_auto_activate(False) is True
+    assert registry.set_plugin_system_auto_activate(True) is True
+    assert registry.plugin_state("off") is PluginState.DISCOVERED
+    assert registry.is_plugin_disabled("off") is True
+    # Enabling explicitly brings it back.
+    assert registry.set_plugin_enabled("off", True) is True
+    assert registry.plugin_state("off") is PluginState.ACTIVATED
+    assert registry.is_plugin_disabled("off") is False
+
+
+def test_global_auto_activate_switch_controls_all_plugins(
+    registry: PluginRegistry,
+) -> None:
+    registry.register(FakePlugin(name="lazy", source=PluginSource.PROJECT))
+    registry.register(FakePlugin(name="manual", source=PluginSource.PROJECT))
+    registry.register(FakePlugin(name="off", source=PluginSource.PROJECT))
+    assert registry.plugin_system_auto_activate() is True
+    assert registry.plugin_auto_activate_enabled("lazy") is True
+    assert registry.plugin_auto_activate_enabled("manual") is True
+
+    assert registry.activate("lazy") is True
+    assert registry.set_plugin_enabled("off", False) is True
+    assert registry.set_plugin_system_auto_activate(False) is True
+
+    # Global off switches every non-built-in plugin off the runtime while
+    # keeping each plugin's enabled flag untouched.
+    assert registry.plugin_system_auto_activate() is False
+    assert registry.plugin_auto_activate_enabled("lazy") is False
+    assert registry.plugin_state("lazy") is PluginState.DISCOVERED
+    assert registry.is_plugin_disabled("lazy") is False
+    assert registry.plugin_state("manual") is PluginState.DISCOVERED
+    assert registry.is_plugin_disabled("off") is True
+
+    # Global on restores automatic activation for enabled plugins only.
+    assert registry.set_plugin_system_auto_activate(True) is True
+    assert registry.plugin_auto_activate_enabled("lazy") is True
+    assert registry.plugin_state("lazy") is PluginState.ACTIVATED
+    assert registry.plugin_state("manual") is PluginState.ACTIVATED
+    assert registry.plugin_state("off") is PluginState.DISCOVERED
 
 
 def test_set_plugin_enabled_unknown_name_is_false(

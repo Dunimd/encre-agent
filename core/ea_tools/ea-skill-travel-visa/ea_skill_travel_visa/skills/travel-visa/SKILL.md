@@ -1,11 +1,10 @@
 ---
 name: travel-visa
 description: "Visa and entry requirements guidance - check visa policy, required documents, e-visa eligibility, passport validity."
-aliases:
 aliases: [visa, entry-requirements, passport]
+when_to_use: The user asks whether a visa is required, what documents are needed, or how to apply for a destination.
 argument_hint: "[visa question: passport country, destination, trip purpose]"
 user_invocable: true
-hidden: true
 ---
 
 ## Visa & Entry Requirements Guidance
@@ -47,8 +46,9 @@ You are helping the user understand visa/entry requirements: **{{args}}**
 5. **If visa-free / e-visa / VoA** -> state the conditions (max stay, purpose limits, port-of-entry restrictions) so the user knows the boundary.
 
 ### Rendering
-- `info` tool `display: base` -> a requirements card: passport + destination + verdict (visa-free / e-visa / visa required) + (if required) the application checklist (documents, fee, processing time, where to apply) + a "verify before travel" note.
+- `info` tool with `display: "base"` and a self-contained HTML `content` (inline CSS, no external scripts or fetches) -> a requirements card: passport + destination + verdict (visa-free / e-visa / visa required) + (if required) the application checklist (documents, fee, processing time, where to apply) + a "verify before travel" note. Pass a short `title` for the card heading.
 - For a simple visa-free case, a compact card stating the max stay + conditions.
+- If no web tool result is available, say so and ask for passport nationality/destination — never invent visa rules, fees, or processing times.
 
 ### Best Practices
 - Always state the passport nationality in your answer - the same destination has different rules per passport

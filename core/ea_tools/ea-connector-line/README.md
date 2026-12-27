@@ -16,8 +16,8 @@ Enable the Line connector in the gateway config and supply the channel access to
 
 ## Configuration
 
-Required environment variables: `LINE_CHANNEL_ACCESS_TOKEN`, `LINE_CHANNEL_SECRET`. Optional dependency group `all`: `aiohttp>=3.9`.
+Required environment variables: `LINE_CHANNEL_ACCESS_TOKEN`, `LINE_CHANNEL_SECRET`. Set `LINE_PUBLIC_URL` to a publicly reachable HTTPS base URL when sending media (LINE fetches media by URL).
 
 ## Requirements
 
-Bundled with Encre Agent; requires a LINE Messaging API channel. `aiohttp` is installed on demand.
+Bundled with Encre Agent; requires a LINE Messaging API channel. Requires `aiohttp>=3.9` (declared in `pyproject.toml` dependencies).

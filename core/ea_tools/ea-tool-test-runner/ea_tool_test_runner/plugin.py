@@ -113,7 +113,7 @@ class _TestRunnerPlugin(EncrePlugin):
         # Workspace detection reads manifests, the JUnit report is written to
         # disk, and the framework runner runs through a fixed program set:
         # ``python -m pytest``, ``npx``/``npm`` for jest, ``cargo test``.
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={

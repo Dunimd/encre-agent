@@ -51,6 +51,7 @@ exactly like directory-scanned plugins.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from encre.capabilities.fs import remove_tree
 from pathlib import Path
@@ -61,9 +62,15 @@ from encre_agent.server.protocol import (
     ClientMarketInstall,
     ClientPluginDisable,
     ClientPluginEnable,
+    ClientPluginAuthClear,
+    ClientPluginAuthGet,
+    ClientPluginAuthSave,
+    ClientPluginConfigure,
     ClientPluginInstall,
     ClientPluginInstallAgent,
-    ClientPluginInstallMCP,
+    ClientPluginInstallConnector,
+    ClientPluginSystemGetSettings,
+    ClientPluginSystemSetAutoActivate,
     ClientPluginUninstall,
 )
 
@@ -303,15 +310,11 @@ class PluginHandlers:
         try:
             from encre.plugins.packaging import install_uploaded_package
 
-            target, plugin_name, version, digest = await asyncio.to_thread(
-                install_uploaded_package, msg.data_b64, msg.filename or "")
+            target, plugin_name, version, digest = await asyncio.to_thread(install_uploaded_package, msg.data_b64, msg.filename or "")
             # A re-upload of the same plugin identity replaces the package on
             # disk; drop the stale registration first so discovery re-reads
             # the new package instead of skipping it as already registered.
-            if (
-                registry.get_manifest(plugin_name) is not None
-                or registry.get(plugin_name) is not None
-            ):
+            if registry.get_manifest(plugin_name) is not None or registry.get(plugin_name) is not None:
                 try:
                     registry.unregister(plugin_name)
                 except Exception:
@@ -320,15 +323,16 @@ class PluginHandlers:
             # Record the authoritative installed.json ledger entry: version
             # tracking plus the persisted enabled flag (survives restarts).
             registry.record_installed(
-                plugin_name, version,
-                source="user", pkg_dir=str(target),
+                plugin_name,
+                version,
+                source="user",
+                pkg_dir=str(target),
                 sha256=digest,
             )
             # The install click IS the user approval: confirm the PENDING
             # package now (the only point its code is imported); a failed
             # activation rolls the ledger entry back, same as market flow.
-            approved = registry.confirm_activation(
-                plugin_name, host=registry.default_host_dict())
+            approved = registry.confirm_activation(plugin_name, host=registry.default_host_dict())
             if not approved:
                 registry.record_uninstalled(plugin_name)
                 reason = registry.list_failed().get(plugin_name, "activation failed")
@@ -374,10 +378,7 @@ class PluginHandlers:
             if not name:
                 raise ValueError("missing plugin name")
             if registry.is_builtin(name):
-                raise ValueError(
-                    f"'{name}' is a built-in plugin: it cannot be replaced; "
-                    "update the harness instead"
-                )
+                raise ValueError(f"'{name}' is a built-in plugin: it cannot be replaced; update the harness instead")
             want_version = (msg.version or "").strip()
             if want_version:
                 # An explicit release picked from the version history:
@@ -404,8 +405,10 @@ class PluginHandlers:
                 if manifest is None:
                     raise ValueError(f"plugin '{name}' is not in the catalogue")
             registry.record_installed(
-                name, str(manifest.version or "0.0.0"),
-                source="market", pkg_dir=str(getattr(manifest, "pkg_dir", "") or ""),
+                name,
+                str(manifest.version or "0.0.0"),
+                source="market",
+                pkg_dir=str(getattr(manifest, "pkg_dir", "") or ""),
             )
             if not registry.confirm_activation(name, host=registry.default_host_dict()):
                 registry.record_uninstalled(name)
@@ -446,8 +449,7 @@ class PluginHandlers:
         version = (version or "").strip()
         if version:
             rel = next(
-                (r for r in entry.get("releases") or []
-                 if isinstance(r, dict) and str(r.get("version")) == version),
+                (r for r in entry.get("releases") or [] if isinstance(r, dict) and str(r.get("version")) == version),
                 None,
             )
             if rel is None:
@@ -456,6 +458,108 @@ class PluginHandlers:
         await asyncio.to_thread(install_from_index, entry)
         await registry.adiscover_all()
         return registry.get_manifest(name)
+
+    @staticmethod
+    def _plugin_auth_manifest(name: str) -> Any:
+        from encre import shared_plugin_registry_raw
+
+        if not name:
+            raise ValueError("plugin name is required")
+        manifest = shared_plugin_registry_raw().get_manifest(name)
+        if manifest is None:
+            raise ValueError(f"plugin '{name}' not found")
+        return manifest
+
+    async def _h_plugin_auth_get(self, ws: Any, msg: ClientPluginAuthGet) -> None:
+        """Return the masked auth declaration + live status for one plugin."""
+        try:
+            from encre.plugins.auth import auth_status
+
+            manifest = await asyncio.to_thread(self._plugin_auth_manifest, msg.name)
+            status = await asyncio.to_thread(auth_status, manifest, refresh=msg.refresh)
+        except ValueError as exc:
+            await self._send(ws, "plugin_auth_error", name=msg.name, message=str(exc))
+            return
+        except Exception as exc:  # noqa: BLE001 - convert to protocol error
+            logger.error("[plugin_auth_get] failed for '%s': %s", msg.name, exc)
+            await self._send(ws, "plugin_auth_error", name=msg.name, message="auth status lookup failed")
+            return
+        await self._send(ws, "plugin_auth_loaded", name=msg.name, status=status)
+
+    async def _h_plugin_auth_save(self, ws: Any, msg: ClientPluginAuthSave) -> None:
+        """Persist credential fields, materialise the CLI copy, refresh state."""
+        try:
+            from encre.plugins.auth import set_auth_config
+
+            manifest = await asyncio.to_thread(self._plugin_auth_manifest, msg.name)
+            status = await asyncio.to_thread(set_auth_config, manifest, msg.values)
+        except ValueError as exc:
+            await self._send(ws, "plugin_auth_error", name=msg.name, message=str(exc))
+            return
+        except Exception as exc:  # noqa: BLE001 - convert to protocol error
+            logger.error("[plugin_auth_save] failed for '%s': %s", msg.name, exc)
+            await self._send(ws, "plugin_auth_error", name=msg.name, message="auth save failed")
+            return
+        await self._send(ws, "plugin_auth_saved", name=msg.name, status=status)
+        with contextlib.suppress(Exception):
+            from encre import shared_plugin_registry_raw
+
+            registry = shared_plugin_registry_raw()
+            await self.broadcast_plugin_changed(registry.snapshot_states())
+
+    async def _h_plugin_auth_clear(self, ws: Any, msg: ClientPluginAuthClear) -> None:
+        """Logout and remove the encrypted Encre credential copy."""
+        try:
+            from encre.plugins.auth import clear_auth_config
+
+            manifest = await asyncio.to_thread(self._plugin_auth_manifest, msg.name)
+            status = await asyncio.to_thread(clear_auth_config, manifest)
+        except ValueError as exc:
+            await self._send(ws, "plugin_auth_error", name=msg.name, message=str(exc))
+            return
+        except Exception as exc:  # noqa: BLE001 - convert to protocol error
+            logger.error("[plugin_auth_clear] failed for '%s': %s", msg.name, exc)
+            await self._send(ws, "plugin_auth_error", name=msg.name, message="auth clear failed")
+            return
+        await self._send(ws, "plugin_auth_cleared", name=msg.name, status=status)
+        with contextlib.suppress(Exception):
+            from encre import shared_plugin_registry_raw
+
+            registry = shared_plugin_registry_raw()
+            await self.broadcast_plugin_changed(registry.snapshot_states())
+
+    async def _h_plugin_configure(self, ws: Any, msg: ClientPluginConfigure) -> None:
+        """Persist one plugin capability switch and make it effective live.
+
+        Resource/surface switches are read by the CLI grant resolver and the
+        Python runtime guard on every use; an already-activated plugin is
+        restarted so its worker OS sandbox is re-created with the new grants
+        and the engine grant table is re-pushed.
+        """
+        try:
+            from encre.plugins.options import set_option_enabled
+
+            changed = set_option_enabled(msg.name, msg.kind, msg.key, msg.enabled)
+            if changed and msg.kind in ("resource", "surface"):
+                from encre import shared_plugin_registry_raw
+
+                registry = shared_plugin_registry_raw()
+                if msg.name in registry.list_activated():
+
+                    def _restart() -> bool:
+                        registry.deactivate(msg.name)
+                        return bool(registry.activate(msg.name))
+
+                    if not await asyncio.to_thread(_restart):
+                        logger.warning(
+                            "[plugin_configure] plugin '%s' failed to reactivate with updated grants",
+                            msg.name,
+                        )
+        except ValueError as exc:
+            logger.warning("[plugin_configure] rejected: %s", exc)
+            await self._send(ws, "plugin_config_error", message=str(exc))
+        except Exception as exc:
+            logger.error("[plugin_configure] failed: %s", exc)
 
     async def _h_plugin_uninstall(self, ws: Any, msg: ClientPluginUninstall) -> None:
         """Uninstall a plugin by name, removing both its registry entry and files.
@@ -493,17 +597,13 @@ class PluginHandlers:
             if not name:
                 raise ValueError("missing plugin name")
             if registry.is_builtin(name):
-                raise ValueError(
-                    f"plugin '{name}' is built in: it cannot be uninstalled; "
-                    "use plugin_reload to update it"
-                )
+                raise ValueError(f"plugin '{name}' is built in: it cannot be uninstalled; use plugin_reload to update it")
             # Drop from the registry first (deactivating when needed) so no
             # live code references the directory being removed.
             manifest = registry.get_manifest(name)
             removed_registry = registry.unregister(name)
             registry.record_uninstalled(name)
-            plugin_dir = _find_plugin_dir(
-                name, str(getattr(manifest, "pkg_dir", "") or ""))
+            plugin_dir = _find_plugin_dir(name, str(getattr(manifest, "pkg_dir", "") or ""))
             if plugin_dir is not None:
                 await asyncio.to_thread(remove_tree, str(plugin_dir), ignore_errors=True)
                 logger.info("[plugin_uninstall] removed directory %s", plugin_dir)
@@ -541,8 +641,7 @@ class PluginHandlers:
             from encre import shared_plugin_registry_raw
 
             manifest = shared_plugin_registry_raw().get_manifest(name)
-            pkg_dir = await asyncio.to_thread(
-                _find_plugin_dir, name, str(getattr(manifest, "pkg_dir", "") or ""))
+            pkg_dir = await asyncio.to_thread(_find_plugin_dir, name, str(getattr(manifest, "pkg_dir", "") or ""))
             body = await asyncio.to_thread(_read_plugin_readme, pkg_dir) if pkg_dir else ""
             if not body:
                 body = await asyncio.to_thread(_read_wheel_module_readme, name)
@@ -617,11 +716,12 @@ class PluginHandlers:
             logger.warning("[plugin_handlers] agent resync failed: %s", e)
 
     async def _h_plugin_enable(self, ws: Any, msg: ClientPluginEnable) -> None:
-        """Enable a disabled installed plugin and re-activate it live.
+        """Enable an installed plugin and make its features live.
 
-        The enabled flag is persisted in the ``installed.json`` ledger, so
-        the choice survives restarts: activation paths skip disabled
-        plugins.  Replies ``plugin_enabled`` or ``plugin_enable_error``.
+        Persists ``enabled=True`` and activates the plugin when needed; if
+        activation fails the switch is rolled back and ``plugin_enable_error``
+        reports the real reason.  Replies ``plugin_enabled`` or
+        ``plugin_enable_error``.
 
         Args:
             ws: The originating connection, used for the reply frames.
@@ -637,8 +737,11 @@ class PluginHandlers:
         try:
             if not name:
                 raise ValueError("missing plugin name")
+            if registry.is_builtin(name):
+                raise ValueError(f"plugin '{name}' is built in: it is always active and cannot be enabled/disabled")
             if not registry.set_plugin_enabled(name, True):
-                raise ValueError(f"plugin '{name}' is not installed")
+                reason = registry.list_failed().get(name) or "not installed or activation failed"
+                raise ValueError(f"plugin '{name}' could not be enabled: {reason}")
             self._schedule_agent_resync(mcp_changed=True)
             await self.broadcast_plugin_changed(registry.snapshot_states())
             await self.broadcast_plugin_ui_sync()
@@ -648,9 +751,11 @@ class PluginHandlers:
             await self._send(ws, "plugin_enable_error", name=name, message=str(e))
 
     async def _h_plugin_disable(self, ws: Any, msg: ClientPluginDisable) -> None:
-        """Disable an installed plugin (deactivates it; persisted across restarts).
+        """Disable an installed plugin and deactivate it immediately.
 
-        Replies ``plugin_disabled`` or ``plugin_disable_error``.
+        Persists ``enabled=False`` so it stays off across restarts; disabling
+        withdraws all of its tools/skills/UI.  Replies ``plugin_disabled`` or
+        ``plugin_disable_error``.
 
         Args:
             ws: The originating connection, used for the reply frames.
@@ -666,6 +771,8 @@ class PluginHandlers:
         try:
             if not name:
                 raise ValueError("missing plugin name")
+            if registry.is_builtin(name):
+                raise ValueError(f"plugin '{name}' is built in: it is always active and cannot be enabled/disabled")
             if not registry.set_plugin_enabled(name, False):
                 raise ValueError(f"plugin '{name}' is not installed")
             self._schedule_agent_resync(mcp_changed=True)
@@ -676,46 +783,106 @@ class PluginHandlers:
             logger.error("[plugin_disable] failed: %s", e)
             await self._send(ws, "plugin_disable_error", name=name, message=str(e))
 
-    # -- Unified install pipeline: spec plugins (MCP / agent) ---------------
+    async def _h_plugin_system_get_settings(self, ws: Any, _msg: ClientPluginSystemGetSettings) -> None:
+        """Send the global plugin-system settings (auto-activation switch)."""
+        from encre import shared_plugin_registry_raw
 
-    async def _h_plugin_install_mcp(self, ws: Any, msg: ClientPluginInstallMCP) -> None:
-        """Install an MCP server *as a plugin* through the unified pipeline.
+        registry = shared_plugin_registry_raw()
+        try:
+            await self._send(
+                ws,
+                "plugin_system_settings",
+                auto_activate=registry.plugin_system_auto_activate(),
+            )
+        except Exception as e:
+            logger.error("[plugin_system_get_settings] failed: %s", e)
+            await self._send(ws, "plugin_system_settings_error", message=str(e))
 
-        The manual route: the server configuration is converted by
-        :func:`encre.plugins.packaging.mcp_spec` into a standard EA Python
-        plugin package whose manifest records ``provides_mcp`` so the loader
-        injects it into ``config.mcp_servers`` (and drops it again when the
-        plugin is disabled or uninstalled).  ``install_package`` performs
+    async def _h_plugin_system_set_auto_activate(self, ws: Any, msg: ClientPluginSystemSetAutoActivate) -> None:
+        """Set the global auto-activation switch for the plugin system.
+
+        One switch controls every non-built-in plugin: turning it on
+        activates all enabled eligible plugins now and at startup; turning it
+        off deactivates every active non-built-in plugin and keeps them out
+        of automatic activation (built-ins remain mandatory).  Replies
+        ``plugin_system_settings`` or ``plugin_system_settings_error``.
+        """
+        from encre import shared_plugin_registry_raw
+
+        registry = shared_plugin_registry_raw()
+        auto = bool(msg.auto_activate)
+        try:
+            registry.set_plugin_system_auto_activate(auto)
+            self._schedule_agent_resync(mcp_changed=True)
+            await self.broadcast_plugin_changed(registry.snapshot_states())
+            await self.broadcast_plugin_ui_sync()
+            await self._send(ws, "plugin_system_settings", auto_activate=auto)
+        except Exception as e:
+            logger.error("[plugin_system_auto_activate] failed: %s", e)
+            await self._send(ws, "plugin_system_settings_error", message=str(e))
+
+    # -- Unified install pipeline: spec plugins (connector / agent) ---------
+
+    async def _h_plugin_install_connector(self, ws: Any, msg: ClientPluginInstallConnector) -> None:
+        """Install a connector *as a plugin* through the unified pipeline.
+
+        One handler covers both connector subtypes: ``msg.connector_kind``
+        selects ``im`` or ``mcp`` and is validated by
+        :func:`encre.plugins.packaging.connector_spec`.  The generated package
+        manifest records one canonical ``provides_connectors`` descriptor with
+        that ``kind``, so the loader injects it into the matching subtype
+        runtime (for ``mcp``: ``config.mcp_servers``) and drops it again when
+        the plugin is disabled or uninstalled.  ``install_package`` performs
         write → discover → ledger → activation.  Replies
-        ``plugin_installed_mcp`` or ``plugin_install_mcp_error``.
+        ``plugin_installed_connector`` or ``plugin_install_connector_error``.
 
         Args:
             ws: The originating connection, used for the reply frames.
-            msg: The client message carrying the server ``name`` and config.
+            msg: The client message carrying connector kind, name and config.
 
         Returns:
             None.  Every outcome is reported to the client as a frame.
         """
-        from encre import install_package, mcp_spec, shared_plugin_registry_raw
+        from encre import connector_spec, install_package, shared_plugin_registry_raw
 
         registry = shared_plugin_registry_raw()
         try:
+            kind = (msg.connector_kind or "").strip().lower()
+            if kind not in ("im", "mcp"):
+                raise ValueError(f"unsupported connector kind '{msg.connector_kind}'")
             name = (msg.name or "").strip()
             if not name:
-                raise ValueError("missing MCP server name")
-            if not isinstance(msg.server, dict) or not msg.server:
-                raise ValueError("missing MCP server config")
-            spec = mcp_spec(name, msg.server, source="user")
+                raise ValueError(f"missing {kind} connector name")
+            owner = registry.connector_owner_plugin(kind, name)
+            if owner:
+                raise ValueError(
+                    f"{kind} connector '{name}' is provided by plugin '{owner}': it belongs "
+                    "to that plugin package and cannot be installed as a separate plugin"
+                )
+            if kind == "mcp" and (not isinstance(msg.config, dict) or not msg.config):
+                raise ValueError("missing MCP connector config")
+            spec = connector_spec(kind, name, msg.config, source="user")
             result = install_package(registry, spec)
             if not result.ok:
                 raise ValueError(result.reason or f"plugin '{spec.plugin_name}' install failed")
-            self._schedule_agent_resync(mcp_changed=True)
+            self._schedule_agent_resync(mcp_changed=(kind == "mcp"))
             await self.broadcast_plugin_changed(registry.snapshot_states())
             await self.broadcast_plugin_ui_sync()
-            await self._send(ws, "plugin_installed_mcp", name=name)
+            await self._send(
+                ws,
+                "plugin_installed_connector",
+                connector_kind=kind,
+                name=name,
+            )
         except Exception as e:
-            logger.error("[plugin_install_mcp] failed: %s", e)
-            await self._send(ws, "plugin_install_mcp_error", name=msg.name, message=str(e))
+            logger.error("[plugin_install_connector] failed: %s", e)
+            await self._send(
+                ws,
+                "plugin_install_connector_error",
+                connector_kind=msg.connector_kind,
+                name=msg.name,
+                message=str(e),
+            )
 
     async def _h_plugin_install_agent(self, ws: Any, msg: ClientPluginInstallAgent) -> None:
         """Install a sub-agent *as a plugin* through the unified pipeline.

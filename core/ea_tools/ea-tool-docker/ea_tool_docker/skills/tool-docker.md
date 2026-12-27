@@ -19,8 +19,8 @@ Executes a fixed set of Docker subcommands. Flags pass through verbatim via `opt
 ## When NOT to Use
 
 - Kubernetes or any cluster orchestration — use `deploy` with `target: "kubernetes"`.
-- Long-running service logs you want to follow. `logs` returns a snapshot; streaming belongs in a terminal.
-- Heavy builds or pulls that exceed 300 seconds; run them in CI or through `terminal` with no cap.
+- Long-running service logs you want to follow. `logs` returns a snapshot; streaming belongs in the `bash` tool.
+- Heavy builds or pulls that exceed 300 seconds; run them in CI or through `bash` with no cap.
 - Registry browsing, manifest inspection, or vulnerability scanning.
 - Running a full deploy pipeline of build → push → rollout; use `deploy`.
 
@@ -94,13 +94,13 @@ Compose teardown:
 
 - Building large images through this tool and losing the build to the timeout.
 - Streaming logs by polling `logs` in a loop.
-- Running `docker` via `terminal` when the structured wrapper suffices, or vice versa for unsupported subcommands.
+- Running `docker` via `bash` when the structured wrapper suffices, or vice versa for unsupported subcommands.
 - Using `rmi -f` to clear disk without checking what depends on the images.
 
 ## Pairing with Other Tools
 
 - `deploy` — build/push/rollout across Docker, k8s, Cloud Run, Vercel, Netlify.
-- `terminal` — subcommands not in the enum, or uncapped long operations.
+- `bash` — subcommands not in the enum, or uncapped long operations.
 - `archive` — package build context before shipping.
 - `rest_client` — hit the service once the container is up.
 - `notify` — report the container URL/port to the user.

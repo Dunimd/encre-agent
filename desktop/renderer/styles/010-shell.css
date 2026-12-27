@@ -172,7 +172,7 @@ a.btn-icon {
 }
 
 #input-model-dropdown .mention-dropdown-item.active {
-  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
   color: var(--text-primary);
 }
 

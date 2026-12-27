@@ -54,6 +54,7 @@ from encre import native_api as native
 from encre.capabilities.process.sandbox import (
     _loop_is_general,
     get_session_files_dir,
+    loop_files_session_id,
     remap_path,
 )
 from encre.logging_config import get_logger
@@ -187,13 +188,15 @@ def guard_tool_path(path: str, *, tool: str, for_write: bool) -> PathGuardResult
         return validate_path(path, tool=tool, for_write=for_write, workspace_roots=[])
 
     sid = str(getattr(loop.session, "id", "") or "")
+    files_sid = loop_files_session_id(loop)
 
     # General mode ignores any attached workspace: relative / virtual paths
-    # resolve into the session files directory, and that directory is the
+    # resolve into the session files directory (shared with general-mode
+    # sub-agents via loop.files_session_id), and that directory is the
     # containment root for absolute paths as well.  Absolute paths outside
     # it are rejected unless listed in ``permissions.extra_paths``.
     general = _loop_is_general(loop)
-    roots = [str(get_session_files_dir(sid))] if general else _iter_workspace_roots()
+    roots = [str(get_session_files_dir(files_sid))] if general else _iter_workspace_roots()
     extra = _extra_paths(loop)
 
     # Session-specific extra roots (for example Firmiana's personal session
@@ -214,7 +217,7 @@ def guard_tool_path(path: str, *, tool: str, for_write: bool) -> PathGuardResult
     # directory (empty workspace_root selects that path in remap_path) and
     # validate_path still enforces containment against roots above.
     pre = remap_path(
-        path, session_id=sid,
+        path, session_id=files_sid if general else sid,
         workspace_root="" if general else (roots[0] if roots else ""),
     )
     if pre:
@@ -257,13 +260,14 @@ def resolve_write_target(path: str, session: Any = None) -> str:
         or ""
     )
     general = _loop_is_general(loop) if loop is not None else False
+    files_sid = loop_files_session_id(loop) if general and loop is not None else sid
     ws = "" if general else (str(getattr(cfg, "workspace", "") or "") if cfg is not None else "")
     roots = [ws] if (not general and ws and os.path.isdir(ws)) else []
     try:
         extra = _extra_paths(session if session is not None else loop)
     except Exception:
         extra = []
-    pre = remap_path(raw, session_id=sid, workspace_root=roots[0] if roots else "")
+    pre = remap_path(raw, session_id=files_sid, workspace_root=roots[0] if roots else "")
     verdict = validate_path(
         pre or raw, tool="path_guard", for_write=False,
         workspace_roots=roots, extra_paths=extra,

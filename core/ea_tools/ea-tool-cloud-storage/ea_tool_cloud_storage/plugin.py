@@ -84,7 +84,7 @@ class _CloudStoragePlugin(EncrePlugin):
         engines={"encre": ">=0.5"},
         tags=["system-default", "cloud"],
         provides_tools=['cloud_storage'],
-        provides_skills=["tool-cloud_storage"],
+        provides_skills=["tool-cloud-storage"],
         activation_events=[],
         # Credentials are consumed from the environment by design; we
         # do not request a persistent filesystem permission here because
@@ -95,7 +95,7 @@ class _CloudStoragePlugin(EncrePlugin):
         # Credentials fall back to these variables when the caller does not
         # pass them, and uploads read local files while downloads write the
         # destination path.
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={

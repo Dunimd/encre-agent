@@ -503,3 +503,56 @@ class TestStreamDeltaCoalescing:
         assert [type(event).__name__ for event in events] == [
             "TextDelta", "ThinkingDelta", "TextDelta",
         ]
+
+    def test_async_generator_context_persists_across_yields(self):
+        """ContextVars set inside the source survive coalesced yields."""
+        import contextvars
+
+        marker: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+            "coalesce_test_marker", default=None
+        )
+
+        async def source():
+            token = marker.set("bound")
+            try:
+                yield TextDelta("a")
+                await asyncio.sleep(0)
+                assert marker.get() == "bound"
+                yield TextDelta("b")
+            finally:
+                marker.reset(token)
+
+        async def collect():
+            return [event async for event in _coalesce_stream_deltas(source(), window=10.0)]
+
+        events = asyncio.run(collect())
+        assert "".join(event.text for event in events) == "ab"
+
+    def test_flushes_pending_batch_when_stream_pauses(self):
+        """A paused stream must not hold the tail of a batch on the wire.
+
+        Raises:
+            AssertionError: If the pending delta is not emitted within the
+            flush window while the source is still open.
+        """
+
+        async def source():
+            yield TextDelta("a")
+            yield TextDelta("b")
+            await asyncio.sleep(0.30)
+            yield TextDelta("c")
+
+        async def collect():
+            gen = _coalesce_stream_deltas(source(), window=0.05)
+            try:
+                first = await gen.__anext__()
+                # "b" is pending; it must arrive during the pause, well before
+                # the source wakes up and yields "c".
+                second = await asyncio.wait_for(gen.__anext__(), timeout=0.15)
+                third = await gen.__anext__()
+                return [first, second, third]
+            finally:
+                await gen.aclose()
+
+        events = asyncio.run(collect())
+        assert [event.text for event in events] == ["a", "b", "c"]

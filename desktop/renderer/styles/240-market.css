@@ -168,6 +168,20 @@
   color: var(--bg-primary);
   opacity: 0.9;
 }
+.market-top-settings-btn {
+  width: 30px;
+  padding: 0;
+  justify-content: center;
+  border-color: transparent;
+}
+.market-top-settings-btn:hover {
+  border-color: transparent;
+  background: var(--bg-hover);
+}
+.market-top-settings-btn .lucide {
+  width: 15px;
+  height: 15px;
+}
 
 /* Store front: a full-bleed themed band like Firmiana's scene — flush with the
    top bar and both edges, no border or frame.  The surface takes the active
@@ -669,6 +683,14 @@ html[data-theme="dark"] .market-hero-brand {
 .market-author:hover {
   color: var(--text-primary);
 }
+.market-coauthors {
+  flex-shrink: 0;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+.market-coauthors .market-author {
+  margin-left: 2px;
+}
 .market-summary {
   min-width: 0;
   overflow: hidden;
@@ -804,6 +826,39 @@ html[data-theme="dark"] .market-hero-brand {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* CLI rows have no trailing arrow/toggle: let the version + state dot sit at
+   the far right edge, aligned with the row centre.  Only CLI-backed rows use
+   this class; ordinary tool rows keep the shared offer layout. */
+.market-offer-row.market-cli-row {
+  padding-right: 14px;
+}
+.market-cli-meta {
+  margin-left: auto;
+  padding-inline-start: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.market-cli-version {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+.market-cli-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.market-cli-dot.is-installed {
+  background: var(--success);
+}
+.market-cli-dot.is-missing {
+  background: var(--error);
 }
 /* Anything that is not prose is shown as what it is: source, aligned, scrollable
    sideways rather than wrapped into unreadability. */

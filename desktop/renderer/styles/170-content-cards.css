@@ -445,7 +445,7 @@ body.firmiana-mode .turn .msg-text {
 /* brightness() is a no-op on transparent · give ghost buttons a real hover. */
 .q-action-btn--ghost:hover { background: var(--card-fill); }
 .q-action-btn--primary {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--accent-contrast);
   border-color: var(--accent);
 }
@@ -479,7 +479,7 @@ body.firmiana-mode .turn .msg-text {
 .q-input:focus { border-color: var(--focus-ring); }
 .q-submit {
   padding: 4px 12px;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--bg-primary);
   border: none;
   border-radius: var(--radius-xs);
@@ -490,8 +490,8 @@ body.firmiana-mode .turn .msg-text {
   white-space: nowrap;
   transition: var(--transition-control-base);
 }
-.q-submit:hover { background: var(--accent-hover); }
-.q-submit:active { background: var(--accent-hover); }
+.q-submit:hover { background: var(--accent-fill-hover); }
+.q-submit:active { background: var(--accent-fill-hover); }
 
 /* Keyboard focus parity for the composer's bespoke question-card controls.
    They are purpose-built elements (not .btn/.input), so they are absent from
@@ -711,7 +711,7 @@ body.firmiana-mode .turn .msg-text {
 /* ── AI Header ───────────────────────────────────────────────── */
 .ai-header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   padding: 10px 0 2px;
   cursor: default;
@@ -727,9 +727,26 @@ body.firmiana-mode .turn .msg-text {
   font-size: 11px;
   color: var(--text-muted);
   font-family: var(--font-mono);
-  display: none;
+  white-space: nowrap;
+  cursor: pointer;
+  /* Baseline read as too low, pure center too high — sit a hair below the
+     flex center so the small clock lines up with the agent name. */
+  position: relative;
+  top: 1px;
+  /* The time slot stays in flow and only its paint is toggled, so revealing it
+     on hover can never reflow the header and shift the agent name. The full
+     date swaps in place on click (data-short / data-full), the same contract as
+     Firmiana's time divider. */
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease, visibility 0s linear 0.12s;
 }
-.ai-header:hover .ai-time { display: inline; }
+.ai-header:hover .ai-time,
+.ai-header:focus-within .ai-time {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.12s ease, visibility 0s linear 0s;
+}
 
 /* Timeline hard override: keep the real chat as compact as timeline-demo.html. */
 .chat-view #chat-container {
@@ -750,7 +767,7 @@ body.session-view .chat-view #message-list {
 
 .chat-view .ai-header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   padding: 0;
   margin: 0;
@@ -964,8 +981,10 @@ body.session-view .chat-view #message-list {
        message counts in the info tooltip;
      -  "Model changed A -> B"    · manual pick or automatic pool cycling,
        trigger reason in the info tooltip.
-   The hairlines flex to fill the row, so the label always reads as a
-   full-width divider with a centered caption (matches the mockup). */
+   The hairlines flex to fill the row and dissolve into the transcript at
+   their outer edges — the same transparent -> border fade as the markdown
+   <hr> — so the label reads as a soft timeline divider, never a hard rule
+   spanning the full width. */
 .chat-view .timeline-notice {
   display: flex;
   align-items: center;
@@ -983,6 +1002,22 @@ body.session-view .chat-view #message-list {
   min-width: 24px;
   height: 1px;
   background: var(--border);
+}
+/* Left rule fades toward the transcript edge, right rule fades the other way:
+   together they form one continuous fade with the caption in the middle. */
+.chat-view .timeline-notice-line:first-child {
+  background: linear-gradient(to right, transparent, var(--border));
+}
+.chat-view .timeline-notice-line:last-child {
+  background: linear-gradient(to right, var(--border), transparent);
+}
+/* RTL mirrors the row, so the fade must point the other way to stay on the
+   outer edge of each rule. */
+html[dir="rtl"] .chat-view .timeline-notice-line:first-child {
+  background: linear-gradient(to left, transparent, var(--border));
+}
+html[dir="rtl"] .chat-view .timeline-notice-line:last-child {
+  background: linear-gradient(to left, var(--border), transparent);
 }
 .chat-view .timeline-notice-text {
   flex: 0 0 auto;

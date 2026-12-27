@@ -196,7 +196,7 @@ export function renderHooksPanelImpl(this: any): void {
         ${lucideIcon("plus")}
       </button>`;
   const tabStrip = `
-    <div class="settings-hooks-actions">
+    <div class="settings-section-actions">
       ${addButton}
       <div class="seg" role="tablist">${tabs}</div>
     </div>`;

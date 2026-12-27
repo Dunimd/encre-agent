@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+
 """
 Discord platform package for the Encre gateway layer.
 

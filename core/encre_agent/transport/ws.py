@@ -72,6 +72,7 @@ import websockets
 from encre_agent.protocol.handlers.automation import AutomationHandlers
 from encre_agent.protocol.handlers.base import HandlerBase
 from encre_agent.protocol.handlers.chat import ChatHandlers
+from encre_agent.protocol.handlers.commands import CommandHandlers
 from encre_agent.protocol.handlers.datacenter import DataCenterHandlers
 from encre_agent.protocol.handlers.firmiana import FirmianaHandlers
 from encre_agent.protocol.handlers.events import EventDispatchMixin
@@ -110,7 +111,9 @@ from encre_agent.server.protocol import (
     ClientPluginUninstall,
     ClientPluginEnable,
     ClientPluginDisable,
-    ClientPluginInstallMCP,
+    ClientPluginSystemGetSettings,
+    ClientPluginSystemSetAutoActivate,
+    ClientPluginInstallConnector,
     ClientPluginInstallAgent,
     ClientGetPluginReadme,
     ClientMarketInstall,
@@ -183,8 +186,12 @@ from encre_agent.server.protocol import (
     ClientResume,
     ClientRetry,
     ClientRollbackBranch,
+    ClientPluginAuthClear,
+    ClientPluginAuthGet,
+    ClientPluginAuthSave,
     ClientPluginConfigGet,
     ClientPluginConfigSet,
+    ClientPluginConfigure,
     ClientRollbackCheckout,
     ClientRollbackLog,
     ClientRun,
@@ -201,6 +208,7 @@ from encre_agent.server.protocol import (
     ClientSetModeRunState,
     ClientSpecApprove,
     ClientSpecReject,
+    ClientSlashCommand,
     ClientSteer,
     ClientSwitchBranch,
     ClientTerminalKill,
@@ -327,6 +335,7 @@ class EncreWSHandler(
     SessionsHandlers,
     RunHandlers,
     ChatHandlers,
+    CommandHandlers,
     PermissionHandlers,
     SkillsHandlers,
     HistoryHandlers,
@@ -407,7 +416,13 @@ class EncreWSHandler(
         # ``_plugin_change_task`` coalesces a burst of registry mutations
         # (an install registers, activates and updates the ledger) into one.
         self._last_plugin_sig: str = ""
+        self._last_plugin_complete: bool = False
         self._plugin_change_task: asyncio.Task[None] | None = None
+        self._plugin_change_pending: bool = False
+        self._plugin_cache_pending: list[dict[str, Any]] | None = None
+        self._plugin_cache_task: asyncio.Task[None] | None = None
+        self._plugin_ui_sync_task: asyncio.Task[None] | None = None
+        self._plugin_ui_sync_pending: bool = False
 
     # Client message class -> unbound handler function.  Functions are looked
     # up on the *mixin class*, not on ``self``, so a mixin can override a base
@@ -441,6 +456,7 @@ class EncreWSHandler(
         ClientCancel: ChatHandlers._h_cancel,
         ClientToolStop: ChatHandlers._h_tool_stop,
         ClientSteer: ChatHandlers._h_steer,
+        ClientSlashCommand: CommandHandlers._h_slash_command,
         ClientSpecApprove: PermissionHandlers._h_spec_approve,
         ClientSpecReject: PermissionHandlers._h_spec_reject,
         ClientGetConfig: SettingsHandlers._h_get_config,
@@ -461,6 +477,10 @@ class EncreWSHandler(
         ClientUpdateAgent: SettingsHandlers._h_update_agent,
         ClientPluginConfigGet: SettingsHandlers._h_plugin_config_get,
         ClientPluginConfigSet: SettingsHandlers._h_plugin_config_set,
+        ClientPluginConfigure: PluginHandlers._h_plugin_configure,
+        ClientPluginAuthGet: PluginHandlers._h_plugin_auth_get,
+        ClientPluginAuthSave: PluginHandlers._h_plugin_auth_save,
+        ClientPluginAuthClear: PluginHandlers._h_plugin_auth_clear,
         ClientSearch: HistoryHandlers._h_search,
         ClientRollbackLog: HistoryHandlers._h_rollback_log,
         ClientRollbackCheckout: HistoryHandlers._h_rollback_checkout,
@@ -530,7 +550,9 @@ class EncreWSHandler(
         ClientPluginUninstall: PluginHandlers._h_plugin_uninstall,
         ClientPluginEnable: PluginHandlers._h_plugin_enable,
         ClientPluginDisable: PluginHandlers._h_plugin_disable,
-        ClientPluginInstallMCP: PluginHandlers._h_plugin_install_mcp,
+        ClientPluginSystemGetSettings: PluginHandlers._h_plugin_system_get_settings,
+        ClientPluginSystemSetAutoActivate: PluginHandlers._h_plugin_system_set_auto_activate,
+        ClientPluginInstallConnector: PluginHandlers._h_plugin_install_connector,
         ClientPluginInstallAgent: PluginHandlers._h_plugin_install_agent,
         ClientMarketInstall: PluginHandlers._h_market_install,
         ClientRetry: RunHandlers._h_retry,
@@ -803,7 +825,7 @@ class EncreWSHandler(
             try:
                 from encre import shared_plugin_registry_raw
 
-                await self._send(ws, "plugin_changed", plugins=shared_plugin_registry_raw().snapshot_states())
+                await self._send(ws, "plugin_changed", plugins=shared_plugin_registry_raw().snapshot_states(), warmup_complete=True)
             except Exception as exc:
                 logger.warning("[plugin_changed] initial push failed: %s", exc)
 
@@ -813,40 +835,53 @@ class EncreWSHandler(
                 await self._send_plugin_pending(ws)
             except Exception as exc:
                 logger.warning("[plugin_confirm_request] initial push failed: %s", exc)
-
-            # Push the central-repository index (ea-cwh catalog, or the last
-            # known-good cache) so the market can render remote entries --
-            # installable / updatable -- alongside the local snapshot.
+        else:
+            # Warmup still running: replay the last persisted plugin snapshot so
+            # the market's installed tab becomes usable immediately instead of
+            # waiting for hundreds of plugin imports.  The authoritative
+            # snapshot follows after discovery/activation.  Never replay it
+            # after warmup: a cached frame must not overwrite the live one.
             try:
-                from encre_agent.market_catalog import load_catalog
+                from encre_agent.plugin_state_cache import read_plugin_states
 
-                await self._send(ws, "market_catalog", **await asyncio.to_thread(load_catalog))
+                cached_plugins = await asyncio.to_thread(read_plugin_states)
+                if cached_plugins:
+                    await self._send(ws, "plugin_changed", plugins=cached_plugins, cached=True, warmup_complete=False)
             except Exception as exc:
-                logger.warning("[market_catalog] initial push failed: %s", exc)
-                # Do not leave the market spinning on a frame that will never
-                # arrive: an empty catalog is an honest, complete answer.
-                with contextlib.suppress(Exception):
-                    await self._send(
-                        ws,
-                        "market_catalog",
-                        source="none",
-                        index_version="",
-                        generated_at="",
-                        plugins=[],
-                    )
+                logger.debug("[plugin_states] cached snapshot push failed: %s", exc)
 
-        # Replay the last persisted plugin snapshot before warmup finishes:
-        # the market's installed tab becomes usable immediately instead of
-        # waiting for hundreds of plugin imports.  The authoritative snapshot
-        # follows after warmup.
+        # Push the central-repository index unconditionally so the plugin market
+        # never sits on its loader waiting for warmup activation to finish.
+        # Loaded from the local catalog/cache — no plugin imports involved.
         try:
-            from encre_agent.plugin_state_cache import read_plugin_states
+            from encre_agent.market_catalog import load_catalog
 
-            cached_plugins = await asyncio.to_thread(read_plugin_states)
-            if cached_plugins:
-                await self._send(ws, "plugin_changed", plugins=cached_plugins, cached=True)
+            await self._send(ws, "market_catalog", **await asyncio.to_thread(load_catalog))
         except Exception as exc:
-            logger.debug("[plugin_states] cached snapshot push failed: %s", exc)
+            logger.warning("[market_catalog] initial push failed: %s", exc)
+            # Do not leave the market spinning on a frame that will never
+            # arrive: an empty catalog is an honest, complete answer.
+            with contextlib.suppress(Exception):
+                await self._send(
+                    ws,
+                    "market_catalog",
+                    source="none",
+                    index_version="",
+                    generated_at="",
+                    plugins=[],
+                )
+
+        # Push the global plugin-system settings (auto-activation switch).
+        try:
+            from encre import shared_plugin_registry_raw
+
+            await self._send(
+                ws,
+                "plugin_system_settings",
+                auto_activate=shared_plugin_registry_raw().plugin_system_auto_activate(),
+            )
+        except Exception as exc:
+            logger.debug("[plugin_system_settings] initial push failed: %s", exc)
 
         try:
             await self._send_plugin_ui_sync(ws)
@@ -1266,16 +1301,40 @@ class EncreWSHandler(
         except Exception as exc:  # pragma: no cover - native permission engine is mandatory
             logger.error("[plugin_ui_sync] permission engine unavailable: %s", exc)
             _ui_gate = None
-        if self._plugin_host is not None:
-            # Builtin catalog/tool declarations are trusted core data, not
-            # plugin-contributed, so they bypass the plugin UI gate (which is
-            # fail-closed and only knows real plugin ids).  They must ship
-            # even when the permission engine itself is unavailable, since
-            # without them the renderer cannot know which tools are hidden and
-            # falls back to rendering every tool call as a neutral strip.
-            def _builtin_source(s: str) -> bool:
-                return s in ("builtin-catalog", "builtin-tool")
 
+        # Builtin catalog/tool declarations are trusted core data, not
+        # plugin-contributed, so they bypass the plugin UI gate (which is
+        # fail-closed and only knows real plugin ids).  They must ship
+        # even when the permission engine itself is unavailable, since
+        # without them the renderer cannot know which tools are hidden and
+        # falls back to rendering every tool call as a neutral strip.
+        def _builtin_source(s: str) -> bool:
+            return s in ("builtin-catalog", "builtin-tool")
+
+        try:
+            from encre import shared_plugin_registry_raw
+
+            _registry = shared_plugin_registry_raw()
+        except Exception:
+            _registry = None
+
+        def _plugin_surface_hidden(source: str) -> bool:
+            """True when *source* belongs to a disabled (hidden) plugin.
+
+            Disabling a plugin must hide its renderer-facing contributions
+            exactly like its tools/skills, while its runtime stays activated
+            independently.
+            """
+            if not source or _registry is None:
+                return False
+            if _builtin_source(source):
+                return False
+            try:
+                return bool(_registry.is_plugin_disabled(source))
+            except Exception:
+                return False
+
+        if self._plugin_host is not None:
             try:
                 all_tool_meta = [entry for entry in (getattr(self._plugin_host, "tool_meta_entries", []) or []) if isinstance(entry, dict)]
             except Exception as exc:
@@ -1295,7 +1354,7 @@ class EncreWSHandler(
                             continue
                         provider = entry.get("provider")
                         source = entry.get("source", "") or ""
-                        if provider is None:
+                        if provider is None or _plugin_surface_hidden(str(source)):
                             continue
                         if not _ui_gate(str(source), "providers", ""):
                             continue
@@ -1331,7 +1390,11 @@ class EncreWSHandler(
                         for entry in all_tool_meta
                         if (
                             _builtin_source(str(entry.get("source", "") or ""))
-                            or _ui_gate(str(entry.get("source", "") or ""), "tool_meta", "")
+                            and not _plugin_surface_hidden(str(entry.get("source", "") or ""))
+                        )
+                        or (
+                            _ui_gate(str(entry.get("source", "") or ""), "tool_meta", "")
+                            and not _plugin_surface_hidden(str(entry.get("source", "") or ""))
                         )
                     ]
                 except Exception as exc:
@@ -1345,6 +1408,7 @@ class EncreWSHandler(
                     if isinstance(entry, dict)
                     and entry.get("kind")
                     and isinstance(entry.get("spec"), dict)
+                    and not _plugin_surface_hidden(str(entry.get("source", "") or ""))
                     and _ui_gate(str(entry.get("source", "") or ""), "contribution", str(entry.get("kind", "")))
                 ]
             except Exception as exc:
@@ -1387,17 +1451,60 @@ class EncreWSHandler(
     def _schedule_plugin_change(self, registry: Any) -> None:
         """Coalesce a burst of registry changes into one rebroadcast."""
         if self._plugin_change_task is not None and not self._plugin_change_task.done():
+            # A register landed while the previous push was in flight: keep a
+            # trailing pass so the newest plugin is never dropped.
+            self._plugin_change_pending = True
             return
         self._plugin_change_task = asyncio.ensure_future(self._push_plugin_change(registry))
 
     async def _push_plugin_change(self, registry: Any) -> None:
         """Push the settled lifecycle snapshot plus fresh plugin UI assets."""
         # An install touches the registry several times (register, activate,
-        # ledger); one snapshot after the burst is the frame clients need.
-        await asyncio.sleep(0.15)
+        # ledger); one snapshot after the short burst is the frame clients need.
+        await asyncio.sleep(0.05)
+        self._plugin_change_pending = False
         with contextlib.suppress(Exception):
             await self.broadcast_plugin_changed(registry.snapshot_states())
+            self._schedule_plugin_ui_sync()
+        if self._plugin_change_pending:
+            self._plugin_change_task = asyncio.ensure_future(self._push_plugin_change(registry))
+
+    def _schedule_plugin_ui_sync(self) -> None:
+        """Coalesce UI/tool catalog refreshes during a plugin discovery burst."""
+        if self._plugin_ui_sync_task is not None and not self._plugin_ui_sync_task.done():
+            self._plugin_ui_sync_pending = True
+            return
+        self._plugin_ui_sync_task = asyncio.ensure_future(self._push_plugin_ui_sync())
+
+    async def _push_plugin_ui_sync(self) -> None:
+        await asyncio.sleep(0.25)
+        self._plugin_ui_sync_pending = False
+        with contextlib.suppress(Exception):
             await self.broadcast_plugin_ui_sync()
+        if self._plugin_ui_sync_pending:
+            self._plugin_ui_sync_task = asyncio.ensure_future(self._push_plugin_ui_sync())
+
+    def _schedule_plugin_cache_write(self, plugins: list[dict[str, Any]]) -> None:
+        """Coalesce disk cache writes; latest snapshot always wins."""
+        self._plugin_cache_pending = plugins
+        if self._plugin_cache_task is None or self._plugin_cache_task.done():
+            self._plugin_cache_task = asyncio.ensure_future(self._flush_plugin_cache())
+
+    async def _flush_plugin_cache(self) -> None:
+        while True:
+            await asyncio.sleep(0.35)
+            plugins = self._plugin_cache_pending
+            self._plugin_cache_pending = None
+            if plugins is None:
+                return
+            try:
+                from encre_agent.plugin_state_cache import write_plugin_states
+
+                await asyncio.to_thread(write_plugin_states, plugins)
+            except Exception as exc:
+                logger.debug("[plugin_states] cache write failed: %s", exc)
+            if self._plugin_cache_pending is None:
+                return
 
     async def broadcast_plugin_changed(self, plugins: list[dict[str, Any]]) -> None:
         """Broadcast ``plugin_changed`` to every connected client.
@@ -1416,24 +1523,21 @@ class EncreWSHandler(
             ``None``.
         """
         signature = json.dumps(plugins, sort_keys=True, ensure_ascii=False, default=str)
-        if signature == self._last_plugin_sig:
+        complete = bool(getattr(self, "_plugin_warmup_complete", False))
+        if signature == self._last_plugin_sig and complete == self._last_plugin_complete:
             return
         self._last_plugin_sig = signature
+        self._last_plugin_complete = complete
         for state in self._connections_state.states():
             if state.ws is None:
                 continue
             try:
-                await self._send(state.ws, "plugin_changed", plugins=plugins)
+                await self._send(state.ws, "plugin_changed", plugins=plugins, warmup_complete=complete)
             except Exception:
                 pass
-        # Save the authoritative snapshot so the next launch can replay it on
-        # connect instead of waiting for discovery to import every plugin.
-        try:
-            from encre_agent.plugin_state_cache import write_plugin_states
-
-            await asyncio.to_thread(write_plugin_states, plugins)
-        except Exception as exc:
-            logger.debug("[plugin_states] cache write failed: %s", exc)
+        # Save the authoritative snapshot in a coalesced background write, so a
+        # discovery burst never blocks the event loop on repeated disk I/O.
+        self._schedule_plugin_cache_write(plugins)
 
     def _pending_plugin_payload(self) -> list[dict[str, Any]]:
         """Collect third-party plugins awaiting user confirmation.

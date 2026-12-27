@@ -170,12 +170,6 @@ SEAM_OWNER_EXTRA = frozenset({
     "encre/device/context/providers/hardware.py",
     "encre/device/context/providers/network.py",
     "encre/device/context/providers/platform_.py",
-    # Windows foreground window title via ctypes user32 (GetForegroundWindow /
-    # GetWindowTextW); capabilities has no window-introspection primitive.
-    "encre/memdir/observe.py",
-    # Windows .lnk shortcut resolution via ctypes Shell COM IShellLinkW
-    # (CoCreateInstance / GetPath); capabilities has no Shell-link primitive.
-    "encre/improve/evolution/tool_host.py",
 })
 
 #: Existing raw-capability importers, shrink-only.  Every entry is a file that
@@ -271,12 +265,37 @@ def _absolute_from_module(path: Path, node: ast.ImportFrom) -> str | None:
     return ".".join(parts)
 
 
+def _literal_dynamic_import_targets(nodes: list[ast.AST], skip: set[int]) -> set[str]:
+    """Constant-string targets of ``importlib.import_module`` / ``__import__`` calls.
+
+    Static AST import traversal misses ``importlib.import_module("encre_agent...")``;
+    the harness -> product-package ban (and package-edge graph) must see literal
+    dynamic imports exactly like static ones.  Non-literal targets stay the
+    responsibility of ``sdk_guard`` (plugin code) and the runtime import gate.
+    """
+    found: set[str] = set()
+    for node in nodes:
+        if id(node) in skip or not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+        if name not in {"import_module", "__import__"}:
+            continue
+        if not node.args or not isinstance(node.args[0], ast.Constant) or not isinstance(node.args[0].value, str):
+            continue
+        target = node.args[0].value.strip()
+        if target:
+            found.add(target)
+    return found
+
+
 def imports_of(path: Path) -> set[str]:
-    """Module-level and function-local ``encre.*`` imports (non-``TYPE_CHECKING``).
+    """Module-level and function-local ``encre.*``/``encre_agent.*`` imports.
 
     Both module-scope imports and function-body lazy imports are collected
-    (including relative imports resolved to absolute ``encre.*`` names);
-    only imports nested inside ``if TYPE_CHECKING:`` blocks are excluded.
+    (including relative imports resolved to absolute ``encre.*`` names) plus
+    literal-string ``importlib.import_module`` / ``__import__`` targets; only
+    imports nested inside ``if TYPE_CHECKING:`` blocks are excluded.
     """
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     nodes = list(ast.walk(tree))
@@ -299,7 +318,11 @@ def imports_of(path: Path) -> set[str]:
                 found.add(module)
         elif isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
-    return {m for m in found if m == "encre" or m.startswith("encre.")}
+    found |= _literal_dynamic_import_targets(nodes, type_checking)
+    return {
+        m for m in found
+        if m == "encre" or m.startswith("encre.") or m == "encre_agent" or m.startswith("encre_agent.")
+    }
 
 
 def module_level_imports_of(path: Path) -> set[str]:
@@ -418,19 +441,81 @@ def seam_bypasses() -> list[str]:
     return violations
 
 
-def plugin_sdk_bypasses() -> list[str]:
-    """Plugin Python files importing internals (``/skills/`` via ``sdk_guard``).
+def _bundled_internal_import_violations(
+    path: Path,
+    text: str,
+    relative: str,
+    *,
+    allow_product: bool = False,
+    allow_builtin_plugins: bool = False,
+) -> list[str]:
+    """Internal-import subset for trusted harness/bundled code.
 
-    Non-skill plugin modules keep the structural checks below: no
-    ``from encre import <non-pluginapi>``, no internal ``encre.*`` imports
-    outside public ``encre.pluginapi`` facades (``builtin_plugins``
-    intra-package imports exempted), no non-literal ``__import__`` targets,
-    and no ``encre_agent`` imports outside ``ea-connector-*`` adapters.
-    Standalone ``/skills/`` CLI scripts are additionally scanned with
-    ``encre.plugins.sdk_guard.scan_source(..., strict=True, standalone_script=True)``,
-    which allows child-process primitives (``subprocess``/``httpx``/``urllib``)
-    while rejecting ``encre``/``encre_agent`` internals, private or non-exported
-    ``pluginapi`` names, non-literal dynamic imports and frame introspection.
+    Used only for:
+    * bundled ``ea-connector-*`` gateway adapters (product adapters exempt
+      from ``sdk_guard`` raw-module bans; ``encre_agent`` allowed);
+    * harness-shipped ``encre.builtin_plugins`` (BUNDLED/MANDATORY tier,
+      exempt from strict loader scanning; intra-package
+      ``encre.builtin_plugins.*`` allowed, ``encre_agent`` forbidden).
+
+    Every other plugin file -- all third-party plugins, ``core/ea_tools``
+    non-connector packages and bundled skill CLI scripts -- goes through
+    :func:`encre.plugins.sdk_guard.scan_source`.
+    """
+    violations: list[str] = []
+    tree = ast.parse(text, filename=str(path))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "encre":
+            bypassed = [alias.name for alias in node.names if alias.name != "pluginapi"]
+            if bypassed:
+                violations.append(
+                    f"{relative}:{node.lineno} -> from encre import "
+                    + ", ".join(sorted(bypassed))
+                )
+            continue
+        modules: set[str] = set()
+        if isinstance(node, ast.ImportFrom) and node.module:
+            modules.add(node.module)
+        elif isinstance(node, ast.Import):
+            modules.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "__import__":
+            if not node.args or not isinstance(node.args[0], ast.Constant) or not isinstance(node.args[0].value, str):
+                violations.append(f"{relative}:{node.lineno} -> dynamic __import__ with non-literal target")
+                continue
+            modules.add(node.args[0].value)
+        for module in modules:
+            if module == "encre_agent" or module.startswith("encre_agent."):
+                if not allow_product:
+                    violations.append(f"{relative}:{node.lineno} -> {module} (must use encre.pluginapi, not encre_agent)")
+                continue
+            if module == SDK_PACKAGE or module.startswith(SDK_PACKAGE + "."):
+                continue
+            if module != "encre" and not module.startswith("encre."):
+                continue
+            if allow_builtin_plugins and module.startswith("encre.builtin_plugins."):
+                continue
+            violations.append(f"{relative}:{node.lineno} -> {module}")
+    return violations
+
+
+def plugin_sdk_bypasses() -> list[str]:
+    """Plugin Python files importing internals (single ``sdk_guard`` rule).
+
+    Every non-connector plugin Python file -- including files under any
+    ``skills/`` directory of a third-party plugin -- is scanned with
+    :func:`encre.plugins.sdk_guard.scan_source` using ``strict=True`` and
+    ``standalone_script=False``.  The ``standalone_script=True`` rule is
+    applied **only** to trusted bundled skill CLI scripts identified by
+    :func:`encre.plugins.sdk_guard.is_bundled_skill_cli_script` (an
+    ``ea-skill-*`` or ``ea-tool-*`` bundle under ``core/ea_tools`` with the
+    script inside its ``skills/`` subtree); directory names in third-party
+    plugin trees never grant an exemption.
+
+    The two trusted bundled classes that the plugin loader itself exempts
+    (``ea-connector-*`` product gateway adapters and harness-shipped
+    ``encre.builtin_plugins``) keep only the internal-import boundary in
+    :func:`_bundled_internal_import_violations`; everything else is strict
+    ``sdk_guard``.
     """
     if str(HARNESS_ROOT) not in sys.path:
         sys.path.insert(0, str(HARNESS_ROOT))
@@ -446,50 +531,95 @@ def plugin_sdk_bypasses() -> list[str]:
                 continue
             relative = path.relative_to(root.parent).as_posix()
             text = path.read_text(encoding="utf-8-sig")
-            if "/skills/" in posix:
-                for item in sdk_guard.scan_source(
-                    path, text, strict=True, standalone_script=True
-                ):
-                    violations.append(f"{relative}:{item.line} [{item.rule}] {item.detail}")
-
-            tree = ast.parse(text, filename=str(path))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom) and node.module == "encre":
-                    bypassed = [
-                        alias.name for alias in node.names if alias.name != "pluginapi"
-                    ]
-                    if bypassed:
-                        violations.append(
-                            f"{relative}:{node.lineno} -> from encre import "
-                            + ", ".join(sorted(bypassed))
-                        )
-                    continue
-                modules: set[str] = set()
-                if isinstance(node, ast.ImportFrom) and node.module:
-                    modules.add(node.module)
-                elif isinstance(node, ast.Import):
-                    modules.update(alias.name for alias in node.names)
-                elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "__import__":
-                    if not node.args or not isinstance(node.args[0], ast.Constant) or not isinstance(node.args[0].value, str):
-                        violations.append(f"{relative}:{node.lineno} -> dynamic __import__ with non-literal target")
-                        continue
-                    modules.add(node.args[0].value)
-                for module in modules:
-                    if module == "encre_agent" or module.startswith("encre_agent."):
-                        if "ea-connector-" not in relative:
-                            violations.append(f"{relative}:{node.lineno} -> {module} (plugins must use encre.pluginapi, not encre_agent)")
-                        continue
-                    if module == SDK_PACKAGE or module.startswith(SDK_PACKAGE + "."):
-                        continue
-                    if module != "encre" and not module.startswith("encre."):
-                        continue
-                    if own_package == "builtin_plugins" and module.startswith(
-                        "encre.builtin_plugins."
-                    ):
-                        continue
-                    violations.append(f"{relative}:{node.lineno} -> {module}")
+            if own_package == "builtin_plugins":
+                violations.extend(
+                    _bundled_internal_import_violations(
+                        path, text, relative, allow_builtin_plugins=True
+                    )
+                )
+                continue
+            if own_package == "ea_tools" and "ea-connector-" in relative:
+                violations.extend(
+                    _bundled_internal_import_violations(
+                        path, text, relative, allow_product=True
+                    )
+                )
+                continue
+            standalone = own_package == "ea_tools" and sdk_guard.is_bundled_skill_cli_script(path, root)
+            for item in sdk_guard.scan_source(
+                path, text, strict=True, standalone_script=standalone
+            ):
+                violations.append(f"{relative}:{item.line} [{item.rule}] {item.detail}")
     return list(dict.fromkeys(violations))
 
+
+def wheel_namespace_violations(wheels_dir: Path | None = None) -> list[str]:
+    """SPEC J.2 cross-wheel namespace isolation check.
+
+    Verifies (a) source ownership -- ``encre`` lives only under
+    ``harness/encre`` and ``encre_agent`` only under ``core/encre_agent``; and
+    (b) the latest built ``encre-harness`` / ``encre-agent`` wheels under
+    ``dist/wheels`` (or *wheels_dir*) keep disjoint top-level import packages,
+    with the product requiring the pinned harness and the harness never
+    depending on the product.  Pure stdlib; missing wheel artifacts skip (b)
+    while source-ownership checks always run.
+    """
+    import zipfile
+
+    violations: list[str] = []
+    for stray, label in (
+        (REPO_ROOT / "core" / "encre", "core/encre"),
+        (HARNESS_ROOT / "encre_agent", "harness/encre_agent"),
+    ):
+        if stray.exists():
+            violations.append(f"{label} duplicates a package owned by the other distribution")
+
+    def _check_wheel(wheel: Path, dist_name: str, top_pkg: str, other_pkg: str, product: bool) -> None:
+        try:
+            with zipfile.ZipFile(wheel) as zf:
+                names = zf.namelist()
+                meta_paths = [n for n in names if n.endswith(".dist-info/METADATA")]
+                if len(meta_paths) != 1:
+                    violations.append(f"{wheel.name}: expected one METADATA, got {len(meta_paths)}")
+                    return
+                metadata = zf.read(meta_paths[0]).decode("utf-8", errors="replace")
+        except Exception as exc:
+            violations.append(f"{wheel.name}: unreadable wheel ({type(exc).__name__}: {exc})")
+            return
+        found_dist = ""
+        requirements: list[str] = []
+        for line in metadata.splitlines():
+            if line.startswith("Name:"):
+                found_dist = line.split(":", 1)[1].strip()
+            elif line.startswith("Requires-Dist:"):
+                requirements.append(line.split(":", 1)[1].strip())
+        if found_dist != dist_name:
+            violations.append(f"{wheel.name}: METADATA Name is {found_dist!r}, expected {dist_name!r}")
+        for name in names:
+            if ".dist-info/" in name or ".data/" in name:
+                continue
+            first = name.split("/", 1)[0]
+            if first == other_pkg or (first != top_pkg):
+                violations.append(
+                    f"{wheel.name}: unexpected top-level entry {name!r} "
+                    f"(only {top_pkg}/ is allowed)"
+                )
+                break
+        if product:
+            if not any(r.startswith("encre-harness==") for r in requirements):
+                violations.append(f"{wheel.name}: missing pinned encre-harness== requirement")
+        elif any(r.lower().startswith("encre-agent") for r in requirements):
+            violations.append(f"{wheel.name}: harness wheel must not depend on encre-agent")
+
+    base = wheels_dir if wheels_dir is not None else REPO_ROOT / "dist" / "wheels"
+    if base.is_dir():
+        hs = sorted(base.glob("encre_harness-*.whl"))
+        ag = sorted(base.glob("encre_agent-*.whl"))
+        if hs:
+            _check_wheel(hs[-1], "encre-harness", "encre", "encre_agent", product=False)
+        if ag:
+            _check_wheel(ag[-1], "encre-agent", "encre_agent", "encre", product=True)
+    return violations
 
 
 def _module_matches(module: str, prefix: str) -> bool:
@@ -817,6 +947,45 @@ def atomic_write_bypasses(root: Path | None = None) -> list[str]:
                             path_vars.add(t.id)
                             changed = True
 
+        callable_aliases: dict[str, str] = {**open_funcs, **os_funcs}
+
+        def _callable_target(val: ast.AST) -> str | None:
+            if isinstance(val, ast.Name):
+                return callable_aliases.get(val.id)
+            if isinstance(val, ast.Attribute):
+                if isinstance(val.value, ast.Name):
+                    vid = val.value.id
+                    if val.attr in ("replace", "rename") and vid in os_modules:
+                        return f"os.{val.attr}"
+                    if val.attr == "open" and vid in io_modules:
+                        return "io.open"
+                    if val.attr == "open" and vid in builtins_modules:
+                        return "builtins.open"
+                on_fs = isinstance(val.value, ast.Name) and val.value.id in fs_module_names
+                if val.attr == "write_text" and not on_fs:
+                    return "Path.write_text"
+                if val.attr == "write_bytes" and _is_path_expr(val.value):
+                    return "Path.write_bytes"
+                if val.attr == "open" and _is_path_expr(val.value):
+                    return "Path.open"
+            return None
+
+        changed = True
+        while changed:
+            changed = False
+            for node in assign_nodes:
+                value = node.value if isinstance(node.value, ast.AST) else None
+                if value is None:
+                    continue
+                label = _callable_target(value)
+                if label is None:
+                    continue
+                targets = list(node.targets) if isinstance(node, ast.Assign) else [node.target]
+                for t in targets:
+                    if isinstance(t, ast.Name) and callable_aliases.get(t.id) != label:
+                        callable_aliases[t.id] = label
+                        changed = True
+
         # Module-level string bindings come from statements outside functions/classes.
         module_only_stmts: list[ast.stmt] = []
         stack: list[ast.AST] = list(tree.body)
@@ -857,11 +1026,17 @@ def atomic_write_bypasses(root: Path | None = None) -> list[str]:
             f = node.func
             loc = f"{relative}:{node.lineno}"
             if isinstance(f, ast.Name):
-                if f.id in open_funcs:
+                label = callable_aliases.get(f.id)
+                if label in ("open", "io.open", "builtins.open"):
                     if _mode_writes(_write_mode_arg(node, 1)):
-                        violations.append(f"{loc} -> {open_funcs[f.id]}(..., write mode)")
-                if f.id in os_funcs:
-                    violations.append(f"{loc} -> {os_funcs[f.id]}")
+                        violations.append(f"{loc} -> {label}(..., write mode)")
+                elif label in ("os.replace", "os.rename"):
+                    violations.append(f"{loc} -> {label}")
+                elif label in ("Path.write_text", "Path.write_bytes"):
+                    violations.append(f"{loc} -> {label}")
+                elif label == "Path.open":
+                    if _mode_writes(_write_mode_arg(node, 0)):
+                        violations.append(f"{loc} -> Path.open(..., write mode)")
             elif isinstance(f, ast.Attribute):
                 if f.attr in ("replace", "rename") and isinstance(f.value, ast.Name) and f.value.id in os_modules:
                     violations.append(f"{loc} -> os.{f.attr}")
@@ -882,9 +1057,13 @@ def atomic_write_bypasses(root: Path | None = None) -> list[str]:
                 elif f.attr == "open":
                     mode = _write_mode_arg(node, 0)
                     receiver = f.value
-                    if _is_path_expr(receiver):
-                        if _mode_writes(mode):
-                            violations.append(f"{loc} -> Path.open(..., write mode)")
+                    explicit_write = (
+                        isinstance(mode, ast.Constant)
+                        and isinstance(mode.value, str)
+                        and any(ch in mode.value for ch in _WRITE_MODE_CHARS)
+                    )
+                    if (_is_path_expr(receiver) or explicit_write) and _mode_writes(mode):
+                        violations.append(f"{loc} -> Path.open(..., write mode)")
 
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module in ("msvcrt", "fcntl"):
@@ -1089,6 +1268,7 @@ def audit() -> dict[str, object]:
     full_sccs = [scc for scc in strongly_connected_components(full_graph) if len(scc) >= 2]
     native_bypasses = native_entry_bypasses()
     atomic_bypasses = atomic_write_bypasses()
+    wheel_namespace = wheel_namespace_violations()
 
     return {
         "matrix": {k: dict(v) for k, v in sorted(matrix.items())},
@@ -1107,6 +1287,7 @@ def audit() -> dict[str, object]:
         "full_package_sccs": full_sccs,
         "native_entry_bypasses": native_bypasses,
         "atomic_write_bypasses": atomic_bypasses,
+        "wheel_namespace": wheel_namespace,
         "silent_excepts": silent,
         "oversized": oversized,
         "duplicates": duplicates,
@@ -1125,6 +1306,7 @@ def audit() -> dict[str, object]:
             "full_package_sccs": len(full_sccs),
             "native_entry_bypasses": len(native_bypasses),
             "atomic_write_bypasses": len(atomic_bypasses),
+            "wheel_namespace": len(wheel_namespace),
         },
     }
 
@@ -1158,6 +1340,7 @@ def _print_report(report: dict[str, object]) -> None:
         ("target package cycles (full graph)", "package_cycles"),
         ("native_api single entry", "native_entry_bypasses"),
         ("atomic write/lock seam", "atomic_write_bypasses"),
+        ("wheel namespace isolation (J.2)", "wheel_namespace"),
     ):
         violations = report[key]
         assert isinstance(violations, list | dict)
@@ -1240,6 +1423,7 @@ def main(argv: list[str] | None = None) -> int:
         "package_cycles",
         "native_entry_bypasses",
         "atomic_write_bypasses",
+        "wheel_namespace",
     ):
         if report[key]:
             failures.append(f"{key}: {report[key]}")

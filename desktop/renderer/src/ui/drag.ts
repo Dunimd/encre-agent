@@ -238,9 +238,9 @@ function buildGhost(source: HTMLElement, opts: DragVisualOptions): {
   inner.removeAttribute("aria-describedby");
   inner.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
   // State-only affordances that rely on the source container's scoped CSS
-  // (e.g. the tab unsaved dot is hidden by `.header-tabs .tab .tab-dirty-dot`;
-  // outside that container it would otherwise leak as a bare 24px ring).
-  inner.querySelectorAll(".tab-dirty-dot").forEach((node) => node.remove());
+  // (e.g. the tab unsaved pencil icon is hidden by `.header-tabs .tab .tab-dirty-icon`;
+  // outside that container it would otherwise leak as a stray icon).
+  inner.querySelectorAll(".tab-dirty-icon").forEach((node) => node.remove());
   copyFormValues(source, inner);
   inner.style.width = `${width + padX * 2}px`;
   inner.style.height = `${height + padY * 2}px`;

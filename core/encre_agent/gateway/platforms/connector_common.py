@@ -18,9 +18,12 @@ import json
 import logging
 import math
 import os
+import re
 from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from typing import Any
 
+from encre_agent.gateway.config import DEFAULT_STREAMING_CURSOR
+from encre_agent.gateway.platforms.base import SendResult
 from encre_agent.gateway.session import build_session_key
 from encre_agent.host_tools import slash_confirm as _slash_confirm_mod
 from encre_agent.host_tools.approval import (
@@ -31,6 +34,14 @@ from encre_agent.host_tools.approval import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def strip_stream_cursor(content: str) -> str:
+    """Remove the gateway's trailing streaming cursor from preview content."""
+    if content.endswith(DEFAULT_STREAMING_CURSOR):
+        return content[: -len(DEFAULT_STREAMING_CURSOR)]
+    return content
+
 
 SMART_DENY_NOTICE = "Smart DENY: owner override applies to this one operation only."
 EXEC_APPROVAL_CHOICES: tuple[str, ...] = ("once", "session", "always", "deny")
@@ -143,6 +154,44 @@ def map_approval_action(token: str, default: str | None = None) -> str | None:
 def map_slash_confirm_action(token: str, default: str = "cancel") -> str:
     """Normalize slash-confirm action identifiers to ``once``/``always``/``cancel``."""
     return _SLASH_CONFIRM_ACTION_ALIASES.get(str(token or ""), default)
+
+
+def coerce_allowlist(value: Any) -> list[str]:
+    """Coerce a config allowlist value into a trimmed list of strings.
+
+    Accepts ``None``, a comma-separated string, an iterable, or a single scalar
+    so every connector stores allowlists in one canonical form.
+    """
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [item.strip() for item in value.split(",") if item.strip()]
+    if isinstance(value, (list, tuple, set)):
+        return [str(item).strip() for item in value if str(item).strip()]
+    return [str(value).strip()] if str(value).strip() else []
+
+
+def normalize_allow_entry(raw: str, *, prefixes: Sequence[str] = ()) -> str:
+    """Strip whitespace and optional vendor/type prefixes from an allowlist entry."""
+    value = str(raw).strip()
+    for prefix in prefixes:
+        value = re.sub(rf"^{re.escape(prefix)}", "", value, flags=re.IGNORECASE)
+    return value.strip()
+
+
+def allowlist_entry_matches(
+    entries: Iterable[str],
+    target: str,
+    *,
+    prefixes: Sequence[str] = (),
+) -> bool:
+    """Case-insensitive allowlist match with ``*`` wildcard and prefix stripping."""
+    normalized_target = str(target).strip().lower()
+    for entry in entries:
+        normalized = normalize_allow_entry(entry, prefixes=prefixes).lower()
+        if normalized == "*" or normalized == normalized_target:
+            return True
+    return False
 
 
 def is_csv_entry_allowed(allowed_csv: str, principal: str) -> bool:
@@ -342,6 +391,31 @@ class BasePlatformConnector:
             prior_task.cancel()
         self._pending_text_batch_tasks[key] = asyncio.create_task(self._flush_text_batch(key))
 
+    async def _flush_text_batch(self, key: str) -> None:
+        """Wait out the quiet period, then dispatch the aggregated text event.
+
+        A batch whose last chunk reached ``_SPLIT_THRESHOLD`` waits for the
+        longer split delay because a continuation is likely on the way.
+        Cancellation is delivered at the next await, so the ownership check and
+        the pop below stay synchronous: a superseding enqueue cannot lose the
+        merged event between the sleep and the pop.
+        """
+        current_task = asyncio.current_task()
+        try:
+            pending = self._pending_text_batches.get(key)
+            last_len = getattr(pending, "_last_chunk_len", 0) if pending else 0
+            delay = self._text_batch_split_delay_seconds if last_len >= self._SPLIT_THRESHOLD else self._text_batch_delay_seconds
+            await asyncio.sleep(delay)
+            if self._pending_text_batch_tasks.get(key) is not current_task:
+                return
+            event = self._pending_text_batches.pop(key, None)
+            if not event:
+                return
+            await self.handle_message(event)
+        finally:
+            if self._pending_text_batch_tasks.get(key) is current_task:
+                self._pending_text_batch_tasks.pop(key, None)
+
     def _coerce_float_extra(self, key: str, default: float) -> float:
         """Read a non-negative finite float from ``config.extra`` safely."""
         value = self.config.extra.get(key) if getattr(self.config, "extra", None) else None
@@ -358,6 +432,57 @@ class BasePlatformConnector:
     @property
     def enforces_own_access_policy(self) -> bool:
         """Return True for connectors enforcing their own DM/group allowlists."""
+        return True
+
+    #: Prefixes stripped from allowlist entries before matching.
+    _allowlist_prefixes: tuple[str, ...] = ()
+    #: Platform-specific env var that opts into ``dm_policy: open``.
+    _dm_allow_all_env: str = ""
+
+    @staticmethod
+    def _coerce_list(value: Any) -> list[str]:
+        """Coerce a config allowlist value into a trimmed string list."""
+        return coerce_allowlist(value)
+
+    def _entry_matches(self, entries: Iterable[str], target: str) -> bool:
+        """Match one principal against an allowlist collection."""
+        return allowlist_entry_matches(entries, target, prefixes=self._allowlist_prefixes)
+
+    def _open_dm_opted_in(self) -> bool:
+        """Return whether an "open" DM policy was explicitly opted into via env."""
+        if os.getenv("GATEWAY_ALLOW_ALL_USERS", "").lower() in {"true", "1", "yes"}:
+            return True
+        if not self._dm_allow_all_env:
+            return False
+        return os.getenv(self._dm_allow_all_env, "").lower() in {"true", "1", "yes"}
+
+    def _is_dm_allowed(self, sender_id: str) -> bool:
+        """Whether the adapter may reply to a DM from ``sender_id``."""
+        return self._dm_policy_allows(sender_id, for_intake=False, strip_principal=False)
+
+    def _is_dm_intake_allowed(self, sender_id: str) -> bool:
+        """Whether an inbound DM from ``sender_id`` should be processed."""
+        return self._dm_policy_allows(sender_id, for_intake=True)
+
+    def _is_group_allowed(self, group_id: str, sender_id: str = "") -> bool:
+        """Whether a group message is permitted under ``group_policy``.
+
+        ``pairing`` is rejected outright (no group pairing flow).  ``allowlist``
+        requires the group id to match; a per-group sender allowlist from
+        ``_resolve_group_cfg`` is applied when the connector configures one.
+        """
+        if self._group_policy in ("disabled", "pairing"):
+            return False
+        if self._group_policy not in ("allowlist", "open"):
+            return False
+        if self._group_policy == "allowlist" and not self._entry_matches(self._group_allow_from, group_id):
+            return False
+        resolver = getattr(self, "_resolve_group_cfg", None)
+        if callable(resolver):
+            group_cfg = resolver(group_id)
+            sender_allow = coerce_allowlist((group_cfg or {}).get("allow_from"))
+            if sender_allow:
+                return self._entry_matches(sender_allow, sender_id)
         return True
 
     def _match_allow_entry(self, entries: Any, principal: str) -> bool:
@@ -396,6 +521,66 @@ class BasePlatformConnector:
     ) -> list[str]:
         """Return the ordered approval choices offered by this connector."""
         return approval_choices(allow_permanent, smart_denied)
+
+    def _exec_approval_connection_error(self) -> str | None:
+        """Return why this connector cannot send an approval prompt, or None."""
+        return None
+
+    def _exec_approval_failure(self, exc: Exception) -> SendResult:
+        """Convert an approval transport exception into a failed SendResult."""
+        name = getattr(self, "name", type(self).__name__)
+        logger.error("[%s] send_exec_approval failed: %s", name, exc, exc_info=True)
+        return SendResult(success=False, error=str(exc))
+
+    async def send_exec_approval(
+        self,
+        chat_id: str,
+        command: str,
+        session_key: str,
+        description: str = "dangerous command",
+        metadata: dict[str, Any] | None = None,
+        allow_permanent: bool = True,
+        smart_denied: bool = False,
+    ) -> SendResult:
+        """Single cross-connector approval entrypoint.
+
+        It applies the shared connection guard and choice policy, then
+        delegates platform rendering and wire transport to
+        :meth:`_send_exec_approval_prompt`, which every approval-capable
+        connector implements with its own protocol payload.
+        """
+        error = self._exec_approval_connection_error()
+        if error is not None:
+            return SendResult(success=False, error=error)
+        choices = self.approval_choices(allow_permanent, smart_denied)
+        try:
+            return await self._send_exec_approval_prompt(
+                chat_id=chat_id,
+                command=command,
+                session_key=session_key,
+                description=description,
+                metadata=metadata,
+                choices=choices,
+                allow_permanent=allow_permanent,
+                smart_denied=smart_denied,
+            )
+        except Exception as exc:
+            return self._exec_approval_failure(exc)
+
+    async def _send_exec_approval_prompt(
+        self,
+        *,
+        chat_id: str,
+        command: str,
+        session_key: str,
+        description: str,
+        metadata: dict[str, Any] | None,
+        choices: list[str],
+        allow_permanent: bool,
+        smart_denied: bool,
+    ) -> SendResult:
+        """Render and send the platform-specific exec-approval prompt."""
+        raise NotImplementedError
 
     def resolve_exec_approval(self, session_key: str, choice: str) -> Any:
         """Resolve a pending exec approval for ``session_key``."""

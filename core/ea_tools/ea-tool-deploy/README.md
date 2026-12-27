@@ -16,14 +16,14 @@ It is for repeatable, deploy-style operations. Pass `config_file` for a manifest
 
 ## How to use
 
-The agent calls `deploy` with `platform` (docker/kubernetes/cloud_run/vercel/netlify), `action`, and the relevant `config_file` / `project_name`. The matching CLI must already be installed and authenticated.
+The agent calls `deploy` with `target` (docker/kubernetes/cloud_run/vercel/netlify), `action` (build/deploy/rollback/status), and the relevant `config_file` / `project_name`. The `tool-deploy` skill (`skills/tool-deploy.md`) lists the supported target/action pairs and the exact command each one builds. The matching CLI must already be installed and authenticated.
 
-Not for ad-hoc container management (use the `docker` tool) or IaC pipelines driven by Terraform/Helm.
+Not for ad-hoc container management (use the `docker` tool) or IaC pipelines driven by Terraform/Helm — run those with `bash`.
 
 ## Configuration
 
-None required beyond the target platform's CLI being installed and authenticated.
+None required beyond the target platform's CLI being installed and authenticated. Resource grants cover `docker`, `kubectl`, `gcloud`, `vercel`, `netlify`, `echo` for process spawn.
 
 ## Requirements
 
-Bundled with Encre Agent; requires the matching CLI (`docker`, `kubectl`, `gcloud`, `vercel`, or `netlify`) on PATH.
+Bundled with Encre Agent; requires the matching CLI (`docker`, `kubectl`, `gcloud`, `vercel`, or `netlify`) on PATH. The tool does not install CLIs; a missing binary is reported as "Required CLI tool not found in PATH".

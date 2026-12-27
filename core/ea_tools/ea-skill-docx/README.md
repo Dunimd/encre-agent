@@ -22,4 +22,4 @@ None required.
 
 ## Requirements
 
-Bundled with Encre Agent; `python-docx>=1.1` is installed on demand.
+Bundled with Encre Agent. Requires the `document` tool (`ea-tool-document`) and the `python-docx` Python library. If the tool reports `python-docx` missing, install it with `python -m pip install python-docx` and verify with `python -c "import docx"`.

@@ -21,7 +21,7 @@
  */
 
 // @ts-nocheck
-import { setSettings, setCustomCommands, setTheme, setThemePreference, setPermissionPolicies, subscribe, showToast, isEnabled } from "../core/state.js";
+import { getState, setSettings, setCustomCommands, setTheme, setThemePreference, setPermissionPolicies, subscribe, showToast, isEnabled } from "../core/state.js";
 import { send } from "../core/ws.js";
 import { waitForModelValidation, onWechatScanResult } from "../core/stream.js";
 import { setModelConfigs, setMcpServers, setSkillsList, setSubAgents } from "../core/state.js";
@@ -40,7 +40,6 @@ import {
 } from "./model-selection.js";
 import { renderHooksPanelImpl } from "./hooks-panel.js";
 import { t, initLocale, setLocale, getLocale, getIntlLocale, clearLocaleCache, onLocaleChange, LOCALES, type Locale } from "../features/i18n.js";
-import { applyServerCommands } from "../ui/slash-commands.js";
 import { hideViewAnimated, showViewAnimated } from "../ui/animate.js";
 import { platformIconHtml, searchEngineIconSrc } from "../ui/icons.js";
 import { formatShortcut } from "../ui/shortcut-display.js";
@@ -213,7 +212,6 @@ export function updateSidebarNavImpl(this: any): void {
     gateway: t("sidebar.gateway"),
     assist: t("sidebar.assist"),
     agent: t("sidebar.agent"),
-    mcp: t("sidebar.mcp"),
     library: t("sidebar.library"),
     skills: t("sidebar.skills"),
     firmiana: t("sidebar.firmiana"),
@@ -540,15 +538,17 @@ export function switchPanelImpl(this: any, id: PanelId): void {
     // is skipped while a card is open so the draft survives panel hops.
     this.panels.assist.classList.add("active");
     this.renderAssistPanel();
-  } else if (id === "mcp") {
-    this.panels.mcp.classList.add("active");
-    this.renderMcpList();
   } else if (id === "git") {
     this.panels.git.classList.add("active");
     this.renderGit();
   } else if (id === "worktrees") {
     this.panels.worktrees.classList.add("active");
     this.renderWorktrees();
+  } else if (id === "ssh") {
+    this.panels.ssh.classList.add("active");
+    // Refresh the snapshot so local ~/.ssh/config edits show up on every visit.
+    send({ type: "get_config", session_id: getState().sessionId });
+    this.renderSsh();
   } else if (id === "agent") {
     this.panels.agent.classList.add("active");
     this.renderAgent();
@@ -601,15 +601,6 @@ export function showSkillDetailImpl(this: any, skillName: string, isEdit = false
 export function showSkillListImpl(this: any): void {
   this.panels.skills.classList.add("active");
   this.renderSkills();
-}
-
-export function showMcpCreateImpl(this: any, editIdx?: number): void {
-  this._renderMcpImportDialog(editIdx);
-}
-
-export function showMcpListImpl(this: any): void {
-  this.panels.mcp.classList.add("active");
-  this.renderMcpList();
 }
 
 export function showAgentCreateImpl(this: any, existing?: import("../core/types.js").SubAgentConfig): void {
@@ -667,9 +658,9 @@ export function renderAllImpl(this: any): void {
   run("skills", () => this.renderSkills());
   run("hooks", () => this.renderHooks());
   run("firmiana", () => this.renderFirmianaPanel());
-  run("mcp", () => this.renderMcp());
   run("git", () => this.renderGit());
   run("worktrees", () => this.renderWorktrees());
+  run("ssh", () => this.renderSsh());
   run("agent", () => this.renderAgent());
   run("about", () => this.renderAbout());
   if (isDevModeEnabled()) run("developer", () => this.renderDeveloper());

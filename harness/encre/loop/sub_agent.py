@@ -186,6 +186,39 @@ def apply_sub_agent_handoff(
     return result
 
 
+_SAFE_SUB_AGENT_SESSION_ID = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _load_resumed_sub_agent_session(
+    parent_session_id: str,
+    resume_session_id: str,
+    config: Any,
+) -> Any:
+    """Load a persisted sub-agent session only if this parent owns it.
+
+    Resume authority is bound to the delegating session id stored in the
+    sub-agent's persisted ``parent_session_id`` metadata.  A different main
+    conversation, or a path-like id, is rejected.
+    """
+    sid = str(resume_session_id or "").strip()
+    if not sid or sid in (".", "..") or not _SAFE_SUB_AGENT_SESSION_ID.match(sid):
+        raise ValueError("invalid resume_session_id")
+    if not parent_session_id:
+        raise PermissionError("parent session is unknown")
+    from encre.config import get_data_dir
+    from encre.session import EncreSession
+
+    dir_path = get_data_dir() / "sub_agents" / sid
+    if not dir_path.is_dir():
+        raise LookupError("sub-agent session not found")
+    loaded = EncreSession.load_from_dir(str(dir_path), config)
+    owner = str((loaded.metadata or {}).get("parent_session_id") or "")
+    if not owner or owner != str(parent_session_id):
+        raise PermissionError("sub-agent session is not owned by this parent session")
+    loaded.id = sid
+    return loaded
+
+
 class SubAgentRunner:
     """The in-process delegation mechanism.
 
@@ -231,10 +264,15 @@ class SubAgentRunner:
         # forbid / dissolve / suspend / status).  Registered once per
         # registry (idempotent); never inherited by sub-agents -- the
         # child tool-copy loop filters ORCHESTRATOR_TOOL_NAMES.
-        try:
-            self._ensure_orchestrator_tools()
-        except Exception:
-            logger.warning("[sub_agent] orchestrator tool registration failed", exc_info=True)
+        # Only the root loop owns peer-channel moderation.  Child loops
+        # construct their own SubAgentRunner while depth is still the default
+        # 0, so the parent also strips any moderation tools immediately after
+        # constructing a child (see ``run``).
+        if self._sub_agent_depth == 0:
+            try:
+                self._ensure_orchestrator_tools()
+            except Exception:
+                logger.warning("[sub_agent] orchestrator tool registration failed", exc_info=True)
 
     def _ensure_orchestrator_tools(self) -> None:
         """Idempotently register moderation tools on the parent registry.
@@ -243,7 +281,7 @@ class SubAgentRunner:
         spawned sub-agent will join, so the moderation tools and the
         peer roster observe the same collaboration domain.
         """
-        if self._tool_registry is None:
+        if self._tool_registry is None or self._sub_agent_depth > 0:
             return
         try:
             from encre.delegation.orchestration import ensure_orchestrator_tools, get_directory
@@ -271,6 +309,7 @@ class SubAgentRunner:
         progress_callback: Any = None,
         event_callback: Any = None,
         session_id: str | None = None,
+        resume_session_id: str | None = None,
         cache_context: Any = None,
         permission_mode: str = "",
         model_index: int | None = None,
@@ -319,6 +358,7 @@ class SubAgentRunner:
                 progress_callback=progress_callback,
                 event_callback=event_callback,
                 session_id=session_id,
+                resume_session_id=resume_session_id,
                 cache_context=cache_context,
                 permission_mode=permission_mode,
                 model_index=model_index,
@@ -355,6 +395,7 @@ class SubAgentRunner:
         progress_callback: Any = None,
         event_callback: Any = None,
         session_id: str | None = None,
+        resume_session_id: str | None = None,
         cache_context: Any = None,
         permission_mode: str = "",
         model_index: int | None = None,
@@ -460,6 +501,8 @@ class SubAgentRunner:
 
         _parent_mode = str(getattr(self._config, "permission_mode", "") or "default")
         _sub_mode = _native.permission_clamp_mode(_parent_mode, permission_mode or "")
+        _child_mode = mode if mode is not None else self._mode
+        _parent_is_general = getattr(self._mode, "value", self._mode) == "general"
 
         sub_config = EncreConfig(
             model=model or self._config.model,
@@ -473,6 +516,12 @@ class SubAgentRunner:
             # and must never mutate the parent's runtime kwargs.
             backend_kwargs=dict(self._config.backend_kwargs or {}),
         )
+        # Workspace-mode sub-agents inherit the parent's bound workspace;
+        # without it path_guard/shell would treat the child as unbound.
+        if not _parent_is_general:
+            _parent_ws = str(getattr(self._config, "workspace", "") or "").strip()
+            if _parent_ws:
+                sub_config.workspace = _parent_ws
         # Inherit the parent's model registry: the loop wiring resolves the
         # context window / sampling / headers from config.get_active_model().
         # Without providers + active_model_index the sub-agent fell back to
@@ -522,7 +571,7 @@ class SubAgentRunner:
             skill_registry=self._skill_registry,
             hook_system=self._hook_system,
             safety=self._safety,
-            mode=mode if mode is not None else self._mode,
+            mode=_child_mode,
             # Activate plugins off the event loop (ensure_plugins_loaded at
             # the start of run()) instead of synchronously in the constructor
             # -- a ~250-plugin activate_all on the loop freezes the PARENT's
@@ -535,12 +584,27 @@ class SubAgentRunner:
         # every HTTP endpoint per delegation -- seconds of dead time before
         # the first token for tools that are already present.
         sub_agent._mcp_initialized = True
-        sub_agent.loop.sub_agent_depth = self._sub_agent_depth + 1
-        if self._sub_agent_depth >= MAX_SUB_AGENT_DEPTH and tool_registry.get("agent") is not None:
+        _child_depth = self._sub_agent_depth + 1
+        sub_agent.loop.sub_agent_depth = _child_depth
+        # General-mode children share the parent's session files directory
+        # (loop.files_session_id) so relative writes and shell confinement
+        # land in the conversation's files/ folder, not a private sub-session.
+        if getattr(_child_mode, "value", _child_mode) == "general":
+            sub_agent.loop.files_session_id = str(getattr(self._session, "id", "") or "")
+        _child_runner = getattr(sub_agent.loop, "_agent_runner", None)
+        if _child_runner is not None:
+            _child_runner._sub_agent_depth = _child_depth
+        # A child loop is constructed with the default depth 0, so its own
+        # SubAgentRunner may have registered moderation tools during __init__.
+        # Strip them here: moderation is exclusively the MAIN agent's power.
+        for _name in ORCHESTRATOR_TOOL_NAMES:
+            if tool_registry.get(_name) is not None:
+                tool_registry.unregister(_name)
+        if _child_depth >= MAX_SUB_AGENT_DEPTH and tool_registry.get("agent") is not None:
             tool_registry.unregister("agent")
             logger.info(
                 "[sub_agent] depth=%s reached MAX=%s, removed 'agent' tool from sub-agent registry",
-                self._sub_agent_depth + 1,
+                _child_depth,
                 MAX_SUB_AGENT_DEPTH,
             )
         sub_agent.config.current_tool_policy = tool_policy
@@ -564,6 +628,38 @@ class SubAgentRunner:
 
             sub_agent.loop.hook_system.emit_pre_tool = _emit_pre_tool_with_policy
 
+        if resume_session_id:
+            try:
+                _resumed = _load_resumed_sub_agent_session(
+                    str(self._session.id or ""),
+                    str(resume_session_id),
+                    sub_config,
+                )
+            except Exception as exc:
+                _reason = str(exc) or type(exc).__name__
+                logger.info(
+                    "[sub_agent] resume rejected session=%s parent=%s reason=%s",
+                    resume_session_id,
+                    self._session.id,
+                    _reason,
+                )
+                return {
+                    "content": f"Error: cannot resume sub-agent session: {_reason}",
+                    "messages": [],
+                    "session_id": None,
+                    "error": _reason,
+                }
+            sub_agent.session = _resumed
+            sub_agent.loop.session = _resumed
+            if getattr(sub_agent, "telemetry", None) is not None:
+                sub_agent.telemetry.session_id = _resumed.id
+            logger.info(
+                "[sub_agent] resuming session=%s parent=%s history=%d",
+                _resumed.id,
+                self._session.id,
+                len(_resumed.messages),
+            )
+
         sub_agent.add_message("user", prompt)
 
         if cache_context is not None and hasattr(cache_context, "wrap_prompt"):
@@ -574,11 +670,10 @@ class SubAgentRunner:
                 getattr(cache_context, "prefix_hash", "?"),
             )
 
-        sub_agent.session.id = session_id or sub_agent.session.id or str(uuid.uuid4())
-        sub_agent.loop.discovery.inherit_activation(
-            str(getattr(self._session, "id", "") or ""),
-            sub_agent.session.id,
-        )
+        if not resume_session_id:
+            sub_agent.session.id = session_id or sub_agent.session.id or str(uuid.uuid4())
+        elif not sub_agent.session.id:
+            sub_agent.session.id = str(resume_session_id)
         saved_session_id = sub_agent.session.id
         sub_agent.session.metadata["channel"] = "sub_agent"
         sub_agent.session.parent_session_id = self._session.id or ""

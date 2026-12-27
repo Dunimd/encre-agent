@@ -954,27 +954,28 @@ body.child-mode #header-bar {
 .header-tabs .tab.closable:hover .tab-icon-wrap > :not(.tab-indicator-pos) {
   opacity: 0;
 }
-/* Unsaved (dirty) tabs: the marker is a pre-rendered Lucide icon element
-   (`circle`, filled) that sits dead-centre in the icon slot · the same slot
-   the file icon occupies at rest and the · takes over on hover.  The dot
-   and the · are mutually exclusive by the :hover gate, so they can never
-   overlap; a real icon element, not a CSS-drawn pseudo-circle. */
-.header-tabs .tab .tab-dirty-dot {
+/* Unsaved (dirty) tabs: the marker is a pre-rendered Lucide pencil icon that
+   sits dead-centre in the icon slot · the same slot the file icon occupies at
+   rest and the · takes over on hover.  It is a real stroked icon sized like
+   the tab icon (12 px), not a filled dot, so it never reads oversized. */
+.header-tabs .tab .tab-dirty-icon {
   position: absolute;
   inset: 0;
   margin: auto;
   width: 12px;
   height: 12px;
-  fill: currentColor;
-  stroke: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  color: var(--text-secondary);
   opacity: 0;
   pointer-events: none;
   z-index: 2;
 }
-.header-tabs .tab.dirty:not(:hover) .tab-dirty-dot {
+.header-tabs .tab.dirty:not(:hover) .tab-dirty-icon {
   opacity: 1;
 }
-.header-tabs .tab.dirty:not(:hover) .tab-icon-wrap > :not(.tab-indicator-pos):not(.tab-dirty-dot) {
+.header-tabs .tab.dirty:not(:hover) .tab-icon-wrap > :not(.tab-indicator-pos):not(.tab-dirty-icon) {
   opacity: 0;
 }
 
@@ -1304,6 +1305,16 @@ body.child-mode #header-bar {
   margin-top: 0;
 }
 
+/* Trailing action group on a section heading: optional contextual action plus
+   a segmented control, shared by Hooks and Connectors. */
+.settings-section-actions {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 /* ── Personalization: skin preview cards ─────────────────────────────
    Each card is a miniature window (title rail, sidebar, paper) painted
    with that skin's own accent/page/paper swatches, so the user can compare
@@ -1426,7 +1437,7 @@ body.child-mode #header-bar {
   height: 10px;
   margin-top: auto;
   border-radius: 3px;
-  background: var(--ps-accent);
+  background: linear-gradient(90deg, var(--ps-accent-from, var(--ps-accent)), var(--ps-accent-to, var(--ps-accent)));
   opacity: 0.85;
 }
 

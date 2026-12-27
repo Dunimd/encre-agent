@@ -56,12 +56,14 @@ works before any adapter instance exists.
 
 Sub-modules re-exported here:
 
-* `adapter` -- the adapter: Pub/Sub + HTTP-callback ingest, retry with
+* `adapter` -- thin composition of the responsibility mixins
+  (`auth`, `connection`, `inbound`, `commands`, `outbound`, `cards`,
+  `media`) that implement Pub/Sub + HTTP-callback ingest, retry with
   bounded backoff, typing-marker lifecycle, cardsV2 rendering, attachment
   download/upload, and the SDK-free standalone send hook.
 * `oauth` -- intentionally NOT re-exported: it is consumed directly as
-  `from .oauth import ...` inside `adapter.py`, and its `main()`
-  CLI entrypoint is reachable through the module path.
+  `from .oauth import ...` inside the adapter mixin modules, and its
+  `main()` CLI entrypoint is reachable through the module path.
 
 Configuration: set `GOOGLE_CHAT_*` environment variables or place the
 service-account JSON under the `google_chat` platform section of

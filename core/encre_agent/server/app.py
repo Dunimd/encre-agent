@@ -50,9 +50,7 @@ import contextlib
 import ipaddress
 import logging
 import mimetypes
-import os
 import ssl
-import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -61,6 +59,7 @@ import websockets
 from encre import EncreConfig
 from encre.capabilities.fs import write_bytes
 from encre_agent.crypto import ensure_keyfile
+from encre_agent.gateway.delivery import clear_active_gateway_runner, set_active_gateway_runner
 from encre_agent.gateway.run import GatewayRunner
 from encre_agent.migration import (
     migrate_connector_layout,
@@ -78,28 +77,6 @@ from encre_agent.transport.ws import EncreWSHandler
 
 logger = logging.getLogger("encre.server")
 
-
-def _hide_child_consoles() -> None:
-    """Hide console windows for child processes spawned by the server."""
-    if os.name != "nt":
-        return
-    original = subprocess.Popen.__init__
-
-    def patched(self, args, **kwargs):
-        kwargs.setdefault("creationflags", 0x08000000)
-        kwargs.setdefault(
-            "startupinfo",
-            subprocess.STARTUPINFO(
-                dwFlags=subprocess.STARTF_USESHOWWINDOW,
-                wShowWindow=subprocess.SW_HIDE,
-            ),
-        )
-        return original(self, args, **kwargs)
-
-    subprocess.Popen.__init__ = patched  # type: ignore[method-assign]
-
-
-_hide_child_consoles()
 
 # Ensure product-layer provider adapters exist before the server starts
 # serving ``create_backend`` calls.  Idempotent.
@@ -282,6 +259,7 @@ class EncreServer:
             status_callback=self._broadcast_gateway_status,
             plugin_host=self._plugin_host,
         )
+        set_active_gateway_runner(self._adapter_manager)
         # Build the embedded automation scheduler, or reuse the one handed in
         # by an embedding host.
         self._scheduler = scheduler or EncreScheduler()
@@ -1230,6 +1208,15 @@ class EncreServer:
             # side effects land on it (idempotent).
             raw_registry = shared_plugin_registry_raw()
             raw_registry.attach_host(self._plugin_host)
+            # Bind the WS lifecycle mirror BEFORE discovery starts: every
+            # verified plugin registers one by one during the scan and the
+            # listener pushes the growing snapshot immediately (coalesced),
+            # so market/settings lists fill in A→Z as each package lands
+            # instead of waiting for the whole scan/activation sweep.
+            if not self._registry_listener_bound:
+                with contextlib.suppress(Exception):
+                    self._ws_handler.bind_plugin_registry(raw_registry)
+                    self._registry_listener_bound = True
 
             # Progressive connector display: registry change listeners fire
             # after every plugin activation (from the warmup worker thread),
@@ -1278,6 +1265,16 @@ class EncreServer:
             await asyncio.sleep(1.5)
             logger.info("[perf] plugin warmup import start")
             registry = await asyncio.to_thread(shared_plugin_registry)
+            logger.info("[perf] plugin warmup discovery complete")
+            # Publish the discovered lifecycle snapshot immediately, before the
+            # activation sweep.  Activation imports/runs every package and can
+            # take minutes; without this frame clients connected during warmup
+            # receive nothing and both the plugin market and settings → plugins
+            # sit on their loader the whole time.  Discovered entries are real
+            # plugin states (enabled/disabled preserved); the authoritative
+            # post-activation broadcast below replaces them when the sweep ends.
+            with contextlib.suppress(Exception):
+                await self._ws_handler.broadcast_plugin_changed(registry.snapshot_states())
             # Activate plugin code here, before the first user turn.  Activation
             # imports every package (hundreds of modules, GIL- and disk-bound);
             # doing it lazily on the first run made normal chats sit before the
@@ -1334,6 +1331,7 @@ class EncreServer:
             # host at construction) but no plugin-sourced entries.  Re-broadcast
             # the full snapshot now that every plugin is activated; the
             # renderer's catalog signature diff makes the overlap a no-op.
+            self._ws_handler._plugin_warmup_complete = True
             with contextlib.suppress(Exception):
                 await self._ws_handler.broadcast_plugin_changed(registry.snapshot_states())
                 await self._ws_handler.broadcast_plugin_ui_sync()
@@ -1357,7 +1355,7 @@ class EncreServer:
             with contextlib.suppress(Exception):
                 self._push_gateway_status()
         except Exception as e:
-            logger.warning(f"Plugin warmup failed: {e}")
+            logger.warning("Plugin warmup failed: %s", e, exc_info=True)
         finally:
             # Flag warmup as attempted (successfully or not) so per-connection
             # plugin pushes resume for connections that arrive later.  Set
@@ -1482,6 +1480,7 @@ class EncreServer:
             await self._adapter_manager.stop()
         except Exception as e:
             logger.warning("Error stopping adapters: %s", e)
+        clear_active_gateway_runner(self._adapter_manager)
         try:
             await self._scheduler.stop()
             logger.info("Automation scheduler stopped")

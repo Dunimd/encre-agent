@@ -94,7 +94,7 @@ class _GrepPlugin(EncrePlugin):
         tags=["system-default", "search", "dev"],
         activation="core",
         activation_events=[],
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
         provides_tools=["grep"],
         provides_skills=["tool-grep"],
         # Read-only search tool: declared safe so the Rust permission engine

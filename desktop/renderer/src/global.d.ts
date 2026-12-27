@@ -58,6 +58,7 @@ interface FileReadResult {
 interface ElectronAPI {
   getServerPort(): Promise<number>;
   pickFiles(): Promise<string[]>;
+  pickAttachments(): Promise<string[]>;
   pickDirectory(): Promise<string | null>;
   getDownloadsPath(): Promise<string>;
   getPathForFile(file: File): string;
@@ -75,7 +76,6 @@ interface ElectronAPI {
   renamePath(targetPath: string, newName: string): Promise<{ success: boolean; error?: string; path?: string; name?: string }>;
   movePath(sourcePath: string, targetDir: string): Promise<{ success: boolean; error?: string; path?: string }>;
   revealPath(targetPath: string): Promise<{ success: boolean; error?: string }>;
-  openPath(targetPath: string): Promise<{ success: boolean; error?: string }>;
   readKeyfile(): Promise<ArrayBuffer>;
   readKeyWrapMaterial(): Promise<{ fingerprint: string; appSecret: string }>;
   adminFetch(urlPath: string): Promise<{ ok: boolean; status: number; body?: string; error?: string }>;
@@ -94,10 +94,15 @@ interface ElectronAPI {
   onTerminalData(callback: (data: { id: number; data: string }) => void): () => void;
   onTerminalExit(callback: (data: { id: number }) => void): () => void;
   listDirectory(dirPath: string): Promise<DirEntry[]>;
+  listDirectoryStream(
+    dirPath: string,
+    onEvent: (event: { id: string; entries: DirEntry[]; done: boolean }) => void,
+  ): string;
+  cancelDirectoryStream(id: string): void;
   getDrives(): Promise<string[]>;
   gitStatus(repoPath: string): Promise<{ output?: string; error?: string }>;
   gitDiff(repoPath: string, filePath?: string): Promise<{ output?: string; error?: string }>;
-  gitDiffEx(repoPath: string, filter: string, filePath?: string): Promise<{ output?: string; error?: string }>;
+  gitDiffEx(repoPath: string, filter: string, filePath?: string, oldPath?: string): Promise<{ output?: string; error?: string }>;
   gitCommit(repoPath: string, message: string): Promise<{ output?: string; error?: string }>;
   gitPush(repoPath: string): Promise<{ output?: string; error?: string }>;
   gitCreatePr(repoPath: string): Promise<{ output?: string; error?: string; compare_url?: string }>;

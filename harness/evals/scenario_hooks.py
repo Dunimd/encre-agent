@@ -238,7 +238,6 @@ class ScenarioContext:
         name = tool.name
         prev = target_loop.tool_registry.get(name)
         target_loop.tool_registry.register(tool)
-        target_loop.discovery.pin_tools([name])
         try:
             yield tool
         finally:
@@ -246,8 +245,6 @@ class ScenarioContext:
                 target_loop.tool_registry.register(prev)
             else:
                 target_loop.tool_registry.unregister(name)
-            with contextlib.suppress(Exception):
-                target_loop.discovery.unpin_tools([name])
 
     @staticmethod
     def patch_attr(obj: Any, attr: str, value: Any):

@@ -125,6 +125,11 @@ def hidden_subprocess_kwargs() -> dict[str, Any]:
     }
 
 
+def windows_hide_flags() -> int:
+    """Return the host creation flag that suppresses a child console window."""
+    return int(hidden_subprocess_kwargs().get("creationflags", 0))
+
+
 def _inject_creationflags(kwargs: dict[str, Any]) -> dict[str, Any]:
     """Inject window-suppression kwargs unless the caller already set them."""
     for key, value in hidden_subprocess_kwargs().items():
@@ -422,6 +427,19 @@ def pid_exists(pid: int) -> bool:
             return True
         except OSError:
             return False
+
+
+def read_process_cmdline(pid: int) -> str | None:
+    """Return the joined command line of *pid*, or ``None`` when unreadable."""
+    if pid <= 0:
+        return None
+    try:
+        import psutil
+
+        proc = psutil.Process(pid)
+        return " ".join(proc.cmdline())
+    except Exception:
+        return None
 
 
 def _decode_output(value: Any) -> str:

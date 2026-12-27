@@ -170,27 +170,20 @@ def load_gateway_config() -> GatewayConfig:
     # Read from the encrypted settings store
     try:
         from encre_agent.settings_manager import load_settings
+
         settings = load_settings() or {}
     except Exception:
         settings = {}
 
     # Global authorization and mention flags
-    config.allow_all_users = _coerce_bool(
-        os.getenv("GATEWAY_ALLOW_ALL_USERS") or settings.get("gateway_allow_all_users")
-    )
-    config.require_mention = _coerce_bool(
-        os.getenv("GATEWAY_REQUIRE_MENTION") or settings.get("gateway_require_mention")
-    )
+    config.allow_all_users = _coerce_bool(os.getenv("GATEWAY_ALLOW_ALL_USERS") or settings.get("gateway_allow_all_users"))
+    config.require_mention = _coerce_bool(os.getenv("GATEWAY_REQUIRE_MENTION") or settings.get("gateway_require_mention"))
 
     # Per-platform: extract settings keys prefixed with adapter_<name>_
     for plat in Platform:
         name = plat.value
         prefix = f"adapter_{name}_"
-        plat_settings = {
-            k[len(prefix):]: v
-            for k, v in settings.items()
-            if k.startswith(prefix)
-        }
+        plat_settings = {k[len(prefix) :]: v for k, v in settings.items() if k.startswith(prefix)}
         if not plat_settings:
             continue
 
@@ -207,13 +200,10 @@ def load_gateway_config() -> GatewayConfig:
     # time this function runs, the registry module is fully initialised.
     try:
         from encre_agent.gateway.platform_registry import platform_registry
+
         for entry in platform_registry.plugin_entries():
             prefix = f"adapter_{entry.name}_"
-            plat_settings = {
-                k[len(prefix):]: v
-                for k, v in settings.items()
-                if k.startswith(prefix)
-            }
+            plat_settings = {k[len(prefix) :]: v for k, v in settings.items() if k.startswith(prefix)}
             if not plat_settings:
                 continue
             pc = PlatformConfig(

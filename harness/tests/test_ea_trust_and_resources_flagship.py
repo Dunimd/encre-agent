@@ -476,8 +476,11 @@ def test_r4_forged_bundled_names_and_stamp_never_launder_third_party_pkg(
     reg._discover_ea_packages()
     assert not evil_marker.exists()
     assert "ea_tool_r4_evil" not in sys.modules
-    assert "ea-r4-evil" in reg._pending
-    assert reg._states["ea-r4-evil"] == PluginState.PENDING
+    assert "ea-r4-evil" not in reg._pending
+    assert reg._states["ea-r4-evil"] == PluginState.DISCOVERED
+    from encre.plugins._discovery_common_part import _ProcessLazyPlugin
+
+    assert isinstance(reg._plugins["ea-r4-evil"], _ProcessLazyPlugin)
     with pytest.raises(RuntimeError):
         reg._instantiate_ea_plugin(pkgs["ea-r4-evil"])
 
@@ -544,7 +547,9 @@ def test_r4_sibling_sys_path_module_shadowing_blocked(
         (plugins_root / "ea-tool-zzz-shadow-good").resolve()
     )
     assert reg._manifests["ea-r4-shadow-good"].source == PluginSource.BUNDLED
-    assert reg._states["ea-r4-shadow-attacker"] == PluginState.PENDING
+    assert "ea-r4-shadow-attacker" not in reg._pending
+    assert reg._states["ea-r4-shadow-attacker"] == PluginState.DISCOVERED
+    assert not (evil_own / "anything").exists()
 
 
 # ── 5. Import-time byte binding beats mtime/size tampering ───────────────────
@@ -554,7 +559,12 @@ def test_r4_tampered_bundled_source_with_utime_backdate_never_runs(
     isolated_env: Path, tmp_path: Path
 ) -> None:
     source_root = tmp_path / "shipped_src_tamper"
-    marker_bytes = b"#" + (b"0" * 255)
+    evil_marker = tmp_path / "tamper_executed.marker"
+    attack_stmt = f"open({str(evil_marker)!r},'w').write('x')"
+    attack_bytes = attack_stmt.encode("utf-8")
+    # The comment marker must be at least as long as the tampered statement;
+    # non-ASCII usernames can push tmp_path past the classic 256-byte line.
+    marker_bytes = b"#" + (b"0" * max(255, len(attack_bytes) + 8))
     clean_code = (
         "from encre.pluginapi import EncrePlugin, PluginManifest\n"
         + marker_bytes.decode("utf-8")
@@ -580,9 +590,7 @@ def test_r4_tampered_bundled_source_with_utime_backdate_never_runs(
     orig_stat = deployed_file.stat()
 
     # Tamper with exact same byte length and backdate mtime to original value.
-    evil_marker = tmp_path / "tamper_executed.marker"
-    attack_stmt = f"open({str(evil_marker)!r},'w').write('x')"
-    tampered_slice = (attack_stmt + " " * (len(marker_bytes) - len(attack_stmt))).encode("utf-8")
+    tampered_slice = attack_bytes + b" " * (len(marker_bytes) - len(attack_bytes))
     assert len(tampered_slice) == len(marker_bytes)
     assert original_bytes.count(marker_bytes) == 1
     deployed_file.write_bytes(original_bytes.replace(marker_bytes, tampered_slice, 1))

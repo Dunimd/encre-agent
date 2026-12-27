@@ -131,7 +131,7 @@ Each platform ships as an `ea-connector-*` plugin and self-registers through `Pl
 | **Web and browser** | `web-fetch`, `browser`, `github`, `rest-client` |
 | **Data** | `database`, `spreadsheet`, `json-tool`, `hash-crypto` |
 | **Documents and media** | `document`, `pdf`, `presentation`, `image`, `media`, `media-api`, `generate-image`, `chart`, `diagram`, `qr-code` |
-| **Dev aid** | `lsp`, `notebook`, `git-tool`, `skill`, `workflow`, `task`, `todo`, `cron`, `question`, `info`, `notify`, `agent`, `cloud-storage`, `device`, `computer-use`, `email`, `translation`, `platform-api` |
+| **Dev aid** | `lsp`, `notebook`, `git-tool`, `skill`, `task`, `todo`, `cron`, `question`, `info`, `notify`, `agent`, `cloud-storage`, `device`, `computer-use`, `email`, `translation`, `platform-api` |
 
 A further 8 tool packages ship inside the harness (`file_read`, `file_write`, `file_edit`, `terminal`, `web_search`, `memory`, `manage`, `plugin_api`), plus 2 loop-control tools.
 

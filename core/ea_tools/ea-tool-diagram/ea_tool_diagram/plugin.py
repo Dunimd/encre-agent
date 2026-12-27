@@ -93,7 +93,7 @@ class _DiagramPlugin(EncrePlugin):
         # Sources are written next to the output, ``dot``/``mmdc``/``plantuml``
         # are spawned for the local renderers, and the remote fallbacks post to
         # ``mermaid.ink`` and ``plantuml.com``.
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={

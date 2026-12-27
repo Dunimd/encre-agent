@@ -97,7 +97,7 @@ class _QrCodePlugin(EncrePlugin):
         # Surface token: this package contributes tools through ``get_tools()``,
         # which the host gates on ``tools:register``.
         # Generation writes the image, decoding opens the image it is pointed at.
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={

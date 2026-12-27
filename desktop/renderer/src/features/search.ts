@@ -39,15 +39,15 @@
 
 import MiniSearch from "minisearch";
 import { getState, subscribe, setSearchResults, addAttachments, getAppliedSearchSeq } from "../core/state.js";
+import { pluginAgentsCatalog, pluginSkillsCatalog } from "../core/plugin_info.js";
 import { send } from "../core/ws.js";
 import { setRequestedSessionId } from "../core/stream.js";
 import { smoothScrollBehavior } from "../core/motion.js";
 import { scheduleRender, runRenderPhase } from "../core/render_scheduler.js";
 import type { SearchResultEntry, SearchFilter, SearchFilterKey, PluginUiResult } from "../core/types.js";
-import { mcpMarkHtml } from "../ui/icons.js";
 import { t, onLocaleChange } from "./i18n.js";
 import { pluginSearchModes, sendPluginUiAction, onPluginUiResult } from "./plugin_contributions.js";
-import { emptyCenter, emptyTitle, isCustomIcon, lucideIcon, spinnerHtml } from "../ui/primitives.js";
+import { CONNECTOR_ICON, emptyCenter, emptyTitle, isCustomIcon, lucideIcon, spinnerHtml } from "../ui/primitives.js";
 import { CONTRIBUTIONS_CHANGED } from "../core/plugin_events.js";
 import { matchingSlashCommands, SLASH_COMMANDS } from "../ui/slash-commands.js";
 import { getFileIcon } from "./files.js";
@@ -123,7 +123,7 @@ const SECTION_DEFS: Record<string, SectionTemplate> = {
   },
   mcp_server: {
     getLabel: () => t("search.sectionMcpServers"),
-    icon: mcpMarkHtml("lucide lucide-sm"),
+    icon: lucideIcon(CONNECTOR_ICON, "lucide lucide-sm"),
     kindLabel: (r) => r.name || t("search.resultMcpServer"),
   },
   sub_agent: {
@@ -201,9 +201,9 @@ export const SETTINGS_NAV_ITEMS: { panel: string; nameEn: string; nameZh: string
   { panel: "firmiana", nameEn: "Firmiana", nameZh: "Firmiana" },
   { panel: "workspace", nameEn: "Workspaces", nameZh: "工作区" },
   { panel: "gateway", nameEn: "Connector", nameZh: "连接器" },
-  { panel: "mcp", nameEn: "MCP", nameZh: "MCP 服务器" },
   { panel: "git", nameEn: "Git", nameZh: "Git" },
   { panel: "worktrees", nameEn: "Worktrees", nameZh: "工作树" },
+  { panel: "ssh", nameEn: "SSH", nameZh: "SSH" },
   { panel: "storage", nameEn: "Storage", nameZh: "存储" },
   { panel: "shortcuts", nameEn: "Shortcuts", nameZh: "快捷键" },
   { panel: "assist", nameEn: "Assist Panels", nameZh: "辅助面板" },
@@ -222,7 +222,6 @@ const APP_ACTION_LABELS: Record<string, AppActionLabel> = {
   "settings": { en: "Settings", zh: "设置", alias: ["打开设置", "进入设置", "偏好设置"] },
   "model-management": { en: "Model Management", zh: "模型管理", alias: ["配置模型", "模型设置"] },
   "skills-management": { en: "Skills & Commands", zh: "技能与命令", alias: ["配置技能", "技能设置", "规则"] },
-  "mcp-servers": { en: "MCP Servers", zh: "MCP 服务器", alias: ["MCP 配置", "配置 MCP"] },
   "agent-config": { en: "Sub-Agent Config", zh: "子智能体配置", alias: ["配置子智能体", "子智能体", "子代理"] },
   "about": { en: "About", zh: "关于", alias: ["关于应用", "版本信息"] },
   "theme-dark": { en: "Dark Theme", zh: "深色主题", alias: ["暗色主题", "夜间模式"] },
@@ -242,7 +241,7 @@ const APP_ACTION_LABELS: Record<string, AppActionLabel> = {
   "keyboard-shortcuts": { en: "Keyboard Shortcuts", zh: "键盘快捷键", alias: ["快捷键", "快捷键设置", "按键"] },
   "terminal-settings": { en: "Terminal Panel", zh: "终端面板", alias: ["终端", "命令行", "shell", "terminal"] },
   "editor-settings": { en: "Editor Panel", zh: "编辑器面板", alias: ["编辑器", "编辑设置", "editor"] },
-  "review-settings": { en: "Review Panel", zh: "审查面板", alias: ["审查", "代码审查", "diff", "review"] },
+  "review-settings": { en: "Review Panel", zh: "审阅面板", alias: ["审阅", "审阅改动", "diff", "review"] },
   "browser-settings": { en: "Browser Panel", zh: "浏览器面板", alias: ["浏览器", "内置浏览器", "browser"] },
 };
 
@@ -291,11 +290,11 @@ export function invalidateSearchIndex(): void {
 function dataSourceSignature(st: AppStateT): string {
   const ti = st.toolsInfo;
   return [
-    st.skillsList.length,
+    pluginSkillsCatalog(st.skillsList).map(s => s.name).join(","),
     st.workspaces.length,
     st.modelConfigs.length,
     st.mcpServers.length,
-    st.subAgents.length,
+    pluginAgentsCatalog(st.subAgents).map(a => a.name).join(","),
     st.libraryTree.length,
     st.notifications.length,
     st.customCommands.length,
@@ -418,7 +417,6 @@ const ACTION_TO_NAV_PANEL: Record<string, string> = {
   settings: "general",
   "model-management": "model",
   "skills-management": "skills",
-  "mcp-servers": "mcp",
   "agent-config": "agent",
   about: "about",
   "keyboard-shortcuts": "shortcuts",
@@ -552,11 +550,11 @@ export function runLocalSearch(q: string, filter: SearchFilter): SearchResultEnt
     items.push({ kind: "app_action", name: label.en, snippet: `${label.zh}${aliasText}`, preview: id, path: id });
   }
 
-  for (const sk of st.skillsList) items.push({ kind: "skill", name: sk.name, snippet: sk.name, preview: sk.description });
+  for (const sk of pluginSkillsCatalog(st.skillsList)) items.push({ kind: "skill", name: sk.name, snippet: sk.name, preview: sk.description });
   for (const ws of st.workspaces) items.push({ kind: "workspace", name: ws.name, snippet: ws.name, preview: ws.path, path: ws.path });
   for (const mc of st.modelConfigs) items.push({ kind: "model", name: mc.name, snippet: mc.name, preview: mc.model_id });
   for (const sv of st.mcpServers) items.push({ kind: "mcp_server", name: sv.name, snippet: sv.name });
-  for (const sa of st.subAgents) items.push({ kind: "sub_agent", name: sa.name, snippet: sa.name, preview: sa.description });
+  for (const sa of pluginAgentsCatalog(st.subAgents)) items.push({ kind: "sub_agent", name: sa.name, snippet: sa.name, preview: sa.description });
   for (const node of st.libraryTree) {
     if (node.type === "space" || node.type === "folder") continue;
     items.push({ kind: "document", name: node.name, snippet: node.name });
@@ -934,7 +932,7 @@ export class Search {
         this.openSettingsPanel("model");
         break;
       case "mcp_server":
-        this.openSettingsPanel("mcp");
+        this.openSettingsPanel("gateway", "mcp");
         break;
       case "sub_agent":
         this.openSettingsPanel("agent");
@@ -1008,8 +1006,8 @@ export class Search {
     }
   }
 
-  private openSettingsPanel(panel: string): void {
-    window.dispatchEvent(new CustomEvent("open-settings-panel", { detail: { panel } }));
+  private openSettingsPanel(panel: string, connectorMode?: "im" | "mcp"): void {
+    window.dispatchEvent(new CustomEvent("open-settings-panel", { detail: { panel, connectorMode } }));
   }
 
   private insertPromptText(text: string): void {

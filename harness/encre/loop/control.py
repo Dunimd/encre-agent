@@ -518,10 +518,13 @@ class LoopControlMixin:
         """Resume a suspended approval in-process OR from persisted RunState.
 
         Explicit decisions are mandatory: ``decisions is None and approve is None``
-        raises ``ValueError`` on iteration.  A pending call is user-approved only
-        when ``decisions[call_id]`` is explicitly truthy (else falling back to
-        ``approve`` when given); unlisted calls default to **denied**, never
-        approved by default.
+        raises ``ValueError`` on iteration.  ``approve`` and every value in
+        ``decisions`` must be a real ``bool`` (non-boolean values such as the string
+        ``"false"`` raise ``ValueError`` instead of coercing to truthy).  A pending
+        call is user-approved only when ``decisions[call_id]`` is ``True`` (else
+        falling back to ``approve`` when given); a ``decisions`` key that does not
+        match any pending call raises ``ValueError`` (never silently ignored), and
+        unlisted pending calls default to **denied**, never approved by default.
 
         * In-process: clears the persisted ``RunState`` first (fail-closed on
           store errors) and resolves the live permission future, yielding nothing.
@@ -563,14 +566,40 @@ class LoopControlMixin:
                 "resume_approval requires explicit decisions=... or approve=; "
                 "implicit approve-all is not permitted"
             )
+        if approve is not None and not isinstance(approve, bool):
+            raise ValueError(
+                f"resume_approval approve= must be a bool or None, got {type(approve).__name__}"
+            )
+        if not isinstance(remember, bool):
+            raise ValueError(
+                f"resume_approval remember= must be a bool, got {type(remember).__name__}"
+            )
+        if decisions is not None:
+            if not isinstance(decisions, dict):
+                raise ValueError(
+                    f"resume_approval decisions= must be a dict[str, bool], got {type(decisions).__name__}"
+                )
+            for key, val in decisions.items():
+                if not isinstance(key, str) or not isinstance(val, bool):
+                    raise ValueError(
+                        "resume_approval decisions= must map str call_id to bool "
+                        f"(got value type {type(val).__name__} for key {key!r})"
+                    )
 
         pending_info = self._mode_mgr.pending_permission
         if pending_info:
             tcid = str(pending_info.get("tool_call_id") or "")
+            if decisions is not None:
+                unknown = sorted(set(decisions) - ({tcid} if tcid else set()))
+                if unknown:
+                    raise ValueError(
+                        "resume_approval decisions contain unknown call_id(s): "
+                        + ", ".join(repr(k) for k in unknown)
+                    )
             if decisions is not None and tcid in decisions:
-                decision = bool(decisions[tcid])
+                decision = decisions[tcid]
             elif approve is not None:
-                decision = bool(approve)
+                decision = approve
             else:
                 decision = False
             try:
@@ -597,6 +626,19 @@ class LoopControlMixin:
             rs = await asyncio.to_thread(load_run_state, sid)
             if rs is None:
                 raise FileNotFoundError(f"No persisted RunState found for {sid!r}")
+
+        if decisions is not None:
+            pending_ids = {
+                str(call.get("id") or "")
+                for call in rs.pending_tool_calls
+                if isinstance(call, dict) and call.get("id")
+            }
+            unknown = sorted(set(decisions) - pending_ids)
+            if unknown:
+                raise ValueError(
+                    "resume_approval decisions contain unknown call_id(s): "
+                    + ", ".join(repr(k) for k in unknown)
+                )
 
         cur_sid = str(getattr(self.session, "id", ""))
         cur_messages = getattr(self.session, "messages", [])
@@ -674,9 +716,9 @@ class LoopControlMixin:
                 continue
 
             user_allowed = (
-                bool(decisions[cid])
+                decisions[cid]
                 if decisions is not None and cid in decisions
-                else (bool(approve) if approve is not None else False)
+                else (approve if approve is not None else False)
             )
             pre_decided: PolicyDecision = PermissionDeny(
                 reason="Permission denied by user on HITL resume.",
@@ -933,6 +975,8 @@ class LoopControlMixin:
             if approve is None:
                 raise TypeError("resolve_permission requires a decision (or approve=)")
             decision = approve
+        if not isinstance(decision, bool) or not isinstance(remember, bool):
+            raise TypeError("resolve_permission requires boolean decision and remember values")
         self._mode_mgr.resolve_permission(decision, remember, rule=rule)
 
     def resolve_question(self, answers: str | list[str]) -> None:
@@ -951,8 +995,8 @@ class LoopControlMixin:
     #
     # The three modes -- ``""`` (normal), ``"goal"``, ``"spec"`` -- are all
     # funnelled through :meth:`set_mode`, the single transition entry point,
-    # so ``config.slash_command_mode`` (string), the ``session.metadata``
-    # mirror, and the derived ``goal_mode_active`` flag can never disagree.
+    # so ``config.slash_command_mode`` (read-only derived view), the
+    # ``session.metadata`` mirror, and ``goal_mode_active`` never disagree.
     # ``goal_mode_active`` is ``True`` only for ``"goal"``; ``"spec"`` is a
     # separate strict mode that gates write tools via ``self.spec_engine``.
 
@@ -1168,6 +1212,67 @@ class LoopControlMixin:
         if review is None or getattr(review, "status", "") not in ("review", "draft"):
             return None
         return dict(review.__dict__)
+
+    # ── Background sub-agent control ───────────────────────────
+
+    def is_turn_active(self) -> bool:
+        """Return whether this loop is currently inside a parent turn."""
+        return bool(getattr(self, "_turn_active", False))
+
+    def set_background_completion_handler(self, handler: Any) -> None:
+        """Install the product-layer callback that wakes an idle parent."""
+        self._background_completion_handler = handler
+        manager = getattr(self, "_bg_sub_agents", None)
+        if manager is not None:
+            manager.set_completion_handler(handler)
+
+    def spawn_background_sub_agent(
+        self,
+        prompt: str,
+        *,
+        system_prompt: str = "",
+        tool_policy: str = "all",
+        agent_name: str = "",
+        session_id: str | None = None,
+        resume_session_id: str | None = None,
+        cache_context: Any = None,
+        isolated: bool = False,
+        timeout_seconds: float | None = None,
+        permission_mode: str = "",
+        model_index: int | None = None,
+        origin_metadata: dict[str, Any] | None = None,
+    ) -> Any:
+        """Start one sub-agent in the background and return its status record."""
+        return self._bg_sub_agents.spawn(
+            prompt,
+            system_prompt=system_prompt,
+            tool_policy=tool_policy,
+            agent_name=agent_name,
+            session_id=session_id,
+            resume_session_id=resume_session_id,
+            cache_context=cache_context,
+            isolated=isolated,
+            timeout_seconds=timeout_seconds,
+            permission_mode=permission_mode,
+            model_index=model_index,
+            origin_metadata=origin_metadata,
+        )
+
+    def drain_background_notices(self) -> list[str]:
+        """Take completion notices due for the parent model's next request."""
+        manager = getattr(self, "_bg_sub_agents", None)
+        return manager.drain_notices() if manager is not None else []
+
+    def enqueue_background_notice(self, notice: str) -> None:
+        """Return a completion notice to the pending queue for the next model call."""
+        manager = getattr(self, "_bg_sub_agents", None)
+        if manager is not None and notice:
+            manager._pending_notices.append(notice)
+
+    def background_sub_agents(self) -> list[Any]:
+        """Return a snapshot of every background sub-agent record."""
+        manager = getattr(self, "_bg_sub_agents", None)
+        return manager.list_records() if manager is not None else []
 
     def _activate_goal_from_review(self, mode: str, record: dict[str, Any] | None) -> None:
         """Install an approved review as the session's standing goal.

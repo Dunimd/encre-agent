@@ -164,11 +164,10 @@ class PrepareToolsMixin:
                 )
                 continue
 
-            if not self.discovery.is_tool_visible(self.session.id, tc["name"]):
+            if not self.discovery.is_tool_visible(tc["name"]):
                 err_msg = (
-                    f"Error: Tool '{tc['name']}' is not active in this session. "
-                    "Use manage(action='discover', query=...) to find the capability, "
-                    "then manage(action='activate', name=...) before calling it."
+                    f"Error: Tool '{tc['name']}' is not available. "
+                    "Enable its plugin or use manage(action='discover', query=...) to find an active capability."
                 )
                 yield create_tool_result(id=client_id, content=err_msg, is_error=True)
                 self.session.add_tool_result(tc["id"], err_msg, is_error=True, client_id=client_id)

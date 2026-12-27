@@ -425,4 +425,3 @@ def reset_hook_registry(hooks_dir: str | Path | None = None) -> HookRegistry:
 from encre.kernel.services import set_gateway_hook_provider as _set_hook_provider  # noqa: E402
 
 _set_hook_provider(get_hook_registry)
-

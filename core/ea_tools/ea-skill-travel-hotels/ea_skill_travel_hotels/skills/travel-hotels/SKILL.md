@@ -1,11 +1,10 @@
 ---
 name: travel-hotels
 description: "Hotel and lodging search guidance - compare prices, read reviews, find short-stay rentals via aggregators."
-aliases:
 aliases: [hotels, lodging, accommodation]
+when_to_use: The user asks about hotels, hostels, or short-stay rentals for a destination and dates.
 argument_hint: "[hotel search request: destination, check-in/out dates, guests]"
 user_invocable: true
-hidden: true
 ---
 
 ## Hotel Search Guidance
@@ -40,14 +39,15 @@ You are helping the user find and compare lodging: **{{args}}**
 
 ### Search Workflow
 1. **Confirm params** -> destination city + area preference, check-in date, check-out date (compute nights), guest count + room count, budget range, must-haves (free wifi, breakfast, parking, pet-friendly, near a specific station/landmark).
-2. **Search aggregators** -> `web_search` `hotels in <area> <check-in> <check-out>` or `<> <Check-in> <> ` (destination hotel check-in check-out Ctrip), then `web_fetch` the listing page.
+2. **Search aggregators** -> `web_search` `hotels in <area> <check-in> <check-out>` or `hotels <destination> <check-in> <check-out> Ctrip`, then `web_fetch` the listing page.
 3. **Parse the results** -> property name, star rating, guest score, price/night + total, location/distance to a landmark, key amenities, free-cancellation flag. Present as a table.
 4. **Cross-check 2 aggregators** -> the same property is often priced differently on Booking vs Agoda vs Ctrip; surface the cheapest for the same property.
 5. **Read reviews** -> if the user is deciding between 2-3, fetch the TripAdvisor / Meituan review summary and cite the common praise + complaints.
 
 ### Rendering
-- `info` tool `display: base` -> a table of 3-5 options (name / stars / score / price-per-night / total / location / key amenity) + a recommendation.
+- `info` tool with `display: "base"` and a self-contained HTML `content` (inline CSS, no external scripts or fetches) -> a table of 3-5 options (name / stars / score / price-per-night / total / location / key amenity) + a recommendation. Pass a short `title` for the card heading.
 - For a shortlist of 2, a side-by-side comparison card (price + pros + cons).
+- If no web tool result is available, say so and ask for the destination/dates — never invent prices or guest scores.
 
 ### Best Practices
 - Compute total cost (price/night x nights + taxes + fees), not just nightly rate

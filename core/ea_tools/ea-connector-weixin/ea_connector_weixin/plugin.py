@@ -35,7 +35,15 @@ configured plugin instance without the caller needing to know about the internal
 ``_WeixinConnectorPlugin`` class.
 """
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .weixin import WeixinAdapter, _check_requirements
 
@@ -50,27 +58,13 @@ WEIXIN_ADAPTER_SPEC = GatewayAdapterSpec(
     platform=Platform.WEIXIN,
     adapter_factory=lambda cfg: WeixinAdapter(cfg),
     check_fn=_check_requirements,
-    required_env=["WEIXIN_BOT_TOKEN"],
+    required_env=["WEIXIN_TOKEN", "WEIXIN_ACCOUNT_ID"],
     plugin_name="ea-connector-weixin",
     ui={
         "name": "WeChat",
         "desc": "After configuring iLink Bot, connect to WeChat to send and receive messages and auto-reply",
         "docs": "https://www.wechatbot.dev/zh/protocol",
         "qr": True,
-        "auth": {
-            "permissions": [
-                {
-                    "icon": "message-circle",
-                    "labelKey": "connector.permMsg",
-                    "descKey": "connector.permMsgDesc",
-                },
-                {
-                    "icon": "key-round",
-                    "labelKey": "connector.permCfg",
-                    "descKey": "connector.permCfgDesc",
-                },
-            ],
-        },
         "fields": [],
     },
 )
@@ -99,8 +93,8 @@ class _WeixinConnectorPlugin(EncrePlugin):
 
     * A ``manifest`` (class-level `PluginManifest`) describing the plugin's
       identity, capabilities, dependency graph, and safety classification,
-      including the ``provides_gateways`` declaration and the
-      ``gateways:register`` permission the gateway-adapter surface gates on.
+      including the ``provides_connectors`` declaration and the
+      ``connectors:register`` permission the gateway-adapter surface gates on.
     * An ``on_activate`` hook that registers `WEIXIN_ADAPTER_SPEC` so the
       gateway runner bridges it into the platform registry.
     """
@@ -119,9 +113,10 @@ class _WeixinConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["weixin"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "weixin")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

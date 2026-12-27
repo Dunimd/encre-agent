@@ -124,13 +124,7 @@ def normalize_whatsapp_identifier(value: str) -> str:
         The bare numeric identifier, or an empty string when ``value`` is
         empty/whitespace or ``None``.
     """
-    return (
-        str(value or "")
-        .strip()
-        .replace("+", "", 1)
-        .split(":", 1)[0]
-        .split("@", 1)[0]
-    )
+    return str(value or "").strip().replace("+", "", 1).split(":", 1)[0].split("@", 1)[0]
 
 
 # A target that is "just a phone number": an optional leading ``+`` then digits
@@ -262,9 +256,7 @@ def expand_whatsapp_aliases(identifier: str) -> Set[str]:
             if not mapping_path.exists():
                 continue
             try:
-                mapped = normalize_whatsapp_identifier(
-                    json.loads(mapping_path.read_text(encoding="utf-8"))
-                )
+                mapped = normalize_whatsapp_identifier(json.loads(mapping_path.read_text(encoding="utf-8")))
             except (OSError, json.JSONDecodeError) as exc:
                 logger.debug("whatsapp_identity: failed to read %s: %s", mapping_path, exc)
                 continue

@@ -37,12 +37,11 @@ import { guardHtml, safeCreateIcons } from "../core/ui_boundary.js";
 import { renderPluginSlot, PLUGIN_SLOTS } from "../plugin_sdk/slots.js";
 import { runScheduledRenderNow } from "../core/render_scheduler.js";
 import { registerSurface, unregisterSurface } from "../core/scope.js";
-import type { ArtifactItem, AttachmentMeta, ReferenceItem } from "../core/types.js";
-import { getFileIcon, getFolderIcon } from "../features/files.js";
+import type { ArtifactItem, AttachmentMeta, ReferenceItem, ToolCallState } from "../core/types.js";
+import { fetchDirectoryEntries, getFileIcon, getFolderIcon } from "../features/files.js";
 import { formatTimestamp } from "../core/format.js";
 import { terminalIconDataUri } from "../ui/icons.js";
 import { applyTabTooltip, baseName } from "../ui/tab-tooltip.js";
-import { mcpMarkHtml } from "../ui/icons.js";
 import { t, onLocaleChange, getIntlLocale } from "../features/i18n.js";
 import { EALoader } from "../features/ealoader.js";
 import { send } from "../core/ws.js";
@@ -61,7 +60,8 @@ import {
 // dynamically at first use so they never block startup parsing of bundle.js:
 //   - xterm            -> setupTerminalPanel()  (terminal tabs)
 //   - mammoth / xlsx / pptx-to-html -> office_viewer.ts (office preview tabs)
-import { renderDiffHtml, setupSplitViewScrollSync, expandDiffToFullFile, type DiffRenderOptions } from "../chat/diff_render.js";
+import { setupSplitViewScrollSync, expandDiffToFullFile, unquoteGitPath } from "../chat/diff_render.js";
+import { buildReviewTreeEl, mountReviewDiff, type ReviewBadge, type ReviewTreeEntry } from "./review_view.js";
 import { showAnchoredDropdown, showContextMenu, hideContextMenu, renderContextMenuItems, type ContextMenuItemSpec } from "../ui/context-menu.js";
 import { pluginMenuSpecs } from "../features/plugin_contributions.js";
 import { BrowserView } from "../features/browser.js";
@@ -74,8 +74,10 @@ import { showSelectionActionBarFor } from "../ui/selection-action-bar.js";
 import { registerDockSource, refreshDocks, type PendingRow, type PendingRowAction } from "../features/pending-dock.js";
 import { escapeText } from "../core/text.js";
 import { parseJson, tryParseJson } from "../core/json.js";
-import { emptyState, loadingCenter, lucideIcon, siPanel, statusDot, spinnerHtml } from "../ui/primitives.js";
+import { CONNECTOR_ICON, emptyState, loadingCenter, lucideIcon, siPanel, statusDot, spinnerHtml } from "../ui/primitives.js";
 import { mountOfficeViewer } from "./office_viewer.js";
+import { renderOrchestrationOverviewHtmlImpl, renderOrchestrationTaskDetailHtmlImpl, renderOrchestrationIndexHtmlImpl } from "../chat/chat_review_cards.js";
+import { isOrchestrationToolCall } from "../chat/chat_tool_display.js";
 
 /** True in the Encre Agent Desktop Subwindow (ESD). That window has no session
  *  and no chat, so everything here that is scoped to a session (tab-state
@@ -120,16 +122,62 @@ export interface AssistTileCfg {
   anchor?: boolean;      // page sentinel: reserves a (possibly empty) page in the pager; never occupies a cell
   action?: "url" | "plugin" | "command"; // custom-tile binding: open a URL / a plugin settings page / send a prompt
   target?: string;       // binding payload: the URL, the plugin settings panel id (`plugin-…`), or the prompt text
+  defLabel?: boolean;    // label is the built-in translated default — re-resolved from the active locale
+  defIcon?: boolean;     // icon is the shipped built-in glyph — re-resolved from the shipped set
 }
 
 /** The four built-in launcher ids.  They keep their real panel actions; any
  *  other id is a custom (plugin-shaped) tile that has no panel behind it yet. */
 export const DEFAULT_TILE_IDS: readonly string[] = ["terminal", "editor", "review", "browser"];
 
+/** Every shipped translation of the built-in tile names, plus names they used
+ *  before (e.g. review's former 「审查」/「審查」).  Saved boards store labels as
+ *  plain text, so without this a default tile would freeze the language (or an
+ *  old name) it was saved in while the tab bar re-translates.  Any label found
+ *  here is treated as "still the built-in default" and re-resolved from the
+ *  active locale; only a real user rename is kept verbatim. */
+const BUILTIN_TILE_DEFAULT_LABELS: Record<string, readonly string[]> = {
+  terminal: ["Terminal", "终端", "終端機", "ターミナル", "터미널", "الطرفية", "טרמינל"],
+  editor: [
+    "Explorer", "文件资源管理器", "檔案總管", "Explorador", "Gezgin",
+    "エクスプローラー", "탐색기", "مستكشف الملفات", "סייר",
+  ],
+  review: [
+    "Review", "审阅", "審閱", "审查", "審查", "Revisión", "Revisão", "İnceleme",
+    "レビュー", "검토", "المراجعة", "סקירה",
+  ],
+  browser: [
+    "Browser", "浏览器", "瀏覽器", "Navegador", "Tarayıcı",
+    "ブラウザ", "브라우저", "المتصفح", "דפדפן",
+  ],
+};
+
+/** Whether `label` is a shipped (or retired) built-in default name for tile `id`. */
+export function isBuiltinTileDefaultLabel(id: string, label: string): boolean {
+  return (BUILTIN_TILE_DEFAULT_LABELS[id] ?? []).includes(label.trim());
+}
+
+/** Every shipped (or retired) default glyph of the built-in tiles.  Saved
+ *  boards store the icon name verbatim, so without this a restyled built-in
+ *  would keep painting the glyph it was saved with.  Any icon found here is
+ *  treated as "still the shipped default" and re-resolved from
+ *  `defaultHomeTiles()`; only a real user pick is kept verbatim. */
+const BUILTIN_TILE_DEFAULT_ICONS: Record<string, readonly string[]> = {
+  terminal: ["terminal"],
+  editor: ["folder"],
+  review: ["git-compare-arrows", "file-diff"],
+  browser: ["globe"],
+};
+
+/** Whether `icon` is a shipped (or retired) built-in default glyph for tile `id`. */
+export function isBuiltinTileDefaultIcon(id: string, icon: string): boolean {
+  return (BUILTIN_TILE_DEFAULT_ICONS[id] ?? []).includes(icon.trim());
+}
+
 /** Icon palette offered by the tile editor.  Lucide names only — every entry
  *  must exist in the bundled icon set. */
 export const ASSIST_TILE_ICONS: readonly string[] = [
-  "terminal", "files", "git-compare-arrows", "globe", "puzzle", "layout-dashboard",
+  "terminal", "files", "file-diff", "globe", "puzzle", "layout-dashboard",
   "folder", "settings", "cpu", "search", "star", "music", "video", "image",
   "calendar", "clock", "calculator", "book-open", "message-circle", "mail",
   "camera", "gamepad-2",
@@ -138,11 +186,25 @@ export const ASSIST_TILE_ICONS: readonly string[] = [
 /** The shipped board: four standard launchers in a 2×2 square. */
 export function defaultHomeTiles(): AssistTileCfg[] {
   return [
-    { id: "terminal", icon: "terminal", label: t("sessionInner.tabTerminal"), size: "s" },
-    { id: "editor", icon: "folder", label: t("sessionInner.tabEditor"), size: "s" },
-    { id: "review", icon: "git-compare-arrows", label: t("sessionInner.tabReview"), size: "s" },
-    { id: "browser", icon: "globe", label: t("sessionInner.tabBrowser"), size: "s" },
+    { id: "terminal", icon: "terminal", label: t("sessionInner.tabTerminal"), size: "s", defLabel: true, defIcon: true },
+    { id: "editor", icon: "folder", label: t("sessionInner.tabEditor"), size: "s", defLabel: true, defIcon: true },
+    { id: "review", icon: "file-diff", label: t("sessionInner.tabReview"), size: "s", defLabel: true, defIcon: true },
+    { id: "browser", icon: "globe", label: t("sessionInner.tabBrowser"), size: "s", defLabel: true, defIcon: true },
   ];
+}
+
+/** Persisted `assist_tiles` payload.  Built-in tiles still using their shipped
+ *  name or glyph store an empty value so the board always follows the active
+ *  locale / shipped icon set (and later restyles) instead of freezing today's
+ *  translation or glyph into config. */
+export function serializeAssistTiles(cfg: AssistTileCfg[]): string {
+  return JSON.stringify(cfg.map((tl) => {
+    if (!DEFAULT_TILE_IDS.includes(tl.id)) return tl;
+    const out = { ...tl };
+    if (tl.defLabel) out.label = "";
+    if (tl.defIcon) out.icon = "";
+    return out;
+  }));
 }
 
 /** Parse the user-configured board from the `assist_tiles` setting (a JSON
@@ -154,9 +216,9 @@ export function parseAssistTiles(raw: unknown): AssistTileCfg[] {
   const arr: unknown = tryParseJson<unknown>(raw);
   if (!Array.isArray(arr)) return defaultHomeTiles();
   const out: AssistTileCfg[] = [];
-  // Saved name / icon always win — every tile stays manually editable.
-  // Built-in defaults only fill values that were never saved, so fresh
-  // boards pick up the shipped template (renames included).
+  // A real rename wins; a built-in tile still carrying its shipped name (in
+  // any locale, or a retired one) is re-resolved from the active locale so a
+  // saved board can never disagree with its tab label.
   const defaults = defaultHomeTiles();
   for (const it of arr) {
     if (!it || typeof it !== "object") continue;
@@ -164,10 +226,22 @@ export function parseAssistTiles(raw: unknown): AssistTileCfg[] {
     const id = typeof o.id === "string" ? o.id.trim() : "";
     if (id === "") continue;
     const builtin = defaults.find((d) => d.id === id);
+    const savedLabel = typeof o.label === "string" ? o.label.trim() : "";
+    // Built-in tile whose saved name is empty or a shipped/retired default:
+    // it was never renamed, so it follows the active locale like its tab.
+    const builtinDefault = builtin !== undefined && (
+      savedLabel === "" || isBuiltinTileDefaultLabel(id, savedLabel)
+    );
+    const savedIcon = typeof o.icon === "string" ? o.icon.trim() : "";
+    const builtinIconDefault = builtin !== undefined && (
+      savedIcon === "" || isBuiltinTileDefaultIcon(id, savedIcon)
+    );
     out.push({
       id,
-      icon: typeof o.icon === "string" && o.icon.trim() !== "" ? o.icon.trim() : builtin ? builtin.icon : "files",
-      label: typeof o.label === "string" && o.label.trim() !== "" ? o.label : builtin ? builtin.label : "",
+      icon: builtin && builtinIconDefault ? builtin.icon : savedIcon || (builtin ? builtin.icon : "files"),
+      label: builtin && builtinDefault ? builtin.label : savedLabel,
+      defLabel: builtinDefault || undefined,
+      defIcon: builtinIconDefault || undefined,
       size: o.size === "w" || o.size === "h" || o.size === "m" ? o.size : "s",
       w: typeof o.w === "number" && Number.isInteger(o.w) && o.w >= 1 && o.w <= 3 ? o.w : undefined,
       h: typeof o.h === "number" && Number.isInteger(o.h) && o.h >= 1 && o.h <= 3 ? o.h : undefined,
@@ -423,6 +497,29 @@ function reviewSettingsSig(): string {
   ].join("|");
 }
 
+/**
+ * Split a porcelain rename/copy source line (`old -> new`) into its two raw
+ * path tokens.  Each side keeps git's C-quoting when it has one (a quoted
+ * token may itself contain ` -> `), so the separator is located outside the
+ * quotes; pass the tokens through `unquoteGitPath` to get real paths.
+ */
+function splitRenameEntry(rest: string): { old: string; next: string } | null {
+  if (rest.startsWith('"')) {
+    let i = 1;
+    while (i < rest.length) {
+      if (rest[i] === "\\") { i += 2; continue; }
+      if (rest[i] === '"') break;
+      i++;
+    }
+    const after = rest.slice(i + 1);
+    if (!after.startsWith(" -> ")) return null;
+    return { old: rest.slice(0, i + 1), next: after.slice(4) };
+  }
+  const sep = rest.indexOf(" -> ");
+  if (sep < 0) return null;
+  return { old: rest.slice(0, sep), next: rest.slice(sep + 4) };
+}
+
 interface NewTabOption {
   id: string;
   icon: string;
@@ -431,7 +528,7 @@ interface NewTabOption {
 const NEW_TAB_OPTIONS: NewTabOption[] = [
   { id: "terminal", icon: "terminal" },
   { id: "editor", icon: "folder" },
-  { id: "review", icon: "git-compare-arrows" },
+  { id: "review", icon: "file-diff" },
   { id: "browser", icon: "globe" },
 ];
 
@@ -444,6 +541,7 @@ function tabLabel(id: string): string {
     case "markdown": return t("sessionInner.tabMarkdown");
     case "code": return t("sessionInner.tabCode");
     case "media": return t("sessionInner.tabMedia");
+    case "orchestration": return t("sessionInner.tabOrchestration");
     default: return id;
   }
 }
@@ -474,9 +572,10 @@ function tabIcon(type: string, shellPath?: string): string {
   if (type === "terminal") return termIcon(shellPath);
   if (isSubappView(type)) return subappTabIcon(type);
   switch (type) {
-    case "review": return assistTileIcon("review", "git-compare-arrows");
+    case "review": return assistTileIcon("review", "file-diff");
     case "browser": return assistTileIcon("browser", "globe");
     case "editor": return assistTileIcon("editor", "folder");
+    case "orchestration": return "workflow";
     default: return "square";
   }
 }
@@ -524,6 +623,12 @@ export class SessionInner {
   private _sessionBrowsers = new Map<string, Map<string, BrowserView>>();
 
   private _sessionReviewState = new Map<string, { filter: string; mode: "git" | "artifact"; artifact: ArtifactItem | null; filePending: string | undefined }>();
+  /** In-memory navigation state for the Workflow/Team sidebar tab. */
+  private _orchestrationView: { toolCallId: string | null; taskIndex: number | null; showIndex: boolean } = {
+    toolCallId: null,
+    taskIndex: null,
+    showIndex: false,
+  };
   /** Key used for storing sidebar tabs: "session:<sid>" or "workspace:<path>". */
   private _tabKey = "";
 
@@ -561,6 +666,10 @@ export class SessionInner {
         }
         this.requestRender();
       }
+      if (this.activeTab === "orchestration") {
+        const panel = this.tabBody.querySelector('.tab-panel[data-panel="orchestration"]') as any;
+        panel?._siRefreshOrchestration?.();
+      }
       return;
     }
 
@@ -595,6 +704,7 @@ export class SessionInner {
       });
     }
     this._tabKey = newKey;
+    this._orchestrationView = { toolCallId: null, taskIndex: null, showIndex: false };
 
     // Restore terminals for the new key, or create fresh.
     const restoredTerminals = this._sessionTerminals.get(newKey);
@@ -757,7 +867,7 @@ export class SessionInner {
     this.el.style.setProperty("--sidebar-w", this.sidebarWidth + "px");
     document.getElementById("main-body")?.style.setProperty("--sidebar-w", this.sidebarWidth + "px");
 
-    subscribe((changed) => this._onStateChange(changed), ["sessionId", "activeWorkspace", "messages", "telemetry", "planItems", "goalModeActive", "artifacts", "references", "branches", "agentState", "reviewCard", "compactEvents"]);
+    subscribe((changed) => this._onStateChange(changed), ["sessionId", "activeWorkspace", "messages", "telemetry", "planItems", "goalModeActive", "artifacts", "references", "branches", "agentState", "reviewCard", "compactEvents", "workflowState"]);
     // Settings → Assist rows save instantly, so the panels that consume them
     // re-read on the same push.  Terminal binds its own; the code editor and
     // the review panel are pushed from here (see the two `_apply*Settings`).
@@ -769,6 +879,8 @@ export class SessionInner {
     onLocaleChange(() => {
       this._relabelBuiltinTabs();
       this.requestRender();
+      const orchPanel = this.tabBody.querySelector('.tab-panel[data-panel="orchestration"]') as any;
+      orchPanel?._siRefreshOrchestration?.();
     });
     this.renderTabs();
     this.bindAddButton();
@@ -858,6 +970,8 @@ export class SessionInner {
     if (agentPanel) {
       this.renderAgentPanel(agentPanel);
     }
+    const orchPanel = this.tabBody.querySelector('.tab-panel[data-panel="orchestration"]') as any;
+    orchPanel?._siRefreshOrchestration?.();
   }
 
   renderForce(): void {
@@ -874,6 +988,8 @@ export class SessionInner {
     if (agentPanel) {
       this.renderAgentPanel(agentPanel);
     }
+    const orchPanel = this.tabBody.querySelector('.tab-panel[data-panel="orchestration"]') as any;
+    orchPanel?._siRefreshOrchestration?.();
   }
 
   /* ── Tab Management ─────────────────────────────────────────────── */
@@ -897,7 +1013,7 @@ export class SessionInner {
   private async _doRenderTabs(): Promise<void> {
     this.tabList.innerHTML = this.tabs.map((tab, i) => {
       const activeCls = tab.id === this.activeTab ? " active" : "";
-      const isDirty = tab.type === "code" && !!this._dirtyTabs.get(tab.id);
+      const isDirty = (tab.type === "code" || tab.type === "office") && !!this._dirtyTabs.get(tab.id);
       let iconHtml: string;
       if (tab.type === "browser" && tab.favicon) {
         iconHtml = `<img class="tab-favicon" src="${this.esc(tab.favicon)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display=''"/>${lucideIcon("globe", "lucide lucide-sm", "flex-shrink:0;display:none")}`;
@@ -911,11 +1027,11 @@ export class SessionInner {
       const stateMod = tab.state === "running" ? "status-dot--active" : (tab.state === "awaiting_approval" || tab.state === "permission") ? "status-dot--attention" : tab.state === "done" ? "status-dot--done" : "";
       /* mode-chip pattern: NO close element in the DOM.  `closable` arms the
          × pseudo-element over the icon slot; `dirty` swaps the icon for a
-         pre-rendered `circle` marker in the same slot (CSS gates which one
+         pre-rendered pencil icon in the same slot (CSS gates which one
          shows).  The icon element itself carries the close click. */
       const flagCls = `${tab.closable ? " closable" : ""}${isDirty ? " dirty" : ""}`;
       return `<button class="tab${activeCls}${flagCls}" data-tab="${tab.id}" data-idx="${i}">
-        <span class="tab-icon-wrap">${stateMod ? statusDot(`${stateMod} tab-indicator-pos`) : ""}${iconHtml}${lucideIcon("circle", "lucide tab-dirty-dot")}</span>
+        <span class="tab-icon-wrap">${stateMod ? statusDot(`${stateMod} tab-indicator-pos`) : ""}${iconHtml}${lucideIcon("pencil", "lucide tab-dirty-icon")}</span>
         <span class="tab-label">${this.esc(tab.label)}</span>
       </button>`;
     }).join("");
@@ -939,9 +1055,9 @@ export class SessionInner {
 
   /**
    * Sync a code tab's dirty state without rebuilding the whole tab bar /
-   * panels.  The dirty marker is a pre-rendered `circle` icon inside the
+   * panels.  The dirty marker is a pre-rendered pencil icon inside the
    * icon slot, so dirty state is just a class on the tab button: the icon
-   * dot replaces the file icon at rest and the × takes over on hover.
+   * replaces the file icon at rest and the × takes over on hover.
    */
   private _refreshTabClose(id: string): void {
     const tabEl = this.tabList.querySelector(`.tab[data-tab="${id}"]`) as HTMLElement | null;
@@ -1406,6 +1522,8 @@ export class SessionInner {
         this.setupEditorPanel(panel);
       } else if (t.type === "review") {
         this.setupReviewPanel(panel);
+      } else if (t.type === "orchestration") {
+        this.setupOrchestrationPanel(panel);
       } else if (t.type === "browser") {
         this.setupBrowserPanel(panel, t.id, t.startUrl);
       } else if (t.type === "markdown") {
@@ -1485,6 +1603,7 @@ export class SessionInner {
           const c = this.panelOfficeControllers.get(pid);
           if (c && typeof (c as any)._officeCleanup === "function") (c as any)._officeCleanup();
           this.panelOfficeControllers.delete(pid);
+          this._dirtyTabs.delete(pid);
         }
         if (ptype === "editor" && typeof (p as any)._siTreeTimer === "number") {
           clearInterval((p as any)._siTreeTimer);
@@ -2092,7 +2211,10 @@ export class SessionInner {
     const workspace = getState().activeWorkspace;
 
     interface StatusEntry {
+      /** Repo-relative path of the file as it exists now (rename destination). */
       path: string;
+      /** HEAD-side path of a rename/copy entry; empty for ordinary entries. */
+      oldPath?: string;
       staged: string;
       unstaged: string;
     }
@@ -2105,70 +2227,57 @@ export class SessionInner {
       const lines = output.split("\n").filter((l) => l.trim());
       let branch = "";
       const entries: StatusEntry[] = [];
-      for (const line of lines) {
+      for (const rawLine of lines) {
+        const line = rawLine.replace(/\r$/, "");
         if (line.startsWith("## ")) {
           branch = line.slice(3).split("...")[0].trim();
           continue;
         }
-        if (line.length >= 3) {
-          const staged = line[0];
-          const unstaged = line[1];
-          const path = line.slice(3).trim();
-          // Skip directory entries (trailing / from git status)
-          if (path && !path.endsWith("/")) entries.push({ path, staged, unstaged });
+        if (line.length < 3) continue;
+        const staged = line[0];
+        const unstaged = line[1];
+        let rest = line.slice(3);
+        let oldPath: string | undefined;
+        // `git status --porcelain` writes renames and copies as
+        // "old -> new" (each side C-quoted when needed).  The request path
+        // must be the destination; the old path is only needed to let git
+        // pair the two sides when rendering the diff.
+        if (staged === "R" || staged === "C" || unstaged === "R" || unstaged === "C") {
+          const split = splitRenameEntry(rest);
+          if (split) {
+            oldPath = unquoteGitPath(split.old);
+            rest = split.next;
+          }
         }
+        const path = unquoteGitPath(rest);
+        // Skip directory entries (trailing / from git status)
+        if (path && !path.endsWith("/")) entries.push({ path, oldPath, staged, unstaged });
       }
       return { branch, entries };
     };
 
-    const buildTree = (entries: StatusEntry[], activePath?: string): string => {
+    // Review file tree (built by session/review_view.ts). The cache holds the
+    // built element per status set + active file: re-using it moves the same
+    // node back into the pane, skipping a full rebuild on every file click.
+    const buildTree = (entries: StatusEntry[], activePath?: string): HTMLElement => {
       const treeCacheKey = `${activePath || ""}\n` + entries.map((e) => `${e.staged}${e.unstaged}:${e.path}`).join("\n");
       const cachedTree = this._reviewTreeCache.get(treeCacheKey);
       if (cachedTree) return cachedTree;
-      if (entries.length === 0) return this.reviewEmptyMarkup();
-      const groups = new Map<string, StatusEntry[]>();
-      for (const e of entries) {
-        const dir = e.path.includes("/") ? e.path.split("/")[0] : "(root)";
-        if (!groups.has(dir)) groups.set(dir, []);
-        groups.get(dir)!.push(e);
+      if (entries.length === 0) {
+        const empty = document.createElement("div");
+        empty.innerHTML = this.reviewEmptyMarkup();
+        return empty;
       }
-      let html = "";
-      for (const [dir, items] of groups) {
-        html += `<div class="si-review-tree-group">
-          <div class="si-review-tree-folder">
-            <img src="${getFolderIcon(dir, true)}" class="icon" style="width:14px;height:14px">
-            <span>${this.esc(dir)}</span>
-          </div>`;
-        for (const item of items) {
-          // Porcelain X column: "?" => untracked, non-space => staged, else unstaged.
-          const isUntracked = item.staged === "?";
-          const isStaged = !isUntracked && item.staged !== " ";
-          const statusClass = isUntracked
-            ? "si-review-untracked"
-            : isStaged ? "si-review-staged" : "si-review-unstaged";
-          // Single-letter badge (locale-independent): U/M/S.
-          const statusLabel = isUntracked ? "U" : isStaged ? "S" : "M";
-          const active = item.path === activePath ? " si-review-tree-file--active" : "";
-          html += `<div class="si-review-tree-file${active}" data-path="${this.esc(item.path)}">
-            <img src="${getFileIcon(item.path)}" class="icon" style="width:14px;height:14px">
-            <span class="si-review-tree-name">${this.esc(item.path.split("/").pop() || item.path)}</span>
-            <span class="si-review-tree-status ${statusClass}">${statusLabel}</span>
-          </div>`;
-        }
-        html += `</div>`;
-      }
-      this.cachePut(this._reviewTreeCache, treeCacheKey, html);
-      return html;
-    };
-
-    const parseDiffFn = (cacheKey: string, output: string, cacheSalt = "", overrides?: Partial<DiffRenderOptions>): string => {
-      this._reviewDiffCache ??= new Map<string, string>();
-      const saltedKey = cacheKey + cacheSalt;
-      const cached = this._reviewDiffCache.get(saltedKey);
-      if (cached) return cached;
-      const parsed = this.parseDiff(output, overrides);
-      this.cachePut(this._reviewDiffCache, saltedKey, parsed);
-      return parsed;
+      const rows: ReviewTreeEntry[] = entries.map((e) => {
+        // Porcelain X column: "?" => untracked, non-space => staged, else unstaged.
+        const isUntracked = e.staged === "?";
+        const isStaged = !isUntracked && e.staged !== " ";
+        const badge: ReviewBadge = isUntracked ? "U" : isStaged ? "S" : "M";
+        return { path: e.path, badge };
+      });
+      const el = buildReviewTreeEl(rows, activePath);
+      this.cachePutEl(this._reviewTreeCache, treeCacheKey, el);
+      return el;
     };
 
     const computeStats = (entries: StatusEntry[], fileDiff?: string): { adds: number; dels: number; label: string } => {
@@ -2211,10 +2320,6 @@ export class SessionInner {
         // silently discarded the user's choice on the very first load.
         const changed = this._seedReviewToggles();
         if (changed) {
-          if (this._reviewDiffEl) {
-            this._reviewDiffEl.classList.toggle("review-collapsed", false);
-            this._reviewDiffEl.classList.toggle("review-split", false);
-          }
           applyContainerClasses();
           updateToolIcons();
         }
@@ -2275,7 +2380,7 @@ export class SessionInner {
         const targetPath = filePath || roundArts[0]?.path || "";
         const currentArtifact = roundArts.find((a: ArtifactItem) => a.path === targetPath) || null;
         // Workspace-parity rendering: artifacts flow through the exact same
-        // tree + diff pipeline as git changes (buildTree + parseDiffFn), so
+        // tree + diff pipeline as git changes (buildTree + mountReviewDiff), so
         // both modes look and behave identically. Artifacts without a captured
         // diff fall back to their real on-disk content rendered as a new-file
         // diff instead of a bare info card.
@@ -2284,17 +2389,15 @@ export class SessionInner {
           staged: a.tool === "file_write" || a.tool === "write_file" || a.tool === "writeFile" ? "?" : " ",
           unstaged: "M",
         }));
-        treeEl.innerHTML = buildTree(artifactEntries, targetPath);
+        treeEl.replaceChildren(buildTree(artifactEntries, targetPath));
         if (currentArtifact) {
           diffEl.innerHTML = "";
           EALoader.mountCentered(diffEl);
           const diffText = await this.artifactDiffText(currentArtifact);
           if (requestSeq !== this._reviewRequestSeq) return;
           EALoader.destroyMounted(diffEl);
-          diffEl.innerHTML = diffText
-            ? parseDiffFn(`artifact:${currentArtifact.path}`, diffText, [this._reviewSplitView, this._reviewWordDiff, this._reviewFullFile, this._reviewHideWs, this._reviewWrap].join("|"), { fileName: currentArtifact.path })
-            : this.reviewEmptyMarkup();
-          setupSplitViewScrollSync(diffEl);
+          if (diffText) this.mountReviewDiff(diffEl, diffText, { fileName: currentArtifact.path });
+          else diffEl.innerHTML = this.reviewEmptyMarkup();
           const { adds, dels } = computeStats(artifactEntries, diffText);
           EALoader.destroyMounted(statsEl as HTMLElement);
           statsEl.innerHTML = `<span class="si-review-stat-add">+${adds}</span> <span class="si-review-stat-del">-${dels}</span>`;
@@ -2378,7 +2481,7 @@ export class SessionInner {
       }
 
       // Show file tree
-      treeEl.innerHTML = buildTree(filteredEntries, filePath);
+      treeEl.replaceChildren(buildTree(filteredEntries, filePath));
       let adds = 0;
       let dels = 0;
       let statsLabel = "";
@@ -2387,9 +2490,13 @@ export class SessionInner {
         currentReviewPath = filePath;
         diffEl.innerHTML = "";
         EALoader.mountCentered(diffEl);
-        // Use gitDiffEx for staged/unstaged/branch/commit filters
+        // Use gitDiffEx for staged/unstaged/branch/commit filters.  A rename
+        // or copy must pass its HEAD-side path too: limited to the new path
+        // alone git cannot pair the two sides and prints the whole file as a
+        // brand-new addition (or nothing at all for a pure rename).
         const isEx = this._reviewFilter === "all" || this._reviewFilter === "staged" || this._reviewFilter === "unstaged" || this._reviewFilter === "branch" || this._reviewFilter === "commit";
-        const diffRes = isEx ? await api.gitDiffEx(ws, this._reviewFilter, filePath) : await api.gitDiff(ws, filePath);
+        const oldPath = entries.find((e) => e.path === filePath)?.oldPath;
+        const diffRes = isEx ? await api.gitDiffEx(ws, this._reviewFilter, filePath, oldPath) : await api.gitDiff(ws, filePath);
         if (requestSeq !== this._reviewRequestSeq) return;
         if (diffRes.error) {
           EALoader.destroyMounted(diffEl);
@@ -2422,8 +2529,7 @@ export class SessionInner {
             } catch { /* fall back to compact diff */ }
           }
           EALoader.destroyMounted(diffEl);
-          diffEl.innerHTML = parseDiffFn(`${ws}:${filePath}`, diffOut, [this._reviewSplitView, this._reviewWordDiff, this._reviewFullFile, this._reviewHideWs, this._reviewWrap].join("|"));
-          setupSplitViewScrollSync(diffEl);
+          this.mountReviewDiff(diffEl, diffOut);
           ({ adds, dels } = computeStats(filteredEntries, diffRes.output));
         }
       } else {
@@ -2452,7 +2558,7 @@ export class SessionInner {
     // every git status/diff round, so rebinding two listeners per row there
     // both re-walked the whole tree and piled up handlers on detached nodes.
     treeEl.addEventListener("click", (ev) => {
-      const row = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".si-review-tree-file");
+      const row = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".rv-tree-file");
       const path = row?.dataset.path;
       if (path && this._reviewLoad) void this._reviewLoad(path, false);
     });
@@ -2591,12 +2697,55 @@ export class SessionInner {
       } catch {}
     }
 
+    // Wheel routing for the whole review body (diff + sash + tree).  Chromium
+    // latches a wheel gesture onto whatever scroller the first tick hit, so a
+    // tick that slipped onto the directory list kept scrolling the list even
+    // after the pointer moved back over the diff — the diff pane's right-hand
+    // area then appeared to drag the list along.  Decide by geometry instead
+    // of by the event target: only a wheel whose pointer is actually over the
+    // directory list may scroll it; every other tick scrolls the diff.
+    if (reviewBody) {
+      const routeWheel = (e: WheelEvent) => {
+        const treeShown = !!reviewTree && !reviewBody.classList.contains("tree-collapsed")
+          && reviewTree.offsetParent !== null;
+        if (treeShown) {
+          const tr = reviewTree.getBoundingClientRect();
+          if (e.clientX >= tr.left && e.clientX <= tr.right) return;
+        }
+        e.preventDefault();
+        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? diffEl.clientHeight : 1;
+        const dy = e.deltaY * unit;
+        // Horizontal scrolling is opt-in: Shift+wheel, or a gesture that is
+        // clearly horizontal (trackpad swipe). Pointer devices and vertical
+        // wheels often carry a tiny stray deltaX on every tick — feeding that
+        // into scrollLeft made the board drift sideways while the user was
+        // only scrolling down ("the diff scrolls on its own").
+        const shiftWheel = e.shiftKey && !e.deltaX;
+        const horizontal = e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY);
+        const vdy = shiftWheel ? 0 : dy;
+        const dx = shiftWheel ? dy : (horizontal ? e.deltaX * unit : 0);
+        // Split view: the two columns own their scrolling; move both in sync.
+        const sides = diffEl.querySelectorAll<HTMLElement>(".rv-split-side");
+        if (sides.length) {
+          sides.forEach((side) => {
+            if (vdy) side.scrollTop += vdy;
+            if (dx) side.scrollLeft += dx;
+          });
+          return;
+        }
+        // Inline view: the pane itself is the only scroll container.
+        if (vdy) diffEl.scrollTop += vdy;
+        if (dx) diffEl.scrollLeft += dx;
+      };
+      reviewBody.addEventListener("wheel", routeWheel, { passive: false, capture: true });
+    }
+
     // Apply CSS-class-driven toggles to the diff container.
     const applyContainerClasses = () => {
       if (!this._reviewDiffEl) return;
-      this._reviewDiffEl.classList.toggle("review-wrap", this._reviewWrap);
-      this._reviewDiffEl.classList.toggle("review-collapsed", this._reviewCollapsed);
-      this._reviewDiffEl.classList.toggle("review-split", this._reviewSplitView);
+      this._reviewDiffEl.classList.toggle("rv-wrap", this._reviewWrap && !this._reviewSplitView);
+      this._reviewDiffEl.classList.toggle("rv-split", this._reviewSplitView);
+      this._reviewDiffEl.classList.toggle("rv-collapsed", this._reviewCollapsed);
     };
     applyContainerClasses();
 
@@ -3408,9 +3557,8 @@ export class SessionInner {
     return this.reviewEmptyInner();
   }
 
-  private parseDiff(output: string, overrides?: Partial<DiffRenderOptions>): string {
-    if (!output.trim()) return this.reviewEmptyMarkup();
-
+  /** Binary/media notice for a diff that cannot be shown as text, else null. */
+  private diffBinaryNotice(output: string): string | null {
     // Check if this is a binary/media file — use same extension sets as editor
     const fnMatch = output.match(/diff --git a\/\S+ b\/(.+?)(?:\n|$)/) || output.match(/^--- (?:[ab]\/)?(.+)$/m);
     const diffFileName = fnMatch ? fnMatch[1] : "";
@@ -3421,16 +3569,32 @@ export class SessionInner {
     if (isBinary || /Binary files |GIT binary patch/.test(output)) {
       return emptyState("file-x-2", t("sessionInner.binaryFileNotShown"));
     }
+    return null;
+  }
 
-    return renderDiffHtml(output, {
+  /** Mount a diff into the review board (`.si-review-diff`). Binary files
+   *  and diffs that yield no line fall back to the shared empty state. */
+  private mountReviewDiff(diffEl: HTMLElement, output: string, opts: { fileName?: string } = {}): void {
+    const binary = this.diffBinaryNotice(output);
+    if (binary) {
+      diffEl.innerHTML = binary;
+      diffEl.scrollTop = 0;
+      diffEl.scrollLeft = 0;
+      return;
+    }
+    mountReviewDiff(diffEl, output, {
+      fileName: opts.fileName,
       fileNameFallback: t("sessionInner.reviewUnknownFile"),
       maxLines: this._reviewMaxLines(),
       wordDiff: this._reviewWordDiff,
       hideWhitespace: this._reviewHideWs,
       splitView: this._reviewSplitView,
+      wrap: this._reviewWrap,
+      collapsed: this._reviewCollapsed,
       truncatedNotice: (n: number) => t("sessionInner.reviewTruncated", { n }),
-      ...overrides,
+      emptyHtml: this.reviewEmptyMarkup(),
     });
+    setupSplitViewScrollSync(diffEl);
   }
 
   /** Git-style diff text for one artifact — the single source the artifact
@@ -3877,23 +4041,16 @@ export class SessionInner {
 
     const fetchDir = async (dirPath: string): Promise<DirEntry[]> => {
       if (dirCache.has(dirPath)) return dirCache.get(dirPath)!;
-      if (!api) return [];
-      try {
-        const entries: DirEntry[] = await api.listDirectory(dirPath);
-        dirCache.set(dirPath, entries);
-        return entries;
-      } catch {
-        return [];
-      }
+      const entries = await fetchDirectoryEntries(dirPath);
+      dirCache.set(dirPath, entries);
+      return entries;
     };
 
     const renderRecursive = async (dirPath: string, depth: number, out: string[]) => {
       const entries = await fetchDir(dirPath);
-      const sorted = [...entries].sort((a, b) => {
-        if (a.isDirectory && !b.isDirectory) return -1;
-        if (!a.isDirectory && b.isDirectory) return 1;
-        return a.name.localeCompare(b.name);
-      });
+      // `fetchDirectoryEntries` already returns folders-first name order —
+      // the exact listing the attachment browser consumes from the same layer.
+      const sorted = entries;
       // Prefetch expanded children in parallel. The recursive walk still
       // renders in order, but the IPC round-trips no longer serialize: a
       // deeply expanded tree used to take one request-latency per folder.
@@ -4566,9 +4723,14 @@ export class SessionInner {
     const api = (window as any).electronAPI;
     if (!api) return;
 
-    // Read the file and mount (or re-mount) the viewer in place.  Called on
-    // first open and again after every plugin edit (`onReload`) so the view
-    // shows the bytes that were just written.
+    // Read the file and mount the viewer in place once. Editor edits are
+    // applied straight to the open window (silent in-place save), so nothing
+    // ever re-enters this function and no loading state appears after open.
+    const setOfficeDirty = (dirty: boolean) => {
+      if (!!this._dirtyTabs.get(tabId) === dirty) return;
+      this._dirtyTabs.set(tabId, dirty);
+      this._refreshTabClose(tabId);
+    };
     const mount = () => {
       container.innerHTML = "";
       // Branded loading state while the office file is being read and parsed.
@@ -4583,17 +4745,17 @@ export class SessionInner {
         }
         const bin = Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0));
         try {
-          // Fluent 2 / Office 2026 chrome (title bar + ribbon + status bar) with
-          // per-app view (outline/find/zoom, sheets/present, grid overview) —
-          // all rendering lives in office_viewer.ts. `filePath` is what lets the
-          // chrome's "show in folder" / "open in Office" actions work; `reload`
-          // lets the editing ribbon re-read the file after a plugin tool wrote it.
+          // Fluent 2 / Office 2026 window: shared title bar, ribbon, find bar
+          // and status bar (office/chrome.ts) around one of the three real
+          // editors (office/word.ts, office/excel.ts, office/pptx.ts).
+          // `filePath` is what lets the editors save in place and reveal the
+          // file; `onDirtyChange` mirrors unsaved edits onto the tab dot.
           const handle = await mountOfficeViewer(container, {
             ext,
             buffer: bin.buffer as ArrayBuffer,
             fileName: name,
             filePath,
-            reload: mount,
+            onDirtyChange: setOfficeDirty,
           });
           (container as any)._officeCleanup = handle.destroy;
         } catch (e) {
@@ -4833,16 +4995,11 @@ export class SessionInner {
   private _reviewFilter: string = "all";
   private _reviewArtifact: ArtifactItem | null = null;
   private _reviewRequestSeq = 0;
-  private _reviewDiffCache: Map<string, string> | null = null;
-  private _reviewTreeCache = new Map<string, string>();
-  // Review caches are bounded: the panel re-renders on every git
-  // status/diff round, so without a cap these maps grow for the whole
-  // renderer lifetime. The oldest entry is evicted first (Map insertion
-  // order), which also keeps the hot entries (recent diffs) resident.
-  private cachePut(cache: Map<string, string>, key: string, value: string, max = 300): void {
-    // Do not let one giant rendered diff pin megabytes of HTML: the cap alone
-    // bounds entry count, not memory.
-    if (value.length > 2_000_000) return;
+  private _reviewTreeCache = new Map<string, HTMLElement>();
+  // Bounded like the other review caches: evict the oldest entry (Map
+  // insertion order) once the cap is hit so one long session cannot pin
+  // every tree it ever rendered.
+  private cachePutEl(cache: Map<string, HTMLElement>, key: string, value: HTMLElement, max = 60): void {
     if (cache.size >= max) {
       const oldest = cache.keys().next().value;
       if (oldest !== undefined) cache.delete(oldest);
@@ -4907,6 +5064,97 @@ export class SessionInner {
       this._reviewArtifact = null;
     }
     this.openReviewTab(path);
+  }
+
+  /** Open (or focus) the Workflow / Team sidebar tab. With a toolCallId the
+   *  tab lands on that run's automation-history-style list; without one it
+   *  opens the session index of every workflow/team run. */
+  public openOrchestrationTab(toolCallId?: string): void {
+    this.revealPanel();
+    let tab = this.tabs.find((t) => t.type === "orchestration");
+    if (!tab) {
+      tab = { id: "orchestration", type: "orchestration", label: tabLabel("orchestration"), closable: true, defLabel: true };
+      this.tabs.push(tab);
+      _saveTabs(this.tabs);
+    }
+    this._orchestrationView = toolCallId
+      ? { toolCallId, taskIndex: null, showIndex: false }
+      : { toolCallId: null, taskIndex: null, showIndex: true };
+    this.activeTab = tab.id;
+    this.requestRender();
+    void this.renderTabs();
+  }
+
+  private setupOrchestrationPanel(panel: HTMLElement): void {
+    panel.innerHTML = `<div class="orchestration-panel-root"></div>`;
+    const root = panel.querySelector(".orchestration-panel-root") as HTMLElement;
+    const refresh = () => {
+      if (!root) return;
+      const calls: ToolCallState[] = [];
+      const seen = new Set<string>();
+      for (const msg of getState().messages) {
+        for (const tc of msg.toolCalls || []) {
+          if (isOrchestrationToolCall(tc) && !seen.has(tc.id)) {
+            seen.add(tc.id);
+            calls.push(tc);
+          }
+        }
+      }
+      const view = this._orchestrationView;
+      if (!view.toolCallId && !view.showIndex && calls.length === 1) {
+        view.toolCallId = calls[0].id;
+      }
+      let tc = view.toolCallId ? calls.find((c) => c.id === view.toolCallId) : undefined;
+      if (view.toolCallId && !tc) {
+        view.toolCallId = null;
+        view.taskIndex = null;
+        view.showIndex = true;
+      }
+      if (!view.toolCallId) {
+        root.innerHTML = renderOrchestrationIndexHtmlImpl(calls);
+      } else {
+        const running = tc!.status === "running" || tc!.status === "pending";
+        root.innerHTML = view.taskIndex === null
+          ? renderOrchestrationOverviewHtmlImpl(tc!, running, view.showIndex && calls.length > 1)
+          : renderOrchestrationTaskDetailHtmlImpl(tc!, running, view.taskIndex);
+      }
+      const openRow = (el: HTMLElement) => {
+        const idx = el.dataset.orchestrationTask;
+        if (idx !== undefined) {
+          view.taskIndex = Number(idx);
+          refresh();
+          return;
+        }
+        const callId = el.dataset.orchestrationCall;
+        if (callId) {
+          view.toolCallId = callId;
+          view.taskIndex = null;
+          refresh();
+        }
+      };
+      root.querySelectorAll<HTMLElement>("[data-orchestration-task], [data-orchestration-call]").forEach((row) => {
+        row.addEventListener("click", () => openRow(row));
+        row.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            openRow(row);
+          }
+        });
+      });
+      root.querySelector<HTMLElement>("[data-orchestration-back]")?.addEventListener("click", () => {
+        view.taskIndex = null;
+        refresh();
+      });
+      root.querySelector<HTMLElement>("[data-orchestration-back-index]")?.addEventListener("click", () => {
+        view.toolCallId = null;
+        view.taskIndex = null;
+        view.showIndex = true;
+        refresh();
+      });
+      safeCreateIcons(root);
+    };
+    (panel as any)._siRefreshOrchestration = refresh;
+    refresh();
   }
 
   private closeReviewTab(): void {
@@ -5188,8 +5436,8 @@ export class SessionInner {
     if (idx < 0) return;
     const tab = this.tabs[idx];
 
-    // Unsaved code editors: ask for confirmation inside the sidebar before closing.
-    if (tab.type === "code" && this._dirtyTabs.get(id)) {
+    // Unsaved code editors and Office documents: ask for confirmation inside the sidebar before closing.
+    if ((tab.type === "code" || tab.type === "office") && this._dirtyTabs.get(id)) {
       const name = tab.label || (tab.filePath ? tab.filePath.split(/[/\\]/).pop() || tab.filePath : tab.id);
       const ok = await Dialog.confirmIn(
         this.el,
@@ -5252,6 +5500,7 @@ export class SessionInner {
       const c = this.panelOfficeControllers.get(id);
       if (c && typeof (c as any)._officeCleanup === "function") (c as any)._officeCleanup();
       this.panelOfficeControllers.delete(id);
+      this._dirtyTabs.delete(id);
     }
     const subapp = this.panelSubapps.get(id);
     if (subapp) {
@@ -5513,7 +5762,7 @@ export class SessionInner {
     const chevron = this.collapsedPanels.has(id) ? "chevron-right" : "chevron-down";
     const badgeHTML = badge ? `<span class="si-panel-badge">${this.esc(badge)}</span>` : "";
     return `<div class="si-panel-header${collapsed}" data-panel="${id}">
-      ${icon === "mcp" ? mcpMarkHtml("lucide si-panel-header-icon") : `${lucideIcon(icon, "lucide si-panel-header-icon")}`}
+      ${lucideIcon(icon, "lucide si-panel-header-icon")}
       <span class="si-panel-title">${label}</span>
       ${badgeHTML}
       ${lucideIcon(chevron, "lucide si-panel-chevron")}
@@ -5599,7 +5848,7 @@ export class SessionInner {
     const groups: { key: string; label: string; icon: string; refs: ReferenceItem[] }[] = [
       { key: "ref-group-web", label: t("sessionInner.referencesWeb") || "Web", icon: "globe", refs: [] },
       { key: "ref-group-memory", label: t("sessionInner.referencesMemory") || "Memory", icon: "brain", refs: [] },
-      { key: "ref-group-mcp", label: t("sessionInner.referencesMcp") || "MCP", icon: "mcp", refs: [] },
+      { key: "ref-group-mcp", label: t("sessionInner.referencesMcp") || "MCP", icon: CONNECTOR_ICON, refs: [] },
     ];
     for (const r of shown) {
       const t = r.tool.toLowerCase();

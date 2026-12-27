@@ -38,17 +38,19 @@ the gateway runner through the ``GatewayAdapterSpec`` declared in
 :mod:`ea_connector_sms.plugin`, which the plugin system bridges into the
 platform registry at activation time.
 
-Configuration: set ``TWILIO_ACCOUNT_SID``, ``TWILIO_AUTH_TOKEN`` and
-``TWILIO_PHONE_NUMBER`` in the environment. Gateway-side settings:
-``SMS_WEBHOOK_PORT``, ``SMS_WEBHOOK_HOST``, ``SMS_WEBHOOK_URL``,
-``SMS_INSECURE_NO_SIGNATURE``, ``SMS_ALLOWED_USERS``,
-``SMS_ALLOW_ALL_USERS``, ``SMS_HOME_CHANNEL``.
+Configuration: connector UI fields (``account_sid``, ``auth_token``,
+``phone_number``) stored in ``PlatformConfig.extra``, or the
+``TWILIO_ACCOUNT_SID`` / ``TWILIO_AUTH_TOKEN`` / ``TWILIO_PHONE_NUMBER``
+environment variables. Gateway-side settings: ``SMS_WEBHOOK_PORT``,
+``SMS_WEBHOOK_HOST``, ``SMS_WEBHOOK_URL``, ``SMS_INSECURE_NO_SIGNATURE``,
+``SMS_ALLOWED_USERS``, ``SMS_ALLOW_ALL_USERS``, ``SMS_HOME_CHANNEL``.
 """
 
 from .adapter import (
     MAX_SMS_LENGTH,
     SmsAdapter,
     check_sms_requirements,
+    validate_sms_config,
 )
 
 # Explicit public surface for ``dir()`` and star-import consumers.
@@ -56,4 +58,5 @@ __all__ = [
     "MAX_SMS_LENGTH",
     "SmsAdapter",
     "check_sms_requirements",
+    "validate_sms_config",
 ]

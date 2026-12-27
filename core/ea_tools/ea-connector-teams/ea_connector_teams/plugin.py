@@ -35,7 +35,15 @@ the caller to know about the internal ``_TeamsConnectorPlugin`` class.
 
 from __future__ import annotations
 
-from encre.pluginapi import EncrePlugin, GatewayAdapterSpec, Platform, PluginManifest, PluginSource
+from encre.pluginapi import (
+    ConnectorKind,
+    EncrePlugin,
+    GatewayAdapterSpec,
+    Platform,
+    PluginManifest,
+    PluginSource,
+    connector_entry,
+)
 
 from .adapter import (
     TeamsAdapter,
@@ -55,37 +63,30 @@ TEAMS_ADAPTER_SPEC = GatewayAdapterSpec(
     validate_config=validate_config,
     max_message_length=TeamsAdapter.MAX_MESSAGE_LENGTH,
     plugin_name="ea-connector-teams",
+    required_env=["TEAMS_CLIENT_ID", "TEAMS_CLIENT_SECRET", "TEAMS_TENANT_ID"],
     ui={
         "name": "Microsoft Teams",
         "desc": "Integrate Microsoft Teams to handle channel and group chat messages via Bot Framework",
         "docs": "https://learn.microsoft.com/en-us/microsoftteams/platform/bots/what-are-bots",
         "qr": False,
-        "auth": {
-            "permissions": [
-                {
-                    "icon": "message-circle",
-                    "labelKey": "connector.permMsg",
-                    "descKey": "connector.permMsgDesc",
-                },
-                {
-                    "icon": "key-round",
-                    "labelKey": "connector.permCfg",
-                    "descKey": "connector.permCfgDesc",
-                },
-            ],
-        },
         "fields": [
             {
-                "key": "app_id",
-                "labelKey": "fieldAppId",
+                "key": "client_id",
+                "labelKey": "fieldClientId",
                 "type": "text",
-                "placeholderKey": "placeholderAppId",
+                "placeholderKey": "placeholderClientId",
             },
             {
-                "key": "app_password",
-                "labelKey": "fieldAppPassword",
+                "key": "client_secret",
+                "labelKey": "fieldClientSecret",
                 "type": "password",
-                "placeholderKey": "placeholderAppPassword",
+                "placeholderKey": "placeholderClientSecret",
+            },
+            {
+                "key": "tenant_id",
+                "labelKey": "fieldTenantId",
+                "type": "text",
+                "placeholderKey": "placeholderTenantId",
             },
         ],
     },
@@ -116,8 +117,8 @@ class _TeamsConnectorPlugin(EncrePlugin):
 
     * A ``manifest`` (class-level ``PluginManifest``) that describes the
       plugin's identity, capabilities, dependency graph, and safety
-      classification, including the ``provides_gateways`` declaration and
-      the ``gateways:register`` permission the S8 surface gates on.
+      classification, including the ``provides_connectors`` declaration and
+      the ``connectors:register`` permission the S8 surface gates on.
     * An ``on_activate`` hook that registers :data:`TEAMS_ADAPTER_SPEC` so
       the gateway runner bridges it into the platform registry.
     """
@@ -136,9 +137,10 @@ class _TeamsConnectorPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "comms", "connector"],
-        provides_gateways=["teams"],
+        provides_connectors=[connector_entry(ConnectorKind.IM, "teams")],
         activation_events=[],
-        permissions=["gateways:register"],
+        permissions=["connectors:register"],
+        resources={"network_listen": ["*"], "network": ["*"]},
     )
 
     def on_activate(self, context) -> None:

@@ -12,6 +12,7 @@ description = "EA (Encre Agent) — system-default docker tool(s)."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [
+    { name = "Docker" },
     { name = "Dunimd Team", email = "dunimd@outlook.com" },
 ]
 keywords = [

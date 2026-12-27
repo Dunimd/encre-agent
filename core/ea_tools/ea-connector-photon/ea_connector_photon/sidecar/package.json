@@ -1,0 +1,11 @@
+{
+  "name": "encre-photon-sidecar",
+  "version": "0.5.1",
+  "private": true,
+  "type": "module",
+  "description": "Node sidecar that drives the official spectrum-ts SDK for the Encre Agent Photon connector.",
+  "main": "index.mjs",
+  "dependencies": {
+    "spectrum-ts": "^12.19.0"
+  }
+}

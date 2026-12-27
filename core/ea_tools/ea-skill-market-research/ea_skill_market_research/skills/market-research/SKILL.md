@@ -1,25 +1,27 @@
 ---
 name: market-research
-description: Research markets with sizing, segmentation, competitor mapping, pricing checks, and demand validation that turn fuzzy ideas into decision-ready eviden
+description: Research markets with sizing, segmentation, competitor mapping, pricing checks, and demand validation that turn fuzzy ideas into decision-ready evidence.
+argument_hint: "[decision, market, or question to investigate]"
 user_invocable: true
 hidden: true
 context: inline
 ---
+
+# Market Research
+
 ## When to Use
 
 Use this skill when the user needs market evidence, not just opinions. It should activate for market sizing, opportunity validation, competitor landscape work, segment selection, pricing research, whitespace mapping, and expansion decisions.
 
 This skill is especially useful when the user asks "is this market worth entering?", "how big is the real opportunity?", "who else is already winning here?", or "what evidence would reduce risk before we build, launch, or invest more time?"
 
-## Quick Reference
+## Tools You Use
 
-Use the smallest relevant file for the task.
-
-| Topic | File |
-|-------|------|
-| Competitor landscape and gap frameworks | the guide |
-| Customer validation and pricing methods | the guide |
-| Evidence quality and confidence rubric | the guide |
+| Task | Tool | Key params |
+|------|------|------------|
+| Gather market, competitor, and pricing evidence | `web_search` | `query` |
+| Read a source page in full and verify dates/numbers | `web_fetch` | `url`, `format` |
+| Save the research brief / final memo | `file_write` | `file_path`, `content` |
 
 ## Research Brief
 
@@ -54,6 +56,7 @@ Pick the lightest mode that still answers the decision well. Depth should follow
 ### 1. Define the Decision Before Research Starts
 
 Always anchor the work to one decision:
+
 - enter or avoid a market
 - prioritize one segment over another
 - shape positioning and pricing
@@ -76,15 +79,17 @@ Whenever possible, show the formula, assumptions, and confidence level. A smalle
 ### 3. Triangulate Evidence and Grade Source Quality
 
 Use at least three evidence families before making a strong claim:
+
 - market structure data: census, filings, association reports, public benchmarks
 - behavior data: search trends, reviews, job posts, product usage proxies
 - direct customer evidence: interviews, surveys, waitlists, prepayments, LOIs
 
-See the guide for the confidence ladder. If all evidence comes from one source type, the conclusion is still fragile.
+Label each finding with its confidence (high / medium / low). If all evidence comes from one source type, the conclusion is still fragile.
 
 ### 4. Segment Before You Generalize
 
 Do not treat "the market" as one blob. Split by:
+
 - customer type
 - company size
 - geography
@@ -97,29 +102,32 @@ Many bad conclusions come from averaging together segments that behave very diff
 ### 5. Map Competition Around Customer Choice, Not Only Brand Names
 
 Competitor analysis includes:
+
 - direct competitors
 - indirect substitutes
 - internal workarounds such as spreadsheets, agencies, or manual processes
 - future entrants with clear adjacency
 
-Use the guide to build a positioning map, review-mining matrix, and whitespace view. The real competitor is whatever the customer would choose instead of the proposed offer.
+Build a positioning map, a review-mining matrix, and a whitespace view. The real competitor is whatever the customer would choose instead of the proposed offer.
 
 ### 6. Favor Revealed Demand Over Stated Enthusiasm
 
 Use interviews and surveys to learn language and patterns, but trust behavior more than compliments.
 
 Strong signals:
+
 - repeated painful workarounds
 - urgent problem frequency
 - customers introducing others with the same pain
 - willingness to pay, pilot, pre-order, or switch
 
 Weak signals:
+
 - "great idea"
 - generic survey positivity
 - likes, followers, or broad curiosity with no concrete action
 
-See the guide for interview, survey, and pricing research structures.
+When running pricing research, test concrete price points and packages (van Westendorp, Gabor-Granger, or prepayment offers) instead of asking "would you pay?" in the abstract.
 
 ### 7. Finish with a Decision-Ready Recommendation
 
@@ -148,19 +156,19 @@ Good market research reduces uncertainty. Great market research makes the next m
 ## Security & Privacy
 
 This skill does NOT:
+
 - make hidden outbound requests
 - fabricate customer signals or fake interviews
 - access private competitor systems
 - create persistent memory or maintain a local workspace by default
 - store secrets unless the user explicitly asks for that workflow
 
-Live web research is appropriate only when the task requires current market data or the user asks for external evidence.
+Live web research is appropriate only when the task requires current market data or the user asks for external evidence. Never present remembered or guessed figures as freshly verified — cite the source and date for every number.
 
 ## Related Skills
-Install with  if user confirms:
-- `pricing` - Convert validation findings into pricing strategy and willingness-to-pay decisions.
-- `seo` - Translate validated demand into search-driven positioning and content opportunities.
-- `business` - Connect market findings to strategic choices and operating tradeoffs.
-- `compare` - Structure side-by-side option analysis when multiple markets or segments compete.
-- `data-analysis` - Turn collected numbers into cleaner interpretation and supporting visuals.
 
+- `deep-research` — multi-source research with citations when a single sub-question needs a deeper dive.
+- `consulting-analysis` — turn findings into a formal consulting-style report.
+- `data-analysis` — turn collected numbers into cleaner interpretation and supporting visuals.
+- `internal-comms` — turn the recommendation into a stakeholder-facing update.
+- `writing-guidelines` — final prose pass on the deliverable.

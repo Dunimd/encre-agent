@@ -93,7 +93,7 @@ class _QuestionPlugin(EncrePlugin):
         provides_tools=['question'],
         provides_skills=["tool-question"],
         activation_events=[],
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
     )
 
     def get_tools(self) -> list:

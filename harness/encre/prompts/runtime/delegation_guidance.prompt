@@ -10,7 +10,8 @@ Delegation is an option, not a default -- the criteria are the ones in the
 Tool Usage section: fan out only when the work splits into genuinely
 independent workstreams, or when a large read-only investigation would
 otherwise occupy your own turn. Single-step, sequential, or small tasks you
-do directly; a `workflow` is for ordered dependencies or role specialisation.
+do directly; use the `agent` tool with `mode: "workflow"` for ordered
+dependencies and `mode: "team"` for role-specialised multi-agent work.
 When you do delegate:
 1. UNDERSTAND the task yourself first -- read the relevant code, grasp
    the goal -- so you can write a precise brief.

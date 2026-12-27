@@ -31,10 +31,10 @@
  */
 import { getState, subscribe, openRoutedLink } from "./core/state.js";
 import { t, onLocaleChange } from "./features/i18n.js";
-import { lucideIcon, emptyState, spinnerHtml } from "./ui/primitives.js";
-import { mcpMarkHtml } from "./ui/icons.js";
+import { CONNECTOR_ICON, lucideIcon, emptyState, spinnerHtml } from "./ui/primitives.js";
 import { getFileIcon } from "./features/files.js";
 import { refDedupeKey, stripRefTypePrefix, truncateRefText, extractRefUrl } from "./app.js";
+import { isOrchestrationToolCall } from "./chat/chat_tool_display.js";
 
 export function bindSummaryPanelImpl(this: any): void {
   const panel = document.getElementById("summary-panel");
@@ -123,7 +123,7 @@ export function bindSummaryPanelImpl(this: any): void {
       return;
     }
     if (this.isSummaryPanelOpen()) this.renderSummaryPanel();
-  }, ["sessionId", "messages", "contextTokens"]);
+  }, ["sessionId", "messages", "contextTokens", "contextWindow", "contextUsageBreakdown"]);
   // First paint of the ring for whatever state existed before binding.
   this.renderContextRing(getState());
 
@@ -445,8 +445,19 @@ export function renderSummaryReferencesImpl(this: any, st: ReturnType<typeof get
   const el = document.getElementById("summary-references-items");
   if (!el) return;
   const refs = st.references || [];
+  const orchCount = st.messages.reduce((n: number, m: any) => n + (m.toolCalls || []).filter((tc: any) => isOrchestrationToolCall(tc)).length, 0);
+  const orchEntry = `<div class="sp-ref-item sp-ref-item-action orchestration-ref-entry" data-open-orchestration>
+    ${lucideIcon("workflow", "lucide lucide-xs")}
+    <span class="sp-ref-item-text sp-ref-link">${this.esc(t("sessionInner.fromSubAgents") || "Sub-agents in this session")}</span>
+    ${orchCount > 0 ? `<span class="orchestration-ref-count">${orchCount}</span>` : ""}
+  </div>`;
   if (refs.length === 0) {
-    el.innerHTML = `<div style="padding:6px 0;font-size:12px;color:var(--text-muted)">${t("sessionInner.noRefs")}</div>`;
+    el.innerHTML = `<div style="padding:6px 0;font-size:12px;color:var(--text-muted)">${t("sessionInner.noRefs")}</div>${orchEntry}`;
+    el.querySelector<HTMLElement>("[data-open-orchestration]")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.closeSummaryPanel();
+      (window as any).__openOrchestrationSidebar?.();
+    });
     return;
   }
 
@@ -480,7 +491,7 @@ export function renderSummaryReferencesImpl(this: any, st: ReturnType<typeof get
   const groups: { label: string; icon: string; refs: any[] }[] = [
     { label: t("sessionInner.referencesWeb") || "Web", icon: "globe", refs: [] },
     { label: t("sessionInner.referencesMemory") || "Memory", icon: "brain", refs: [] },
-    { label: t("sessionInner.referencesMcp") || "MCP", icon: "mcp", refs: [] },
+    { label: t("sessionInner.referencesMcp") || "MCP", icon: CONNECTOR_ICON, refs: [] },
   ];
   for (const r of shown) {
     const tl = (r.tool || "").toLowerCase();
@@ -528,7 +539,7 @@ export function renderSummaryReferencesImpl(this: any, st: ReturnType<typeof get
 
     parts.push(`<div class="${isCollapsed ? "collapsed" : ""}" data-ref-group="${groupKey}">
       <div class="sp-ref-header" data-ref-group="${groupKey}">
-        ${g.icon === "mcp" ? mcpMarkHtml("lucide lucide-sm sp-ref-header-icon") : `${lucideIcon(g.icon, "lucide lucide-sm sp-ref-header-icon")}`}
+        ${lucideIcon(g.icon, "lucide lucide-sm sp-ref-header-icon")}
         <span class="sp-ref-header-label">${g.label}</span>
         ${lucideIcon("chevron-down", "lucide lucide-sm sp-ref-chevron")}
       </div>
@@ -536,7 +547,14 @@ export function renderSummaryReferencesImpl(this: any, st: ReturnType<typeof get
     </div>`);
   }
 
+  parts.push(orchEntry);
   el.innerHTML = parts.join("");
+
+  el.querySelector<HTMLElement>("[data-open-orchestration]")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    this.closeSummaryPanel();
+    (window as any).__openOrchestrationSidebar?.();
+  });
 
   // Interactive reference rows: URL links open in the external browser,
   // memory rows jump to the Firmiana settings panel with the file's detail

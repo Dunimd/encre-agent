@@ -236,9 +236,7 @@ class PlatformRegistry:
 
     # -- Deferred loading --
 
-    def register_deferred(
-        self, name: str, loader: Callable[[], None], label: str | None = None
-    ) -> None:
+    def register_deferred(self, name: str, loader: Callable[[], None], label: str | None = None) -> None:
         """Register a lazy loader for a platform not yet imported.
 
         The loader runs at most once, the first time the platform is looked up.
@@ -282,9 +280,7 @@ class PlatformRegistry:
         try:
             loader()
         except Exception as e:
-            logger.warning(
-                "Deferred load of platform '%s' failed: %s", name, e, exc_info=True
-            )
+            logger.warning("Deferred load of platform '%s' failed: %s", name, e, exc_info=True)
 
     def _resolve_all(self) -> None:
         """Run every pending deferred loader.
@@ -329,7 +325,9 @@ class PlatformRegistry:
             prev = self._entries[entry.name]
             logger.info(
                 "Platform '%s' re-registered (was %s, now %s)",
-                entry.name, prev.source, entry.source,
+                entry.name,
+                prev.source,
+                entry.source,
             )
         self._entries[entry.name] = entry
         logger.debug("Registered platform adapter: %s (%s)", entry.name, entry.source)
@@ -499,7 +497,9 @@ class PlatformRegistry:
         except Exception as e:
             logger.error(
                 "Failed to create adapter for platform '%s': %s",
-                entry.label, e, exc_info=True,
+                entry.label,
+                e,
+                exc_info=True,
             )
             return None
 

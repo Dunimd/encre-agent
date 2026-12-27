@@ -94,6 +94,7 @@ SIGNAL_RPC_ERROR_RATELIMIT = -5
 # Errors
 # ---------------------------------------------------------------------------
 
+
 class SignalRateLimitError(Exception):
     """Raised when signal-cli reports that a send hit the attachment quota.
 
@@ -170,10 +171,7 @@ def _extract_retry_after_seconds(err: Any) -> Optional[float]:
         data = err.get("data") or {}
         response = data.get("response") or {}
         results = response.get("results") or []
-        candidates = [
-            r.get("retryAfterSeconds") for r in results
-            if isinstance(r, dict) and r.get("retryAfterSeconds")
-        ]
+        candidates = [r.get("retryAfterSeconds") for r in results if isinstance(r, dict) and r.get("retryAfterSeconds")]
         if candidates:
             # The server reports a window per result, not per batch. Taking the
             # largest is the conservative bound for recovering the whole batch.
@@ -207,23 +205,15 @@ def _is_signal_rate_limit_error(err: Any) -> bool:
     if isinstance(err, dict) and err.get("code") == SIGNAL_RPC_ERROR_RATELIMIT:
         return True
 
-    message = (
-        str(err.get("message", ""))
-        if isinstance(err, dict)
-        else str(err)
-    )
+    message = str(err.get("message", "")) if isinstance(err, dict) else str(err)
     msg_lower = message.lower()
-    return (
-        "[429]" in message
-        or "ratelimit" in msg_lower
-        or "retrylaterexception" in msg_lower
-        or "retry after" in msg_lower
-    )
+    return "[429]" in message or "ratelimit" in msg_lower or "retrylaterexception" in msg_lower or "retry after" in msg_lower
 
 
 # ---------------------------------------------------------------------------
 # Formatting and timeout helpers
 # ---------------------------------------------------------------------------
+
 
 def _format_wait(seconds: float) -> str:
     """Format a wait duration for a user-facing pacing notice.
@@ -269,6 +259,7 @@ def _signal_send_timeout(num_attachments: int) -> float:
 # ---------------------------------------------------------------------------
 # Token-bucket scheduler
 # ---------------------------------------------------------------------------
+
 
 class SignalAttachmentScheduler:
     """Token-bucket model of Signal-Server's attachment rate limit.
@@ -405,8 +396,7 @@ class SignalAttachmentScheduler:
             return 0.0
         if n > self.capacity:
             raise SignalSchedulerError(
-                f"Signal scheduler was called requesting {n} tokens "
-                f"(max is {self.capacity})",
+                f"Signal scheduler was called requesting {n} tokens (max is {self.capacity})",
             )
 
         total_slept = 0.0
@@ -419,9 +409,10 @@ class SignalAttachmentScheduler:
                     # not flood DEBUG output.
                     if not first_pass or total_slept > 0:
                         logger.debug(
-                            "Signal scheduler: tokens sufficient for %d "
-                            "(remaining=%.1f, total_slept=%.1fs)",
-                            n, self.tokens, total_slept,
+                            "Signal scheduler: tokens sufficient for %d (remaining=%.1f, total_slept=%.1fs)",
+                            n,
+                            self.tokens,
+                            total_slept,
                         )
                     return total_slept
                 deficit = n - self.tokens
@@ -429,10 +420,13 @@ class SignalAttachmentScheduler:
             wait = deficit / self.refill_rate
             if first_pass:
                 logger.info(
-                    "Signal scheduler: pausing %.1fs for %d tokens "
-                    "(available=%.1f, deficit=%.1f, refill=%.4f/s ≈%.1fs/token)",
-                    wait, n, self.tokens, deficit,
-                    self.refill_rate, 1.0 / self.refill_rate,
+                    "Signal scheduler: pausing %.1fs for %d tokens (available=%.1f, deficit=%.1f, refill=%.4f/s ≈%.1fs/token)",
+                    wait,
+                    n,
+                    self.tokens,
+                    deficit,
+                    self.refill_rate,
+                    1.0 / self.refill_rate,
                 )
                 first_pass = False
             await asyncio.sleep(wait)
@@ -469,9 +463,12 @@ class SignalAttachmentScheduler:
         logger.log(
             logging.INFO if rpc_duration > 10 and n_attachments > 5 else logging.DEBUG,
             "Signal scheduler: RPC for %d att took %.1fs tokens %.1f →%.1f (deducted=%d, no upload refill credited, refill=%.4fs)",
-            n_attachments, rpc_duration,
-            token_before, self.tokens,
-            n_attachments, self.refill_rate,
+            n_attachments,
+            rpc_duration,
+            token_before,
+            self.tokens,
+            n_attachments,
+            self.refill_rate,
         )
 
     def feedback(self, retry_after: Optional[float], n_attempted: int) -> None:
@@ -494,9 +491,9 @@ class SignalAttachmentScheduler:
             new_rate = 1.0 / float(retry_after)
             if new_rate != self.refill_rate:
                 logger.info(
-                    "Signal scheduler: calibrating refill_rate to %.4f tokens/sec "
-                    "(server retry_after=%.1fs per token)",
-                    new_rate, retry_after,
+                    "Signal scheduler: calibrating refill_rate to %.4f tokens/sec (server retry_after=%.1fs per token)",
+                    new_rate,
+                    retry_after,
                 )
                 self.refill_rate = new_rate
         self.tokens = 0.0

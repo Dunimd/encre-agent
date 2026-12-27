@@ -4,7 +4,7 @@ Official GSAP skill for ScrollTrigger — scroll-linked animations, pinning, scr
 
 ## What it does
 
-The skill covers the ScrollTrigger plugin: registering it once, tying a tween/timeline to scroll position, the key config options, `ScrollTrigger.batch()` for grouped triggers, `ScrollTrigger.scrollerProxy()` for custom scrollers, scrub (animating with scroll), pinning elements, and `markers` for development debugging.
+The skill is a self-contained reference covering the ScrollTrigger plugin: registering it once, tying a tween/timeline to scroll position, the key config options, `ScrollTrigger.batch()` for grouped triggers, `ScrollTrigger.scrollerProxy()` for custom scrollers, scrub (animating with scroll), pinning elements, fake horizontal scroll via `containerAnimation`, `markers` for development debugging, and refresh/cleanup rules.
 
 ## How to use
 
@@ -16,4 +16,4 @@ None required; GSAP + ScrollTrigger installed.
 
 ## Requirements
 
-Bundled with Encre Agent; the ScrollTrigger plugin must be available.
+Bundled with Encre Agent; the ScrollTrigger plugin ships inside the `gsap` npm package and must be available in the project.

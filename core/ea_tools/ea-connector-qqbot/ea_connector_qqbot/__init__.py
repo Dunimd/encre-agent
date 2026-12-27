@@ -43,7 +43,7 @@ Ownership and data flow:
 * Outbound path: agent reply ->
   :class:`encre.gateway.stream_consumer.GatewayStreamConsumer` -> adapter
   :meth:`~encre.gateway.platforms.base.BasePlatformAdapter.send` -> QQ Bot
-  REST API at ``api.sgroup.qq.com``.
+  REST API at ``api.bot.qq.com``.
 
 Sub-modules re-exported here:
 
@@ -80,7 +80,7 @@ Public API:
     :func:`parse_approval_button_data`, :func:`parse_update_prompt_button_data`,
     :func:`parse_interaction_event`.
 
-Reference: https://bot.q.qq.com/wiki/develop/api-v2/
+Reference: https://bot.qq.com/wiki/develop/api-v2/
 """
 
 # Adapter surface: re-exports the QQBot platform class, its transport-level
@@ -90,7 +90,6 @@ from .adapter import (  # noqa: F401
     QQAdapter,
     QQCloseError,
     check_qq_requirements,
-    _coerce_list,
 )
 
 # Onboard surface: the blocking scan-to-configure call returns the decrypted
@@ -100,6 +99,7 @@ from .onboard import (  # noqa: F401
     build_connect_url,
     qr_register,
 )
+
 # AES-256-GCM primitives used for bind-key generation and secret decryption.
 from .crypto import decrypt_secret, generate_bind_key  # noqa: F401
 
@@ -137,7 +137,6 @@ __all__ = [
     "QQAdapter",
     "QQCloseError",
     "check_qq_requirements",
-    "_coerce_list",
     # onboard symbols
     "BindStatus",
     "build_connect_url",

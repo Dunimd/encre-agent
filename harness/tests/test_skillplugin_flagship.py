@@ -40,7 +40,10 @@ def file_store():
 def _import_skill_plugin(monkeypatch: pytest.MonkeyPatch, folder_name: str):
     import glob
 
-    matches = glob.glob(str(Path(r"d:\encre\core\ea_tools") / folder_name / "*" / "plugin.py"))
+    ea_tools = Path(__file__).resolve().parents[2] / "core" / "ea_tools"
+    if not ea_tools.is_dir():
+        pytest.skip("core/ea_tools is not present in this checkout")
+    matches = glob.glob(str(ea_tools / folder_name / "*" / "plugin.py"))
     assert len(matches) == 1, f"Expected one plugin.py for {folder_name}, got {matches}"
     inner_pkg_dir = Path(matches[0]).parent
     parent_dir = inner_pkg_dir.parent
@@ -217,18 +220,19 @@ def test_activate_and_deactivate_lifecycle(tmp_path: Path, file_store):
 def test_representative_ea_skill_subclasses(monkeypatch: pytest.MonkeyPatch, file_store):
     cases = [
         ("ea-skill-pdf", "pdf", "PDF", "assets/icon.svg", ["system-default", "skill", "office"]),
-        ("ea-skill-agentmail", "agentmail", None, "inbox", None),  # lucide icon override
-        ("ea-skill-embedded-captions", "embedded-captions", "", "captions", None),  # no display_name + lucide icon
-        ("ea-skill-clawsignal", "clawsignal", None, "signal", ["system-default", "skill"]),  # 2 tags + lucide icon
+        ("ea-tool-agentmail", "agentmail", None, "inbox", None),  # lucide icon override
+        ("ea-tool-ezbookkeeping", "ezbookkeeping", None, "calculator", None),  # no display_name + lucide icon
+        ("ea-tool-clawsignal", "clawsignal", None, "signal", ["system-default", "tool"]),  # 2 tags + lucide icon
     ]
     for folder, sid, expected_dn, expected_icon, expected_tags in cases:
         mod = _import_skill_plugin(monkeypatch, folder)
         plugin = mod.create_plugin()
         assert isinstance(plugin, SkillPlugin)
         assert isinstance(plugin, EncrePlugin)
-        assert plugin.manifest.name == f"ea-skill-{sid}"
+        assert plugin.manifest.name == folder
         assert plugin.manifest.provides_skills == [sid]
-        assert plugin.manifest.description == f"EA (Encre Agent) system-default skill: {sid}."
+        kind = "tool" if folder.startswith("ea-tool-") else "skill"
+        assert plugin.manifest.description == f"EA (Encre Agent) system-default {kind}: {sid}."
         assert plugin.manifest.icon == expected_icon
         if expected_dn is not None:
             assert plugin.manifest.display_name == expected_dn

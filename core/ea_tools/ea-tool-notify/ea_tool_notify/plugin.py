@@ -97,16 +97,18 @@ class _NotifyPlugin(EncrePlugin):
         activation_events=[],
         # Surface token: this package contributes tools through ``get_tools()``,
         # which the host gates on ``tools:register``.
-        # Native notifications are delivered by spawning the platform helper
-        # (``osascript`` on macOS, ``notify-send`` on Linux); Windows goes
-        # through ``ctypes`` instead and spawns nothing. Webhook delivery posts
-        # to a caller-supplied URL, which this engine cannot express as a
-        # network grant.
-        permissions=["tools:register"],
-        # Resource grants enforced by the engine (``context.resources``);
-        # anything not listed here is denied for this plugin.
+        # Native notifications use the SDK process facade: ``notify-send`` on
+        # Linux, ``osascript`` on macOS, and a PowerShell MessageBox on
+        # Windows. Connector delivery and webhook posts reach arbitrary
+        # user-selected hosts through the SDK gateway/network facades, so the
+        # manifest declares wildcard network access to satisfy the active
+        # egress policy instead of a fixed host allow-list.
+        permissions=["tools:register", "skills:register"],
+        # Resource grants enforced by the engine (``context.resources``) and
+        # the local guard/egress policy; anything not listed here is denied.
         resources={
-            "process_spawn": ["notify-send", "osascript"],
+            "network": ["*"],
+            "process_spawn": ["notify-send", "osascript", "powershell"],
         },
     )
 

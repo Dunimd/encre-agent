@@ -13,6 +13,10 @@ A MongoDB expertise skill for schema design and production optimization. It walk
 - **Index strategy** — compound index order, covered queries, and index-usage verification.
 - **Consistency traps** — atomicity across documents, transactions, and read preferences.
 - **ObjectId traps** — ordering, generation time, and relying on `_id` semantics.
+- **Aggregation pipeline** — stage ordering, memory limits, `$unwind`/`$group`/`$lookup` traps, `$facet`, `$merge`/`$out`, and debugging.
+- **Production configuration** — write/read concern, read preference, connection pools, replica sets, sharding, backups, monitoring.
+
+Detailed guidance lives beside `SKILL.md` in `schema.md`, `indexes.md`, `aggregation.md`, and `production.md`.
 
 ## How to use
 
@@ -24,4 +28,4 @@ None required.
 
 ## Requirements
 
-Bundled with Encre Agent; no extra setup.
+Bundled with Encre Agent as a knowledge skill; no CLI, extra setup, or database connection is needed to answer design questions.

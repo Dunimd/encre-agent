@@ -78,6 +78,9 @@ logger = get_logger(__name__)
 
 __all__ = [
     "PANEL_SETTING_KEYS",
+    "SSH_SETTING_DEFAULTS",
+    "SSH_SETTING_KEYS",
+    "SSH_SETTING_TYPES",
     "UI_SETTING_KEYS",
     "adapter_flat_view",
     "config_dir",
@@ -95,6 +98,7 @@ __all__ = [
     "save_overlay",
     "save_settings_file",
     "set_plugin_config",
+    "delete_plugin_config",
 ]
 
 # --------------------------------------------------------------------------
@@ -170,6 +174,35 @@ _AGENT_FIELDS = frozenset({
     "max_turns",
 })
 
+#: Canonical SSH settings: defaults, types and key set live here once.  The
+#: typed EncreConfig model, the settings panel/WS protocol and the harness SSH
+#: service all derive from these tables instead of keeping private copies.
+SSH_SETTING_DEFAULTS: dict[str, Any] = {
+    "ssh_default_user": "root",
+    "ssh_default_port": 22,
+    "ssh_connect_timeout": 15,
+    "ssh_command_timeout": 60,
+    "ssh_transfer_timeout": 120,
+    "ssh_host_key_policy": "accept-new",
+    "ssh_known_hosts_path": "",
+    "ssh_default_key_path": "",
+    "ssh_hosts": {},
+}
+
+SSH_SETTING_TYPES: dict[str, type] = {
+    "ssh_default_user": str,
+    "ssh_default_port": int,
+    "ssh_connect_timeout": int,
+    "ssh_command_timeout": int,
+    "ssh_transfer_timeout": int,
+    "ssh_host_key_policy": str,
+    "ssh_known_hosts_path": str,
+    "ssh_default_key_path": str,
+    "ssh_hosts": dict,
+}
+
+SSH_SETTING_KEYS: frozenset[str] = frozenset(SSH_SETTING_DEFAULTS)
+
 #: Presentation preferences.  This is the successor of the old top-level
 #: ``settings.json``: the same flat key/value store the settings panel
 #: writes through the WS ``configure`` path, so the semantics (last write
@@ -216,7 +249,7 @@ UI_SETTING_KEYS = frozenset({
     "device_context_enabled", "device_permissions", "network_proxy_mode", "network_proxy_scheme",
     "network_proxy_host", "network_proxy_port", "network_proxy_username", "network_proxy_password",
     "network_proxy_bypass", "assist_tiles",
-})
+}) | SSH_SETTING_KEYS
 
 #: Keys the settings panel renders and restores.
 #:
@@ -314,6 +347,7 @@ _UI_KEY_TYPES: dict[str, type] = {
     "device_context_enabled": bool,
     "device_permissions": dict,
     "network_proxy_port": int,
+    **SSH_SETTING_TYPES,
 }
 
 _GROUP_FIELDS: dict[str, frozenset[str]] = {
@@ -663,6 +697,24 @@ def set_plugin_config(key: str, value: Any) -> None:
     group = load_group("plugin_config")
     group[text] = value
     save_group("plugin_config", group)
+
+
+def delete_plugin_config(key: str) -> bool:
+    """Remove one ``plugin_config/<plugin>/<field>`` entry.
+
+    Returns ``True`` when an entry existed and was removed, ``False`` otherwise.
+    Mirrors :func:`set_plugin_config` so callers never rewrite the whole group
+    file themselves.
+    """
+    text = str(key)
+    if not text.startswith("plugin_config/"):
+        raise ValueError(f"not a plugin config key: {key!r}")
+    group = load_group("plugin_config")
+    if text not in group:
+        return False
+    group.pop(text)
+    save_group("plugin_config", group)
+    return True
 
 
 # --------------------------------------------------------------------------

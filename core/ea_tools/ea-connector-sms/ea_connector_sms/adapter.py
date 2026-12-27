@@ -25,83 +25,76 @@ from __future__ import annotations
 
 """SMS (Twilio) platform adapter for Encre's IM gateway.
 
-This module is one of the vendor adapters under
-:mod:`encre.gateway.platforms`.  It holds no persistent outbound connection
-of its own: outbound delivery is a REST call to the Twilio Messages resource,
-and inbound delivery is an HTTP ``POST`` that Twilio pushes to a webhook
-server this adapter hosts on a local port.  Inbound and outbound are
-therefore two unrelated transport legs, which is why
-:meth:`SmsAdapter.connect` starts an HTTP server rather than opening a
-socket to a vendor.  :class:`encre.gateway.run.GatewayRunner` owns the
-adapter lifecycle; the
-:class:`encre.gateway.platforms.base.SendResult` values returned by
-:meth:`SmsAdapter.send` are read by
-:class:`encre.gateway.stream_consumer.GatewayStreamConsumer`.
+Outbound delivery is a REST call to the Twilio Programmable Messaging
+Messages resource
+(``POST /2010-04-01/Accounts/{AccountSid}/Messages.json`` with ``From``,
+``To``, ``Body`` and optional ``StatusCallback``); inbound delivery is an HTTP
+``POST`` that Twilio pushes to ``/webhooks/twilio``.  The adapter hosts that
+webhook server locally, verifies ``X-Twilio-Signature`` (HMAC-SHA1 over the
+callback URL plus sorted form parameters), deduplicates retries by
+``MessageSid``, downloads MMS media against Twilio's Basic-auth media URL, and
+maps the message onto a :class:`MessageEvent` whose chat id and user id are
+the sender's E.164 number.
 
-Data flow.  A Twilio ``POST`` to ``/webhooks/twilio`` is bounded by size,
-HMAC-verified, echo-suppressed, and mapped onto a
-:class:`encre.gateway.platforms.base.MessageEvent` whose chat id and user id
-are both the sender's E.164 number.  That identity choice is what gives each
-distinct caller its own session key and its own agent session.  The event is
-handed to
-:meth:`encre.gateway.platforms.base.BasePlatformAdapter.handle_message` on a
-tracked background task so the Twilio handshake is acknowledged before the
-agent turn begins.  Replies travel the other leg: markdown is downgraded to
-plaintext, the text is chunked to the segment budget, and every chunk is
-posted to Twilio separately.
-
-Credentials are shared with the optional telephony skill.  Account settings
-come from ``TWILIO_ACCOUNT_SID``, ``TWILIO_AUTH_TOKEN`` and
-``TWILIO_PHONE_NUMBER`` (the E.164 from-number, e.g. ``+15551234567``).
 Gateway-side settings: ``SMS_WEBHOOK_PORT`` (default 8080),
-``SMS_WEBHOOK_HOST`` (default 127.0.0.1), ``SMS_WEBHOOK_URL`` (the public
-URL Twilio posts to, required so request signatures can be verified),
+``SMS_WEBHOOK_HOST`` (default 127.0.0.1), ``SMS_WEBHOOK_URL`` (the public URL
+Twilio posts to, required so request signatures can be verified),
 ``SMS_INSECURE_NO_SIGNATURE`` (``true`` to disable verification, development
-only), ``SMS_ALLOWED_USERS`` (comma-separated E.164 allow-list),
-``SMS_ALLOW_ALL_USERS`` (``true``/``false``), and ``SMS_HOME_CHANNEL``
-(the number used as the delivery target for scheduled work).
+only), ``SMS_ALLOWED_USERS``, ``SMS_ALLOW_ALL_USERS`` and
+``SMS_HOME_CHANNEL`` are handled by the gateway authz/attachment layers.
+
+Credentials resolve from connector UI fields in ``config.extra``
+(``account_sid``, ``auth_token``, ``phone_number``) first and fall back to
+``TWILIO_ACCOUNT_SID``, ``TWILIO_AUTH_TOKEN`` and ``TWILIO_PHONE_NUMBER`` so
+they can stay shared with the telephony skill.
 
 Public API:
     * :class:`SmsAdapter` -- the adapter contract implementation.
-    * :func:`check_sms_requirements` -- dependency and credential probe.
+    * :func:`check_sms_requirements` -- environment credential probe.
+    * :func:`validate_sms_config` -- connector-config credential probe.
     * :func:`_standalone_send` -- out-of-process delivery for callers that
       have no live adapter instance, such as cron jobs.
-    * :func:`_strip_markdown_for_sms` -- markdown downgrade to plaintext.
 """
 
 import asyncio
-import aiohttp  # noqa: F401
 import base64
 import hashlib
 import hmac
+import json
 import logging
+import mimetypes
 import os
 import urllib.parse
-from typing import Any, Dict, Optional
-import re
+from typing import Any, Dict, List, Optional
+
+import aiohttp
 
 from encre.pluginapi import Platform, PlatformConfig
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
+    MessageDeduplicator,
     MessageEvent,
     MessageType,
     SendResult,
+    cache_media_bytes,
+    classify_send_error,
+    proxy_kwargs_for_aiohttp,
+    redact_phone,
+    resolve_proxy_url,
+    strip_markdown,
 )
-from encre.pluginapi.gateway import redact_phone, strip_markdown
 
 logger = logging.getLogger(__name__)
 
 # Twilio REST v2010-04-01 account resource root.  The Messages endpoint is
-# appended with the account SID; Twilio keeps this version pinned, so a
-# change here is a breaking vendor migration, not a config tweak.
+# appended with the account SID; Twilio keeps this version pinned.
 TWILIO_API_BASE = "https://api.twilio.com/2010-04-01/Accounts"
 
-# Outbound chunk budget in characters.  A single GSM-7 segment is 160
-# characters and a Unicode segment 70, so 1600 allows roughly ten segments.
-# Twilio concatenates segments transparently, but concatenated messages carry
-# a different per-message cost than a single segment, which is why the budget
-# is generous rather than exact.
+# Twilio accepts up to 1600 characters per message body; longer bodies are
+# segmented by Twilio, so the adapter splits first to keep page boundaries
+# predictable.  The page indicator added by truncate_message is reserved.
 MAX_SMS_LENGTH = 1600
+_SMS_CHUNK_LIMIT = MAX_SMS_LENGTH - 16
 
 # Loopback by default: binding outside 127.0.0.1 exposes the webhook to the
 # network, and although signature validation gates the handler, the address
@@ -109,35 +102,241 @@ MAX_SMS_LENGTH = 1600
 DEFAULT_WEBHOOK_PORT = 8080
 DEFAULT_WEBHOOK_HOST = "127.0.0.1"
 
-# Hard ceiling on an inbound webhook body, in bytes.  Twilio payloads are
-# small form encodings, so anything past 64 KiB is a misfiring client or a
-# hostile peer, and the body is rejected before it can consume memory.
+# Hard ceiling on an inbound webhook body, in bytes.
 _TWILIO_WEBHOOK_MAX_BODY_BYTES = 65_536
+
+# Twilio enforces Basic auth on all Media subresource URLs and caps media at
+# 10 files / 5 MB total per message.  Downloads are bounded to the same limit.
+_MAX_MEDIA_FILES = 10
+_MAX_MEDIA_BYTES = 5 * 1024 * 1024
+
+# Outbound sends are retried on throttling/5xx with a short bounded backoff.
+_SEND_MAX_ATTEMPTS = 3
+_MAX_RETRY_DELAY_SECONDS = 30.0
+
+_EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>'
+
+_EXTENSION_BY_MIME = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/gif": ".gif",
+    "image/webp": ".webp",
+    "audio/mpeg": ".mp3",
+    "audio/ogg": ".ogg",
+    "audio/amr": ".amr",
+    "video/mp4": ".mp4",
+}
+
+
+def _as_int(value: Any, default: int) -> int:
+    """Coerce *value* to an integer, returning *default* when invalid."""
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def _resolve_sms_settings(extra: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
+    """Resolve Twilio credentials from connector fields and environment.
+
+    Args:
+        extra: ``PlatformConfig.extra`` mapping with UI fields.
+
+    Returns:
+        Mapping with ``account_sid``, ``auth_token`` and ``from_number``.
+    """
+    extra = extra or {}
+    account_sid = str(extra.get("account_sid") or os.getenv("TWILIO_ACCOUNT_SID", "")).strip()
+    auth_token = str(extra.get("auth_token") or os.getenv("TWILIO_AUTH_TOKEN", "")).strip()
+    from_number = str(extra.get("phone_number") or os.getenv("TWILIO_PHONE_NUMBER", "")).strip()
+    return {
+        "account_sid": account_sid,
+        "auth_token": auth_token,
+        "from_number": from_number,
+    }
+
+
+def _credentials_present(settings: Dict[str, str]) -> bool:
+    """Return whether the resolved settings carry usable Twilio credentials."""
+    return bool(settings["account_sid"] and settings["auth_token"] and settings["from_number"])
+
+
+def _dependencies_available() -> bool:
+    """Return whether the declared HTTP dependency is usable.
+
+    ``aiohttp`` is declared in ``pyproject.toml`` and imported at module load,
+    so this probe only fails in a broken environment.
+    """
+    return hasattr(aiohttp, "ClientSession")
 
 
 def check_sms_requirements() -> bool:
-    """Report whether the SMS platform can be started on this host.
-
-    Consulted through the platform registry before the gateway attempts to
-    construct an adapter, so a host missing either the HTTP client or the
-    account credentials never reaches constructor time with a
-    :class:`KeyError`.  Environment reads happen at call time rather than
-    import time so values can be set after the module is loaded.
-
-    Args:
-        None.
+    """Report whether environment-based SMS settings are complete.
 
     Returns:
-        ``True`` only when ``aiohttp`` imports and both the account SID and
-        the auth token are present.  The from-number is deliberately not
-        required here: it is validated in
-        :meth:`SmsAdapter.connect`, where a missing value is recorded as a
-        non-retryable fatal error rather than a startup failure.
-
-    Raises:
-        Nothing; every failure path returns ``False``.
+        ``True`` when account SID, auth token and phone number are all present
+        in ``config.extra``/environment.
     """
-    return bool(os.getenv("TWILIO_ACCOUNT_SID") and os.getenv("TWILIO_AUTH_TOKEN"))
+    return _credentials_present(_resolve_sms_settings())
+
+
+def validate_sms_config(config: PlatformConfig) -> bool:
+    """Report whether a platform configuration carries usable Twilio settings.
+
+    Args:
+        config: Platform configuration to inspect.
+
+    Returns:
+        ``True`` when account SID, auth token and phone number resolve from
+        ``config.extra`` or the environment.
+    """
+    extra = getattr(config, "extra", None) or {}
+    return _credentials_present(_resolve_sms_settings(extra))
+
+
+def _basic_auth(account_sid: str, auth_token: str) -> aiohttp.BasicAuth:
+    """Build HTTP Basic credentials for the Twilio REST and Media APIs."""
+    return aiohttp.BasicAuth(account_sid, auth_token)
+
+
+def _parse_retry_after(value: Optional[str]) -> Optional[float]:
+    """Parse an HTTP ``Retry-After`` delay in seconds, or return ``None``."""
+    if not value:
+        return None
+    try:
+        delay = float(value.strip())
+    except ValueError:
+        return None
+    return min(max(delay, 0.0), _MAX_RETRY_DELAY_SECONDS)
+
+
+def _parse_json_body(raw_text: str) -> Dict[str, Any]:
+    """Parse a Twilio response body as JSON, tolerating non-JSON errors."""
+    if not raw_text:
+        return {}
+    try:
+        parsed = json.loads(raw_text)
+    except json.JSONDecodeError:
+        return {"message": raw_text}
+    return parsed if isinstance(parsed, dict) else {"message": str(parsed)}
+
+
+async def _post_twilio_message(
+    session: aiohttp.ClientSession,
+    account_sid: str,
+    auth_token: str,
+    from_number: str,
+    to_number: str,
+    body: str,
+    *,
+    status_callback: Optional[str] = None,
+    request_kwargs: Optional[Dict[str, Any]] = None,
+) -> SendResult:
+    """Create a Twilio Message resource with bounded retries.
+
+    Args:
+        session: HTTP session to reuse.
+        account_sid: Twilio Account SID.
+        auth_token: Twilio Auth Token.
+        from_number: E.164 sender.
+        to_number: E.164 recipient.
+        body: Message body chunk.
+        status_callback: Optional ``StatusCallback`` URL for outbound updates.
+        request_kwargs: Extra per-request kwargs (proxy overrides).
+
+    Returns:
+        :class:`SendResult` with the Twilio message ``sid`` or a classified
+        error.
+    """
+    url = f"{TWILIO_API_BASE}/{account_sid}/Messages.json"
+    auth = _basic_auth(account_sid, auth_token)
+    kwargs = request_kwargs or {}
+    last_error = "Twilio send failed"
+    last_kind = "transient"
+    last_retry_after: Optional[float] = None
+
+    for attempt in range(1, _SEND_MAX_ATTEMPTS + 1):
+        form = aiohttp.FormData()
+        form.add_field("From", from_number)
+        form.add_field("To", to_number)
+        form.add_field("Body", body)
+        if status_callback:
+            form.add_field("StatusCallback", status_callback)
+        try:
+            async with session.post(url, data=form, auth=auth, **kwargs) as resp:
+                raw_text = await resp.text()
+                payload = _parse_json_body(raw_text)
+                if resp.status < 400:
+                    return SendResult(
+                        success=True,
+                        message_id=str(payload.get("sid", "")),
+                        raw=payload,
+                    )
+                error_msg = str(payload.get("message") or raw_text or f"HTTP {resp.status}")
+                error_code = payload.get("code")
+                retry_after = _parse_retry_after(resp.headers.get("Retry-After"))
+                logger.error(
+                    "[sms] send failed to %s: %s %s",
+                    redact_phone(to_number),
+                    resp.status,
+                    error_msg,
+                )
+                is_throttled = resp.status == 429 or str(error_code or "") == "20429"
+                retryable = is_throttled or resp.status >= 500 or resp.status == 408
+                if is_throttled:
+                    kind = "rate_limited"
+                elif resp.status >= 500 or resp.status == 408:
+                    kind = "transient"
+                else:
+                    kind = classify_send_error(error_text=error_msg)
+                last_error = f"Twilio {resp.status}: {error_msg}"
+                last_kind = kind
+                last_retry_after = retry_after
+                if attempt >= _SEND_MAX_ATTEMPTS or not retryable:
+                    return SendResult(
+                        success=False,
+                        error=last_error,
+                        retryable=retryable,
+                        error_kind=kind,
+                        retry_after=retry_after,
+                        raw=payload,
+                    )
+                delay = retry_after if retry_after is not None else float(attempt)
+                await asyncio.sleep(delay)
+        except asyncio.CancelledError:
+            raise
+        except (asyncio.TimeoutError, aiohttp.ClientError) as e:
+            logger.error("[sms] send error to %s: %s", redact_phone(to_number), e)
+            last_error = str(e)
+            last_kind = "transient"
+            if attempt >= _SEND_MAX_ATTEMPTS:
+                return SendResult(
+                    success=False,
+                    error=last_error,
+                    retryable=True,
+                    error_kind="transient",
+                )
+            await asyncio.sleep(float(attempt))
+        except Exception as e:
+            logger.error("[sms] send error to %s: %s", redact_phone(to_number), e)
+            kind = classify_send_error(exc=e)
+            return SendResult(success=False, error=str(e), retryable=False, error_kind=kind)
+
+    return SendResult(
+        success=False,
+        error=last_error,
+        retryable=True,
+        error_kind=last_kind,
+        retry_after=last_retry_after,
+    )
+
+
+def _media_extension(content_type: str) -> str:
+    """Pick a file extension for a Twilio ``MediaContentTypeN`` value."""
+    clean = (content_type or "").split(";", 1)[0].strip().lower()
+    if clean in _EXTENSION_BY_MIME:
+        return _EXTENSION_BY_MIME[clean]
+    return mimetypes.guess_extension(clean) or ".bin"
 
 
 class SmsAdapter(BasePlatformAdapter):
@@ -149,7 +348,8 @@ class SmsAdapter(BasePlatformAdapter):
     the user id, so each caller is resolved by
     :func:`encre.gateway.session.build_session_key` into a distinct session
     and one number never shares agent context with another.  Every outbound
-    message is sent from the single configured ``TWILIO_PHONE_NUMBER``.
+    message is sent from the single configured ``phone_number`` /
+    ``TWILIO_PHONE_NUMBER``.
 
     Invariants:
         * ``_webhook_url`` is non-empty whenever signature validation is
@@ -179,73 +379,77 @@ class SmsAdapter(BasePlatformAdapter):
         turn and Twilio receives its acknowledgement quickly.
 
     Attributes:
-        _account_sid: Twilio account identifier, from
+        _account_sid: Twilio account identifier from ``config.extra`` or
             ``TWILIO_ACCOUNT_SID``.
-        _auth_token: Twilio auth token, from ``TWILIO_AUTH_TOKEN``.  Also the
-            HMAC key for inbound signature verification.
+        _auth_token: Twilio auth token from ``config.extra`` or
+            ``TWILIO_AUTH_TOKEN``.  Also the HMAC key for inbound signature
+            verification.
         _from_number: E.164 number replies are sent from.
+        _dedup: TTL cache suppressing Twilio webhook retry duplicates.
         _webhook_port: TCP port the webhook server binds.
         _webhook_host: Interface the webhook server binds.
-        _webhook_url: Public callback URL, the exact string signed by Twilio.
+        _webhook_url: Public callback URL (fragment stripped) signed by Twilio.
         _runner: ``aiohttp.web.AppRunner`` owning the webhook server.
         _http_session: Shared outbound HTTP client session.
     """
 
-    MAX_MESSAGE_LENGTH = MAX_SMS_LENGTH
+    SUPPORTS_MESSAGE_EDITING = False
+    splits_long_messages = True
+    max_message_length = MAX_SMS_LENGTH
 
     def __init__(self, config: PlatformConfig):
         """Initialize adapter state and read configuration.
 
         Construction is network-free by contract: the runner builds the
         adapter, wires in collaborators, and only then calls
-        :meth:`connect`.  Credential reads are direct ``os.environ``
-        lookups rather than ``getenv`` so a missing account SID or auth
-        token surfaces as a :class:`KeyError` here, where the caller can
-        attribute the failure, instead of silently producing an uncredentialed
-        adapter that fails mid-flight.
+        :meth:`connect`.  Credentials resolve from ``config.extra`` UI fields
+        first, then ``TWILIO_*`` environment variables.  Missing credentials
+        are reported as a fatal error in :meth:`connect` rather than raising
+        from the constructor.
 
         Args:
-            config: Platform configuration for this platform.  Passed to the
-                base class for capability and metadata bookkeeping; Twilio
-                credentials themselves come from the environment so they
-                stay shared with the telephony skill.
-
-        Raises:
-            KeyError: When ``TWILIO_ACCOUNT_SID`` or ``TWILIO_AUTH_TOKEN`` is
-                absent from the environment.
-            ValueError: When ``SMS_WEBHOOK_PORT`` is set to a non-integer.
+            config: Platform configuration for this platform.  ``config.extra``
+                carries ``account_sid``, ``auth_token`` and ``phone_number``.
         """
         super().__init__(config, Platform.SMS)
-        self._account_sid: str = os.environ["TWILIO_ACCOUNT_SID"]
-        self._auth_token: str = os.environ["TWILIO_AUTH_TOKEN"]
-        self._from_number: str = os.getenv("TWILIO_PHONE_NUMBER", "")
-        self._webhook_port: int = int(os.getenv("SMS_WEBHOOK_PORT", str(DEFAULT_WEBHOOK_PORT)))
-        self._webhook_host: str = os.getenv("SMS_WEBHOOK_HOST", DEFAULT_WEBHOOK_HOST)
-        self._webhook_url: str = os.getenv("SMS_WEBHOOK_URL", "").strip()
-        self._runner = None
-        self._http_session: Optional["aiohttp.ClientSession"] = None
+        extra = getattr(config, "extra", None) or {}
+        settings = _resolve_sms_settings(extra)
+        self._account_sid: str = settings["account_sid"]
+        self._auth_token: str = settings["auth_token"]
+        self._from_number: str = settings["from_number"]
+        port = _as_int(os.getenv("SMS_WEBHOOK_PORT"), DEFAULT_WEBHOOK_PORT)
+        self._webhook_port: int = port if 1 <= port <= 65535 else DEFAULT_WEBHOOK_PORT
+        host = (os.getenv("SMS_WEBHOOK_HOST") or DEFAULT_WEBHOOK_HOST).strip()
+        self._webhook_host: str = host or DEFAULT_WEBHOOK_HOST
+        # Twilio excludes the URL fragment from the signature computation.
+        self._webhook_url: str = os.getenv("SMS_WEBHOOK_URL", "").strip().split("#", 1)[0]
+        self._insecure_no_signature: bool = os.getenv("SMS_INSECURE_NO_SIGNATURE", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        self._auth: Optional[aiohttp.BasicAuth] = (
+            _basic_auth(self._account_sid, self._auth_token) if self._account_sid and self._auth_token else None
+        )
+        # Twilio retries webhooks; remember MessageSid across retry windows.
+        self._dedup = MessageDeduplicator(max_size=2000, ttl_seconds=3600.0)
+        self._runner: Optional[aiohttp.web.AppRunner] = None
+        self._http_session: Optional[aiohttp.ClientSession] = None
 
-    def _basic_auth_header(self) -> str:
-        """Build the HTTP Basic credential header for the Twilio API.
+    async def _handle_health(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """Liveness probe used by local tooling and container health checks."""
+        return aiohttp.web.Response(text="ok")
 
-        Twilio accepts basic auth only, with the account SID as the username
-        and the auth token as the password.  The encoding is plain
-        ASCII-safe base64 of ``sid:token``.
-
-        Args:
-            None.
-
-        Returns:
-            A complete ``Authorization`` header value, including the
-            ``Basic `` scheme prefix.
-
-        Note:
-            The auth token is a live credential.  This value is set only as a
-            request header and is never logged.
-        """
-        creds = f"{self._account_sid}:{self._auth_token}"
-        encoded = base64.b64encode(creds.encode("ascii")).decode("ascii")
-        return f"Basic {encoded}"
+    async def _stop_runner(self) -> None:
+        """Tear down the webhook server if it is running."""
+        if self._runner is not None:
+            runner = self._runner
+            self._runner = None
+            try:
+                await runner.cleanup()
+            except Exception as e:
+                logger.debug("[sms] webhook runner cleanup error: %s", e)
 
     # ------------------------------------------------------------------
     # Required abstract methods
@@ -263,29 +467,31 @@ class SmsAdapter(BasePlatformAdapter):
 
         Args:
             is_reconnect: Accepted for signature compatibility with the base
-                contract.  Unusable here: the webhook server is a single
-                long-lived listener, so a reconnect is a fresh start rather
-                than a resume.
+                contract.
 
         Returns:
             ``True`` once the listener is bound and the outbound session is
-            open.  ``False`` when a required credential or URL is missing.
+            open.  ``False`` when configuration is incomplete or startup fails.
 
         Raises:
             Nothing; all failures are logged and returned.
         """
-        import aiohttp
-        from aiohttp import web
-
-        if not self._from_number:
-            msg = "[sms] TWILIO_PHONE_NUMBER not set — cannot send replies"
+        missing = [
+            name
+            for name, value in (
+                ("TWILIO_ACCOUNT_SID", self._account_sid),
+                ("TWILIO_AUTH_TOKEN", self._auth_token),
+                ("TWILIO_PHONE_NUMBER", self._from_number),
+            )
+            if not value
+        ]
+        if missing:
+            msg = "[sms] Not configured — missing " + ", ".join(missing)
             logger.error(msg)
-            self._set_fatal_error("sms_missing_phone_number", msg, retryable=False)
+            self._set_fatal_error("sms_missing_configuration", msg, retryable=False)
             return False
 
-        insecure_no_sig = os.getenv("SMS_INSECURE_NO_SIGNATURE", "").lower() == "true"
-
-        if not self._webhook_url and not insecure_no_sig:
+        if not self._webhook_url and not self._insecure_no_signature:
             msg = (
                 "[sms] Refusing to start: SMS_WEBHOOK_URL is required for Twilio "
                 "signature validation. Set it to the public URL configured in your "
@@ -297,7 +503,7 @@ class SmsAdapter(BasePlatformAdapter):
             self._set_fatal_error("sms_missing_webhook_url", msg, retryable=False)
             return False
 
-        if insecure_no_sig and not self._webhook_url:
+        if self._insecure_no_signature and not self._webhook_url:
             logger.warning(
                 "[sms] SMS_INSECURE_NO_SIGNATURE=true — Twilio signature validation "
                 "is DISABLED. Any client that can reach port %d can inject messages. "
@@ -308,21 +514,33 @@ class SmsAdapter(BasePlatformAdapter):
         # The body cap is enforced here and again in the handler.  aiohttp
         # applies its own limit only when a Content-Length header is present,
         # so a chunked transfer without one would otherwise stream an
-        # unbounded body straight past the handler's 413 check.  Setting the
-        # framework cap is what closes that gap.
-        app = web.Application(client_max_size=_TWILIO_WEBHOOK_MAX_BODY_BYTES)
+        # unbounded body straight past the handler's 413 check.
+        app = aiohttp.web.Application(client_max_size=_TWILIO_WEBHOOK_MAX_BODY_BYTES)
         app.router.add_post("/webhooks/twilio", self._handle_webhook)
-        app.router.add_get("/health", lambda _: web.Response(text="ok"))
-
-        self._runner = web.AppRunner(app)
-        await self._runner.setup()
-        site = web.TCPSite(self._runner, self._webhook_host, self._webhook_port)
-        await site.start()
-        self._http_session = aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=30),
-            trust_env=True,
-        )
-        self._running = True
+        app.router.add_get("/health", self._handle_health)
+        runner = aiohttp.web.AppRunner(app)
+        try:
+            await runner.setup()
+            site = aiohttp.web.TCPSite(runner, self._webhook_host, self._webhook_port)
+            await site.start()
+        except Exception as e:
+            logger.error("[sms] Failed to start webhook server on %s:%d: %s", self._webhook_host, self._webhook_port, e)
+            try:
+                await runner.cleanup()
+            except Exception:
+                pass
+            return False
+        self._runner = runner
+        try:
+            self._http_session = aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=30),
+                trust_env=True,
+            )
+        except Exception as e:
+            logger.error("[sms] Failed to create HTTP session: %s", e)
+            await self._stop_runner()
+            return False
+        self._mark_connected()
 
         logger.info(
             "[sms] Twilio webhook server listening on %s:%d, from: %s",
@@ -333,29 +551,14 @@ class SmsAdapter(BasePlatformAdapter):
         return True
 
     async def disconnect(self) -> None:
-        """Release the outbound session and stop the webhook listener.
-
-        Idempotent by construction: both handles are nulled as they are
-        closed, so a second call and a call before :meth:`connect` are both
-        no-ops rather than errors.  Order matters slightly, since the HTTP
-        session is closed before the runner tears down the listener;
-        in-flight inbound tasks that need outbound delivery will then find a
-        closed session and degrade to a fresh fallback session in
-        :meth:`send`.
-
-        Args:
-            None.
-
-        Returns:
-            Nothing.
-        """
+        """Stop accepting webhooks, cancel in-flight work, and close sessions."""
+        await self._stop_runner()
+        await self._cancel_background_tasks()
         if self._http_session:
-            await self._http_session.close()
+            session = self._http_session
             self._http_session = None
-        if self._runner:
-            await self._runner.cleanup()
-            self._runner = None
-        self._running = False
+            await session.close()
+        self._mark_disconnected()
         logger.info("[sms] Disconnected")
 
     async def send(
@@ -367,20 +570,10 @@ class SmsAdapter(BasePlatformAdapter):
     ) -> SendResult:
         """Send outbound text to *chat_id* via the Twilio Messages API.
 
-        This is the single outbound method called by
-        :class:`encre.gateway.stream_consumer.GatewayStreamConsumer`, so its
-        behaviour defines how agent output reaches a phone.  Vendor failures
-        are returned as a :class:`SendResult` rather than raised: the
-        consumer distinguishes a returned failure from an unexpected
-        exception, and a Twilio-side refusal must not tear down a turn.
-
-        The body is downgraded through :meth:`format_message` and then split
-        with :meth:`BasePlatformAdapter.truncate_message` before any network
-        call, because Twilio rejects an overlong body outright and per-call
-        failures waste a segment of billable capacity.  Chunks are posted in
-        order and the first failure aborts the remainder, so a partially
-        delivered conversation is a real, user-visible state rather than a
-        silently dropped tail.
+        The body is downgraded through :meth:`format_message` and split with
+        :meth:`BasePlatformAdapter.truncate_message` to the 1600-character
+        Twilio body budget before any network call.  Chunks are posted in
+        order and the first failure aborts the remainder.
 
         Args:
             chat_id: Destination phone number in E.164 form.
@@ -391,63 +584,44 @@ class SmsAdapter(BasePlatformAdapter):
 
         Returns:
             :class:`SendResult` describing the outcome.  On success
-            ``message_id`` carries the ``sid`` of the last chunk, which is
-            what a caller needs to address the delivered message later.
-            ``success`` is ``True`` with no ``message_id`` when
-            ``content`` chunked to an empty list, meaning there was nothing
-            to send.
-
-        Raises:
-            Nothing; Twilio responses and transport errors are both
-            converted to a failed result.
+            ``message_id`` carries the ``sid`` of the last chunk.
         """
-        import aiohttp
+        if not (self._account_sid and self._auth_token and self._from_number):
+            return SendResult(
+                success=False,
+                error="SMS not configured",
+                retryable=False,
+                error_kind="unknown",
+            )
 
         formatted = self.format_message(content)
-        chunks = self.truncate_message(formatted)
+        chunks = self.truncate_message(formatted, _SMS_CHUNK_LIMIT) if formatted else []
         last_result = SendResult(success=True)
+        if not chunks:
+            return last_result
 
-        url = f"{TWILIO_API_BASE}/{self._account_sid}/Messages.json"
-        headers = {
-            "Authorization": self._basic_auth_header(),
-        }
-
-        session = self._http_session or aiohttp.ClientSession(
+        shared_session = self._http_session if self._http_session and not self._http_session.closed else None
+        session = shared_session or aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=30),
             trust_env=True,
         )
+        owns_session = shared_session is None
         try:
             for chunk in chunks:
-                form_data = aiohttp.FormData()
-                form_data.add_field("From", self._from_number)
-                form_data.add_field("To", chat_id)
-                form_data.add_field("Body", chunk)
-
-                try:
-                    async with session.post(url, data=form_data, headers=headers) as resp:
-                        body = await resp.json()
-                        if resp.status >= 400:
-                            error_msg = body.get("message", str(body))
-                            logger.error(
-                                "[sms] send failed to %s: %s %s",
-                                redact_phone(chat_id),
-                                resp.status,
-                                error_msg,
-                            )
-                            return SendResult(
-                                success=False,
-                                error=f"Twilio {resp.status}: {error_msg}",
-                            )
-                        msg_sid = body.get("sid", "")
-                        last_result = SendResult(success=True, message_id=msg_sid)
-                except Exception as e:
-                    logger.error("[sms] send error to %s: %s", redact_phone(chat_id), e)
-                    return SendResult(success=False, error=str(e))
+                result = await _post_twilio_message(
+                    session,
+                    self._account_sid,
+                    self._auth_token,
+                    self._from_number,
+                    chat_id,
+                    chunk,
+                    status_callback=self._webhook_url or None,
+                )
+                if not result.success:
+                    return result
+                last_result = result
         finally:
-            # Only the fallback session is closed here.  The persistent one
-            # belongs to the adapter and must survive across sends, so
-            # closing it whenever it was used would defeat the pooling.
-            if not self._http_session and session:
+            if owns_session:
                 await session.close()
 
         return last_result
@@ -526,10 +700,12 @@ class SmsAdapter(BasePlatformAdapter):
             Computing both variants is what makes the check tolerate that
             ambiguity instead of rejecting genuine traffic.
         """
-        if self._check_signature(url, post_params, signature):
+        # Twilio omits the URL fragment from the signature computation.
+        clean_url = url.split("#", 1)[0]
+        if self._check_signature(clean_url, post_params, signature):
             return True
 
-        variant = self._port_variant_url(url)
+        variant = self._port_variant_url(clean_url)
         if variant and self._check_signature(variant, post_params, signature):
             return True
 
@@ -591,18 +767,23 @@ class SmsAdapter(BasePlatformAdapter):
         parsed = urllib.parse.urlparse(url)
         default_ports = {"https": 443, "http": 80}
         default_port = default_ports.get(parsed.scheme)
-        if default_port is None:
+        if default_port is None or not parsed.hostname:
             return None
+        try:
+            port = parsed.port
+        except ValueError:
+            return None
+        host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
 
-        if parsed.port == default_port:
+        if port == default_port:
             # The default port is written out explicitly, so it is removed
             # to yield the implicit form Twilio would have signed.
-            return urllib.parse.urlunparse((parsed.scheme, parsed.hostname, parsed.path, parsed.params, parsed.query, parsed.fragment))
-        elif parsed.port is None:
+            return urllib.parse.urlunparse((parsed.scheme, host, parsed.path, parsed.params, parsed.query, ""))
+        if port is None:
             # No port at all, so the scheme default is written in to yield
             # the explicit form Twilio may have signed instead.
-            netloc = f"{parsed.hostname}:{default_port}"
-            return urllib.parse.urlunparse((parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment))
+            netloc = f"{host}:{default_port}"
+            return urllib.parse.urlunparse((parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, ""))
 
         # A non-default port is meaningful identity, not ambiguity.
         return None
@@ -611,121 +792,134 @@ class SmsAdapter(BasePlatformAdapter):
     # Twilio webhook handler
     # ------------------------------------------------------------------
 
-    async def _handle_webhook(self, request) -> "aiohttp.web.Response":
-        """Handle one inbound Twilio delivery POST.
+    @staticmethod
+    def _twiml(status: int = 200) -> aiohttp.web.Response:
+        """Build the empty TwiML acknowledgement response."""
+        return aiohttp.web.Response(text=_EMPTY_TWIML, content_type="application/xml", status=status)
 
-        Every response body is an empty TwiML ``<Response></Response>``.
-        That is intentional: replies are delivered through the REST API in
-        :meth:`send`, not inlined into the webhook response, which keeps one
-        code path for delivery and lets a message that fails mid-agent-turn
-        still produce no partial vendor-side reply.
+    @staticmethod
+    def _extract_media(form: Dict[str, List[str]]) -> List[tuple[str, str]]:
+        """Extract ``(MediaUrlN, MediaContentTypeN)`` pairs from a webhook.
 
-        Processing order is fixed because it is a security filter chain:
-        size first (before any parsing can allocate), parsing, then
-        signature verification, then identity extraction, then echo
-        suppression.  Reordering these lets a malformed or forged request
-        consume more work than it should.
+        Twilio sends ``NumMedia`` plus numbered ``MediaUrlN`` /
+        ``MediaContentTypeN`` fields for MMS.  When ``NumMedia`` is missing the
+        URLs are scanned directly, capped at Twilio's 10-media maximum.
+        """
+        count = _as_int((form.get("NumMedia") or ["0"])[0], 0)
+        if count <= 0:
+            count = 0
+            while count < _MAX_MEDIA_FILES and (form.get(f"MediaUrl{count}") or [""])[0].strip():
+                count += 1
+        items: List[tuple[str, str]] = []
+        for idx in range(min(max(count, 0), _MAX_MEDIA_FILES)):
+            media_url = (form.get(f"MediaUrl{idx}") or [""])[0].strip()
+            if not media_url:
+                continue
+            content_type = (form.get(f"MediaContentType{idx}") or [""])[0].strip()
+            items.append((media_url, content_type))
+        return items
 
-        Args:
-            request: ``aiohttp`` HTTP request for a ``POST`` to
-                ``/webhooks/twilio``.
+    async def _download_media(
+        self,
+        media_url: str,
+        content_type: str,
+        message_sid: str,
+        index: int,
+    ) -> Optional[str]:
+        """Download one Twilio Media URL and cache it locally.
+
+        Twilio enforces HTTP Basic authentication on all Media URLs, so the
+        account credentials used for the REST API are sent on the request.
 
         Returns:
-            An XML ``Response`` object.  Status ``200`` for accepted
-            deliveries and silently dropped ones, ``400`` for bodies that
-            cannot be parsed, ``403`` for a missing or invalid signature,
-            and ``413`` for an oversized body.
-
-        Note:
-            Agent work is spawned onto a tracked background task rather than
-            awaited.  Twilio expects a sub-second acknowledgement and times
-            out the delivery attempt if the handler holds the connection, so
-            holding it would cause retries and duplicate inbound events.
+            Cached local path, or ``None`` when the download fails or exceeds
+            the 5 MB Twilio media limit.
         """
-        from aiohttp import web
-
-        try:
-            content_length = request.content_length
-            if content_length is not None and content_length > _TWILIO_WEBHOOK_MAX_BODY_BYTES:
-                return web.Response(
-                    text='<?xml version="1.0" encoding="UTF-8"?><Response></Response>',
-                    content_type="application/xml",
-                    status=413,
-                )
-            raw = await request.read()
-            if len(raw) > _TWILIO_WEBHOOK_MAX_BODY_BYTES:
-                return web.Response(
-                    text='<?xml version="1.0" encoding="UTF-8"?><Response></Response>',
-                    content_type="application/xml",
-                    status=413,
-                )
-            # Twilio delivers application/x-www-form-urlencoded, so the body
-            # is decoded as a query string rather than parsed as JSON.  Blank
-            # values are preserved because a legitimately empty field such as
-            # an empty ProfileName still counts as a signed parameter.
-            form = urllib.parse.parse_qs(raw.decode("utf-8"), keep_blank_values=True)
-        except Exception as e:
-            logger.error("[sms] webhook parse error: %s", e)
-            return web.Response(
-                text='<?xml version="1.0" encoding="UTF-8"?><Response></Response>',
-                content_type="application/xml",
-                status=400,
-            )
-
-        # Verification is gated on the configured callback URL, since the
-        # signed string is derived from it.  When the URL is unset the
-        # insecure development mode is in effect and the check is skipped
-        # rather than run against a string Twilio never signed.
-        if self._webhook_url:
-            twilio_sig = request.headers.get("X-Twilio-Signature", "")
-            if not twilio_sig:
-                logger.warning("[sms] Rejected: missing X-Twilio-Signature header")
-                return web.Response(
-                    text='<?xml version="1.0" encoding="UTF-8"?><Response></Response>',
-                    content_type="application/xml",
-                    status=403,
-                )
-            flat_params = {k: v[0] for k, v in form.items() if v}
-            if not self._validate_twilio_signature(self._webhook_url, flat_params, twilio_sig):
-                logger.warning("[sms] Rejected: invalid Twilio signature")
-                return web.Response(
-                    text='<?xml version="1.0" encoding="UTF-8"?><Response></Response>',
-                    content_type="application/xml",
-                    status=403,
-                )
-
-        # parse_qs yields lists, so each field is unwrapped to its first
-        # value and whitespace-trimmed.  Twilio does not repeat these keys,
-        # but a repeated key in a forged request must not surface as a list.
-        from_number = (form.get("From", [""]))[0].strip()
-        to_number = (form.get("To", [""]))[0].strip()
-        text = (form.get("Body", [""]))[0].strip()
-        message_sid = (form.get("MessageSid", [""]))[0].strip()
-
-        if not from_number or not text:
-            return web.Response(
-                text='<?xml version="1.0" encoding="UTF-8"?><Response></Response>',
-                content_type="application/xml",
-            )
-
-        # Echo suppression.  A message sent to the bot's own number is
-        # delivered back by Twilio, and forwarding it would make the bot
-        # answer itself.  It is dropped silently after the signature check
-        # so a forged echo is still rejected.
-        if from_number == self._from_number:
-            logger.debug("[sms] ignoring echo from own number %s", redact_phone(from_number))
-            return web.Response(
-                text='<?xml version="1.0" encoding="UTF-8"?><Response></Response>',
-                content_type="application/xml",
-            )
-
-        logger.info(
-            "[sms] inbound from %s -> %s: %s",
-            redact_phone(from_number),
-            redact_phone(to_number),
-            text[:80],
+        if self._auth is None:
+            return None
+        shared_session = self._http_session if self._http_session and not self._http_session.closed else None
+        session = shared_session or aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=30),
+            trust_env=True,
         )
+        owns_session = shared_session is None
+        data = b""
+        try:
+            async with session.get(media_url, auth=self._auth) as resp:
+                if resp.status >= 400:
+                    logger.warning(
+                        "[sms] media download failed for %s media %d: HTTP %s",
+                        message_sid or "unknown",
+                        index,
+                        resp.status,
+                    )
+                    return None
+                data = await resp.content.read(_MAX_MEDIA_BYTES + 1)
+                if len(data) > _MAX_MEDIA_BYTES:
+                    logger.warning(
+                        "[sms] media %d for %s exceeds %d bytes; skipped",
+                        index,
+                        message_sid or "unknown",
+                        _MAX_MEDIA_BYTES,
+                    )
+                    return None
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning(
+                "[sms] media download error for %s media %d: %s",
+                message_sid or "unknown",
+                index,
+                e,
+            )
+            return None
+        finally:
+            if owns_session:
+                await session.close()
+        if not data:
+            return None
+        mime = content_type or "application/octet-stream"
+        filename = f"twilio_{message_sid or 'media'}_{index}{_media_extension(mime)}"
+        cached = cache_media_bytes(data, filename=filename, mime_type=mime)
+        if not cached:
+            logger.warning("[sms] failed to cache media %d for %s", index, message_sid or "unknown")
+        return cached
 
+    async def _process_inbound(
+        self,
+        from_number: str,
+        to_number: str,
+        text: str,
+        message_sid: str,
+        media_items: List[tuple[str, str]],
+        form: Dict[str, List[str]],
+    ) -> None:
+        """Download MMS media and dispatch one inbound message event."""
+        media_urls: List[str] = []
+        media_types: List[str] = []
+        msg_type = MessageType.TEXT
+        for idx, (media_url, content_type) in enumerate(media_items):
+            mime = content_type or "application/octet-stream"
+            cached = await self._download_media(media_url, content_type, message_sid, idx)
+            if not cached:
+                continue
+            media_urls.append(cached)
+            media_types.append(mime)
+            if msg_type == MessageType.TEXT:
+                if mime.startswith("image/"):
+                    msg_type = MessageType.PHOTO
+                elif mime.startswith("audio/"):
+                    msg_type = MessageType.AUDIO
+                elif mime.startswith("video/"):
+                    msg_type = MessageType.VIDEO
+                else:
+                    msg_type = MessageType.DOCUMENT
+        if not text and not media_urls:
+            logger.warning(
+                "[sms] dropping message %s: no text and all media downloads failed",
+                message_sid or "unknown",
+            )
+            return
         source = self.build_source(
             chat_id=from_number,
             chat_name=from_number,
@@ -735,62 +929,115 @@ class SmsAdapter(BasePlatformAdapter):
         )
         event = MessageEvent(
             text=text,
-            message_type=MessageType.TEXT,
+            message_type=msg_type,
             source=source,
             raw_message=form,
             message_id=message_sid,
+            media_urls=media_urls,
+            media_types=media_types,
         )
+        await self.handle_message(event)
 
-        # Spawn rather than await: Twilio measures the handler wall time and
-        # retries the delivery if the POST is not acknowledged quickly.
-        task = asyncio.create_task(self.handle_message(event))
-        self._background_tasks.add(task)
-        task.add_done_callback(self._background_tasks.discard)
+    async def _handle_webhook(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """Handle one inbound Twilio webhook POST.
 
-        # The empty TwiML body acknowledges receipt without carrying a reply,
-        # because outbound text flows through the REST API in send() instead
-        # of being inlined into the webhook answer.
-        return web.Response(
-            text='<?xml version="1.0" encoding="UTF-8"?><Response></Response>',
-            content_type="application/xml",
+        Processing order is a security filter chain: size check, form parse,
+        ``X-Twilio-Signature`` verification, status-callback acknowledgement,
+        identity extraction, echo suppression, then deduplication by
+        ``MessageSid``.  Agent work and media downloads are spawned onto a
+        tracked background task so Twilio gets its acknowledgement immediately.
+
+        Args:
+            request: ``aiohttp`` request for a ``POST`` to ``/webhooks/twilio``.
+
+        Returns:
+            Empty TwiML ``Response``.  ``200`` for accepted and ignored
+            deliveries, ``400`` for unparseable bodies, ``403`` for a missing
+            or invalid signature, and ``413`` for an oversized body.
+        """
+        content_length = request.content_length
+        if content_length is not None and content_length > _TWILIO_WEBHOOK_MAX_BODY_BYTES:
+            return self._twiml(413)
+        try:
+            raw = await request.read()
+        except Exception as e:
+            logger.error("[sms] webhook read error: %s", e)
+            return self._twiml(400)
+        if len(raw) > _TWILIO_WEBHOOK_MAX_BODY_BYTES:
+            return self._twiml(413)
+        try:
+            # Twilio delivers application/x-www-form-urlencoded.  Blank values
+            # are preserved because they are still signed parameters.
+            form = urllib.parse.parse_qs(raw.decode("utf-8"), keep_blank_values=True)
+        except Exception as e:
+            logger.error("[sms] webhook parse error: %s", e)
+            return self._twiml(400)
+
+        if not self._insecure_no_signature:
+            if not self._webhook_url:
+                logger.warning("[sms] Rejected: SMS_WEBHOOK_URL is not configured")
+                return self._twiml(403)
+            twilio_sig = request.headers.get("X-Twilio-Signature", "")
+            if not twilio_sig:
+                logger.warning("[sms] Rejected: missing X-Twilio-Signature header")
+                return self._twiml(403)
+            flat_params = {k: v[0] for k, v in form.items() if v}
+            if not self._validate_twilio_signature(self._webhook_url, flat_params, twilio_sig):
+                logger.warning("[sms] Rejected: invalid Twilio signature")
+                return self._twiml(403)
+
+        # parse_qs yields lists, so each field is unwrapped to its first value.
+        from_number = (form.get("From", [""]))[0].strip()
+        to_number = (form.get("To", [""]))[0].strip()
+        text = (form.get("Body", [""]))[0].strip()
+        message_sid = (form.get("MessageSid", [""]))[0].strip()
+        message_status = (form.get("MessageStatus") or form.get("SmsStatus") or [""])[0].strip()
+        error_code = (form.get("ErrorCode") or [""])[0].strip()
+
+        # Status callbacks for outbound messages hit the same webhook with a
+        # MessageStatus/SmsStatus field and no Body.
+        if message_status and not text:
+            logger.debug(
+                "[sms] status callback sid=%s status=%s error=%s",
+                message_sid or "unknown",
+                message_status,
+                error_code or "-",
+            )
+            return self._twiml()
+
+        media_items = self._extract_media(form)
+        if not from_number or (not text and not media_items):
+            return self._twiml()
+
+        # Echo suppression: messages from the bot's own number must not loop.
+        if from_number == self._from_number:
+            logger.debug("[sms] ignoring echo from own number %s", redact_phone(from_number))
+            return self._twiml()
+
+        # Twilio retries webhook deliveries on timeouts; drop repeats.
+        if self._dedup.is_duplicate(from_number, message_sid or None, text):
+            logger.debug("[sms] duplicate webhook ignored: sid=%s", message_sid or "unknown")
+            return self._twiml()
+
+        logger.info(
+            "[sms] inbound from %s -> %s (%d media): %s",
+            redact_phone(from_number),
+            redact_phone(to_number),
+            len(media_items),
+            text[:80],
         )
+        self._spawn_task(
+            self._process_inbound(from_number, to_number, text, message_sid, media_items, form),
+            name=f"sms-inbound-{message_sid or 'message'}",
+        )
+        return self._twiml()
 
 
 # ---- Standalone delivery ---------------------------------------------------
 #
-# Everything below serves callers that need SMS delivery without an adapter
-# instance alive in their process: scheduled work, out-of-process send tools,
-# and one-shot scripts.  They resolve credentials from the environment and a
-# minimal config object, so they can run where the gateway runner is not.
-
-
-def _strip_markdown_for_sms(message: str) -> str:
-    """Downgrade markdown to plaintext for standalone delivery.
-
-    Kept local rather than delegated because standalone callers may run where
-    the shared helpers module is unavailable, and because this is a
-    deliberately narrower rule set tuned to SMS rather than to a full
-    markup-free chat.  Rule order is significant: multi-character delimiters
-    must run before single-character ones, or ``**bold**`` degrades to
-    ``*bold*`` and then to ``bold`` across two passes in the wrong order.
-
-    Args:
-        message: Outbound text, possibly containing markdown.
-
-    Returns:
-        Plain text with emphasis, code, heading and link markup removed and
-        runs of more than two newlines collapsed.
-    """
-    message = re.sub(r"\*\*(.+?)\*\*", r"\1", message, flags=re.DOTALL)
-    message = re.sub(r"\*(.+?)\*", r"\1", message, flags=re.DOTALL)
-    message = re.sub(r"__(.+?)__", r"\1", message, flags=re.DOTALL)
-    message = re.sub(r"_(.+?)_", r"\1", message, flags=re.DOTALL)
-    message = re.sub(r"```[a-z]*\n?", "", message)
-    message = re.sub(r"`(.+?)`", r"\1", message)
-    message = re.sub(r"^#{1,6}\s+", "", message, flags=re.MULTILINE)
-    message = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", message)
-    message = re.sub(r"\n{3,}", "\n\n", message)
-    return message.strip()
+# Serves callers that need SMS delivery without an adapter instance alive in
+# their process.  Uses the same configuration resolution and Twilio request
+# helper as :class:`SmsAdapter`.
 
 
 async def _standalone_send(
@@ -804,104 +1051,62 @@ async def _standalone_send(
 ):
     """Deliver one SMS out of process through the Twilio REST API.
 
-    Implements the standalone sender contract used by out-of-process
-    delivery paths, so scheduled work can send SMS without constructing an
-    :class:`SmsAdapter`.  Unlike :meth:`SmsAdapter.send` this returns a
-    plain dict rather than a :class:`SendResult`, because the contract
-    across standalone senders is dict-shaped.
-
-    The trailing keyword arguments exist for signature parity with senders
-    that do support threading and attachments.  SMS has neither a threading
-    primitive nor a native attachment model, so they are accepted and
-    ignored rather than rejected, which keeps the caller uniform.
-
     Args:
-        pconfig: Minimal config object.  Its ``api_key`` attribute is read
-            as the auth token, since the gateway config loader stores
-            credentials there; the environment value is the fallback.
+        pconfig: Platform config object; reads ``extra`` connector fields and
+            falls back to ``TWILIO_*`` environment variables.
         chat_id: Destination number in E.164 form.
         message: Outbound text.
-        thread_id: Ignored; accepted for contract parity.
-        media_files: Ignored; accepted for contract parity.
+        thread_id: Ignored; SMS has no threading primitive.
+        media_files: Ignored; outbound MMS media requires publicly hosted URLs.
         force_document: Ignored; accepted for contract parity.
 
     Returns:
-        A dict with ``success``, ``platform``, ``chat_id`` and
-        ``message_id`` on success, or ``error`` on any failure.  Missing
-        configuration and transport exceptions are both folded into the
-        error form so the caller can branch on a single shape.
+        A dict with ``success``, ``platform``, ``chat_id`` and ``message_id``
+        on success, or ``error`` on failure.
     """
-    auth_token = getattr(pconfig, "api_key", None) or os.getenv("TWILIO_AUTH_TOKEN", "")
-    import aiohttp
-    import base64
+    extra = getattr(pconfig, "extra", None) or {}
+    settings = _resolve_sms_settings(extra)
+    if not _credentials_present(settings):
+        return {"error": "SMS not configured (account_sid, auth_token and phone_number are required)"}
 
-    account_sid = os.getenv("TWILIO_ACCOUNT_SID", "")
-    from_number = os.getenv("TWILIO_PHONE_NUMBER", "")
-    if not account_sid or not auth_token or not from_number:
-        return {"error": "SMS not configured (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER required)"}
+    formatted = strip_markdown(message or "")
+    chunks = BasePlatformAdapter.truncate_message(formatted, _SMS_CHUNK_LIMIT) if formatted else []
+    if not chunks:
+        return {"success": True, "platform": "sms", "chat_id": chat_id, "message_id": ""}
 
-    message = _strip_markdown_for_sms(message)
-
-    def _redacted_error(text):
-        """Wrap a failure message in the standalone error shape.
-
-        Args:
-            text: Human-readable failure reason.
-
-        Returns:
-            Dict with a single ``error`` key carrying *text*.
-        """
-        return {"error": text}
-
+    proxy_url = resolve_proxy_url()
+    sess_kw, req_kw = proxy_kwargs_for_aiohttp(proxy_url)
+    last_message_id = ""
     try:
-        from encre.pluginapi.gateway import resolve_proxy_url, proxy_kwargs_for_aiohttp
-
-        _proxy = resolve_proxy_url()
-        _sess_kw, _req_kw = proxy_kwargs_for_aiohttp(_proxy)
-        creds = f"{account_sid}:{auth_token}"
-        encoded = base64.b64encode(creds.encode("ascii")).decode("ascii")
-        url = f"https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json"
-        headers = {"Authorization": f"Basic {encoded}"}
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30), **_sess_kw) as session:
-            form_data = aiohttp.FormData()
-            form_data.add_field("From", from_number)
-            form_data.add_field("To", chat_id)
-            form_data.add_field("Body", message)
-            async with session.post(url, data=form_data, headers=headers, **_req_kw) as resp:
-                body = await resp.json()
-                if resp.status >= 400:
-                    error_msg = body.get("message", str(body))
-                    return _redacted_error(f"Twilio API error ({resp.status}): {error_msg}")
-                return {"success": True, "platform": "sms", "chat_id": chat_id, "message_id": body.get("sid", "")}
+        async with aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=30),
+            **sess_kw,
+        ) as session:
+            for chunk in chunks:
+                result = await _post_twilio_message(
+                    session,
+                    settings["account_sid"],
+                    settings["auth_token"],
+                    settings["from_number"],
+                    chat_id,
+                    chunk,
+                    request_kwargs=req_kw,
+                )
+                if not result.success:
+                    return {"error": f"Twilio API error: {result.error}"}
+                last_message_id = result.message_id or ""
     except Exception as e:
-        return _redacted_error(f"SMS send failed: {e}")
-
-
-def _is_connected(config) -> bool:
-    """Report whether SMS appears configured for status display.
-
-    Consulted by the gateway when building the list of platforms a user sees
-    as connected.  The test is on credential presence only, deliberately
-    weaker than :func:`check_sms_requirements`: a host that has credentials
-    but not the HTTP client should still advertise the platform as
-    configured so an operator knows it is set up.
-
-    Args:
-        config: Accepted for the connected-checker signature and unused.
-
-    Returns:
-        ``True`` when both the account SID and auth token are present.
-    """
-    return bool(os.getenv("TWILIO_ACCOUNT_SID") and os.getenv("TWILIO_AUTH_TOKEN"))
+        return {"error": f"SMS send failed: {e}"}
+    return {
+        "success": True,
+        "platform": "sms",
+        "chat_id": chat_id,
+        "message_id": last_message_id,
+    }
 
 
 def _build_adapter(config):
     """Construct an adapter for the platform registry.
-
-    Registry factories are called by
-    :class:`encre.gateway.platform_registry.PlatformRegistry` with a fully
-    resolved config, so this is a thin wrapper that exists to give the
-    registry a stable callable identity rather than a lambda.
 
     Args:
         config: Resolved :class:`encre.gateway.config.PlatformConfig`.

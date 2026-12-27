@@ -52,32 +52,34 @@ Ownership and data flow:
 Sub-modules re-exported here:
 
 * ``adapter`` -- the adapter: IPv4-first SMTP connect (implicit TLS on
-  port 465, STARTTLS otherwise), IMAP polling with UID deduplication,
-  automated-sender filtering, attachment caching, MIME send helpers, and
-  the standalone SMTP delivery hook.
+  port 465, STARTTLS otherwise), IMAP polling (implicit TLS on port 993,
+  STARTTLS otherwise) with UID deduplication, automated-sender filtering,
+  attachment caching, MIME send helpers, and the standalone SMTP delivery
+  hook.
 
-Configuration: set ``EMAIL_ADDRESS`` and ``EMAIL_PASSWORD`` in the
-environment, or place ``address`` / ``imap_host`` / ``smtp_host`` under the
-``email`` platform section of ``config.yaml``.
+Configuration: connector UI fields (``address``, ``password``, ``smtp_host``,
+``smtp_port``, ``imap_host``, ``imap_port``) stored in
+``PlatformConfig.extra``, or ``EMAIL_ADDRESS`` / ``EMAIL_PASSWORD`` /
+``EMAIL_IMAP_HOST`` / ``EMAIL_SMTP_HOST`` environment variables.
 
 Public API:
     :class:`EmailAdapter`, :data:`MAX_MESSAGE_LENGTH`,
-    :func:`check_email_requirements`.
+    :func:`check_email_requirements`, :func:`validate_email_config`.
 
-Reference: RFC 2971 (IMAP ID), GHSA-rxqh-5572-8m77 (From: spoofing).
+Reference: RFC 3501 (IMAP4rev1), RFC 2971 (IMAP ID), RFC 5321/5322
+(SMTP and Internet Message Format), GHSA-rxqh-5572-8m77 (From: spoofing).
 """
 
-# Adapter surface: the platform class, its per-message size cap, and the
-# dependency/config probe consumed by the plugin gateway-adapter spec.
 from .adapter import (
     MAX_MESSAGE_LENGTH,
     EmailAdapter,
     check_email_requirements,
+    validate_email_config,
 )
 
-# Explicit public surface for ``dir()`` and star-import consumers.
 __all__ = [
     "MAX_MESSAGE_LENGTH",
     "EmailAdapter",
     "check_email_requirements",
+    "validate_email_config",
 ]

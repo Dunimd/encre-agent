@@ -19,7 +19,7 @@ from ._discovery_common_part import (
     _static_plugin_meta,
 )
 
-logger = get_logger('encre.plugins')
+logger = get_logger("encre.plugins")
 
 
 class _PluginDiscoveryLoaderMixin:
@@ -55,7 +55,8 @@ class _PluginDiscoveryLoaderMixin:
         if violations:
             logger.warning(
                 "Bundled EA package '%s' reported %d non-blocking SDK violation(s)",
-                label, len(violations),
+                label,
+                len(violations),
             )
         return self._import_ea_plugin_code(pkg)
 
@@ -109,7 +110,10 @@ class _PluginDiscoveryLoaderMixin:
         """True when plugin code from *source* may be imported in this process."""
         from encre.plugins.transport import effective_allow_local
 
-        if source in (PluginSource.BUNDLED, PluginSource.MANDATORY) or str(source) in ("bundled", "mandatory"):
+        if source in (PluginSource.BUNDLED, PluginSource.MANDATORY) or str(source) in (
+            "bundled",
+            "mandatory",
+        ):
             return True
         return effective_allow_local(manifest)
 
@@ -147,14 +151,31 @@ class _PluginDiscoveryLoaderMixin:
     @staticmethod
     def _apply_static_meta(manifest: PluginManifest, meta: dict[str, Any]) -> None:
         """Overlay AST-extracted literal metadata onto *manifest* (no code execution)."""
-        for field in ("name", "version", "description", "display_name", "icon", "author", "license", "activation"):
+        for field in (
+            "name",
+            "version",
+            "description",
+            "display_name",
+            "icon",
+            "author",
+            "license",
+            "activation",
+        ):
             value = meta.get(field)
             if isinstance(value, str) and value:
                 if field != "name" or _is_valid_plugin_name(value):
                     setattr(manifest, field, value)
         for field in (
-            "provides_tools", "provides_skills", "provides_hooks", "provides_backends",
-            "provides_mcp", "provides_agent", "permissions", "tags", "activation_events",
+            "provides_tools",
+            "provides_skills",
+            "provides_hooks",
+            "provides_backends",
+            "provides_connectors",
+            "provides_agent",
+            "permissions",
+            "tags",
+            "activation_events",
+            "co_authors",
         ):
             value = meta.get(field)
             if isinstance(value, list):
@@ -216,7 +237,9 @@ class _PluginDiscoveryLoaderMixin:
                 # Purely declarative package: no plugin.py to execute.  Host
                 # activation only touches declarative data (and never imports
                 # untrusted hook/backend refs -- enforced in activation.py).
-                manifest.transport = "local" if self._may_run_in_host(manifest, source) else manifest.transport
+                manifest.transport = (
+                    "local" if self._may_run_in_host(manifest, source) else manifest.transport
+                )
                 self.register(_DeclarativePlugin(manifest, path))
                 logger.info(
                     "Declarative plugin '%s' loaded from %s/%s",
@@ -254,7 +277,11 @@ class _PluginDiscoveryLoaderMixin:
         tool_ea = tool_section.get("ea", {}) if isinstance(tool_section, dict) else {}
         tool_ea = tool_ea if isinstance(tool_ea, dict) else {}
         eps = project.get("entry-points", {})
-        targets = (eps.get(_EA_ENTRY_POINT_GROUP) or eps.get(_ENTRY_POINT_GROUP)) if isinstance(eps, dict) else None
+        targets = (
+            (eps.get(_EA_ENTRY_POINT_GROUP) or eps.get(_ENTRY_POINT_GROUP))
+            if isinstance(eps, dict)
+            else None
+        )
         if isinstance(targets, dict):
             target = next((str(v) for v in targets.values() if isinstance(v, str)), "")
         if ":" in target:
@@ -269,23 +296,45 @@ class _PluginDiscoveryLoaderMixin:
         factory_name = target.split(":", 1)[1] if ":" in target else "create_plugin"
         factory_target = target if ":" in target else f"{module_name}:{factory_name}"
 
-        if not self._may_run_in_host(PluginManifest(name=str(project.get("name") or path.name), version="0"), source):
+        if not self._may_run_in_host(
+            PluginManifest(name=str(project.get("name") or path.name), version="0"), source
+        ):
             project_name = str(project.get("name") or path.name)
             if not _is_valid_plugin_name(project_name):
                 self._failed[str(path.name)] = f"invalid plugin name {project_name!r}"
                 return
             authors = project.get("authors")
             author = str(tool_ea.get("author") or "")
-            if not author and isinstance(authors, list) and authors:
+            co_authors: list[str] = []
+            if isinstance(authors, list) and authors:
                 first_author = authors[0]
-                if isinstance(first_author, dict):
-                    author = str(first_author.get("name") or "")
-                elif isinstance(first_author, str):
-                    author = first_author
+                if not author:
+                    if isinstance(first_author, dict):
+                        author = str(first_author.get("name") or "")
+                    elif isinstance(first_author, str):
+                        author = first_author
+                for extra in authors[1:]:
+                    if isinstance(extra, dict):
+                        name = str(extra.get("name") or extra.get("email") or "").strip()
+                    elif isinstance(extra, str):
+                        name = extra.strip()
+                    else:
+                        name = ""
+                    if name:
+                        co_authors.append(name)
+            declared_co_authors = tool_ea.get("co_authors")
+            if isinstance(declared_co_authors, list):
+                co_authors = [
+                    str(item).strip() for item in declared_co_authors if str(item).strip()
+                ]
             license_raw = project.get("license")
             license_text = str(
                 tool_ea.get("license")
-                or (license_raw.get("text", "") if isinstance(license_raw, dict) else license_raw or "")
+                or (
+                    license_raw.get("text", "")
+                    if isinstance(license_raw, dict)
+                    else license_raw or ""
+                )
             )
             static_py = path.joinpath(*module_name.split(".")).with_suffix(".py")
             meta = _static_plugin_meta(static_py) if static_py.is_file() else {}
@@ -296,14 +345,24 @@ class _PluginDiscoveryLoaderMixin:
                 display_name=str(tool_ea.get("display_name") or ""),
                 icon=str(tool_ea.get("icon") or ""),
                 author=author,
+                co_authors=co_authors,
                 license=license_text,
                 source=source,
                 tier=str(tool_ea.get("tier") or "user"),
                 tags=[str(t) for t in (tool_ea.get("tags") or []) if isinstance(t, str)],
-                engines={str(k): str(v) for k, v in (tool_ea.get("engines") or project.get("engines") or {}).items()} if isinstance(tool_ea.get("engines") or project.get("engines"), dict) else {},
+                engines={
+                    str(k): str(v)
+                    for k, v in (tool_ea.get("engines") or project.get("engines") or {}).items()
+                }
+                if isinstance(tool_ea.get("engines") or project.get("engines"), dict)
+                else {},
                 activation=str(tool_ea.get("activation") or "deferred"),
-                activation_events=[str(e) for e in (tool_ea.get("activation_events") or []) if isinstance(e, str)],
-                permissions=[str(p) for p in (tool_ea.get("permissions") or []) if isinstance(p, str)],
+                activation_events=[
+                    str(e) for e in (tool_ea.get("activation_events") or []) if isinstance(e, str)
+                ],
+                permissions=[
+                    str(p) for p in (tool_ea.get("permissions") or []) if isinstance(p, str)
+                ],
                 factory=factory_target,
                 pkg_dir=str(path),
             )
@@ -314,8 +373,13 @@ class _PluginDiscoveryLoaderMixin:
             if isinstance(tool_ea.get("contributes"), dict) and tool_ea["contributes"]:
                 manifest.contributes = dict(tool_ea["contributes"])
             for key in (
-                "provides_tools", "provides_skills", "provides_hooks", "provides_backends",
-                "provides_mcp", "provides_agent", "permissions",
+                "provides_tools",
+                "provides_skills",
+                "provides_hooks",
+                "provides_backends",
+                "provides_connectors",
+                "provides_agent",
+                "permissions",
             ):
                 if isinstance(tool_ea.get(key), list) and tool_ea[key]:
                     setattr(manifest, key, list(tool_ea[key]))
@@ -326,7 +390,9 @@ class _PluginDiscoveryLoaderMixin:
                 manifest.activation = str(tool_ea["activation"])
             manifest.transport = "process"
             manifest.module_file = (
-                "" if all(part.isidentifier() for part in module_name.split(".")) else str(Path(*module_name.split(".")).with_suffix(".py"))
+                ""
+                if all(part.isidentifier() for part in module_name.split("."))
+                else str(Path(*module_name.split(".")).with_suffix(".py"))
             )
             self._register_process_shell(manifest, source, scan_target=str(path))
             return
@@ -376,6 +442,8 @@ class _PluginDiscoveryLoaderMixin:
             target.description = overrides.description
         if not target.author:
             target.author = overrides.author
+        if not target.co_authors:
+            target.co_authors = list(overrides.co_authors)
         if not target.icon:
             target.icon = overrides.icon
         if not target.homepage:
@@ -389,6 +457,18 @@ class _PluginDiscoveryLoaderMixin:
             target.activation_events = overrides.activation_events
         if not target.permissions:
             target.permissions = overrides.permissions
+        if not target.requires_bins:
+            target.requires_bins = list(overrides.requires_bins)
+        if not target.binaries:
+            target.binaries = list(overrides.binaries)
+        if not target.bootstrap:
+            target.bootstrap = list(overrides.bootstrap)
+        if not target.bin_probes:
+            target.bin_probes = dict(overrides.bin_probes)
+        if not target.env:
+            target.env = dict(overrides.env)
+        if not target.auth:
+            target.auth = dict(overrides.auth)
         if not target.engines:
             target.engines = overrides.engines
         if not target.contributes:
@@ -417,7 +497,7 @@ class _PluginDiscoveryLoaderMixin:
             "provides_rules",
             "provides_hooks",
             "provides_backends",
-            "provides_mcp",
+            "provides_connectors",
             "provides_agent",
         ):
             if not getattr(target, field, None):
@@ -457,6 +537,7 @@ class _PluginDiscoveryLoaderMixin:
             module = importlib.util.module_from_spec(spec)
             sys.modules[spec.name] = module
             spec.loader.exec_module(module)
+            spec._initializing = False
             self._extract_plugin(module, path.stem, source)
         except Exception as e:
             logger.warning(f"Failed to load plugin package '{package_path}': {e}")
@@ -483,11 +564,15 @@ class _PluginDiscoveryLoaderMixin:
                 source=source,
                 pkg_dir=str(file_path.resolve().parent),
                 module_file=file_path.name,
-                factory=f"{file_path.stem}:create_plugin" if file_path.stem.isidentifier() else ":create_plugin",
+                factory=f"{file_path.stem}:create_plugin"
+                if file_path.stem.isidentifier()
+                else ":create_plugin",
             )
             self._apply_static_meta(manifest, meta)
             if not _is_valid_plugin_name(manifest.name):
-                logger.warning("Skipping plugin with invalid name %r from %s", manifest.name, filepath)
+                logger.warning(
+                    "Skipping plugin with invalid name %r from %s", manifest.name, filepath
+                )
                 self._failed[name] = f"invalid plugin name {manifest.name!r}"
                 return
             self._register_process_shell(manifest, source, scan_target=str(file_path))
@@ -500,6 +585,7 @@ class _PluginDiscoveryLoaderMixin:
             module = importlib.util.module_from_spec(spec)
             sys.modules[spec.name] = module
             spec.loader.exec_module(module)
+            spec._initializing = False
             self._extract_plugin(module, name, source)
         except Exception as e:
             logger.warning(f"Failed to load plugin '{name}' from '{filepath}': {e}")

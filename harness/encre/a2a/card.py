@@ -1,5 +1,26 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# You may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
 """A2A ``AgentCard`` model and builder."""
 
 from __future__ import annotations
@@ -29,6 +50,11 @@ class AgentCard:
     preferredTransport: str = "JSONRPC"
     provider: dict[str, Any] | None = None
     documentationUrl: str | None = None
+    iconUrl: str | None = None
+    securitySchemes: dict[str, Any] | None = None
+    security: list[dict[str, list[str]]] | None = None
+    supportsAuthenticatedExtendedCard: bool = False
+    additionalInterfaces: list[dict[str, Any]] | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.capabilities, dict):
@@ -60,6 +86,16 @@ class AgentCard:
             out["provider"] = self.provider
         if self.documentationUrl is not None:
             out["documentationUrl"] = self.documentationUrl
+        if self.iconUrl is not None:
+            out["iconUrl"] = self.iconUrl
+        if self.securitySchemes:
+            out["securitySchemes"] = dict(self.securitySchemes)
+        if self.security:
+            out["security"] = list(self.security)
+        if self.supportsAuthenticatedExtendedCard:
+            out["supportsAuthenticatedExtendedCard"] = True
+        if self.additionalInterfaces:
+            out["additionalInterfaces"] = list(self.additionalInterfaces)
         return out
 
     @classmethod
@@ -80,6 +116,11 @@ class AgentCard:
             preferredTransport=str(data.get("preferredTransport", "JSONRPC") or "JSONRPC"),
             provider=data.get("provider"),
             documentationUrl=data.get("documentationUrl"),
+            iconUrl=data.get("iconUrl"),
+            securitySchemes=data.get("securitySchemes"),
+            security=data.get("security"),
+            supportsAuthenticatedExtendedCard=bool(data.get("supportsAuthenticatedExtendedCard", False)),
+            additionalInterfaces=data.get("additionalInterfaces"),
         )
 
 
@@ -95,6 +136,11 @@ def create_agent_card(
     default_output_modes: Iterable[str] | None = None,
     protocol_version: str = A2A_PROTOCOL_VERSION,
     preferred_transport: str = "JSONRPC",
+    icon_url: str | None = None,
+    security_schemes: dict[str, Any] | None = None,
+    security: list[dict[str, list[str]]] | None = None,
+    supports_authenticated_extended_card: bool = False,
+    additional_interfaces: list[dict[str, Any]] | None = None,
 ) -> AgentCard:
     """Build an :class:`AgentCard` with sensible A2A defaults."""
     resolved_skills: list[AgentSkill | dict[str, Any]]
@@ -114,12 +160,21 @@ def create_agent_card(
         description=description,
         url=url,
         version=version,
-        capabilities=capabilities if capabilities is not None else AgentCapabilities(streaming=True),
+        capabilities=(
+            capabilities
+            if capabilities is not None
+            else AgentCapabilities(streaming=True, pushNotifications=True, stateTransitionHistory=True)
+        ),
         skills=resolved_skills,
         defaultInputModes=list(default_input_modes or ["text/plain"]),
         defaultOutputModes=list(default_output_modes or ["text/plain"]),
         protocolVersion=protocol_version,
         preferredTransport=preferred_transport,
+        iconUrl=icon_url,
+        securitySchemes=security_schemes,
+        security=security,
+        supportsAuthenticatedExtendedCard=supports_authenticated_extended_card,
+        additionalInterfaces=additional_interfaces,
     )
 
 

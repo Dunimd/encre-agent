@@ -7,8 +7,8 @@ Designs danmu-native video content by understanding the cultural resonance of Bi
 A cultural-resonance engine for video design. It applies a "danmu psychology lens" to produce content that drives collective commentary, synchronized reactions, community jokes, quote-worthy moments, and repeatable meme energy — the kind of videos people "need to send to a friend."
 
 - **Resonance principles** — how danmu reflects shared emotion, inside jokes, and collective participation.
-- **Execution protocol** — Step 1 parse the content intent, Step 2 identify the reaction architecture (when and how the audience should react).
-- **Output** — a standard format describing the intended resonance, so the creator knows what reaction the content is designed to trigger.
+- **Execution protocol** — parse the content intent, identify the reaction architecture, find response gaps, design danmu moments, and improve resonance.
+- **Output** — a standard assessment format describing the intended resonance and the fixes that create it.
 
 ## How to use
 

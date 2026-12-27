@@ -92,6 +92,7 @@ from encre.compact._compaction import (  # noqa: F401
     _SUMMARY_SECTION_REMINDER,
     _budget_fallback,
     _build_compacted,
+    _fit_text_to_tokens,
     _estimate_message_tokens,
     _generate_summary,
     _is_synthetic_user_message,
@@ -101,6 +102,7 @@ from encre.compact._compaction import (  # noqa: F401
     _SectionValidation,
     _segmented_rescue,
     _validate_summary_sections,
+    compact_summary_token_budget,
     extract_user_requirements,
 )
 from encre.logging_config import get_logger
@@ -492,9 +494,11 @@ class CompactEngine:
             and time.time() - cached[2] < _PRECOMPUTED_SUMMARY_TTL_SECONDS
         ):
             return True
+        summary_budget = compact_summary_token_budget(_window)
         try:
             summary = await _generate_summary(
                 backend, compact_msgs, enable_caching=enable_caching,
+                max_tokens=summary_budget,
             )
         except Exception as exc:
             logger.info("[compact] precompute failed: %s", exc)
@@ -509,6 +513,7 @@ class CompactEngine:
                 validation.missing,
             )
             return False
+        summary = _fit_text_to_tokens(summary, summary_budget)
         self._precomputed_summaries.pop(session_id, None)
         self._precomputed_summaries[session_id] = (
             fingerprint, summary, time.time(),
@@ -682,6 +687,13 @@ class CompactEngine:
         Returns ``None`` if summarisation fails (circuit breaker open,
         API error, etc.).
         """
+        # The summary must stay small relative to the active model window;
+        # otherwise compaction can leave a 128K model with a ~100K context.
+        try:
+            _initial_window = backend.context_window_size()
+        except Exception:
+            _initial_window = 0
+        summary_budget = compact_summary_token_budget(_initial_window)
         # ── Anti-thrash guards (port of Hermes/Claude autocompact) ─────
         # Skip automatic compaction when recent compactions saved little (the
         # context is dominated by irreducible recent turns) or when the summary
@@ -717,7 +729,9 @@ class CompactEngine:
             # truncation, try to summarise in segments.  This is more
             # likely to succeed because each segment is smaller and less
             # likely to hit a context-overflow error.
-            rescued = await _segmented_rescue(messages, backend, self._failure_count)
+            rescued = await _segmented_rescue(
+                messages, backend, self._failure_count, summary_budget=summary_budget,
+            )
             if rescued is not None:
                 self._failure_count = 0
                 return rescued
@@ -772,12 +786,15 @@ class CompactEngine:
             try:
                 summary = await _generate_summary(
                     backend, compact_msgs, enable_caching=enable_caching,
+                    max_tokens=summary_budget,
                 )
             except Exception as exc:
                 logger.warning("[compact] API call failed: %s", exc, exc_info=True)
                 self._failure_count += 1
                 # P1: try segmented rescue before plain budget fallback
-                rescued = await _segmented_rescue(messages, backend, self._failure_count)
+                rescued = await _segmented_rescue(
+                messages, backend, self._failure_count, summary_budget=summary_budget,
+            )
                 if rescued is not None:
                     self._failure_count = 0
                     return rescued
@@ -787,7 +804,9 @@ class CompactEngine:
             logger.warning("[compact] empty or too-short summary (%d chars)",
                            len(summary) if summary else 0)
             self._failure_count += 1
-            rescued = await _segmented_rescue(messages, backend, self._failure_count)
+            rescued = await _segmented_rescue(
+                messages, backend, self._failure_count, summary_budget=summary_budget,
+            )
             if rescued is not None:
                 self._failure_count = 0
                 return rescued
@@ -811,7 +830,7 @@ class CompactEngine:
             try:
                 retry_summary = await _generate_summary(
                     backend, compact_msgs, extra_instruction=_SUMMARY_SECTION_REMINDER,
-                    enable_caching=enable_caching,
+                    enable_caching=enable_caching, max_tokens=summary_budget,
                 )
                 if retry_summary and len(retry_summary) >= 100:
                     retry_validation = _validate_summary_sections(retry_summary)
@@ -830,7 +849,9 @@ class CompactEngine:
                 validation.missing,
             )
             self._failure_count += 1
-            rescued = await _segmented_rescue(messages, backend, self._failure_count)
+            rescued = await _segmented_rescue(
+                messages, backend, self._failure_count, summary_budget=summary_budget,
+            )
             if rescued is not None:
                 self._failure_count = 0
                 return rescued
@@ -838,6 +859,14 @@ class CompactEngine:
 
         self._failure_count = 0
         self._last_compact_turn = turn_count
+        # Enforce the summary budget even if the model ignored the prompt.
+        _budgeted = _fit_text_to_tokens(summary, summary_budget)
+        if _budgeted != summary:
+            logger.info(
+                "[compact] summary trimmed %d -> %d chars (budget %d tokens)",
+                len(summary), len(_budgeted), summary_budget,
+            )
+            summary = _budgeted
 
         # P5: scrub stale architecture-contract blocks out of the summary.
         # The system prompt carries the binding "Architecture Contract" block;
@@ -854,10 +883,41 @@ class CompactEngine:
         except Exception:
             logger.debug("exception suppressed", exc_info=True)
         # Build the compacted message list
+        try:
+            _window_tokens = backend.context_window_size()
+        except Exception:
+            _window_tokens = 0
+        # Retain the recent verbatim tail within ~16% of the window, matching
+        # the reference compaction backends; below that everything old is
+        # summarised by the model.
+        tail_budget = int(_window_tokens * 0.16) if _window_tokens > 0 else 0
         compacted = _build_compacted(
             messages, summary, workspace_context, system_prompt, session_id,
+            tail_token_budget=tail_budget,
         )
         new_est = count_message_tokens(compacted)
+        # A compaction must never grow or barely shrink the context.  Short
+        # sessions with a few huge messages kept their entire tail verbatim,
+        # so "27% -> 28%" happened.  Fall back to the summary-only view
+        # (system + summary + archive hint) whenever the tail-preserving
+        # result fails to save at least 10%.
+        if est > 0 and (
+            new_est >= est
+            or (_window_tokens > 0 and new_est > int(_window_tokens * 0.40))
+            or (est - new_est) / est < _INEFFECTIVE_COMPACT_MIN_SAVE
+        ):
+            summary_only = _build_compacted(
+                messages, summary, workspace_context, system_prompt, session_id,
+                summary_only=True,
+            )
+            summary_only_est = count_message_tokens(summary_only)
+            if summary_only_est < new_est:
+                compacted = summary_only
+                new_est = summary_only_est
+                logger.info(
+                    "[compact] summary-only fallback applied turn=%d tokens %dk->%dk",
+                    turn_count, est // 1000, new_est // 1000,
+                )
         logger.info(
             "[compact] done turn=%d msgs %d->%d tokens %dk->%dk "
             "(summary %d chars, sections %d/%d)",

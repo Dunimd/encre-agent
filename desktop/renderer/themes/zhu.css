@@ -5,7 +5,7 @@
  * The Encre project belongs to the Dunimd Team.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
+ * You may not use this file except in compliance with the License.
  *
  *     http://www.apache.org/licenses/LICENSE-2.0
  *
@@ -19,94 +19,100 @@
  * Non-compliance may result in service termination or legal liability.
  */
 
-/* Theme skin "zhu" (朱砂) — cinnabar light: the whole surface ramp carries
- * real warm parchment pigment (Qoder-style tinted paper), text ink is warm
- * brown-black in the same hue, and the accent is a cinnabar red. Dark mode
- * stays on the neutral charcoal ladder (only a whisper of warmth) with a
- * pressed vermilion as accent. One file per skin; the mode ("light" /
- * "dark") stays on [data-theme], the skin on [data-skin]. */
+/* Theme skin "zhu" (晚霞 / Afterglow) — cloud edges lit by the setting sun:
+ * warm dusk-grey chassis, dusk-brown ink controls and text, and a muted clay
+ * red blended only between neighbouring sunset reds. The content paper itself
+ * is a global white / #0e0e0e invariant owned by tokens.css and never set
+ * here; the skin styles the chassis, controls, text, status tones and glass.
+ * One file per skin; the mode ("light" / "dark") stays on [data-theme], the
+ * skin on [data-skin]. */
 
-/* ═══ 朱砂 · 浅（暖米纸面 / 暖墨 / 朱砂）═══ */
+/* ═══ 晚霞 · 浅（暮色纸白 / 暖霞红）═══ */
 html[data-skin="zhu"]:not([data-theme="dark"]) {
-  --paper-primary: #ffffff;
-  --surface-chassis: #efe9e3;
-  --surface-secondary: #f8f4f0;
+  --surface-chassis: #f5f1ef;
+  --surface-secondary: #faf6f4;
   --surface-input: #ffffff;
-  --surface-tertiary: #e5dcd4;
-  --text-primary: #2b2118;
-  --text-secondary: #6f6157;
-  --text-tertiary: #8a7c72;
-  --text-muted: #97897e;
-  --tool-text: #4e4238;
-  --accent: #b44a32;
-  --accent-hover: #973c28;
-  --accent-light: rgba(180, 74, 50, 0.12);
-  --accent-contrast: #ffffff;
-  --success: #208368;
-  --error: #ce2c31;
-  --warning: #ab6400;
-  --info-accent: #3a5bc7;
-  --focus-ring-accent: rgba(180, 74, 50, 0.55);
-  --focus-ring-halo-accent: rgba(180, 74, 50, 0.22);
+  --surface-tertiary: #f0e8e4;
+  --text-primary: #2a1d1a;
+  --text-secondary: #63504a;
+  --text-tertiary: #715d56;
+  --text-muted: #907c75;
+  --tool-text: #63504a;
+  --accent: #89564d;
+  --accent-from: #8a5950;
+  --accent-to: #855249;
+  --accent-hover: #7e4c44;
+  --accent-light: rgba(137, 86, 77, 0.12);
+  --accent-contrast: #fff9f5;
+  --success: #4e7059;
+  --error: #a34a43;
+  --warning: #8b6331;
+  --info-accent: #46677d;
+  --focus-ring-accent: rgba(137, 86, 77, 0.55);
+  --focus-ring-halo-accent: rgba(137, 86, 77, 0.22);
   --page: var(--surface-chassis);
-  --border: #d9cfc7;
-  --border-light: #e3dbd3;
-  --card-border: #d9cfc7;
+  --border: #e6dcd7;
+  --border-light: #efe6e1;
+  --card-border: #ebe1dc;
   --card-fill: rgba(255, 255, 255, 0.66);
-  --border-control: #cbbfb6;
-  --checkbox-border: #b2a69c;
-  --selection-bg: rgba(180, 74, 50, 0.16);
-  --seg-track: #e4dbd3;
-  --seg-inactive-text: #6f6157;
-  --seg-hover-text: #2b2118;
-  --seg-active-text-color: #2b2118;
+  --border-control: #d4c7c0;
+  --checkbox-border: #bfb1aa;
+  --selection-bg: rgba(137, 86, 77, 0.15);
+  --seg-track: #f0e8e4;
+  --seg-pill: #ffffff;
+  --seg-inactive-text: #63504a;
+  --seg-hover-text: #2a1d1a;
+  --seg-active-text-color: #2a1d1a;
   --elev-sm: 0 1px 2px hsl(220 15% 8% / 0.06), 0 1px 1px hsl(220 15% 8% / 0.04);
   --elev-md: 0 2px 4px hsl(220 15% 8% / 0.05), 0 8px 24px -8px hsl(220 15% 8% / 0.12);
   --elev-lg: 0 4px 8px hsl(220 15% 8% / 0.04), 0 20px 48px -16px hsl(220 15% 8% / 0.18);
   --elev-xl: 0 8px 16px hsl(220 15% 8% / 0.05), 0 32px 80px -24px hsl(220 15% 8% / 0.24);
-  /* ONE tint for every pane. Tiered densities were what made neighbouring
-     surfaces come out a different shade; the backdrop is blurred, so a single
-     value stays readable everywhere. */
-  --glass-tint: rgba(248, 245, 242, 0.45);
+  /* ONE tint for every pane: warm dusk light lightened towards paper, so
+     glass keeps a faint clay cast instead of collapsing into neutral grey. */
+  --glass-tint: rgba(251, 249, 249, 0.56);
 }
 
-/* ═══ 朱砂 · 深（朱砂调黑：色相干净的深暖阶）═══ */
+/* ═══ 晚霞 · 深（暮色炭黑 / 柔霞红）═══ */
 html[data-skin="zhu"][data-theme="dark"] {
-  --paper-primary: #0e0e0e;
-  --surface-chassis: #191817;
-  --surface-secondary: #201e1d;
-  --surface-input: #201e1d;
-  --surface-tertiary: #282624;
-  --text-primary: #eeeeee;
-  --text-secondary: #b4b4b4;
-  --text-tertiary: #8a8a8a;
-  --text-muted: #6e6e6e;
-  --tool-text: #eeeeee;
-  --accent: #c65a42;
-  --accent-hover: #ad4e38;
-  --accent-light: rgba(198, 90, 66, 0.15);
-  --accent-contrast: #ffffff;
-  --success: #6fbf9a;
-  --error: #e08c82;
-  --warning: #d9b36c;
-  --info-accent: #93a9d6;
-  --focus-ring-accent: rgba(198, 90, 66, 0.58);
-  --focus-ring-halo-accent: rgba(198, 90, 66, 0.23);
+  --surface-chassis: #171514;
+  --surface-secondary: #2b2827;
+  --surface-input: #2b2827;
+  --surface-tertiary: #35312f;
+  --text-primary: #f1ece8;
+  --text-secondary: #bfb5af;
+  --text-tertiary: #998f89;
+  --text-muted: #80766f;
+  --tool-text: #f1ece8;
+  --accent: #cfa295;
+  --accent-from: #d2a99d;
+  --accent-to: #cc9b8c;
+  --accent-hover: #d6b0a5;
+  --accent-light: rgba(207, 162, 149, 0.16);
+  --accent-contrast: #2c1310;
+  --success: #9cab9e;
+  --error: #c69488;
+  --warning: #c4a374;
+  --info-accent: #96a8b8;
+  --focus-ring-accent: rgba(207, 162, 149, 0.55);
+  --focus-ring-halo-accent: rgba(207, 162, 149, 0.24);
   --page: var(--surface-chassis);
-  --border: #3a3836;
-  --border-light: #312f2d;
-  --card-border: #3a3836;
-  --card-fill: rgba(255, 255, 255, 0.035);
-  --border-control: #474543;
-  --checkbox-border: #5e5c5a;
-  --selection-bg: rgba(198, 90, 66, 0.20);
-  --seg-track: #252322;
-  --seg-inactive-text: #b4b4b4;
-  --seg-hover-text: #eeeeee;
-  --seg-active-text-color: #eeeeee;
+  --border: #3d3734;
+  --border-light: #322c29;
+  --card-border: #3d3734;
+  --card-fill: rgba(255, 255, 255, 0.03);
+  --border-control: #4d4541;
+  --checkbox-border: #635a55;
+  --selection-bg: rgba(207, 162, 149, 0.18);
+  --seg-track: #2b2827;
+  --seg-pill: #38322f;
+  --seg-inactive-text: #bfb5af;
+  --seg-hover-text: #f1ece8;
+  --seg-active-text-color: #f1ece8;
   --elev-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
   --elev-md: 0 2px 6px rgba(0, 0, 0, 0.35), 0 10px 28px -10px rgba(0, 0, 0, 0.55);
   --elev-lg: 0 4px 10px rgba(0, 0, 0, 0.35), 0 22px 52px -16px rgba(0, 0, 0, 0.65);
   --elev-xl: 0 10px 24px rgba(0, 0, 0, 0.40), 0 36px 88px -24px rgba(0, 0, 0, 0.75);
-  --glass-tint: rgba(25, 24, 23, 0.52);
+  /* Dark glass carries the warm accent as a faint tint, like light bleeding
+     through frosted glass, so it never settles into a dead grey slab. */
+  --glass-tint: rgba(71, 59, 55, 0.56);
 }

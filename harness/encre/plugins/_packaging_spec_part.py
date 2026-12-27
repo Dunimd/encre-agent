@@ -5,11 +5,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from encre.plugins.manifest import is_valid_plugin_name
+from encre.plugins.types import (
+    PLUGIN_PACKAGE_PREFIXES,
+    ConnectorKind,
+    PluginKind,
+    connector_entry,
+    plugin_package_prefix,
+)
 
 KIND_CONTRIBUTES_KEY: dict[str, str] = {
     "skill": "skills",
     "rule": "rules",
-    "mcp": "mcp_servers",
+    "connector": "connectors",
     "agent": "agents",
 }
 
@@ -17,7 +24,7 @@ KIND_CONTRIBUTES_KEY: dict[str, str] = {
 KIND_PROVIDES_FIELD: dict[str, str] = {
     "skill": "provides_skills",
     "rule": "provides_rules",
-    "mcp": "provides_mcp",
+    "connector": "provides_connectors",
     "agent": "provides_agent",
 }
 
@@ -25,7 +32,7 @@ KIND_PROVIDES_FIELD: dict[str, str] = {
 _KIND_ICONS: dict[str, str] = {
     "skill": "sparkles",
     "rule": "list-checks",
-    "mcp": "plug",
+    "connector": "plug",
     "agent": "bot",
 }
 
@@ -42,7 +49,18 @@ _MAX_ZIP_BYTES = 32 * 1024 * 1024
 _MAX_UNPACKED_BYTES = 128 * 1024 * 1024
 
 
-_EA_PKG_PREFIXES = ("ea-tool-", "ea-skill-", "ea-rule-", "ea-plugin-", "ea-connector-")
+_EA_PKG_PREFIXES = PLUGIN_PACKAGE_PREFIXES
+
+#: Contribution kind -> plugin kind it is packaged as.  A skill becomes a
+#: skill package, connector contributions (every IM/MCP subtype) and
+#: sub-agents become connector packages, and rules become core plugins
+#: applied to the agent base.
+_KIND_TO_PLUGIN_KIND: dict[str, PluginKind] = {
+    "skill": PluginKind.SKILL,
+    "rule": PluginKind.CORE,
+    "connector": PluginKind.CONNECTOR,
+    "agent": PluginKind.CONNECTOR,
+}
 
 
 def _safe_pkg_name(name: str) -> str:
@@ -51,23 +69,36 @@ def _safe_pkg_name(name: str) -> str:
     return (cleaned.strip(".-") or "item")[:64]
 
 
-def package_name(kind: str, name: str) -> str:
+def package_name(kind: str, name: str, *, connector_kind: str = "") -> str:
     """Return the canonical plugin identity for a converted contribution.
 
-    One naming rule for every install surface: ``ea-plugin-<kind>-<safe name>``
-    so the generated package is picked up by the EA scanner and loaded like
-    any other plugin.  The name is lowercased; everything outside ``\\w``,
-    ``.`` and ``-`` collapses to ``-`` (``\\w`` is Unicode-aware, so CJK names
-    survive intact).  The result falls back to ``item`` when nothing usable
-    remains.  Raises ``ValueError`` when *kind* is unknown or the result is
-    not a valid plugin name.
+    One naming rule for every install surface: the package prefix follows
+    the four plugin kinds (``ea-skill-*`` for skills, ``ea-connector-*`` for
+    connectors and sub-agents, ``ea-plugin-*`` for rules/core plugins).
+    Connector packages keep their subtype in the suffix
+    (``ea-connector-mcp-*`` / ``ea-connector-im-*``) so the distinction
+    between MCP and IM connectors stays visible while both remain connector
+    kinds.  The name is lowercased; everything outside ``\\w``, ``.`` and
+    ``-`` collapses to ``-`` (``\\w`` is Unicode-aware, so CJK names survive
+    intact).  The result falls back to ``item`` when nothing usable remains.
+    Raises ``ValueError`` when *kind* is unknown or the result is not a valid
+    plugin name.
     """
     if kind not in KIND_CONTRIBUTES_KEY:
         raise ValueError(f"unsupported package kind '{kind}'")
     safe = _SAFE_RE.sub("-", str(name).strip()).lower().strip(".-")[:64].strip(".-")
     if not safe:
         safe = "item"
-    ident = f"ea-plugin-{kind}-{safe}"
+    prefix = plugin_package_prefix(_KIND_TO_PLUGIN_KIND[kind])
+    if kind == "connector":
+        subtype = str(connector_kind or "").strip().lower()
+        if subtype not in ("im", "mcp"):
+            raise ValueError(f"unsupported connector kind '{connector_kind}'")
+        ident = f"{prefix}{subtype}-{safe}"
+    elif kind in ("agent", "rule"):
+        ident = f"{prefix}{kind}-{safe}"
+    else:
+        ident = f"{prefix}{safe}"
     if not is_valid_plugin_name(ident):
         raise ValueError(f"invalid plugin name '{ident}'")
     return ident
@@ -80,6 +111,9 @@ class PackageSpec:
     kind: str
     name: str
     description: str = ""
+    #: Connector subtype when ``kind == "connector"``: ``"im"`` or ``"mcp"``.
+    #: Every other contribution kind leaves this empty.
+    connector_kind: str = ""
     entries: list[dict[str, Any]] = field(default_factory=list)
     #: Static payload files written inside the package module directory
     #: (relative path -> text).
@@ -100,6 +134,11 @@ class PackageSpec:
     def __post_init__(self) -> None:
         if self.kind not in KIND_CONTRIBUTES_KEY:
             raise ValueError(f"unsupported package kind '{self.kind}'")
+        if self.kind == "connector":
+            if self.connector_kind not in ("im", "mcp"):
+                raise ValueError(
+                    f"connector package requires connector_kind 'im' or 'mcp', got '{self.connector_kind}'"
+                )
         if self.ident and not is_valid_plugin_name(self.ident):
             raise ValueError(f"invalid plugin name '{self.ident}'")
 
@@ -107,7 +146,7 @@ class PackageSpec:
     def plugin_name(self) -> str:
         if self.ident:
             return self.ident
-        return package_name(self.kind, self.name)
+        return package_name(self.kind, self.name, connector_kind=self.connector_kind)
 
 
 def _skill_md(name: str, description: str, body: str) -> tuple[str, str]:
@@ -150,19 +189,65 @@ def skill_spec(name: str, description: str, body: str, *, source: str = "user") 
     )
 
 
-def mcp_spec(name: str, server: dict[str, Any], *, source: str = "user") -> PackageSpec:
-    """Convert an MCP server config (``command``/``args`` or ``url``) into a package spec."""
-    entry = {k: v for k, v in dict(server).items() if k != "name"}
-    if not entry.get("command") and not entry.get("url"):
-        raise ValueError("an MCP server needs 'command' (stdio) or 'url' (HTTP)")
-    if entry.get("command") and entry.get("url"):
-        raise ValueError("specify either 'command' or 'url', not both")
-    entry.setdefault("type", "stdio" if entry.get("command") else "http")
+def connector_spec(
+    kind: ConnectorKind | str,
+    name: str,
+    payload: dict[str, Any] | None = None,
+    *,
+    source: str = "user",
+) -> PackageSpec:
+    """Convert one connector payload into a standard connector package spec.
+
+    Both connector subtypes share this one builder.  ``mcp`` validates the
+    Model Context Protocol server config (``command``/``args`` or ``url``) and
+    keeps its subtype-specific fields in the descriptor; ``im`` takes the
+    platform key as its payload name.  The resulting :class:`PackageSpec` is
+    the unified ``kind="connector"`` kind with ``connector_kind`` carrying the
+    distinction.
+
+    Args:
+        kind: Connector subtype (``ConnectorKind`` or ``"im"``/``"mcp"``).
+        name: Connector identity (server name or platform key).
+        payload: Subtype-specific config; for MCP the server config dict.
+        source: Ownership tag recorded in the generated manifest.
+
+    Returns:
+        A :class:`PackageSpec` for a connector package.
+
+    Raises:
+        ValueError: Missing/invalid name, unsupported kind, or invalid payload.
+    """
+    resolved = kind if isinstance(kind, ConnectorKind) else ConnectorKind(str(kind).strip().lower())
+    clean_name = str(name or "").strip()
+    if not clean_name:
+        raise ValueError(f"a {resolved.value} connector requires a 'name'")
+    raw_payload = dict(payload) if isinstance(payload, dict) else {}
+    if resolved is ConnectorKind.MCP:
+        from encre.search.config import is_internal_mcp_server_name
+
+        if is_internal_mcp_server_name(clean_name):
+            raise ValueError(
+                f"MCP server '{clean_name}' is an internal call of the built-in web search "
+                "and cannot be installed as a plugin"
+            )
+        fields = {k: v for k, v in raw_payload.items() if k not in ("name", "kind")}
+        if not fields.get("command") and not fields.get("url"):
+            raise ValueError("an MCP server needs 'command' (stdio) or 'url' (HTTP)")
+        if fields.get("command") and fields.get("url"):
+            raise ValueError("specify either 'command' or 'url', not both")
+        fields.setdefault("type", "stdio" if fields.get("command") else "http")
+        entry = connector_entry(ConnectorKind.MCP, clean_name, **fields)
+        description = f"MCP connector plugin: {clean_name}"
+    else:
+        fields = {k: v for k, v in raw_payload.items() if k not in ("name", "kind")}
+        entry = connector_entry(ConnectorKind.IM, clean_name, **fields)
+        description = f"IM connector plugin: {clean_name}"
     return PackageSpec(
-        kind="mcp",
-        name=name,
-        description=f"MCP server plugin: {name}",
-        entries=[{"name": name, **entry}],
+        kind="connector",
+        connector_kind=resolved.value,
+        name=clean_name,
+        description=description,
+        entries=[entry],
         source=source,
     )
 

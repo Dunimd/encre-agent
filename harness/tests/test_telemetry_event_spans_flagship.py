@@ -52,6 +52,10 @@ def test_otlp_module_has_no_handwritten_json_or_thread() -> None:
 
 @pytest.fixture
 def otlp_collector():
+    pytest.importorskip(
+        "opentelemetry.proto.collector.logs.v1.logs_service_pb2",
+        reason="OTLP exporter tests require the optional 'otlp' extra",
+    )
     from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
     from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportMetricsServiceRequest
     from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
@@ -235,6 +239,10 @@ def test_setup_tracing_real_sdk_spans_export(otlp_collector) -> None:
 
 @pytest.mark.asyncio
 async def test_real_loop_emits_domain_events_subscriber_builds_otel_span_tree() -> None:
+    pytest.importorskip(
+        "opentelemetry.sdk.trace",
+        reason="OTel span tree test requires the optional 'otlp' extra",
+    )
     from encre import tracing
     from encre.backends.base import BaseBackend
     from encre.config import EncreConfig

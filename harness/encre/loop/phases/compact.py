@@ -39,7 +39,7 @@ import asyncio
 import contextlib
 import copy
 import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import Any
 
 from encre.logging_config import get_logger
@@ -298,8 +298,140 @@ class PhaseCompactMixin:
 
         self._precompute_task.add_done_callback(_report)
 
-    async def force_compact(self) -> dict[str, int] | None:
+    async def _run_in_turn_compaction(
+        self,
+        t: TurnContext,
+        messages: list[dict[str, Any]],
+        *,
+        reason: str,
+        old_tokens: int,
+        preserve_points: list[str] | None = None,
+        rebuild_live: bool = False,
+    ) -> AsyncGenerator:
+        """Single canonical in-turn model-compaction lifecycle.
+
+        Owns epoch bump, notice identity/anchor, ``COMPACTING`` state entry
+        and exit, ``CompactStarting`` -> ``CompactNotification`` /
+        ``CompactFailed`` events, and execution through
+        ``_compact_and_apply_context``.  Shared by the pre-model and post-tool
+        threshold passes so neither duplicates the event/state/apply logic.
+        """
+        self._compact_epoch += 1
+        self._cancel_summary_precompute()
+        notice_id, anchor_id = compact_notice_anchor(messages)
+        upto = max((m.get("seq_in_branch", -1) for m in messages), default=-1)
+        phase = "post_tool_compact" if rebuild_live else "pre_model_compact"
+        self._transition_loop(
+            LoopRunState.COMPACTING,
+            {"phase": phase, "turn": self.session.turn_count},
+        )
+        try:
+            yield CompactStarting(notice_id=notice_id, anchor_id=anchor_id)
+            compacted = await self._compact_and_apply_context(
+                messages,
+                turn_ctx=t,
+                system_prompt=t.system_prompt or "",
+                enable_caching=self.config.enable_prompt_caching,
+                session_id=self.session.id or "",
+                upto=upto,
+                notice_id=notice_id,
+                anchor_id=anchor_id,
+                old_tokens=old_tokens,
+                reason=reason,
+                rebuild_live=rebuild_live,
+                preserve_points=preserve_points or None,
+            )
+            if compacted is not None:
+                yield CompactNotification(
+                    old_count=len(messages),
+                    new_count=len(compacted),
+                    old_tokens=old_tokens,
+                    new_tokens=count_message_tokens(compacted),
+                    notice_id=notice_id,
+                    anchor_id=anchor_id,
+                )
+            else:
+                yield CompactFailed(reason="no compaction applied", notice_id=notice_id)
+        except Exception as exc:
+            logger.warning("[compact] %s failed turn=%d: %s", reason, self.session.turn_count, exc)
+            yield CompactFailed(reason=str(exc), notice_id=notice_id)
+        finally:
+            self._transition_loop(
+                LoopRunState.RUNNING,
+                {"phase": phase, "turn": self.session.turn_count},
+            )
+
+    async def _compact_and_apply_context(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        turn_ctx: Any = None,
+        system_prompt: str = "",
+        enable_caching: bool = True,
+        session_id: str = "",
+        upto: int = -1,
+        notice_id: str = "",
+        anchor_id: str = "",
+        old_tokens: int = 0,
+        reason: str = "manual",
+        rebuild_live: bool = False,
+        force: bool = False,
+        preserve_points: list[str] | None = None,
+    ) -> list[dict[str, Any]] | None:
+        """Single canonical model-driven compaction executor.
+
+        Used by manual ``/compact``, the pre-model threshold pass and the
+        post-tool threshold pass: deep-copies the context (persisted branch
+        history never mutates), optionally appends preserve directives, calls
+        the shared ``CompactEngine`` and applies the result through the one
+        ``_apply_compaction_result`` path.  Deterministic T-minus reduction
+        (tool-result budget / collapse / microcompact) stays in
+        ``CompactionPipeline`` and only runs below the model-compaction
+        threshold.
+        """
+        compact_input = copy.deepcopy(messages)
+        if preserve_points:
+            compact_input = [*compact_input, {
+                "role": "user",
+                "content": (
+                    "[compact-directive] The following points MUST be "
+                    "preserved verbatim in the compacted summary:\n- "
+                    + "\n- ".join(preserve_points)
+                ),
+            }]
+        compacted = await self.compact_engine.compact(
+            compact_input,
+            backend=self.backend,
+            turn_count=self.session.turn_count,
+            system_prompt=system_prompt,
+            enable_caching=enable_caching,
+            session_id=session_id,
+            force=force,
+        )
+        if compacted is not None:
+            self._apply_compaction_result(
+                turn_ctx, messages, compacted,
+                upto=upto,
+                notice_id=notice_id,
+                anchor_id=anchor_id,
+                old_tokens=old_tokens,
+                rebuild_live=rebuild_live,
+                reason=reason,
+            )
+        return compacted
+
+    async def force_compact(
+        self,
+        *,
+        force: bool = False,
+        on_start: Callable[[str, str], Awaitable[None]] | None = None,
+    ) -> dict[str, int] | None:
         """Compact the session context outside of a turn (gateway ``/compact``).
+
+        Enters the real ``COMPACTING`` loop state first, then awaits
+        ``on_start(notice_id, anchor_id)`` so transports notify the frontend
+        only after the backend actually entered compaction.  The previous
+        loop state is restored on success, failure and cancellation.
 
         Runs the same engine as the automatic pre-model phase against the
         current context view.  Returns before/after token and message counts,
@@ -307,6 +439,8 @@ class PhaseCompactMixin:
         the session is idle -- this touches the same view state the in-turn
         phase owns.
         """
+        from encre.loop.state import LoopState
+
         context_msgs = self.session.get_context_messages()
         if not context_msgs:
             return None
@@ -314,31 +448,49 @@ class PhaseCompactMixin:
         snap_max_seq = max(
             (m.get("seq_in_branch", -1) for m in context_msgs), default=-1,
         )
-        compacted = await self.compact_engine.compact(
-            copy.deepcopy(context_msgs), backend=self.backend,
-            turn_count=self.session.turn_count,
-            system_prompt="",
-            enable_caching=self.config.enable_prompt_caching,
-            session_id=self.session.id or "",
-        )
-        if compacted is None:
-            return None
-        old_tokens = count_message_tokens(context_msgs)
         notice_id, anchor_id = compact_notice_anchor(context_msgs)
-        self._apply_compaction_result(
-            None, context_msgs, compacted,
-            upto=snap_max_seq,
-            notice_id=notice_id,
-            anchor_id=anchor_id,
-            old_tokens=old_tokens,
-            reason="manual",
-        )
-        return {
-            "old_tokens": old_tokens,
-            "new_tokens": count_message_tokens(compacted),
-            "old_count": len(context_msgs),
-            "new_count": len(compacted),
-        }
+        old_tokens = count_message_tokens(context_msgs)
+        state_mgr = getattr(self, "_state_mgr", None)
+        machine = getattr(state_mgr, "loop_state", None)
+        prev_state = getattr(machine, "state", None)
+        entered_compacting = False
+        if prev_state is LoopState.IDLE:
+            # IDLE -> RUNNING -> COMPACTING is the only legal path into the
+            # compacting state; a manual compaction is a short pseudo-run.
+            self._transition_loop(LoopState.RUNNING, {"phase": "manual_compact"})
+            self._transition_loop(LoopState.COMPACTING, {"phase": "manual_compact"})
+            entered_compacting = True
+        elif prev_state in (LoopState.RUNNING, LoopState.COMPACTING):
+            self._transition_loop(LoopState.COMPACTING, {"phase": "manual_compact"})
+            entered_compacting = True
+        result: dict[str, int] | None = None
+        try:
+            if on_start is not None:
+                await on_start(notice_id, anchor_id)
+            compacted = await self._compact_and_apply_context(
+                context_msgs,
+                turn_ctx=None,
+                system_prompt="",
+                enable_caching=self.config.enable_prompt_caching,
+                session_id=self.session.id or "",
+                upto=snap_max_seq,
+                notice_id=notice_id,
+                anchor_id=anchor_id,
+                old_tokens=old_tokens,
+                reason="manual",
+                force=force,
+            )
+            result = None if compacted is None else {
+                "old_tokens": old_tokens,
+                "new_tokens": count_message_tokens(compacted),
+                "old_count": len(context_msgs),
+                "new_count": len(compacted),
+            }
+        finally:
+            if entered_compacting and prev_state is not None:
+                restore = LoopState.IDLE if prev_state is LoopState.IDLE else LoopState.RUNNING
+                self._transition_loop(restore, {"phase": "manual_compact", "done": True})
+        return result
 
     async def _phase_pre_model_compact(
         self, t: TurnContext,
@@ -517,41 +669,12 @@ class PhaseCompactMixin:
                 pipeline_report.needs_compact = False
 
             if pipeline_report.needs_compact:
-                self._compact_epoch += 1
-                # The authoritative pass generates its own summary; a
-                # speculative precompute would just duplicate backend load.
-                self._cancel_summary_precompute()
                 logger.info(
                     "[compact] starting turn=%d tokens=%dk window=%dk",
                     self.session.turn_count, est_tokens // 1000, window // 1000,
                 )
-                # Enter the compacting runtime state for the duration of the
-                # synchronous autocompact; back to running once it settles.
-                self._transition_loop(
-                    LoopRunState.COMPACTING,
-                    {"phase": "pre_model_compact", "turn": self.session.turn_count},
-                )
-
-                # Notice identity + anchor: shared by the live
-                # CompactStarting indicator and the persisted session
-                # notice recorded on success, so the frontend flips the
-                # SAME timeline line from "compressing" to "compacted".
-                _notice_id, _anchor_id = compact_notice_anchor(context_msgs)
-                # Record the highest seq_in_branch at snapshot time
-                # so we can detect messages added while compact ran.
-                snap_max_seq = max(
-                    (m.get("seq_in_branch", -1) for m in context_msgs),
-                    default=-1,
-                )
-                # Signal frontend that compression is starting
-                yield CompactStarting(notice_id=_notice_id, anchor_id=_anchor_id)
-                # Complementary compression engineering: the pre_compact
-                # hook lets plugins contribute ``preserve_points`` inside
-                # ``modified_input`` -- must-keep facts the built-in engine
-                # MUST digest into its summary.  The points JOIN the built-in
-                # pipeline as a directive message; the built-in engine still
-                # owns the strategy.  Neither side replaces the other, and a
-                # plugin that blocks the compaction still wins outright.
+                # Pre-compact hook runs before entering COMPACTING: a veto
+                # must never leave the loop stuck in the compacting state.
                 _pre_compact = await self.hook_system.emit_pre_compact(
                     len(context_msgs), est_tokens,
                 )
@@ -569,13 +692,6 @@ class PhaseCompactMixin:
                         _cand = _mi.get("preserve_points")
                         if isinstance(_cand, list):
                             _preserve_points = [str(p).strip() for p in _cand if str(p).strip()]
-                # Core-owned evidence preservation: when the profile demands
-                # it, the loop contributes its own preserve points BEFORE the
-                # plugin ones -- verification evidence, the active plan state
-                # and the budget state are facts the post-compaction verify
-                # gates still need, and no plugin should be required to
-                # report them.  Plugin points are appended (increment), never
-                # replaced.
                 if getattr(self._profile, "preserve_verify_evidence", False):
                     _core_points: list[str] = []
                     with contextlib.suppress(Exception):
@@ -593,59 +709,22 @@ class PhaseCompactMixin:
                             f"Token budget state: {_bs.used_tokens}/{_bs.max_tokens} used."
                         )
                     _preserve_points = [*_core_points, *_preserve_points]
-                if _preserve_points:
-                    context_msgs = [*context_msgs, {
-                        "role": "user",
-                        "content": (
-                            "[compact-directive] The following points MUST be "
-                            "preserved verbatim in the compacted summary:\n- "
-                            + "\n- ".join(_preserve_points)
-                        ),
-                    }]
-                # Deep-copy the input: the compact engine may rewrite message
-                # dicts while building the summary -- the persisted history
-                # must stay untouched.
-                compacted = await self.compact_engine.compact(
-                    copy.deepcopy(context_msgs), backend=self.backend,
-                    turn_count=self.session.turn_count,
-                    system_prompt=t.system_prompt or "",
-                    enable_caching=self.config.enable_prompt_caching,
-                    session_id=self.session.id or "",
-                )
-                if compacted is not None:
-                    new_tokens = count_message_tokens(compacted)
-                    self._apply_compaction_result(
-                        t, context_msgs, compacted,
-                        upto=snap_max_seq,
-                        notice_id=_notice_id,
-                        anchor_id=_anchor_id,
-                        old_tokens=est_tokens,
-                        reason="pre_model",
-                    )
-                    yield CompactNotification(
-                        old_count=len(context_msgs),
-                        new_count=len(compacted),
-                        old_tokens=est_tokens,
-                        new_tokens=new_tokens,
-                        notice_id=_notice_id,
-                        anchor_id=_anchor_id,
-                    )
-                    context_msgs = self.session.get_context_messages()
-                    est_tokens = new_tokens
-                    logger.info(
-                        "[compact] done turn=%d msgs %d->%d tokens %dk->%dk",
-                        self.session.turn_count, len(context_msgs),
-                        len(compacted), est_tokens // 1000, new_tokens // 1000,
-                    )
-                else:
-                    logger.info("[compact] returned None -- no compaction applied")
-                    # Dismiss the "compressing" indicator: nothing changed.
-                    yield CompactFailed(reason="no compaction applied", notice_id=_notice_id)
-                # Compaction settled (success or no-op): resume running.
-                self._transition_loop(
-                    LoopRunState.RUNNING,
-                    {"phase": "pre_model_compact", "turn": self.session.turn_count},
-                )
+                async for _compact_event in self._run_in_turn_compaction(
+                    t, context_msgs,
+                    reason="pre_model",
+                    old_tokens=est_tokens,
+                    preserve_points=_preserve_points or None,
+                ):
+                    yield _compact_event
+                    if isinstance(_compact_event, CompactNotification):
+                        context_msgs = self.session.get_context_messages()
+                        est_tokens = _compact_event.new_tokens
+                        logger.info(
+                            "[compact] done turn=%d msgs %d->%d tokens %dk->%dk",
+                            self.session.turn_count, len(context_msgs),
+                            _compact_event.new_count, est_tokens // 1000,
+                            _compact_event.new_tokens // 1000,
+                        )
             else:
                 # Below the trigger: pre-generate the summary in the
                 # background so the eventual compaction only validates and
@@ -713,75 +792,21 @@ class PhaseCompactMixin:
                 "[run] post-tool compression triggered turn=%d msgs=%d",
                 self.session.turn_count, len(_post_tool_msgs),
             )
-            try:
-                # Authoritative synchronous pass: bump the epoch so any
-                # in-flight background compaction discards its result.
-                self._compact_epoch += 1
-                self._cancel_summary_precompute()
-                _pre_tokens = count_message_tokens(_post_tool_msgs)
-                # Notice identity + anchor shared by the live indicator and
-                # the persisted notice (same line, two states).
-                _notice_id, _anchor_id = compact_notice_anchor(_post_tool_msgs)
-                # Enter compacting for the duration of the post-tool
-                # compression; back to running once it settles.
-                self._transition_loop(
-                    LoopRunState.COMPACTING,
-                    {"phase": "post_tool_compact", "turn": self.session.turn_count},
-                )
-                # Signal the frontend before compressing.
-                yield CompactStarting(notice_id=_notice_id, anchor_id=_anchor_id)
-                _post_compacted = await self.compact_engine.compact(
-                    copy.deepcopy(_post_tool_msgs), backend=self.backend,
-                    turn_count=self.session.turn_count,
-                    system_prompt=t.system_prompt or "",
-                    enable_caching=self.config.enable_prompt_caching,
-                    session_id=self.session.id or "",
-                )
-                if _post_compacted is not None:
-                    _upto = max(
-                        (m.get("seq_in_branch", -1) for m in _post_tool_msgs),
-                        default=-1,
-                    )
-                    self._apply_compaction_result(
-                        t, _post_tool_msgs, _post_compacted,
-                        upto=_upto,
-                        notice_id=_notice_id,
-                        anchor_id=_anchor_id,
-                        old_tokens=_pre_tokens,
-                        rebuild_live=True,
-                        reason="post_tool",
-                    )
-                    yield CompactNotification(
-                        old_count=len(_post_tool_msgs),
-                        new_count=len(_post_compacted),
-                        old_tokens=_pre_tokens,
-                        new_tokens=count_message_tokens(_post_compacted),
-                        notice_id=_notice_id,
-                        anchor_id=_anchor_id,
-                    )
+            _pre_tokens = count_message_tokens(_post_tool_msgs)
+            async for _compact_event in self._run_in_turn_compaction(
+                t, _post_tool_msgs,
+                reason="post_tool",
+                old_tokens=_pre_tokens,
+                rebuild_live=True,
+            ):
+                yield _compact_event
+                if isinstance(_compact_event, CompactNotification):
                     logger.info(
                         "[run] post-tool compact succeeded turn=%d",
                         self.session.turn_count,
                     )
-                    # Refresh memory so next turn sees any new memories written this turn
                     if self.memory_system is not None:
                         try:
                             self.memory_system.refresh()
                         except Exception:
                             logger.warning("[run] post-tool memory refresh failed", exc_info=True)
-                else:
-                    # Compaction was a no-op: dismiss the indicator.
-                    yield CompactFailed(reason="no compaction applied", notice_id=_notice_id)
-                # Compaction settled (success or no-op): resume running.
-                self._transition_loop(
-                    LoopRunState.RUNNING,
-                    {"phase": "post_tool_compact", "turn": self.session.turn_count},
-                )
-            except Exception as _ptc_err:
-                logger.warning("[run] post-tool compact failed: %s", _ptc_err)
-                # Never leave the runtime state stuck in compacting.
-                self._transition_loop(
-                    LoopRunState.RUNNING,
-                    {"phase": "post_tool_compact", "recovered": True},
-                )
-                yield CompactFailed(reason=str(_ptc_err), notice_id=_notice_id)

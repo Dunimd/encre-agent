@@ -331,7 +331,7 @@ class FirmianaHandlers:
                 ws,
                 "message_feedback",
                 ok=False,
-                result=None,
+                result={"message_id": message_id, "rating": rating},
                 error=str(exc),
             )
             return

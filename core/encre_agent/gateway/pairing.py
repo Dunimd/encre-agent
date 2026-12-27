@@ -186,12 +186,8 @@ class PairingStore:
                 return
             try:
                 data = read_json(self._path, default={})
-                self._codes = {
-                    str(k): PairingCode(**v) for k, v in (data.get("codes") or {}).items()
-                }
-                self._paired = {
-                    str(k): PairedUser(**v) for k, v in (data.get("paired") or {}).items()
-                }
+                self._codes = {str(k): PairingCode(**v) for k, v in (data.get("codes") or {}).items()}
+                self._paired = {str(k): PairedUser(**v) for k, v in (data.get("paired") or {}).items()}
             except Exception as e:
                 logger.warning("[pairing] failed to load %s: %s", self._path, e)
                 self._codes = {}

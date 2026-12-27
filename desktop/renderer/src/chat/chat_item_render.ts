@@ -38,17 +38,18 @@ import { getState } from "../core/state.js";
 import { reportUiFault } from "../core/ui_boundary.js";
 import { renderPluginSlot, PLUGIN_SLOTS } from "../plugin_sdk/slots.js";
 import { t } from "../features/i18n.js";
-import { findSlashCommand } from "../ui/slash-commands.js";
+import { findSlashCommand, commandChipLabel } from "../ui/slash-commands.js";
+import { findSessionMode, modeChipLabel } from "../ui/session-modes.js";
 import { iconButton } from "../ui/icon-button.js";
 import { lucideIcon, subagentGlyph, spinnerHtml } from "../ui/primitives.js";
 import { chipBodyHtml } from "../ui/chip.js";
 import { renderMarkdown, escapeHtml } from "./chat_markdown.js";
-import { ATTACH_PLACEHOLDER_RE, decodeAttachName } from "../features/files.js";
-import { getToolSummary, getToolInlineSummary, getToolBodyText, getAgentName, formatAgentLabel } from "./chat_tool_display.js";
+import { decodeAttachName } from "../features/files.js";
+import { getToolSummary, getToolInlineSummary, getToolBodyText, getAgentName, formatAgentLabel, compactText, isOrchestrationToolCall } from "./chat_tool_display.js";
 import { iconFor, labelFor, metaFor, isPluginTool, toolSource, toolIconHtml } from "./tool_meta.js";
 import { isFirmianaMode } from "./firmiana_profile.js";
 import { renderPluginError } from "./plugin_error_card.js";
-import { _fmtTokens, fmtSize } from "./timeline.js";
+import { _fmtTokens, fmtSize, subAgentTaskDividers } from "./timeline.js";
 
 export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     // Isolation boundary: a broken renderer (a plugin-supplied card, malformed
@@ -72,7 +73,6 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
         case "system_message": return this.renderSystemMessage(item);
         case "spec_card": return this.renderSpecCard(item);
         case "review_card": return this.renderReviewCard(item);
-        case "workflow": return this.renderWorkflowCard(item);
       }
       return "";
     } catch (e) {
@@ -91,16 +91,18 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     // above every turn.
     if (isFirmianaMode()) return "";
     const agentName = t("chat.encreAgent");
+    const short = item.time;
+    const full = (item as { timeFull?: string }).timeFull || short;
     return `<div class="ai-header">
       <span class="ai-name">${agentName}</span>
-      <span class="ai-time">${item.time}</span>
+      <span class="ai-time" data-short="${escapeHtml(short)}" data-full="${escapeHtml(full)}" aria-expanded="false">${escapeHtml(short)}</span>
     </div>`;
   }
 
   export function renderModeCardImpl(this: Chat, icon: string, label: string, summary?: string): string {
     const iconHtml = icon.startsWith("data:")
-      ? `<img src="${icon}" class="mode-card-icon" style="width:16px;height:16px">`
-      : `${lucideIcon(icon, "lucide mode-card-icon")}`;
+      ? `<img src="${icon}" class="chip-icon mode-card-icon">`
+      : `${lucideIcon(icon, "lucide chip-icon mode-card-icon")}`;
     return `<span class="mode-chip mode-card">${iconHtml}<span class="mode-card-label">${escapeHtml(label)}</span>${summary ? `<span class="mode-card-summary">· ${escapeHtml(summary)}</span>` : ""}</span>`;
   }
 
@@ -140,17 +142,14 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
   export function renderUserItemImpl(this: Chat, item: TimelineItem): string {
     const isSubAgent = !!getState().subAgentView || this._subAgentRender;
     const cmdMatch = item.content.match(/^\/(\w[\w-]*)(?:\s+(.*))?$/s);
-    const cmdTagMatch = !cmdMatch ? item.content.match(/^<command>(\w[\w-]*)<\/command>$/s) : null;
-    const effectiveCmdMatch = cmdMatch || cmdTagMatch;
     const isTerminal = item.mode?.startsWith("terminal:");
-    const modeBadge = item.mode && !isTerminal ? (() => { const c = findSlashCommand(item.mode); const icon = c ? (c.icon || "") : (item.mode === "spec" ? "mode-plan" : "mode-goal"); return `<span class="mode-chip" data-mode="${item.mode}">${chipBodyHtml(icon, c ? c.title : item.mode)}</span>`; })() : "";
-    // Inline attachment placeholders: chips added mid-sentence serialize to
-    // `<attach n="name" />` at their exact position, so the bubble renders
-    // each chip back where the user placed it.  Refs not covered by any
-    // placeholder (messages restored before inline refs, attachment-only
-    // submits whose count form was stripped server-side) fall back to the
-    // head-of-bubble card row.
-    const hasInlineAtt = !isSubAgent && item.content.includes("<attach ");
+    const modeBadge = item.mode && !isTerminal ? (() => { const c = findSessionMode(item.mode); const icon = c ? (c.icon || "") : (item.mode === "spec" ? "mode-plan" : "mode-goal"); return `<span class="mode-chip" data-mode="${item.mode}">${chipBodyHtml(icon, modeChipLabel(item.mode))}</span>`; })() : "";
+    // Inline chips: attachments serialize as `<attach n="…" />` and command /
+    // resource chips as `<command>id</command>` at their exact DOM position.
+    // Both render back in place in the sent bubble; legacy messages keep the
+    // head-card fallback for attachment refs without inline placeholders.
+    const inlineChipRe = /<attach\s+n="([^"]*)"(?:\s+c="\d+")?\s*\/>|<command>([^<]+)<\/command>/g;
+    const hasInlineAtt = !isSubAgent && (item.content.includes("<attach ") || item.content.includes("<command>"));
     let inlineBody = "";
     let headCards = "";
     if (hasInlineAtt) {
@@ -162,20 +161,31 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
           : f.mime_type === "text/x-directory" ? "folder" : "";
         return this.renderModeCard(f.icon, f.name, summary);
       };
+      const commandChipFor = (id: string): string => {
+        const cmd = (window as any).__app?.resolveCommandChipMeta?.(id) || findSlashCommand(id);
+        const label = cmd ? commandChipLabel(cmd) : id;
+        const icon = cmd ? cmd.icon : "wand-2";
+        // Same `.command-chip` skin as the composer so sent chips look identical.
+        return `<span class="command-chip" data-command="${escapeHtml(id)}">${chipBodyHtml(icon, escapeHtml(label))}</span>`;
+      };
       let last = 0;
       let m: RegExpExecArray | null;
-      ATTACH_PLACEHOLDER_RE.lastIndex = 0;
-      while ((m = ATTACH_PLACEHOLDER_RE.exec(item.content)) !== null) {
+      inlineChipRe.lastIndex = 0;
+      while ((m = inlineChipRe.exec(item.content)) !== null) {
         inlineBody += escapeHtml(item.content.slice(last, m.index));
-        const name = decodeAttachName(m[1]);
-        const idx = refs.findIndex((r, i) => !consumed.has(i) && r.name === name);
-        if (idx >= 0) {
-          consumed.add(idx);
-          inlineBody += chipFor(refs[idx]);
+        if (m[2]) {
+          inlineBody += commandChipFor(m[2]);
         } else {
-          // Ref unavailable (history restored without fileRefs): render a
-          // minimal chip from the placeholder itself so nothing vanishes.
-          inlineBody += this.renderModeCard("paperclip", name, "");
+          const name = decodeAttachName(m[1]);
+          const idx = refs.findIndex((r, i) => !consumed.has(i) && r.name === name);
+          if (idx >= 0) {
+            consumed.add(idx);
+            inlineBody += chipFor(refs[idx]);
+          } else {
+            // Ref unavailable (history restored without fileRefs): render a
+            // minimal chip from the placeholder itself so nothing vanishes.
+            inlineBody += this.renderModeCard("paperclip", name, "");
+          }
         }
         last = m.index + m[0].length;
       }
@@ -190,15 +200,15 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
       }).join("") || "";
     }
     const termCard = isTerminal ? this.renderModeCard("terminal", item.mode!.split(":")[1] || "Terminal", `${item.content.split("\n").length} lines`) : "";
-    if (effectiveCmdMatch) {
-      const cmdName = effectiveCmdMatch[1];
-      const rest = cmdTagMatch ? "" : (effectiveCmdMatch[2] || "");
+    if (cmdMatch) {
+      const cmdName = cmdMatch[1];
+      const rest = cmdMatch[2] || "";
       const displayContent = rest ? escapeHtml(rest) : "";
       const cmd = findSlashCommand(cmdName);
-      const cmdBadge = cmd
-        ? `<span class="mode-chip" data-mode="${cmdName}">${chipBodyHtml(cmd.icon, cmd.title)}</span>`
-        : `<span class="mode-chip" data-mode="${cmdName}">${chipBodyHtml("wand-2", escapeHtml(cmdName))}</span>`;
-      const bubble = `<div class="user-bubble">${cmdBadge}${modeBadge}${displayContent}</div>`;
+      const cmdLabel = cmd ? commandChipLabel(cmd) : cmdName;
+      const cmdBadge = `<span class="command-chip" data-command="${escapeHtml(cmdName)}">${chipBodyHtml(cmd ? cmd.icon : "wand-2", escapeHtml(cmdLabel))}</span>`;
+      // Mode badge is always first; the slash-command chip follows it.
+      const bubble = `<div class="user-bubble">${modeBadge}${cmdBadge}${displayContent}</div>`;
       return `${timeSepHtml(item.timeLabel, (item as { timeFull?: string }).timeFull)}<div class="user-item" data-user-idx="${item.index}">
         ${isFirmianaMode() ? `<div class="firmiana-msg-row">${this.firmianaReplyAction()}${bubble}</div>` : `${bubble}<div class="user-actions">
           <button class="btn-icon btn-icon--msg msg-copy-btn" data-tooltip="${t("chat.copy")}">
@@ -288,6 +298,7 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
             }
             return this.renderQuestionCard(tc, item.id);
           case "info": return this.renderInfoCard(tc, item.id);
+          case "peer": return this.renderPeerCard(tc, item.id);
           // delete_file keeps the compact file-card.
           case "file": return this.renderFileCard(tc);
           // skill / mcp / read / web_fetch / git / notebook / apply_patch / ...
@@ -386,6 +397,51 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     </div>`;
   }
 
+  function peerField(value: unknown): string {
+    if (Array.isArray(value)) return value.map((v) => String(v)).join(", ");
+    return typeof value === "string" ? value.trim() : "";
+  }
+
+  /**
+   * Sub-agent peer communication card: the same compact strip family as every
+   * other tool, but the summary names the recipient/group and the expanded
+   * body is the sent message plus its delivery receipt. Keeps the transcript
+   * quiet — no extra boxes, badges or nested cards.
+   */
+  export function renderPeerCardImpl(this: Chat, tc: ToolCallState, itemId: string): string {
+    void itemId;
+    const id = `tc-${tc.id}`;
+    const expanded = this.expandedItems.has(id);
+    const iconGlyph = toolIconHtml(tc.name, "semantic");
+    const iconHtml = `<span class="icon-wrap">${iconGlyph}${lucideIcon("chevron-down", "arrow")}</span>`;
+    const params = tc.params || {};
+    const target = peerField(params.to)
+      || peerField(params.group)
+      || peerField(params.name)
+      || peerField(params.target)
+      || (peerField(params.agent_a) && peerField(params.agent_b)
+        ? `${peerField(params.agent_a)} → ${peerField(params.agent_b)}`
+        : peerField(params.agent_a));
+    const members = peerField(params.members);
+    const kind = peerField(params.kind);
+    const content = peerField(params.content) || peerField(params.message);
+    const parts = [target, kind, members].filter(Boolean);
+    const summary = parts.length ? parts.join(" · ") : compactText(content, 72);
+    const bodyParts: string[] = [];
+    if (content) bodyParts.push(`<div class="peer-card-content">${escapeHtml(content)}</div>`);
+    if (tc.result) bodyParts.push(`<div class="peer-card-result">${escapeHtml(tc.result)}</div>`);
+    const hasBody = bodyParts.length > 0;
+    const bodyHtml = hasBody ? `<div class="strip-body tail-follow">${bodyParts.join("")}</div>` : "";
+    return `<div class="strip-item${expanded ? " expanded" : ""}" data-id="${id}" data-tool-state="${tc.status}">
+      <div class="strip">
+        ${iconHtml}
+        <span class="strip-name">${escapeHtml(labelFor(tc.name))}</span>
+        <span class="strip-summary">${summary ? escapeHtml(summary) : ""}</span>
+      </div>
+      <div class="strip-body-slot" data-has-body="${hasBody ? "1" : "0"}" data-result-len="${hasBody ? String((tc.result || content).length) : ""}">${bodyHtml}</div>
+    </div>`;
+  }
+
   export function renderFileCardImpl(this: Chat, tc: ToolCallState): string {
     // Invoked only for delete_file (see renderToolCall routing). Kept as a
     // compact one-line card; no diff badge (delete has no diff) and no
@@ -470,15 +526,13 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
   }
 
   export function renderAgentImpl(this: Chat, tc: ToolCallState, itemId: string): string {
+    // Tool cards are keyed by `tc-<tc.id>` everywhere (data-id, expandedItems,
+    // patchToolItem); `itemId` is kept in the signature for the shared router.
+    const id = `tc-${tc.id}`;
+    void itemId;
     const rawAgentName = getAgentName(tc);
     const agentName = formatAgentLabel(rawAgentName);
     const isSpecAgent = tc.params.mode === "spec";
-    const id = `tc-${tc.id}`;
-
-    // Icon slot. Spec agents keep the lucide `scroll-text` glyph; every other
-    // sub-agent gets the broken-square glyph (top-right and bottom-left corners
-    // open). The tool's own glyph stays visible while it runs; no session
-    // status dot takes its place.
     const iconHtml = isSpecAgent
       ? `<span class="icon-wrap">${lucideIcon("scroll-text", "semantic")}${lucideIcon("chevron-right", "arrow")}</span>`
       : `<span class="icon-wrap">${subagentGlyph()}${lucideIcon("chevron-right", "arrow")}</span>`;
@@ -487,7 +541,7 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     // repeated on every sub-agent card, where a "list" icon reads as a
     // per-agent action and invites clicks that only open a session-wide panel.
     const tasks = this._agentTaskDividers(tc);
-    if (tasks.length > 1) {
+    if (tasks.length > 1 && !isOrchestrationToolCall(tc)) {
       return tasks.map((task, idx) => {
         const taskName = task.name || `${agentName} ${idx + 1}`;
 return `<div class="strip-item agent-strip" id="${id}" data-id="${id}" data-task-index="${task.index}" data-tool-state="${tc.status}">
@@ -499,8 +553,11 @@ return `<div class="strip-item agent-strip" id="${id}" data-id="${id}" data-task
       }).join("");
     }
 
+    // Workflow / team calls stay ordinary small agent strips in the transcript;
+    // clicking one opens its run detail in the right-hand sidebar.
+    const openFn = isOrchestrationToolCall(tc) ? "__openOrchestrationSidebar" : "__openSubAgentView";
     return `<div class="strip-item agent-strip" id="${id}" data-id="${id}" data-tool-state="${tc.status}">
-      <div class="strip" onclick="window.__openSubAgentView('${tc.id}')">
+      <div class="strip" onclick="window.${openFn}('${tc.id}')">
         ${iconHtml}
         <span class="strip-name">${escapeHtml(agentName)}</span>
       </div>
@@ -614,19 +671,7 @@ return `<div class="strip-item agent-strip" id="${id}" data-id="${id}" data-task
   export function _agentTaskDividersImpl(this: Chat, tc: ToolCallState): Array<{ index: number; name: string; status?: string }> {
     const msgs = tc.subAgentMessages;
     if (!msgs || msgs.length === 0) return [];
-    const dividers = new Map<number, { index: number; name: string; status?: string }>();
-    let fallbackIndex = 0;
-    for (const message of msgs) {
-      if (message.mode !== "task_divider") continue;
-      const index = Number.isInteger(message.taskIndex) ? message.taskIndex! : fallbackIndex;
-      fallbackIndex = Math.max(fallbackIndex, index + 1);
-      dividers.set(index, {
-        index,
-        name: message.taskName || "",
-        status: message.taskStatus,
-      });
-    }
-    return [...dividers.values()].sort((a, b) => a.index - b.index);
+    return subAgentTaskDividers(msgs);
   }
 
   /**
@@ -711,11 +756,11 @@ return `<div class="strip-item agent-strip" id="${id}" data-id="${id}" data-task
 
   export function renderCompactStartingCardImpl(this: Chat, item: TimelineItem): string {
     // Live "compressing" state of the notice line: same frame as the
-    // completed notice, plus the unified loading ring before the caption.
-    // It flips in place (same anchor) when the compaction finishes.
+    // completed notice, caption only (no loading spinner).  It flips in
+    // place (same anchor) when the compaction finishes.
     return `<div class="timeline-notice timeline-notice--compacting" data-id="${item.id}">
       <span class="timeline-notice-line"></span>
-      <span class="timeline-notice-text">${spinnerHtml()}<span>${t("chat.compressingContext")}</span></span>
+      <span class="timeline-notice-text">${t("chat.compressingContext")}</span>
       <span class="timeline-notice-line"></span>
     </div>`;
   }
@@ -820,15 +865,8 @@ return `<div class="strip-item agent-strip" id="${id}" data-id="${id}" data-task
   }
 
   export function renderCompactNoticeImpl(this: Chat, item: TimelineItem): string {
-    // Completed compaction record: plain text (no loading ring), with the
-    // before/after token + message counts in the info tooltip.
-    const tip = t("chat.compactStats", {
-      old: _fmtTokens(item.oldTokens),
-      fresh: _fmtTokens(item.newTokens),
-      oldCount: String(item.oldCount),
-      newCount: String(item.newCount),
-    });
-    return noticeFrame(t("chat.contextCompacted"), escapeHtml(tip));
+    // Completed compaction record: plain caption only — no info icon/tooltip.
+    return noticeFrame(t("chat.contextCompacted"), "");
   }
 
   export function renderModelSwitchNoticeImpl(this: Chat, item: TimelineItem): string {

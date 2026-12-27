@@ -117,14 +117,13 @@ def load_module_explicit(pkg_dir: Path, module_name: str, *, fresh: bool = True)
                     mod_file = _module_location(sys.modules.get(cached))
                     if not same_location or cached == top or _is_within_dir(mod_file, base_dir):
                         sys.modules.pop(cached, None)
-            spec = importlib.machinery.ModuleSpec(
+            spec = importlib.util.spec_from_file_location(
                 top,
-                loader=None,
-                origin=str(entry_path),
-                is_package=search_locs is not None,
+                str(entry_path),
+                submodule_search_locations=list(search_locs) if search_locs is not None else None,
             )
-            if search_locs is not None:
-                spec.submodule_search_locations = list(search_locs)
+            if spec is None or spec.loader is None:
+                raise ImportError(f"cannot build import spec for {entry_path}")
             module = importlib.util.module_from_spec(spec)
             module.__file__ = str(entry_path)
             prev = sys.modules.get(top)
@@ -135,7 +134,16 @@ def load_module_explicit(pkg_dir: Path, module_name: str, *, fresh: bool = True)
                 # re-opening between hashing/verification and execution.
                 source_bytes = entry_path.read_bytes()
                 code = compile(source_bytes, str(entry_path), "exec", dont_inherit=True)
+                # Freeze the verified module's code identities before its
+                # top-level code runs so guard frame attribution accepts this
+                # loader-created module (and rejects lookalike replacements).
+                from encre.sandbox import guard as _guard
+
+                _guard._register_verified_module(module, code=code)
                 exec(code, module.__dict__)
+                # Match CPython importlib's post-load marker so guard frame
+                # attribution accepts this verified loader module.
+                spec._initializing = False
             except BaseException:
                 for cached in list(sys.modules):
                     if cached != top and cached.startswith(f"{top}."):

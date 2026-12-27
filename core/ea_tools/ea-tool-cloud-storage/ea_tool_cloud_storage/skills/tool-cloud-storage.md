@@ -19,9 +19,9 @@ Wraps the three major object stores behind a single action set. Credentials are 
 
 ## When NOT to Use
 
-- Files in the user's DingTalk/enterprise drive — use the drive/document tools, not object storage.
+- Files in an enterprise IM drive (DingTalk, Feishu, WeCom) — those are handled by the matching connector/plugin, not object storage.
 - Small local file moves within one machine — plain filesystem tools.
-- Generating a presigned URL for a third party — not exposed here; use `terminal` with the provider CLI.
+- Generating a presigned URL for a third party — not exposed here; use `bash` with the provider CLI.
 - Bucket-level administration (IAM, lifecycle, versioning, replication) — this tool is object-level only.
 - Streaming large datasets that need range reads/parallel multipart — download once or use a provider SDK in a `notebook`.
 
@@ -132,4 +132,4 @@ Download to a chosen path:
 - `file_read` / `file_write` — inspect or prepare the local side of a transfer.
 - `hash_crypto` — checksum before/after transfer to prove integrity.
 - `database` / `notebook` — consume downloaded datasets.
-- `terminal` — for provider features this tool does not expose (presigned URLs, ACLs, multipart tuning).
+- `bash` — for provider features this tool does not expose (presigned URLs, ACLs, multipart tuning).

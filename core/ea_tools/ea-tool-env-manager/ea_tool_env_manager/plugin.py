@@ -80,7 +80,7 @@ class _EnvManagerPlugin(EncrePlugin):
         # which the host gates on ``tools:register``.
         # The tool exists to inspect and mutate the whole process environment
         # and to dump/load it to a file, so it declares the full variable set.
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={

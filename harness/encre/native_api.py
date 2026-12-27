@@ -95,6 +95,8 @@ grep = _reexport("grep")
 hkdf_sha256_expand = _reexport("hkdf_sha256_expand")
 hkdf_sha256_extract = _reexport("hkdf_sha256_extract")
 path_guard_validate = _reexport("path_guard_validate")
+pluginapi_bind = _reexport("pluginapi_bind")
+pluginapi_dispatcher = _reexport("pluginapi_dispatcher")
 resolve_session_files = _reexport("resolve_session_files")
 resolve_workspace = _reexport("resolve_workspace")
 ledger_scan_events = _reexport("ledger_scan_events")
@@ -155,6 +157,27 @@ rate_limit_release_slot = _reexport("rate_limit_release_slot")
 rate_limit_reset = _reexport("rate_limit_reset")
 rate_limit_try_slot = _reexport("rate_limit_try_slot")
 sandbox_capabilities = _reexport("sandbox_capabilities")
+sandbox_guard_arm_runtime = _reexport("sandbox_guard_arm_runtime")
+sandbox_guard_bind_thread = _reexport("sandbox_guard_bind_thread")
+sandbox_guard_bind_view = _reexport("sandbox_guard_bind_view")
+sandbox_guard_check_listen = _reexport("sandbox_guard_check_listen")
+sandbox_guard_check_net = _reexport("sandbox_guard_check_net")
+sandbox_guard_create_task = _reexport("sandbox_guard_create_task")
+sandbox_guard_current_fields = _reexport("sandbox_guard_current_fields")
+sandbox_guard_current_view = _reexport("sandbox_guard_current_view")
+sandbox_guard_deactivate = _reexport("sandbox_guard_deactivate")
+sandbox_guard_depth = _reexport("sandbox_guard_depth")
+sandbox_guard_pool_submit = _reexport("sandbox_guard_pool_submit")
+sandbox_guard_pop = _reexport("sandbox_guard_pop")
+sandbox_guard_push = _reexport("sandbox_guard_push")
+sandbox_guard_reset_vacant = _reexport("sandbox_guard_reset_vacant")
+sandbox_guard_resume_host = _reexport("sandbox_guard_resume_host")
+sandbox_guard_suspend_host = _reexport("sandbox_guard_suspend_host")
+sandbox_guard_thread_start = _reexport("sandbox_guard_thread_start")
+sandbox_guard_trust_arm = _reexport("sandbox_guard_trust_arm")
+sandbox_guard_trust_lookup = _reexport("sandbox_guard_trust_lookup")
+sandbox_guard_trust_record = _reexport("sandbox_guard_trust_record")
+GuardScope = _reexport("GuardScope")
 sandbox_execute = _reexport("sandbox_execute")
 sandbox_read_file = _reexport("sandbox_read_file")
 sandbox_write_file = _reexport("sandbox_write_file")
@@ -197,6 +220,7 @@ ssrf_check_url = _reexport("ssrf_check_url")
 ssrf_clear_dns_cache = _reexport("ssrf_clear_dns_cache")
 ssrf_is_blocked_ip = _reexport("ssrf_is_blocked_ip")
 ssrf_resolve_hostname = _reexport("ssrf_resolve_hostname")
+strip_binary_payloads = _reexport("strip_binary_payloads")
 text_similarity = _reexport("text_similarity")
 tool_budget_plan = _reexport("tool_budget_plan")
 tool_ledger_query = _reexport("tool_ledger_query")
@@ -311,6 +335,8 @@ __all__ = [
     "permission_set_rules",
     "permission_set_tool_danger_levels",
     "permission_static_verdict",
+    "pluginapi_bind",
+    "pluginapi_dispatcher",
     "plugin_sandbox_prepare_env",
     "plugin_sandbox_resolve_limits",
     "plugin_ui_allowed",
@@ -324,6 +350,27 @@ __all__ = [
     "resolve_session_files",
     "resolve_workspace",
     "sandbox_capabilities",
+    "GuardScope",
+    "sandbox_guard_arm_runtime",
+    "sandbox_guard_bind_thread",
+    "sandbox_guard_bind_view",
+    "sandbox_guard_check_listen",
+    "sandbox_guard_check_net",
+    "sandbox_guard_create_task",
+    "sandbox_guard_current_fields",
+    "sandbox_guard_current_view",
+    "sandbox_guard_deactivate",
+    "sandbox_guard_depth",
+    "sandbox_guard_pool_submit",
+    "sandbox_guard_pop",
+    "sandbox_guard_push",
+    "sandbox_guard_reset_vacant",
+    "sandbox_guard_resume_host",
+    "sandbox_guard_suspend_host",
+    "sandbox_guard_thread_start",
+    "sandbox_guard_trust_arm",
+    "sandbox_guard_trust_lookup",
+    "sandbox_guard_trust_record",
     "sandbox_execute",
     "sandbox_read_file",
     "sandbox_write_file",
@@ -337,6 +384,7 @@ __all__ = [
     "ssrf_clear_dns_cache",
     "ssrf_is_blocked_ip",
     "ssrf_resolve_hostname",
+    "strip_binary_payloads",
     "text_similarity",
     "tool_budget_plan",
     "tool_ledger_query",

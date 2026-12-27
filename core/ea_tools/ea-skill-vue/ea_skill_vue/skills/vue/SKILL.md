@@ -6,7 +6,7 @@ aliases:
   - "vue 3"
   - composition-api
   - vueuse
-argument_hint: What are you building or debugging?
+argument_hint: "What are you building or debugging?"
 user_invocable: true
 hidden: true
 ---
@@ -27,7 +27,7 @@ Read the full reference set before deep work: `reactivity.md` (ref vs reactive, 
 
 ## When NOT to Use
 
-- React or Solid work -> use those frameworks' own skills.
+- React or Solid work -> use that framework's own guidance.
 - Generic JavaScript/TypeScript questions -> plain code review.
 - Vue 2 codebase -> reactivity rules differ materially; check before applying Vue 3 idioms.
 
@@ -141,7 +141,7 @@ export function useCounter(initial = 0) {
 2. Composables for anything stateful and reused twice.
 3. Local `ref` first; move to a store only when three+ unrelated components need it.
 4. One component = one responsibility; extract when the template exceeds ~80 lines.
-5. Verify with `npm run build` and a dev-server smoke check after changes.
+5. Verify with the `bash` tool (`npm run build`) and a dev-server smoke check after changes.
 
 ## Anti-patterns
 

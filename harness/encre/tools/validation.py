@@ -81,6 +81,38 @@ def _is_untrusted_source(tool_name: str) -> bool:
         or tool_name.startswith(_UNTRUSTED_TOOL_RESULT_PREFIXES)
     )
 
+def unpack_tool_result(raw: Any) -> tuple[str, Any, Any, list[Any], bool, str]:
+    """Unpack a tool's raw result into display content and structured metadata.
+
+    Returns ``(content, messages, session_id, references, failed, error_message)``.
+    Dict results may carry the sub-agent failure flags (``error`` / ``failed`` /
+    ``error_message``); a failed result with empty content is given a visible
+    ``Error: ...`` line so callers never report an empty success.
+    """
+    if not isinstance(raw, dict):
+        return ("" if raw is None else str(raw)), None, None, [], False, ""
+    content = raw.get("content", "")
+    messages = raw.get("messages")
+    session_id = raw.get("session_id")
+    references = raw.get("references") or []
+    if not isinstance(references, list):
+        references = []
+    err_val = raw.get("error")
+    error_message = str(raw.get("error_message") or "").strip()
+    if not error_message and isinstance(err_val, str):
+        error_message = err_val.strip()
+    failed = bool(
+        raw.get("failed") is True
+        or err_val is True
+        or bool(error_message)
+        or str(raw.get("status", "")).lower() == "failed"
+    )
+    text = "" if content is None else str(content)
+    if failed and not text.strip():
+        text = f"Error: {error_message or 'sub-agent failed'}"
+    return text, messages, session_id, references, failed, error_message
+
+
 _UNTRUSTED_DELIMITER_OPEN = "<untrusted_tool_result>"
 _UNTRUSTED_DELIMITER_CLOSE = "</untrusted_tool_result>"
 

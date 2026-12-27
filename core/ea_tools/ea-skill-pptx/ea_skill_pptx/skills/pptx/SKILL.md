@@ -1,6 +1,6 @@
 ---
 name: pptx
-description: Read, create and edit PowerPoint decks with python-pptx — slides, titles, bullets, tables, metadata, plus pptx-to-markdown conversion.
+description: Read, create and edit PowerPoint decks with python-pptx — slides, titles, bullets, metadata, plus text extraction for Markdown conversion.
 aliases:
   - powerpoint
   - slides
@@ -52,7 +52,7 @@ context: inline
 
 1. `presentation` → `action=list_slides` for the outline.
 2. `presentation` → `action=read` for structured content, or `action=extract_text` for plain text.
-3. If tables or images matter, note they are **not** returned by `read`/`extract_text` — use `action=info` for counts and report that limitation.
+3. If tables or images matter, note they are **not** returned by `read`, `extract_text`, or `info` — report that limitation instead of guessing their contents.
 
 ### Convert pptx to Markdown
 
@@ -125,4 +125,4 @@ context: inline
 - `spreadsheet` — the numbers behind the slides as a real table.
 - `chart` / `diagram` — visuals saved to disk, then referenced or embedded by hand.
 - `pdf` — read source material before summarizing into slides.
-- `info` — preview the deck outline as a card.
+- `info` — render a summary card (slide count, titles, metadata) inline when a visual overview helps.

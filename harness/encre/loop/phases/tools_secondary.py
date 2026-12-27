@@ -162,10 +162,10 @@ class SecondaryToolsMixin:
                     t.turn_events += 1
                     continue
 
-                if not self.discovery.is_tool_visible(self.session.id, tc["name"]):
+                if not self.discovery.is_tool_visible(tc["name"]):
                     err_msg = (
-                        f"Error: Tool '{tc['name']}' is not active in this session. "
-                        "Activate it through manage before calling it."
+                        f"Error: Tool '{tc['name']}' is not available. "
+                        "Enable its plugin or use manage(action='discover', query=...) to find an active capability."
                     )
                     yield create_tool_result(id=client_id, content=err_msg, is_error=True)
                     self.session.add_tool_result(

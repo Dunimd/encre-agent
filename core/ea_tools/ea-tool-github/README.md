@@ -1,24 +1,28 @@
 # GitHub
 
-Interacts with the GitHub and GitLab REST APIs to manage issues, pull/merge requests, repositories, releases, gists, and CI Actions runs.
+Unified GitHub tool powered by the official GitHub CLI (`gh`): repositories, issues, pull requests, Actions, projects, releases, gists, search, codespaces and raw REST/GraphQL API calls.
 
-## What it does
+## How it works
 
-A single `github` tool with two provider entry points:
+The package is a CLI-backed tool package:
 
-- **github** — GitHub REST: issues (list/create/search), PRs (open/merge/review), repositories, releases, gists, and Actions workflow dispatches.
-- **gitlab** — GitLab REST: the equivalent merge-request / issue / repository operations.
+- Declares `gh` as a required binary and installs the official GitHub CLI automatically on activation (`winget install --id GitHub.cli` on Windows, `brew install gh` on macOS, `apt-get`/`dnf`/`pacman` on Linux).
+- Ships the `github` skill (`skills/github/SKILL.md`), a complete `gh` command reference the agent loads to drive every GitHub operation through the CLI.
+- Sets `GH_PROMPT_DISABLED=1` so `gh` never blocks on interactive prompts in agent sessions.
 
-Prefer `GITHUB_TOKEN`/`GITLAB_TOKEN` env vars over passing `token`. Cap `per_page` (max 100) to keep responses small. Most repo-scoped actions require `repo` as `owner/repo`. Requests time out after 60 seconds and provider rate limits apply.
+## Authentication
 
-## How to use
+Use `gh auth login` once, or export `GH_TOKEN` for headless sessions. `gh auth token` prints the active token when another process needs it.
 
-The agent calls `github` with `provider`, `action`, and the relevant parameters. It is for any provider-level operation — not local git commands (commit, push, branch; use the `git` tool) and not in-depth file diffs already covered by `git`.
+## Permissions
 
-## Configuration
+The package declares the real capabilities of `gh` and maps them to the plugin detail switches:
 
-Requires `GITHUB_TOKEN` or `GITLAB_TOKEN` (env var preferred). Optional dependency: `requests>=2.31`.
+- `process_spawn`: `gh`, `git`, `ssh` — turning it off refuses `gh` before launch.
+- `network` / `network_listen`: GitHub endpoints and the local `127.0.0.1` OAuth callback.
+- `file_read` / `file_write`: GitHub CLI config, cache, state and git config roots on Windows, macOS and Linux.
+- `environment`: only the listed GitHub/git variables survive secret scrubbing.
 
 ## Requirements
 
-Bundled with Encre Agent; requires an API token for the target provider.
+Bundled with Encre Agent; the `gh` CLI is provisioned automatically on first activation and can be verified with `gh --version`.

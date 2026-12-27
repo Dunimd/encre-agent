@@ -452,7 +452,7 @@ for message in runner:
     print(message)
 ```
 
-For full implementation examples, use WebFetch:
+For full implementation examples, use web_fetch:
 
 - `https://github.com/anthropics/anthropic-sdk-python/blob/main/examples/memory/basic.py`
 

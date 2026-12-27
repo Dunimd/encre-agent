@@ -44,6 +44,7 @@ all = [
     "qrcode>=7.0",
     "cryptography>=41.0",
     "defusedxml>=0.7",
+    "pillow>=10.0",
 ]
 
 [tool.ea]

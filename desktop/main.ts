@@ -3313,6 +3313,19 @@ ipcMain.handle("pickDirectory", async () => {
   return result.canceled ? null : result.filePaths[0] || null;
 });
 
+// Opens the composer's general-mode attachment picker. macOS can offer files
+// and folders in one sheet; Windows/Linux native dialogs reject combining
+// openFile with openDirectory, so they use the multi-file picker there.
+ipcMain.handle("pickAttachments", async () => {
+  if (!mainWindow) return [];
+  const properties: Array<"openFile" | "openDirectory" | "multiSelections"> =
+    process.platform === "darwin"
+      ? ["openFile", "openDirectory", "multiSelections"]
+      : ["openFile", "multiSelections"];
+  const result = await dialog.showOpenDialog(mainWindow, { properties });
+  return result.canceled ? [] : result.filePaths;
+});
+
 // Single extension → MIME map shared by readFile / readFileBase64.  Formats
 // that a provider does not accept natively (HEIC/HEIF/AVIF/TIFF/BMP) are
 // still recognized here so the harness can transcode them instead of
@@ -3379,6 +3392,21 @@ ipcMain.handle("writeFile", async (_event, filePath: string, data: string) => {
     return true;
   } catch (err) {
     console.error("writeFile error:", err);
+    return false;
+  }
+});
+
+// Writes binary bytes (base64 over the bridge) to disk, creating parent
+// directories as needed. Used by the Office viewer to save edited
+// .docx/.xlsx/.pptx packages back to the file it opened.
+ipcMain.handle("writeFileBase64", async (_event, filePath: string, data: string) => {
+  try {
+    const dir = path.dirname(filePath);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(filePath, Buffer.from(data, "base64"));
+    return true;
+  } catch (err) {
+    console.error("writeFileBase64 error:", err);
     return false;
   }
 });
@@ -3704,21 +3732,6 @@ ipcMain.handle("fs:reveal", async (_event, targetPath: string) => {
     return { success: true };
   } catch (err) {
     console.error("fs:reveal error:", err);
-    return { success: false, error: String(err) };
-  }
-});
-
-// Opens a file with its OS default application.  The Office viewer renders a
-// read-only preview; this is how the user gets to the app where editing
-// actually happens.
-ipcMain.handle("fs:open-path", async (_event, targetPath: string) => {
-  try {
-    if (!targetPath) return { success: false, error: "Missing path" };
-    if (!fs.existsSync(targetPath)) return { success: false, error: "Path does not exist" };
-    const err = await shell.openPath(targetPath);
-    return err ? { success: false, error: err } : { success: true };
-  } catch (err) {
-    console.error("fs:open-path error:", err);
     return { success: false, error: String(err) };
   }
 });
@@ -4818,21 +4831,90 @@ ipcMain.handle("terminal:kill", (_event, id: number) => {
 
 /* IPC channels for file operations (open, save, reveal, pick) handled by the main process. */
 
-// Lists directory entries (directories first, then alphabetical).
+// Lists directory entries. Only the raw directory scan runs here — using
+// the promises API so a large or slow directory never blocks the main
+// process. The shared renderer data layer (`fetchDirectoryEntries`) owns the
+// single folders-first name sort used by both the explorer and attachments.
 ipcMain.handle("listDirectory", async (_event, dirPath: string) => {
   try {
-    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
-    return entries.map((d) => ({
-      name: d.name,
-      isDirectory: d.isDirectory(),
-      isFile: d.isFile(),
-    })).sort((a, b) => {
-      if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
-      return a.name.localeCompare(b.name);
-    });
+    const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
+    return entries.map(toDirEntry);
   } catch {
     return [];
   }
+});
+
+// Shared Dirent -> renderer entry shape for both listing paths.
+function toDirEntry(d: fs.Dirent): { name: string; isDirectory: boolean; isFile: boolean } {
+  return { name: d.name, isDirectory: d.isDirectory(), isFile: d.isFile() };
+}
+
+// Streaming directory listing for large directories: `fs.promises.opendir`
+// yields entries incrementally on a worker thread, and each small batch is
+// pushed to the requesting renderer immediately. The first batch paints while
+// the rest of the directory is still being read, and the main process yields
+// between batches so IPC never bunches up into one long task.
+type DirectoryStreamToken = { cancelled: boolean };
+const activeDirectoryStreams = new Map<string, DirectoryStreamToken>();
+const DIRECTORY_STREAM_BATCH = 64;
+
+async function streamDirectoryEntries(
+  sender: { isDestroyed(): boolean; send(channel: string, ...args: unknown[]): void },
+  id: string,
+  dirPath: string,
+  token: DirectoryStreamToken,
+): Promise<void> {
+  const push = (entries: ReturnType<typeof toDirEntry>[], done: boolean): void => {
+    if (token.cancelled || sender.isDestroyed()) return;
+    sender.send("listDirectory:stream", { id, entries, done });
+  };
+  let dir: fs.Dir | null = null;
+  try {
+    dir = await fs.promises.opendir(dirPath);
+  } catch {
+    push([], true);
+    return;
+  }
+  const batch: ReturnType<typeof toDirEntry>[] = [];
+  try {
+    for await (const d of dir) {
+      if (token.cancelled || sender.isDestroyed()) return;
+      batch.push(toDirEntry(d));
+      if (batch.length >= DIRECTORY_STREAM_BATCH) {
+        push(batch.splice(0), false);
+        // Give the main event loop a turn between batches.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    }
+    if (batch.length > 0) push(batch.splice(0), false);
+    push([], true);
+  } catch {
+    if (batch.length > 0) push(batch.splice(0), false);
+    push([], true);
+  } finally {
+    if (dir) {
+      try {
+        await dir.close();
+      } catch {
+        /* already closed */
+      }
+    }
+  }
+}
+
+ipcMain.on("listDirectory:stream", (event, id: unknown, dirPath: unknown) => {
+  if (typeof id !== "string" || typeof dirPath !== "string") return;
+  const token: DirectoryStreamToken = { cancelled: false };
+  activeDirectoryStreams.set(id, token);
+  void streamDirectoryEntries(event.sender, id, dirPath, token).finally(() => {
+    activeDirectoryStreams.delete(id);
+  });
+});
+
+ipcMain.on("listDirectory:cancel", (_event, id: unknown) => {
+  if (typeof id !== "string") return;
+  const token = activeDirectoryStreams.get(id);
+  if (token) token.cancelled = true;
 });
 
 // Returns the per-session files directory, creating it when absent. This is
@@ -4918,8 +5000,8 @@ ipcMain.handle("gitDiff", async (_event, repoPath: string, filePath?: string) =>
   }
 });
 
-ipcMain.handle("gitDiffEx", async (_event, repoPath: string, filter: string, filePath?: string) => {
-  const cacheKey = `${repoPath}::${filter}::${filePath || "__summary__"}`;
+ipcMain.handle("gitDiffEx", async (_event, repoPath: string, filter: string, filePath?: string, oldPath?: string) => {
+  const cacheKey = `${repoPath}::${filter}::${filePath || "__summary__"}::${oldPath || ""}`;
   const now = Date.now();
   const cached = GIT_DIFF_CACHE.get(cacheKey);
   if (cached && now - cached.ts < GIT_CACHE_TTL_MS) {
@@ -4928,6 +5010,9 @@ ipcMain.handle("gitDiffEx", async (_event, repoPath: string, filter: string, fil
   try {
     const params = new URLSearchParams({ workspace: repoPath, filter });
     if (filePath) params.set("file", filePath);
+    // Rename/copy entries carry the HEAD-side path as well so git can pair
+    // the two sides instead of treating the destination as a new file.
+    if (oldPath) params.set("old_file", oldPath);
     const res = await localFetch(`/git/diff?${params}`);
     const data: any = await res.json();
     const result = data.error ? { error: data.error } : { output: data.output || "" };

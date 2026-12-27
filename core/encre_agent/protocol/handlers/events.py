@@ -56,6 +56,7 @@ Public API:
 
 import contextlib
 import logging
+import time
 from typing import Any
 
 from encre import SessionSnapshot, project_event, session_snapshot_need
@@ -63,7 +64,7 @@ from encre_agent.protocol.render import renderer_session_messages
 from encre_agent.server.session_manager import SessionState
 from encre import count_message_tokens
 from encre import PermissionRequest, TextDelta, ThinkingDelta, ToolCallStart, ToolResult
-from encre import AssistantBoundary, CompactNotification, Finish, ModelSwitch, PlanUpdate, SystemMessage
+from encre import AssistantBoundary, CompactFailed, CompactNotification, CompactStarting, Finish, ModelSwitch, PlanUpdate, SystemMessage
 
 logger = logging.getLogger("encre.transport.ws")
 
@@ -190,6 +191,13 @@ class EventDispatchMixin:
                 breakdown = dict(breakdown)
                 breakdown["context_window"] = window
                 breakdown["free_tokens"] = window - ctx_tokens
+            # Persist the reconciled composition so every consumer (and the
+            # next rollback / resume hydrate) starts from the same numbers
+            # instead of re-adjusting a stale pre-compaction cache forever.
+            if loop is not None:
+                loop.last_context_usage = dict(breakdown)
+            with contextlib.suppress(Exception):
+                session.metadata["context_usage"] = dict(breakdown)
 
         payload: dict[str, Any] = {
             "context_tokens": ctx_tokens,
@@ -291,6 +299,7 @@ class EventDispatchMixin:
                 state=state_mgr.snapshot(),
                 mode=str(mode.value) if mode is not None else "general",
                 session_id=sid,
+                session_state=self._manager.get_session_state(sid),
             )
 
         async def _send_context_usage(breakdown: dict[str, Any] | None = None) -> None:
@@ -332,6 +341,10 @@ class EventDispatchMixin:
             if session is not None:
                 session.plan_items = event.plan_items
                 self._manager._schedule_save(_info)
+        elif isinstance(event, (CompactStarting, CompactFailed)):
+            # Mirror the real loop state (compacting / resumed running) so the
+            # status strip reflects compaction even when the turn keeps going.
+            await _send_agent_state()
         elif isinstance(event, (CompactNotification, ModelSwitch)):
             # A compaction or a model switch both change what the canvas gauge
             # must show: the compaction rewrote the context, and a switch
@@ -350,14 +363,19 @@ class EventDispatchMixin:
         elif isinstance(event, SystemMessage):
             await _send_context_usage()
         elif isinstance(event, (TextDelta, ThinkingDelta)):
-            # First streaming delta of a turn: the prompt phase has just
-            # frozen this request's composition, so this is the earliest
-            # honest moment to show it.  Guarded by a per-turn marker so a
-            # long stream does not re-send an unchanged frame on every token.
+            # The prompt phase has just frozen this request's composition on the
+            # first delta.  Keep the gauge live while a long answer streams:
+            # push on the first delta of a turn and then at most once per second
+            # (counting the whole context on every token would be wasteful).
             loop = getattr(getattr(_info, "agent", None), "loop", None)
             turn = getattr(session, "turn_count", None)
-            if loop is not None and getattr(loop, "_ctx_usage_push_turn", None) != turn:
+            now = time.monotonic()
+            if loop is not None and (
+                getattr(loop, "_ctx_usage_push_turn", None) != turn
+                or now - float(getattr(loop, "_ctx_usage_push_ts", 0.0) or 0.0) >= 1.0
+            ):
                 loop._ctx_usage_push_turn = turn
+                loop._ctx_usage_push_ts = now
                 await _send_context_usage()
         elif isinstance(event, ToolCallStart):
             # Mid-turn refresh: the prompt phase already froze this turn's

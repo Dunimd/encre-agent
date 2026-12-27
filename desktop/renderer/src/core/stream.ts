@@ -30,7 +30,7 @@
  * resume/open responses to the right session.
  */
 
-import { ServerEvent, WorkspaceEntry, BranchUpdated, BranchSwitched, BranchRolledBack, UsageStatsEvent, SessionState, QueuedSubmitsEvent, QueuedRunStartedEvent } from "./types.js";
+import { ServerEvent, WorkspaceEntry, BranchUpdated, BranchSwitched, BranchRolledBack, UsageStatsEvent, SessionState, QueuedSubmitsEvent, QueuedRunStartedEvent, ServerMessageFeedback } from "./types.js";
 import type { PluginPendingEntry, PluginStateEntry } from "./types.js";
 import * as state from "./state.js";
 import { send, getWorkspaceIntent } from "./ws.js";
@@ -49,6 +49,9 @@ import { setFirmianaMode, FIRMIANA_SESSION_ID, isFirmianaSession } from "../chat
 import type { WechatScanResultEvent } from "./types.js";
 import { tryParseJson } from "./json.js";
 import { markDataArrived, dataArrived } from "./data-load.js";
+import { stripToolResultEnvelopes } from "./tool_result_display.js";
+import { resolveSubAgentTaskIndex, subAgentTaskDividers } from "../chat/timeline.js";
+import { subAgentCrumbName, isOrchestrationToolCall } from "../chat/chat_tool_display.js";
 
 /** Marks a domain's first snapshot; wakes views even when the setter deduped
  *  an identical empty payload. */
@@ -201,7 +204,8 @@ export function onAutomationJobCancelled(cb: (jobId: string) => void): void {
 export function onAutomationStreamEvent(cb: (event: import("./types.js").AutomationStreamEvent) => void): void {
   _automationStreamCallback = cb;
 }
-import { applyServerCommands, applyProjectCommands } from "../ui/slash-commands.js";
+import { applyUnifiedCommands } from "../ui/slash-commands.js";
+import { applySessionModes } from "../ui/session-modes.js";
 import { syncPluginSystem, resetPluginSystem } from "./plugin_lifecycle.js";
 import { setPluginInfo } from "./plugin_info.js";
 import { setMarketIndex } from "./market_index.js";
@@ -223,6 +227,23 @@ let _requestedSessionId = "";
  * run ends) unless the user has navigated elsewhere.
  */
 let _subAgentAutoOpenId: string | null = null;
+/** Root session that owned the auto-opened view; if the active session has
+ *  moved to a session-backed child, completion must not clear the view and
+ *  strand that child transcript as the main page. */
+let _subAgentAutoOpenRootSid: string | null = null;
+
+/** Whether any agent tool call other than *excludeId* is still pending/running. */
+function _hasOtherActiveAgentCall(excludeId: string): boolean {
+  const st = state.getState();
+  for (const msg of st.messages || []) {
+    for (const tc of msg.toolCalls || []) {
+      if (tc.id === excludeId) continue;
+      if (metaFor(tc.name).card !== "agent") continue;
+      if (tc.status === "pending" || tc.status === "running") return true;
+    }
+  }
+  return false;
+}
 /** Drive configs seen for non-active sessions during a switch. */
 const _driveBySession = new Map<string, unknown>();
 /**
@@ -997,11 +1018,15 @@ function applyConfigSnapshot(cfg: Record<string, unknown>): void {
     state.setMcpCatalog(cfg.mcp_catalog as any);
   }
   if (cfg.custom_slash_commands && Array.isArray(cfg.custom_slash_commands)) {
+    // Settings editor data only; the command palette reads the unified
+    // backend registry snapshot below.
     state.setCustomCommands(cfg.custom_slash_commands as any[]);
-    applyServerCommands(cfg.custom_slash_commands as any[]);
   }
   if (cfg.slash_commands && Array.isArray(cfg.slash_commands)) {
-    applyProjectCommands(cfg.slash_commands as any[]);
+    applyUnifiedCommands(cfg.slash_commands as any[]);
+  }
+  if (cfg.session_modes && Array.isArray(cfg.session_modes)) {
+    applySessionModes(cfg.session_modes as any[]);
   }
   // Restore persisted active_command from the snapshot (survives restart).
   // The snapshot is tagged with the session it was built from: only
@@ -1022,7 +1047,7 @@ function applyConfigSnapshot(cfg: Record<string, unknown>): void {
       cmdApp.updateChipState?.();
     }
   }
-  if (("custom_slash_commands" in cfg) || ("slash_commands" in cfg)) {
+  if (("custom_slash_commands" in cfg) || ("slash_commands" in cfg) || ("session_modes" in cfg)) {
     window.dispatchEvent(new CustomEvent("slash-commands-updated"));
   }
   if (cfg.sub_agents && Array.isArray(cfg.sub_agents)) {
@@ -1265,6 +1290,60 @@ export function handleEvent(event: ServerEvent): void {
       // synchronous transform below, `paint` the cost of the render pass that
       // follows (two rAFs land after style + layout of that pass).
       const _readyT0 = performance.now();
+      const nextSidEarly = event.session_id || "";
+      const readyChannel = (event as { channel?: string }).channel || "";
+      const pendingSubAgentEarly = (window as any).__pendingSubAgentView;
+      const isPendingSubSwitchEarly = !!(pendingSubAgentEarly && pendingSubAgentEarly.sessionId === nextSidEarly);
+      // Mandatory breadcrumb invariant: a backend sub-agent transcript frame may
+      // ONLY enter as the breadcrumb view opened from its parent tool call. A
+      // stray/unmatched sub_agent frame must never replace the main session
+      // page with a raw child transcript (that is the "jumped to my main page"
+      // bug). Drop it and, if needed, re-request the current root session.
+      if (readyChannel === "sub_agent" && !isPendingSubSwitchEarly) {
+        console.warn("[stream] REJECT stray sub_agent session_ready:", nextSidEarly);
+        _pendingResumes.delete(nextSidEarly);
+        _requestedSessionId = "";
+        _requestedSessionRequestId = "";
+        const restoreSid = state.getState().sessionId;
+        if (restoreSid && restoreSid !== nextSidEarly) {
+          send({ type: "resume", session_id: restoreSid, request_id: crypto.randomUUID() });
+        }
+        break;
+      }
+      // A finished sub-agent transcript stays INSIDE its breadcrumb entry: load
+      // the returned messages into the subAgentView snapshot and keep the root
+      // session id/messages untouched. Never swap the main page to the child
+      // session id (that is what made a clicked team/workflow child look like
+      // a standalone main conversation).
+      if (readyChannel === "sub_agent" && isPendingSubSwitchEarly) {
+        const eventState = (event as any).state || "idle";
+        if (eventState !== "running") {
+          const pending = pendingSubAgentEarly;
+          const restored = Array.isArray(event.messages) && event.messages.length > 0
+            ? state.restoreMessages(event.messages)
+            : [];
+          const rootSid = state.getState().sessionId;
+          state.updateToolCall(pending.toolCall.id, {
+            subAgentMessages: restored,
+            subAgentSessionId: pending.sessionId,
+            status: "done",
+          }, rootSid);
+          (window as any).__activeSubAgentSessionId = undefined;
+          (window as any).__pendingSubAgentView = undefined;
+          (window as any).__pendingSubAgentBreadcrumb = undefined;
+          state.setSubAgentView({
+            ...pending.toolCall,
+            subAgentMessages: restored,
+            subAgentSessionId: pending.sessionId,
+            status: "done",
+          });
+          _pendingResumes.delete(nextSidEarly);
+          _requestedSessionId = "";
+          _requestedSessionRequestId = "";
+          chat?.renderForce?.();
+          break;
+        }
+      }
       // Wire handshake: adopt the backend's protocol revision before any
       // frame of this session is rendered.
       _adoptWireVersion((event as { protocol_version?: number }).protocol_version);
@@ -1300,8 +1379,10 @@ export function handleEvent(event: ServerEvent): void {
       // sub-agent session with no way back to the parent and make two
       // same-type sub-agents indistinguishable during navigation.  Preserve
       // the sub-agent view + breadcrumb for that specific requested switch.
-      const pendingSubAgent = (window as any).__pendingSubAgentView;
-      const isPendingSubSwitch = !!(pendingSubAgent && pendingSubAgent.sessionId === nextSid);
+      const pendingSubAgent = pendingSubAgentEarly;
+      const isPendingSubSwitch = isPendingSubSwitchEarly;
+      const pendingBreadcrumb = (window as any).__pendingSubAgentBreadcrumb;
+      const isPendingBreadcrumb = !!(pendingBreadcrumb && pendingBreadcrumb.sessionId === nextSid);
       // Drop the stale active-stream pointer unless the new session is
       // explicitly continuing the same run.  Also discard any sub-agent view
       // state from the previous session so it cannot bleed into the new one.
@@ -1309,7 +1390,7 @@ export function handleEvent(event: ServerEvent): void {
         _activeStreamSessionId = "";
         _toolCallGeneration = {};
         _subAgentAutoOpenId = null;
-        if (!isPendingSubSwitch) {
+        if (!isPendingSubSwitch && !isPendingBreadcrumb) {
           state.setSubAgentView(null);
           state.clearSubAgentBreadcrumb();
         }
@@ -1325,7 +1406,6 @@ export function handleEvent(event: ServerEvent): void {
       // read-only from global search but must never appear in the
       // normal/workspace sidebar. The backend reports the session's channel
       // on session_ready; poison the id accordingly.
-      const readyChannel = (event as { channel?: string }).channel || "";
       if (
         event.session_id &&
         readyChannel &&
@@ -1376,7 +1456,7 @@ export function handleEvent(event: ServerEvent): void {
       const _app = (window as any).__app;
       if (_app) {
         _app._persistentMode = "";
-        _app._currentChipMode = "";
+        _app._currentModeCommand = "";
         _app._activeCommand = null;
         // Clear input box on session switch so stale text/chip from the
         // previous session doesn't leak into the new one.
@@ -1431,6 +1511,18 @@ export function handleEvent(event: ServerEvent): void {
       // snapshot clears any lingering blue "done" light. Live states still win.
       state.setConnected(true);
       state.setSessionState(evState, event.session_id);
+      // A resume while a manual compaction is still running hydrates the
+      // in-flight "compressing context" banner and the RUNNING state, so a
+      // mode switch (workspace ↔ general) or re-open never loses the process.
+      const readyCompact = (event as any).compact_starting;
+      if (readyCompact && readyCompact.session_id) {
+        state.addCompactStartingEvent(
+          String(readyCompact.notice_id || ""),
+          String(readyCompact.anchor_id || ""),
+          event.session_id,
+        );
+        state.setSessionState("running", event.session_id);
+      }
       if (event.messages && event.messages.length > 0) {
         // Tail-first open: the backend ships only the most recent turns in
         // this frame; the absolute user-message ordinal continues where the
@@ -1497,6 +1589,25 @@ export function handleEvent(event: ServerEvent): void {
         state.setSubAgentView(toolCall);
         (window as any).__activeSubAgentSessionId = event.session_id;
         (window as any).__pendingSubAgentView = undefined;
+      }
+      if (isPendingBreadcrumb) {
+        // Restored parent session: reopen the breadcrumb's agent tool call
+        // with the exact task selection once its transcript is loaded.
+        (window as any).__pendingSubAgentBreadcrumb = undefined;
+        (window as any).__activeSubAgentSessionId = undefined;
+        let reopened: import("./types.js").ToolCallState | undefined;
+        for (const msg of state.getState().messages) {
+          for (const tc of msg.toolCalls) {
+            if (state.toolCallMatchesId(tc, pendingBreadcrumb.toolCallId)) {
+              reopened = tc;
+              break;
+            }
+          }
+          if (reopened) break;
+        }
+        state.setSubAgentView(
+          reopened ? { ...reopened, taskIndex: pendingBreadcrumb.taskIndex } : null,
+        );
       }
       if (event.plan_items) {
         state.setPlanItems(event.plan_items, event.session_id);
@@ -1632,30 +1743,47 @@ export function handleEvent(event: ServerEvent): void {
       // ``sub_agent_auto_open_view`` setting (default ON) —when disabled
       // the view only opens if the user clicks the agent card manually.
       //
-      // Multi-call guard: when the main agent spawns MULTIPLE sub-agents
-      // in a single turn (e.g. two parallel ``agent`` tool calls), the
-      // second tool_call_start would clobber the first's view.  We only
-      // auto-open the FIRST one in a turn; the rest must be opened
-      // explicitly via the agent card.  A user who has already navigated
-      // away (setSubAgentView was set to a different tc) also wins.
+      // Multi-call guard: one auto-open per batch of concurrently launched
+      // agent calls.  A batch starts only when no other agent tool call is
+      // still active, so the first call of a batch auto-opens while its
+      // siblings do not overwrite it.  After the whole batch completes and a
+      // new batch starts, the first call of that new batch auto-opens again.
       if (metaFor(event.name).card === "agent") {
         const tcf = state.findToolCall(event.id, _eventSessionId(event));
         if (tcf) {
           const raw = state.getState().settings?.sub_agent_auto_open_view;
           const autoOpen = raw === undefined ? true : state.isEnabled(raw);
           const cur = state.getState().subAgentView;
-          // Only auto-open if no view is currently active.  If the user
-          // already has a sub-agent open (or another tool_call_start
-          // just opened one), do NOT overwrite their selection.
-          //
-          // Dismiss guard: once the user has explicitly navigated back to
-          // the main agent during this run (breadcrumb / close), respect
-          // that choice -- do NOT keep yanking them back into a freshly
-          // spawned sub-agent on every subsequent ``agent`` tool_call_start.
           const dismissed = !!(window as any).__subAgentAutoOpenDismissed;
-          if (autoOpen && cur == null && !dismissed) {
-            state.setSubAgentView(tcf);
+          const firstOfBatch = !_hasOtherActiveAgentCall(event.id);
+          const curFinishedAuto = !!(
+            cur &&
+            _subAgentAutoOpenId !== null &&
+            state.toolCallMatchesId(cur, _subAgentAutoOpenId) &&
+            cur.status !== "pending" &&
+            cur.status !== "running"
+          );
+          const canOpen = cur == null || curFinishedAuto;
+          if (isOrchestrationToolCall(tcf)) {
+            // Workflow / team runs live in the right-hand sidebar tab, not in
+            // the breadcrumb stack.
+            if (autoOpen && !dismissed && firstOfBatch) {
+              (window as any).__openOrchestrationSidebar?.(tcf.id);
+            }
+          } else if (autoOpen && !dismissed && firstOfBatch && canOpen) {
+            // Mandatory breadcrumb invariant: auto-open goes through the same
+            // breadcrumb stack as a manual open, never a bare view overlay.
+            const dividerIndex = subAgentTaskDividers(tcf.subAgentMessages ?? [])[0]?.index;
+            state.pushSubAgentBreadcrumb({
+              sessionId: state.getState().sessionId,
+              name: subAgentCrumbName(tcf, dividerIndex),
+              toolCallId: tcf.id,
+              parentToolCallId: null,
+              taskIndex: dividerIndex,
+            });
+            state.setSubAgentView({ ...tcf, taskIndex: dividerIndex });
             _subAgentAutoOpenId = tcf.id;
+            _subAgentAutoOpenRootSid = state.getState().sessionId;
             chat?.renderForce?.();
           }
         }
@@ -1818,7 +1946,9 @@ export function handleEvent(event: ServerEvent): void {
     case "tool_result":
       if (_toolCallGeneration[event.id] !== undefined && _toolCallGeneration[event.id] !== _sessionGeneration) break;
       const resultPatch: Partial<import("./types.js").ToolCallState> = {
-        result: event.content,
+        result: typeof event.content === "string"
+          ? stripToolResultEnvelopes(event.content)
+          : event.content,
         isError: event.is_error,
         errorCode: (event as any).error_code || "",
         errorCategory: (event as any).error_category || "",
@@ -1854,15 +1984,28 @@ export function handleEvent(event: ServerEvent): void {
         }
       }
       // The auto-opened sub-agent view has served its purpose (live inner
-      // process) once its tool call completes: return to the main transcript
-      // so its updates paint again.  A user-navigated view is left alone.
-      if (_subAgentAutoOpenId === event.id) {
-        _subAgentAutoOpenId = null;
-        const curView = state.getState().subAgentView;
-        if (curView?.id === event.id && !(window as any).__subAgentAutoOpenDismissed) {
-          state.setSubAgentView(null);
-          state.clearSubAgentBreadcrumb();
-          chat?.renderForce?.();
+      // process) once the whole batch of concurrent agent calls completes:
+      // keep showing the first call until every sibling finishes, then
+      // return to the main transcript so its updates paint again.  A
+      // user-navigated view is left alone.
+      if (_subAgentAutoOpenId !== null && metaFor(state.findToolCall(event.id, _eventSessionId(event))?.name || "").card === "agent") {
+        const autoId = _subAgentAutoOpenId;
+        if (!_hasOtherActiveAgentCall(autoId)) {
+          const autoRootSid = _subAgentAutoOpenRootSid;
+          _subAgentAutoOpenId = null;
+          _subAgentAutoOpenRootSid = null;
+          const stNow = state.getState();
+          const curView = stNow.subAgentView;
+          // Only auto-return when the UI is still on the root session that
+          // started the auto-open. If the user/UI moved into a session-backed
+          // child, clearing the view here would expose that child as the main
+          // page; leave the breadcrumb in place instead.
+          const stillOnRoot = autoRootSid === null || stNow.sessionId === autoRootSid;
+          if (stillOnRoot && curView && state.toolCallMatchesId(curView, autoId) && !(window as any).__subAgentAutoOpenDismissed) {
+            state.setSubAgentView(null);
+            state.clearSubAgentBreadcrumb();
+            chat?.renderForce?.();
+          }
         }
       }
       // Note: a browser tool_result does NOT release the agent-control lock
@@ -2321,7 +2464,9 @@ export function handleEvent(event: ServerEvent): void {
     case "plugin_changed": {
       const plugins = event.plugins || [];
       const pluginSignature = _pluginStatesSignature(plugins);
-      const changed = setPluginInfo(plugins, pluginSignature);
+      const settled = (event as { cached?: boolean; warmup_complete?: boolean }).cached === true
+        || (event as { warmup_complete?: boolean }).warmup_complete === true;
+      const changed = setPluginInfo(plugins, pluginSignature, settled);
       // Only a real lifecycle change tears down mounted plugin UI; replayed
       // snapshots still hydrate late subscribers without remounting providers.
       if (!(event as { cached?: boolean }).cached && changed) {
@@ -2333,12 +2478,13 @@ export function handleEvent(event: ServerEvent): void {
       dispatchServerSignal(
         "encre-plugin-states",
         plugins,
-        pluginSignature,
+        `${pluginSignature}|${settled ? "settled" : "streaming"}`,
       );
-      // Plugin-provided MCP servers / sub-agents may have changed; refresh
-      // the config snapshot so settings panels stay in sync.
+      // Plugin-provided MCP servers / sub-agents / skills may have changed;
+      // rebuild the config snapshot for the session currently on screen so
+      // Settings, More and Search all see the same fresh plugin catalogue.
       if (!(event as { cached?: boolean }).cached && changed) {
-        send({ type: "get_config" });
+        send({ type: "get_config", session_id: state.getState().sessionId || undefined });
       }
       break;
     }
@@ -2357,6 +2503,7 @@ export function handleEvent(event: ServerEvent): void {
     }
 
     case "plugin_installed":
+    case "plugin_installed_connector":
     case "plugin_uninstalled":
     case "market_installed":
     case "plugin_enabled":
@@ -2379,7 +2526,22 @@ export function handleEvent(event: ServerEvent): void {
       break;
     }
 
+    case "plugin_system_settings": {
+      window.dispatchEvent(new CustomEvent("encre-plugin-system-settings", {
+        detail: { auto_activate: (event as { auto_activate?: boolean }).auto_activate !== false },
+      }));
+      break;
+    }
+
+    case "plugin_system_settings_error": {
+      window.dispatchEvent(new CustomEvent("encre-plugin-lifecycle-error", {
+        detail: { type: "plugin_system_settings_error", name: "", message: event.message },
+      }));
+      break;
+    }
+
     case "plugin_install_error":
+    case "plugin_install_connector_error":
     case "plugin_uninstall_error":
     case "market_install_error":
     case "plugin_enable_error":
@@ -2463,9 +2625,9 @@ export function handleEvent(event: ServerEvent): void {
         app._persistentMode = event.mode;
         // Remove any stale chip left over from a previous session or
         // turn so updateChipState() can insert the correct one.
-        if (app.input && app.hasModeChip()) {
-          app.removeModeChip();
-          app._currentChipMode = "";
+        if (app.input && app.hasModeCommandChip()) {
+          app.removeModeCommandChip();
+          app._currentModeCommand = "";
         }
         app.updateChipState();
         app.updatePlaceholder();
@@ -2798,6 +2960,9 @@ export function handleEvent(event: ServerEvent): void {
         String((event as any).anchor_id || ""),
         _eventSessionId(event as any),
       );
+      // Compaction is a real running task: expose the normal running state
+      // (stop button / busy indicator) while the summary is being produced.
+      state.setSessionState("running", _eventSessionId(event as any));
       break;
 
     case "model_switch":
@@ -2829,14 +2994,25 @@ export function handleEvent(event: ServerEvent): void {
       // the "compressing" indicator; the conversation continues with the
       // uncompressed context.
       if (!_hasSessionId(event as any)) break;
-      state.clearCompactStartingEvents(String((event as any).notice_id || ""), _eventSessionId(event as any));
+      state.clearCompactStartingEvents("", _eventSessionId(event as any));
       break;
 
     case "compact":
       if (!_hasSessionId(event as any)) break;
-      // Compaction finished: drop the "compressing" indicator; the inline
-      // divider comes from the compact notice in the refreshed messages.
-      state.clearCompactStartingEvents(String((event as any).notice_id || ""), _eventSessionId(event as any));
+      // Compaction finished: drop the "compressing" indicator (including an
+      // optimistic one whose local id differs from the backend notice id).
+      state.clearCompactStartingEvents("", _eventSessionId(event as any));
+      // Mirror the model-switch path: insert the persisted-style notice
+      // message inline immediately so the horizontal compact line appears
+      // without waiting for a full transcript reload.
+      state.appendNoticeMessage("compact_notice", {
+        id: String((event as any).notice_id || `compact-${Date.now()}`),
+        anchor_id: String((event as any).anchor_id || ""),
+        old_count: (event as any).old_count,
+        new_count: (event as any).new_count,
+        old_tokens: (event as any).old_tokens,
+        new_tokens: (event as any).new_tokens,
+      }, _eventSessionId(event as any));
       state.addCompactEvent({
         old_count: (event as any).old_count,
         new_count: (event as any).new_count,
@@ -2875,6 +3051,30 @@ export function handleEvent(event: ServerEvent): void {
           content: sev.content || "",
           kind: sev.kind || "info",
           sessionId: _eventSessionId(sev),
+        });
+      }
+      break;
+
+    case "slash_command_result":
+      {
+        const ev = event as any;
+        const sid = _eventSessionId(ev);
+        if (ev.command === "approve" || ev.command === "deny") {
+          permissions?.hide();
+          if (ev.ok) state.setSessionState("running", sid);
+        }
+        if (ev.kind === "rewrite") break;
+        // `/compact` renders its own inline divider from the compact event;
+        // on failure or "nothing to compact" dismiss the optimistic starting
+        // line and surface the error text so the indicator never sticks.
+        if (ev.command === "compact") {
+          state.clearCompactStartingEvents("", sid);
+          if (ev.ok) break;
+        }
+        state.addSystemMessage({
+          content: ev.message || "",
+          kind: ev.kind || (ev.ok ? "info" : "error"),
+          sessionId: sid,
         });
       }
       break;
@@ -2953,6 +3153,9 @@ export function handleEvent(event: ServerEvent): void {
           : (event as any).state,
         _eventSessionId(event as any),
       );
+      if ((event as any).session_state) {
+        state.setSessionState((event as any).session_state, _eventSessionId(event as any));
+      }
       (window as any).__sessionInner?.requestRender?.();
       break;
 
@@ -3536,6 +3739,25 @@ export function handleEvent(event: ServerEvent): void {
       chat?.requestRender();
       break;
 
+    case "message_feedback": {
+      // The rating is applied optimistically on click; this frame only
+      // confirms the durable ledger write. There is no toast — the button
+      // state itself is the feedback. On failure, roll the optimistic rating
+      // back silently.
+      const fb = event as ServerMessageFeedback;
+      const ok = fb.ok === true && fb.result?.recorded === true;
+      if (!ok) {
+        const mid = fb.result?.message_id || "";
+        const rating = fb.result?.rating === "down" ? "down" : fb.result?.rating === "up" ? "up" : "";
+        if (mid && rating) {
+          const msg = state.getState().messages.find((m) => m.id === mid || m.serverId === mid);
+          if (msg && msg.feedback === rating) msg.feedback = undefined;
+        }
+        chat?.renderForce?.();
+      }
+      break;
+    }
+
     default:
       break;
   }
@@ -3565,10 +3787,37 @@ function _syncSubAgentView(toolCallId: string): void {
   if (!view || !state.toolCallMatchesId(view, toolCallId)) return;
   const fresh = state.findToolCall(toolCallId);
   if (!fresh) return;
-  // The combined view (no task picked) now tiles each parallel task into its
-  // own pane (fullRenderParallel), so it is a legitimate live view and no
-  // longer dropped back to the parent transcript on the first tick.
-  state.setSubAgentView({ ...fresh, taskIndex: view.taskIndex });
+  // Multi-task runs focus one task; preserve an explicit selection and
+  // default to the first task once dividers arrive.
+  const taskIndex = resolveSubAgentTaskIndex(
+    fresh.subAgentMessages ?? [],
+    view.taskIndex,
+  );
+  state.setSubAgentView({ ...fresh, taskIndex });
+  // Keep the breadcrumb entry's task selection and label in sync with the
+  // focused view (preserve the parent session recorded at open time).
+  const crumbs = state.getState().subAgentBreadcrumb;
+  const idx = crumbs.findIndex((crumb) =>
+    crumb.toolCallId === view.id
+    || crumb.toolCallId === fresh.id
+    || crumb.toolCallId === fresh.backendId
+    || crumb.toolCallId === toolCallId
+  );
+  if (idx >= 0) {
+    const existing = crumbs[idx];
+    const name = subAgentCrumbName(fresh, taskIndex);
+    if (existing.taskIndex !== taskIndex || existing.name !== name) {
+      state.pushSubAgentBreadcrumb({ ...existing, name, taskIndex });
+    }
+  } else {
+    state.pushSubAgentBreadcrumb({
+      sessionId: state.getState().sessionId,
+      name: subAgentCrumbName(fresh, taskIndex),
+      toolCallId: fresh.id,
+      parentToolCallId: null,
+      taskIndex,
+    });
+  }
 }
 
 /** Update the sidebar session entry to reflect current message count + preview.

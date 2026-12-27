@@ -155,3 +155,8 @@ class BundledSkillDefinition:
     license: str = ""
     compatibility: str = ""
     metadata: dict[str, str] = field(default_factory=dict)
+    #: External executables the skill drives (frontmatter
+    #: ``metadata.requires.bins``), e.g. ``["lark-cli"]``.
+    requires_bins: list[str] = field(default_factory=list)
+    #: Help command advertised by frontmatter ``metadata.cliHelp``.
+    cli_help: str = ""

@@ -236,6 +236,10 @@ ClientMessageType = Literal[
     "update_agent",
     "plugin_config_get",
     "plugin_config_set",
+    "plugin_configure",
+    "plugin_auth_get",
+    "plugin_auth_save",
+    "plugin_auth_clear",
     "search",
     "rollback_log",
     "rollback_checkout",
@@ -322,6 +326,41 @@ class ClientSteer:
             type="steer",
             session_id=d.get("session_id"),
             prompt=d.get("prompt", "") or "",
+        )
+
+
+@dataclass
+class ClientSlashCommand:
+    """Run one slash command against the connection's active session.
+
+    Every endpoint shares the same slash-command catalogue; this frame is the
+    desktop transport for that catalogue.  The command name is canonical
+    (without the leading slash), ``args`` carries everything after it, and
+    ``request_id`` is echoed when the command opens or resumes a session so
+    the renderer can accept the resulting ``session_ready`` frame.
+
+    Attributes:
+        command: Canonical command name without the leading slash.
+        args: Raw argument text following the command token.
+        session_id: Optional session override; defaults to the current one.
+        request_id: Optional correlation id for session-switching commands.
+    """
+
+    type: str = "slash_command"
+    command: str = ""
+    args: str = ""
+    session_id: str | None = None
+    request_id: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientSlashCommand:
+        """Build a :class:`ClientSlashCommand` from a decoded wire frame."""
+        return cls(
+            type="slash_command",
+            command=str(d.get("command", "") or ""),
+            args=str(d.get("args", "") or ""),
+            session_id=d.get("session_id"),
+            request_id=str(d.get("request_id", "") or ""),
         )
 
 
@@ -1537,7 +1576,7 @@ class ClientPluginUninstall:
 
 @dataclass
 class ClientPluginEnable:
-    """Re-enable a disabled installed plugin, activating it live."""
+    """Enable an installed plugin (persists enabled=True and activates it)."""
 
     type: str = "plugin_enable"
     name: str = ""
@@ -1553,7 +1592,7 @@ class ClientPluginEnable:
 
 @dataclass
 class ClientPluginDisable:
-    """Disable an installed plugin; the state is recorded in ``installed.json``."""
+    """Disable an installed plugin (persists enabled=False and deactivates it)."""
 
     type: str = "plugin_disable"
     name: str = ""
@@ -1564,6 +1603,34 @@ class ClientPluginDisable:
         return cls(
             type="plugin_disable",
             name=d.get("name", ""),
+        )
+
+
+@dataclass
+class ClientPluginSystemGetSettings:
+    """Request the global plugin-system settings (auto-activation switch)."""
+
+    type: str = "plugin_system_get_settings"
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientPluginSystemGetSettings:
+        """Build a :class:`ClientPluginSystemGetSettings` from a wire frame."""
+        return cls(type="plugin_system_get_settings")
+
+
+@dataclass
+class ClientPluginSystemSetAutoActivate:
+    """Set the global plugin-system auto-activation switch."""
+
+    type: str = "plugin_system_set_auto_activate"
+    auto_activate: bool = True
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientPluginSystemSetAutoActivate:
+        """Build a :class:`ClientPluginSystemSetAutoActivate` from a wire frame."""
+        return cls(
+            type="plugin_system_set_auto_activate",
+            auto_activate=bool(d.get("auto_activate", True)),
         )
 
 
@@ -1597,30 +1664,34 @@ class ClientMarketInstall:
 
 
 @dataclass
-class ClientPluginInstallMCP:
-    """Add an MCP server *as a plugin* (unified plugin pipeline).
+class ClientPluginInstallConnector:
+    """Install a connector *as a plugin* (unified plugin pipeline).
 
-    Generates a declarative plugin package under the user plugins root
-    whose manifest declares ``contributes.mcp_servers``, then runs the
-    regular plugin install flow (discovery, ledger, broadcast).
+    Connector installs all use this one message; ``connector_kind`` selects
+    the ``im`` or ``mcp`` subtype and ``config`` carries the subtype-specific
+    configuration.  The generated package is always a connector package whose
+    manifest records ``contributes.connectors`` entries, then runs the regular
+    plugin install flow (discovery, ledger, broadcast).
     """
 
-    type: str = "plugin_install_mcp"
+    type: str = "plugin_install_connector"
+    connector_kind: str = ""
     name: str = ""
-    server: dict[str, Any] = None
+    config: dict[str, Any] = None
 
     def __post_init__(self) -> None:
-        if self.server is None:
-            self.server = {}
+        if self.config is None:
+            self.config = {}
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> ClientPluginInstallMCP:
-        """Build a :class:`ClientPluginInstallMCP` from a decoded wire frame."""
-        server = d.get("server") or d.get("config") or {}
+    def from_dict(cls, d: dict[str, Any]) -> ClientPluginInstallConnector:
+        """Build a :class:`ClientPluginInstallConnector` from a decoded wire frame."""
+        config = d.get("config")
         return cls(
-            type="plugin_install_mcp",
+            type="plugin_install_connector",
+            connector_kind=str(d.get("connector_kind") or "").strip().lower(),
             name=d.get("name", ""),
-            server=server if isinstance(server, dict) else {},
+            config=config if isinstance(config, dict) else {},
         )
 
 
@@ -1677,6 +1748,74 @@ class ClientPluginConfigSet:
             key=str(d.get("key") or ""),
             value=d.get("value"),
         )
+
+
+@dataclass
+class ClientPluginConfigure:
+    """Allow/disallow one plugin capability row (the detail-page switch)."""
+
+    type: str = "plugin_configure"
+    name: str = ""
+    kind: str = ""
+    key: str = ""
+    enabled: bool = True
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientPluginConfigure:
+        return cls(
+            type="plugin_configure",
+            name=str(d.get("name") or ""),
+            kind=str(d.get("kind") or ""),
+            key=str(d.get("key") or ""),
+            enabled=bool(d.get("enabled", True)),
+        )
+
+
+@dataclass
+class ClientPluginAuthGet:
+    """Read the masked auth declaration/status for one plugin."""
+
+    type: str = "plugin_auth_get"
+    name: str = ""
+    refresh: bool = False
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientPluginAuthGet:
+        return cls(
+            type="plugin_auth_get",
+            name=str(d.get("name") or ""),
+            refresh=bool(d.get("refresh", False)),
+        )
+
+
+@dataclass
+class ClientPluginAuthSave:
+    """Save credential fields for one plugin (omit/send null to keep)."""
+
+    type: str = "plugin_auth_save"
+    name: str = ""
+    values: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientPluginAuthSave:
+        raw = d.get("values")
+        return cls(
+            type="plugin_auth_save",
+            name=str(d.get("name") or ""),
+            values=dict(raw) if isinstance(raw, dict) else {},
+        )
+
+
+@dataclass
+class ClientPluginAuthClear:
+    """Logout and drop the saved credential copy for one plugin."""
+
+    type: str = "plugin_auth_clear"
+    name: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientPluginAuthClear:
+        return cls(type="plugin_auth_clear", name=str(d.get("name") or ""))
 
 
 @dataclass
@@ -3111,6 +3250,8 @@ ClientMessage = (
     | ClientPluginConfirm
     | ClientCancel
     | ClientResume
+    | ClientSteer
+    | ClientSlashCommand
     | ClientConfigure
     | ClientPing
     | ClientListModels
@@ -3130,7 +3271,9 @@ ClientMessage = (
     | ClientPluginUninstall
     | ClientPluginEnable
     | ClientPluginDisable
-    | ClientPluginInstallMCP
+    | ClientPluginSystemGetSettings
+    | ClientPluginSystemSetAutoActivate
+    | ClientPluginInstallConnector
     | ClientPluginInstallAgent
     | ClientUninstallSkill
     | ClientUpdateSkill
@@ -3208,6 +3351,7 @@ _CLIENT_MESSAGE_PARSERS: dict[str, type] = {
     "queue_move": ClientQueueMove,
     "queue_steer": ClientQueueSteer,
     "steer": ClientSteer,
+    "slash_command": ClientSlashCommand,
     "respond_permission": ClientRespondPermission,
     "plugin_confirm": ClientPluginConfirm,
     "set_command": ClientSetCommand,
@@ -3238,7 +3382,9 @@ _CLIENT_MESSAGE_PARSERS: dict[str, type] = {
     "plugin_uninstall": ClientPluginUninstall,
     "plugin_enable": ClientPluginEnable,
     "plugin_disable": ClientPluginDisable,
-    "plugin_install_mcp": ClientPluginInstallMCP,
+    "plugin_system_get_settings": ClientPluginSystemGetSettings,
+    "plugin_system_set_auto_activate": ClientPluginSystemSetAutoActivate,
+    "plugin_install_connector": ClientPluginInstallConnector,
     "plugin_install_agent": ClientPluginInstallAgent,
     "market_install": ClientMarketInstall,
     "uninstall_skill": ClientUninstallSkill,
@@ -3246,6 +3392,10 @@ _CLIENT_MESSAGE_PARSERS: dict[str, type] = {
     "update_agent": ClientUpdateAgent,
     "plugin_config_get": ClientPluginConfigGet,
     "plugin_config_set": ClientPluginConfigSet,
+    "plugin_configure": ClientPluginConfigure,
+    "plugin_auth_get": ClientPluginAuthGet,
+    "plugin_auth_save": ClientPluginAuthSave,
+    "plugin_auth_clear": ClientPluginAuthClear,
     "search": ClientSearch,
     "rollback_log": ClientRollbackLog,
     "rollback_checkout": ClientRollbackCheckout,
@@ -3419,6 +3569,8 @@ ServerMessageType = Literal[
     "skill_uninstalled",
     "agent_updated",
     "search_results",
+    "system_message",
+    "slash_command_result",
     "compact",
     "compact_starting",
     "compact_failed",

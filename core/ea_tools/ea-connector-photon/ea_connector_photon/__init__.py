@@ -30,23 +30,26 @@ Thanks to Hermes Agent for the inspiration on this module.
 Photon Spectrum (iMessage) platform package for Encre's IM gateway layer.
 
 This package is the surface of the ``ea-connector-photon`` connector plugin.
-Its adapter module, `ea_connector_photon.adapter`, implements
-`BasePlatformAdapter` through a small supervised Node sidecar that runs the
-``spectrum-ts`` SDK, and `ea_connector_photon.auth` provides the on-disk
-project-credential store used by ``encre photon setup``.
+It targets Photon Stable 1.0 (Spectrum): its adapter module,
+`ea_connector_photon.adapter`, implements `BasePlatformAdapter` through a
+supervised Node sidecar (``sidecar/index.mjs``) that runs the official
+``spectrum-ts`` SDK. The sidecar's dependency is installed automatically into
+``<data dir>/gateway/connectors/photon/sidecar`` on first connect. The
+``ea_connector_photon.auth`` module holds the management-plane client and
+project-credential store (device login, projects, users, iMessage lines).
 
 Registration is declarative: ``ea_connector_photon.plugin`` bridges a
 ``GatewayAdapterSpec`` into the platform registry at plugin activation, which
-makes the ``photon`` platform discoverable to `GatewayRunner` and to
-``encre gateway status``.
+makes the ``photon`` platform discoverable to `GatewayRunner` and to gateway
+status reporting.
 
 Public API (re-exported for the platform registry):
     - `PhotonAdapter` -- the adapter class registered for platform ``photon``.
-    - `check_requirements` -- dependency probe (httpx, Node binary,
-      sidecar ``node_modules``).
+    - `check_requirements` -- dependency probe (Node binary, bundled sidecar
+      entry script, installed or installable ``spectrum-ts``).
     - `validate_config` -- project-credential resolvability probe.
     - ``_build_adapter`` -- registry factory constructing `PhotonAdapter`.
-    - `load_project_credentials` -- on-disk credential store reader.
+    - `load_project_credentials` -- project-credential store reader.
 """
 
 from .adapter import (

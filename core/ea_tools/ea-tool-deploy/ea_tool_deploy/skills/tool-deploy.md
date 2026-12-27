@@ -19,8 +19,8 @@ Thin, opinionated wrapper around a platform's native CLI. It selects the driver 
 ## When NOT to Use
 
 - Ad-hoc container work (start/stop/logs/exec) — use `docker`.
-- Terraform, Helm, Pulumi, or any plan/apply pipeline with its own state — run it through `terminal`.
-- Local builds that never leave the machine; use `terminal` with the build command.
+- Terraform, Helm, Pulumi, or any plan/apply pipeline with its own state — run it through `bash`.
+- Local builds that never leave the machine; use `bash` with the build command.
 - Multi-stage CI orchestration with parallelism and artifacts — that belongs in the CI system.
 
 ## Key Parameters
@@ -32,11 +32,29 @@ Thin, opinionated wrapper around a platform's native CLI. It selects the driver 
 | `config_file` | string | no | Manifest path: Dockerfile, k8s YAML, `vercel.json`, `netlify.toml`. |
 | `project_name` | string | no | Application/service/deployment name to scope the action; required for some target/action pairs. |
 
+### Supported target/action pairs
+
+| `target` | `action` | Command built |
+|---|---|---|
+| `docker` | `build` | `docker build [-f config_file] [-t project_name .]` |
+| `docker` | `deploy` | `docker push project_name` (or `docker stack deploy` without a name) |
+| `docker` | `rollback` | `docker service rollback project_name` (or `docker rollback`) |
+| `docker` | `status` | `docker ps` |
+| `kubernetes` | `build` / `deploy` | `kubectl apply -f config_file` (defaults to `-f .`) |
+| `kubernetes` | `rollback` | `kubectl rollout undo deployment/<project_name>` |
+| `kubernetes` | `status` | `kubectl get pods [-l app=project_name]` |
+| `cloud_run` | `deploy` | `gcloud run deploy <project_name> --source .` |
+| `cloud_run` | `status` | `gcloud run services list` |
+| `vercel` | `deploy` | `vercel deploy [--local-config config_file]` |
+| `vercel` | `status` | `vercel list` |
+| `netlify` | `deploy` | `netlify deploy [--config config_file]` |
+| `netlify` | `status` | `netlify status` |
+
 ### Parameter Notes
 
-- `target` and `action` are not freely combinable: `rollback` is meaningful for kubernetes/cloud_run/vercel/netlify, not for a local `docker build`.
-- `project_name` is effectively required for cloud_run, vercel, and netlify deploys — without it the CLI has no service to target.
-- `config_file` is resolved relative to the current working directory; pass an absolute path if the caller's cwd is uncertain.
+- Unsupported pairs are not rejected: they return an `echo "Unknown target/action: <target>/<action>"` command in the result — always check the returned `command`/`output` field.
+- `project_name` is the service name for `cloud_run`, the image tag for `docker build` (`-t`), the deployment for `kubernetes rollback`/`status`, and ignored by `vercel`/`netlify`.
+- `config_file` is used only by `docker build` (`-f`), `kubernetes` (`-f`), `vercel` (`--local-config`), and `netlify` (`--config`); it is resolved relative to the current working directory, so pass an absolute path if the caller's cwd is uncertain.
 - Each invocation blocks up to 600 seconds. A large image build or a cold Cloud Run deploy can exceed that.
 - The CLI must already be installed and authenticated on the machine. The tool does not log in for you.
 
@@ -55,8 +73,7 @@ Thin, opinionated wrapper around a platform's native CLI. It selects the driver 
 {
   "target": "cloud_run",
   "action": "deploy",
-  "project_name": "encre-gateway",
-  "config_file": "deploy/cloudrun.yaml"
+  "project_name": "encre-gateway"
 }
 ```
 
@@ -70,7 +87,7 @@ Thin, opinionated wrapper around a platform's native CLI. It selects the driver 
 
 ## Best Practices
 
-- Verify credentials first (a cheap `status` or `terminal` check) so you do not burn ten minutes on a build that fails at push time.
+- Verify credentials first (a cheap `status` or a `bash` check) so you do not burn ten minutes on a build that fails at push time.
 - Pin the manifest explicitly with `config_file`; relying on a default `Dockerfile` in cwd is fragile.
 - Build and deploy as separate calls so a build failure does not leave a half-rolled deployment.
 - Capture the returned revision/tag and report it; "deployed" without a version is unverifiable.
@@ -97,6 +114,6 @@ Thin, opinionated wrapper around a platform's native CLI. It selects the driver 
 
 - `docker` — container lifecycle and logs around a deploy.
 - `git` — confirm the commit being shipped and that the tree is clean.
-- `terminal` — for CLIs and pipelines this wrapper does not cover.
+- `bash` — for CLIs and pipelines this wrapper does not cover.
 - `test_run` — verify the build before promoting it.
 - `notify` — tell the user which revision went live.

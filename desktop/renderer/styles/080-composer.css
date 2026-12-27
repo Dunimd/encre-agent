@@ -1,16 +1,16 @@
 /* ── Input Area ──────────────────────────────────────────────────── */
 #input-area {
   flex-shrink: 0;
-  padding: 12px 32px 12px;
+  padding: 8px 24px 12px;
   background: var(--paper-primary);
   position: relative;
 }
 
-/* Conversation views give the composer the same 40px gutter as the transcript
-   column; automation and the other content views keep 32px. */
+/* Conversation views give the composer the same gutter as the transcript
+   column; automation and the other content views keep the wider slot. */
 body.session-view #input-area {
-  padding-left: 40px;
-  padding-right: 40px;
+  padding-left: 28px;
+  padding-right: 28px;
 }
 /* Expanded composer: the whole input area leaves the flex flow and floats
    above the chat.  The vacated slot is compensated by a padding-bottom
@@ -44,7 +44,7 @@ body.session-view #input-area {
   background: var(--bg-input);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 14px 16px 12px;
+  padding: 12px 14px 12px;
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -183,13 +183,6 @@ body.composer-ready.session-view .input-wrapper {
   position: relative;
 }
 
-/* Slash-typed menu: make the trigger wrap static so the dropdown resolves
-   against the whole .input-wrapper instead of the + button -- the menu then
-   opens above the composer card and never covers the text being typed. */
-.input-wrapper.slash-menu-open .mention-wrap {
-  position: static;
-}
-
 .mention-dropdown {
   position: absolute;
   bottom: 100%;
@@ -212,11 +205,6 @@ body.composer-ready.session-view .input-wrapper {
 /* The "+" menu, model picker and action menu all share the same capped,
    scrollable surface above; no per-menu uncap. */
 
-.mention-dropdown-divider {
-  height: 1px;
-  background: var(--border);
-  margin: 4px 0;
-}
 
 .add-model-btn {
   justify-content: center;
@@ -233,24 +221,149 @@ body.composer-ready.session-view .input-wrapper {
   display: none;
 }
 
-/* The "+" menu: the dropdown is a fixed-height shell (no scrollbar on the
-   dropdown itself), each page is a flex column whose header (the back row,
-   optional divider) stays put while only `.mention-list` scrolls.  The
-   broader `.mention-dropdown` rules above stay for the model picker and
-   every other menu that owns a single scrolling surface. */
-#mention-dropdown {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+/* "+" More panel: pending-dock.ts adopts #mention-dropdown as a panel-only
+   dock at boot. The outer dock panel is ALWAYS floating (see 090-dock.css)
+   and folds by the shared grid-row fold motion. The card follows its active
+   page's content height; 360px is only the ceiling. */
+
+/* `--mention-dd-h` is the single height cap shared by the More panel. */
+#mention-dropdown.more-panel {
+  --mention-dd-h: 360px;
+  box-sizing: border-box;
+  /* The More panel is adopted by the dock layer: the legacy popup's padding,
+     margin and entry keyframe must not survive on the dock surface. */
+  margin: 0;
+  padding: 0;
+  animation: none;
+  /* Hard ceiling for every More page (main, resource lists, workspace
+     attachment browser): never taller than the full main page. */
+  max-height: min(var(--mention-dd-h), calc(100vh - 24px));
+  /* Height follows content changes faster than the generic slow collapse. */
+  transition:
+    height var(--motion-enter),
+    opacity var(--motion-enter);
 }
 
-#mention-dropdown > .mention-page {
+#mention-dropdown.more-panel > .dock-panel-inner {
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  /* Reserve the panel's 1px top/bottom border so inner + chrome never
+     exceeds --mention-dd-h. */
+  max-height: calc(min(var(--mention-dd-h), calc(100vh - 24px)) - 2px);
+}
+
+#mention-dropdown .mention-page[data-page="main"] > .mention-list > #mention-modes {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+}
+
+/* Attach-browser rows: real Seti / codicon file & folder glyphs share the
+   15px icon slot used by every other mention row. */
+#mention-dropdown .mention-file-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  object-fit: contain;
+  display: block;
+}
+
+#mention-dropdown .mention-attach-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Directory row: the row body navigates into the directory, while the
+   trailing chevron stays pinned at the end and the hover "+" slides out to
+   its left. The fade/visibility/travel comes from the shared hover-reveal
+   in `220-motion.css`; this only supplies the geometry and the vector. */
+#mention-dropdown .mention-dir-row {
+  padding: 0;
+  gap: 0;
+  cursor: default;
+}
+
+#mention-dropdown .mention-dir-nav {
   flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+#mention-dropdown .mention-dir-actions {
+  position: relative;
+  flex: 0 0 auto;
+  width: 46px;
+  height: 22px;
+  margin-inline-end: 6px;
+}
+
+#mention-dropdown .mention-dir-open,
+#mention-dropdown .mention-dir-add {
+  position: absolute;
+  top: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+#mention-dropdown .mention-dir-open {
+  inset-inline-end: 0;
+  transition: var(--transition-control);
+}
+
+#mention-dropdown .mention-dir-add {
+  inset-inline-end: 24px;
+  color: var(--text-primary);
+  transform: translateX(calc(var(--motion-travel) + 2px));
+}
+
+#mention-dropdown .mention-dir-actions:hover .mention-dir-add,
+#mention-dropdown .mention-dir-add:focus-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(0);
+}
+
+#mention-dropdown .mention-dir-open:hover,
+#mention-dropdown .mention-dir-add:hover {
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  color: var(--text-primary);
+}
+
+#mention-dropdown .mention-dir-open:focus-visible,
+#mention-dropdown .mention-dir-add:focus-visible,
+#mention-dropdown .mention-dir-nav:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+}
+
+#mention-dropdown > .dock-panel-inner > .mention-page {
+  flex: 0 1 auto;
   min-height: 0;
   overflow: hidden;
 }
 
-#mention-dropdown > .mention-page.hidden {
+#mention-dropdown > .dock-panel-inner > .mention-page.hidden {
   display: none;
 }
 
@@ -258,13 +371,18 @@ body.composer-ready.session-view .input-wrapper {
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
+  padding: 4px 6px 0;
+  box-sizing: border-box;
 }
 
 #mention-dropdown .mention-list {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  padding: 4px 6px 6px;
+  box-sizing: border-box;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -287,14 +405,21 @@ body.composer-ready.session-view .input-wrapper {
 }
 
 .mention-dropdown-item:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
 }
 
-/* Empty-group rows sit centered instead of hugging the leading edge —
-   shared by the "+" menu sub-pages and the model selector's empty hint. */
-.mention-dropdown-item.muted {
-  justify-content: center;
-  color: var(--text-muted);
+/* More panel rows use an immediate hover fill.  Transitioning the background
+   while the floating glass surface refreshes on pointer movement made the
+   highlight appear to keep re-triggering/flickering under the cursor. */
+#mention-dropdown .mention-dropdown-item {
+  transition: none;
+}
+
+/* Shared app empty state inside the More panel list: fill the available
+   height so it centers the same way as every other panel empty state. */
+#mention-dropdown .mention-list > .si-empty-center {
+  flex: 1 0 auto;
+  min-height: 0;
 }
 
 .mention-dropdown-item .lucide {
@@ -327,25 +452,27 @@ body.composer-ready.session-view .input-wrapper {
   color: #8b5cf6;
 }
 
-.mention-dropdown-item[data-kind="action"] .lucide {
+.mention-dropdown-item[data-kind="command"] .lucide {
   color: var(--text-primary);
 }
 
-.mention-dropdown-item[data-kind="action"]:hover .lucide {
-  color: var(--accent-hover, #16a34a);
+/* Active keyboard/mouse row: the ONLY highlight in the More panel, a single
+   soft gray fill for both hover and keyboard selection. */
+.mention-dropdown-item[data-kind="command"]:hover .lucide {
+  color: inherit;
 }
 
-.mention-dropdown-item.mention-match {
-  color: var(--info);
+.mention-dropdown-item.mention-active,
+.mention-dropdown-item.mention-active:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  color: var(--text-primary);
 }
 
-.mention-dropdown-item.mention-match .lucide {
-  color: var(--info);
-}
-
-.mention-dropdown-item.mention-match .mention-hint {
-  color: var(--info);
-  opacity: 0.7;
+.mention-hit {
+  background: none;
+  color: inherit;
+  font-weight: inherit;
+  padding: 0;
 }
 
 .mention-hint {
@@ -366,112 +493,80 @@ body.composer-ready.session-view .input-wrapper {
 
 /* ── Chip system (composer) ────────────────── */
 
-/* Mode accent colors are FORCED literals — goal blue / spec violet /
-   model-pool green — identical under every theme and workspace mode by
-   contract.  The composer frame is their only consumer; the dock square
-   uses its source glyph, exactly like every other dock. */
+/* The composer frame follows the active mode accent: Goal/Spec keep their
+   semantic hues (readable even on the neutral ink skin), other modes follow
+   the theme accent. */
 #input-area[data-input-mode="goal"] {
-  --mode-accent: #3b82f6;
+  --mode-accent: var(--mode-goal-accent);
 }
 
 #input-area[data-input-mode="spec"] {
-  --mode-accent: #8b5cf6;
+  --mode-accent: var(--mode-spec-accent);
 }
 
-#input-area[data-input-mode="pool"] {
-  --mode-accent: #10b981;
-}
-
+#input-area[data-input-mode="pool"],
 #input-area[data-input-mode="command"] {
-  --mode-accent: #0d9488;
+  --mode-accent: var(--accent);
 }
 
-/* Shared base · the composer chips (.mode-chip, .command-chip) render
-   identically; only sizing, border accent and close-button behaviour
-   differ.  (The persistent MODE display lives in the pending dock's mode
-   bar — there is no toolbar chip anymore.) */
+/* Shared chip surface: every composer/transcript chip (mode, slash command,
+   resource, attachment) uses this one glass recipe, sized to the composer's
+   normal text line so a chip never pushes the row or the surrounding text
+   down. */
 .mode-chip,
 .command-chip {
+  --chip-accent: var(--accent);
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  border-radius: var(--radius-xs);
-  font-weight: 600;
-  line-height: 22px;
-  background: var(--bg-hover);
+  box-sizing: border-box;
+  height: 22px;
+  padding: 0 8px;
+  margin-inline: 4px;
+  border: 1px solid color-mix(in srgb, var(--chip-accent) 24%, var(--border-light));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--chip-accent) 8%, var(--glass-tint));
+  -webkit-backdrop-filter: blur(var(--glass-blur-overlay)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur-overlay)) saturate(var(--glass-saturate));
   color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
   white-space: nowrap;
+  vertical-align: middle;
   user-select: none;
 }
 
-/* Inline chips sit in the composer text: roomier, 13px.  The symmetric
-   inline margin is what keeps ANY neighbour (caret, text, another chip)
-   visually off the chip border — Chromium paints a boundary caret at the
-   chip's margin edge, so the gap exists no matter where the caret lands. */
-.mode-chip,
-.command-chip {
-  padding: 0 8px;
-  margin-inline: 4px;
-  font-size: 13px;
-  vertical-align: middle;
+/* Chips are atomic non-editable islands: their label text can never be
+   selected or copied, in the composer or in transcript bubbles. */
+.prompt-input .mode-chip,
+.prompt-input .command-chip {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-/* Border accents: inline mode chip neutral, command chips teal. */
-.mode-chip {
-  border: 1px solid var(--border-light);
+/* Goal/Spec keep their semantic tokens; every other chip follows the theme. */
+.mode-chip[data-mode="goal"],
+.command-chip[data-session-mode="goal"] {
+  --chip-accent: var(--mode-goal-accent);
 }
 
-.command-chip {
-  border: 1px solid var(--command-accent, var(--border-light));
+.mode-chip[data-mode="spec"],
+.command-chip[data-session-mode="spec"] {
+  --chip-accent: var(--mode-spec-accent);
 }
 
-/* Accent palette · one rule per mode/command.  --chip-accent tints
-   icons; --mode-accent/--command-accent tint borders.  The input
-   frame above consumes --mode-accent via #input-area. */
-.mode-chip[data-mode="goal"] {
-  --chip-accent: #3b82f6;
-}
-
-.mode-chip[data-mode="spec"] {
-  --chip-accent: #8b5cf6;
-}
-
-.command-chip[data-command] {
-  --chip-accent: #0d9488;
-  --command-accent: rgba(13, 148, 136, 0.4);
-}
-
-.user-item .mode-chip {
-  margin: -1px 4px -1px 0;
-  vertical-align: middle;
-}
-
-/* Icons shrink everywhere; they tint unconditionally except the
-   inline mode chip · attachment chips reuse `.mode-chip` with no
-   data-mode and must inherit the text color. */
 .mode-chip .chip-icon,
 .command-chip .chip-icon {
   flex-shrink: 0;
-}
-
-.command-chip .chip-icon,
-.mode-chip[data-mode] .chip-icon {
-  color: var(--chip-accent, #6b7280);
+  color: var(--chip-accent);
 }
 
 /* Attachment chips: full file name, CSS-ellipsized to a sane width so
    long names truncate instead of overflowing the composer row. */
 .mode-chip[data-attach] {
   max-width: 220px;
-}
-
-/* Attachment chips ride the composer text line; Chromium centres the caret
-   on the text box, while the chip is centred on the x-height, which leaves
-   the chip a pixel low.  Lift in place (no layout impact). */
-#prompt-input .mode-chip[data-attach] {
-  position: relative;
-  top: -1px;
 }
 
 /* Size/type summary is secondary information inside the composer: keep it
@@ -499,25 +594,27 @@ body.composer-ready.session-view .input-wrapper {
 #prompt-input .command-chip::before {
   content: "";
   position: absolute;
-  inset-inline-start: 2px;
-  inset-block: 0;
-  width: 20px;
+  inset-inline-start: 8px;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  transform: translateY(-50%);
   background: currentColor;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M18 6L6 18M6 6l12 12' stroke='black' stroke-width='2.5' stroke-linecap='round' fill='none'/%3E%3C/svg%3E") center / 10px 10px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M18 6L6 18M6 6l12 12' stroke='black' stroke-width='2.5' stroke-linecap='round' fill='none'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
   opacity: 0;
   pointer-events: none;
-  color: var(--text-muted);
+  color: var(--chip-accent);
   transition: var(--transition-control);
 }
 
-#prompt-input .mode-chip:hover::before,
-#prompt-input .command-chip:hover::before {
+#prompt-input .mode-chip:has(.chip-icon:hover)::before,
+#prompt-input .command-chip:has(.chip-icon:hover)::before {
   opacity: 1;
   color: var(--text-primary);
 }
 
-#prompt-input .mode-chip:hover .chip-icon,
-#prompt-input .command-chip:hover .chip-icon {
+#prompt-input .mode-chip:has(.chip-icon:hover) .chip-icon,
+#prompt-input .command-chip:has(.chip-icon:hover) .chip-icon {
   opacity: 0;
 }
 
@@ -531,25 +628,10 @@ body.composer-ready.session-view .input-wrapper {
   transition: var(--transition-control);
 }
 
-/* Remove margin-top from the first chip in the input (mode or command) */
-.input-inner > .mode-chip:first-child,
-.input-inner > .command-chip:first-child {
-  margin-top: 0;
-}
-
-/* Mode card · compact inline badge in user bubbles */
+/* Legacy bubble attachment/mode badges reuse the shared `.mode-chip` glass
+   surface; only their truncation + secondary summary need extra rules. */
 .mode-card {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  background: var(--bg-hover);
-  border-radius: var(--radius-sm);
-  font-size: 11px;
-  line-height: 1.5;
   max-width: 220px;
-  vertical-align: middle;
-  margin-inline-end: 6px;
 }
 
 .mode-card-icon {
@@ -559,10 +641,11 @@ body.composer-ready.session-view .input-wrapper {
 }
 
 .mode-card-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-primary);
+  color: inherit;
 }
 
 .mode-card-summary {
@@ -582,12 +665,11 @@ body.composer-ready.session-view .input-wrapper {
   font-family: inherit;
   font-size: 14.5px;
   outline: none;
-  min-height: 56px;
-  /* Cap at exactly 5 text lines (5 · 14.5px · 1.55 line-height + 8px
-     vertical padding  - 121px).  Line 6 onward scrolls inside the box  - 
-     the inline expand button is the escape hatch beyond that.  Keep this
-     in sync with the JS clamp in App.resizeInput(). */
-  max-height: 121px;
+  min-height: 64px;
+  /* Cap at exactly 6 text lines (6 · 14.5px · 1.55 line-height + 8px
+     vertical padding  - 142px).  Keep this in sync with the JS clamp in
+     App.resizeInput() / measureExpandedInputHeight(). */
+  max-height: 142px;
   line-height: 1.55;
   white-space: pre-wrap;
   word-wrap: break-word;

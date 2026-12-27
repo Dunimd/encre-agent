@@ -61,6 +61,7 @@ export type ServerEvent =
   | ModelSwitchEvent
   | RetryNoticeEvent
   | SystemMessageEvent
+  | SlashCommandResultEvent
   | ModelsList
   | SessionsList
   | SessionsAll
@@ -153,7 +154,9 @@ export type ServerEvent =
    | CommandChanged
    | PluginChanged
    | PluginInstalled
+   | PluginInstalledConnector
    | PluginInstallError
+   | PluginInstallConnectorError
    | PluginUninstalled
    | PluginUninstallError
    | PluginConfigLoaded
@@ -165,10 +168,13 @@ export type ServerEvent =
    | PluginEnableError
    | PluginDisabled
    | PluginDisableError
+   | PluginSystemSettingsEvent
+   | PluginSystemSettingsError
    | PluginUiSync
    | PluginConfirmRequest
    | PluginUiResult
-   | QaNotification;
+   | ServerMessageFeedback
+    | QaNotification;
 
 export interface QaNotification {
   type: "qa_notification";
@@ -734,19 +740,30 @@ export type ClientMessage =
   | ClientAutomationRenameExecution
   | ClientAutomationToggleJob
   | ClientSteer
+  | ClientSlashCommand
   | PluginUiAction
   | PluginInstallAction
-  | PluginInstallMcpAction
+  | PluginInstallConnectorAction
   | PluginInstallAgentAction
   | PluginUninstallAction
   | PluginEnableAction
   | PluginDisableAction
+  | PluginSystemGetSettingsAction
+  | PluginSystemSetAutoActivateAction
   | MarketInstallAction;
 
 export interface ClientSteer {
   type: "steer";
   session_id?: string;
   prompt: string;
+}
+
+export interface ClientSlashCommand {
+  type: "slash_command";
+  command: string;
+  args?: string;
+  session_id?: string;
+  request_id?: string;
 }
 
 /**
@@ -773,12 +790,32 @@ export interface PluginInstallAction {
   filename: string;
 }
 
-/** Client → server: install an MCP server *as a plugin* — the backend
- *  generates a manifest package declaring `contributes.mcp_servers`. */
-export interface PluginInstallMcpAction {
-  type: "plugin_install_mcp";
+/** Canonical connector subtypes: IM adapters and MCP servers share the
+ *  connector kind (`provides_connectors`) while keeping their own config. */
+export type ConnectorKind = "im" | "mcp";
+
+/** One connector descriptor declared by a plugin manifest. */
+export interface ConnectorDescriptor {
+  kind: ConnectorKind;
   name: string;
-  server: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/** Declarative plugin capability lists keyed by surface.  Connectors carry
+ *  `{kind, name}` descriptors; other surfaces are plain name lists. */
+export interface PluginProvides {
+  connectors?: ConnectorDescriptor[];
+  [surface: string]: string[] | ConnectorDescriptor[] | undefined;
+}
+
+/** Client → server: install a connector *as a plugin* — the backend
+ *  generates a connector package declaring `provides_connectors` with the
+ *  selected subtype (`im` or `mcp`). */
+export interface PluginInstallConnectorAction {
+  type: "plugin_install_connector";
+  connector_kind: ConnectorKind;
+  name: string;
+  config: Record<string, unknown>;
 }
 
 /** Client → server: install a sub-agent *as a plugin* — the backend
@@ -794,8 +831,9 @@ export interface PluginUninstallAction {
   name: string;
 }
 
-/** Client → server: enable/disable an installed plugin (persisted by the
- *  backend in the installed.json ledger; reactivates or deactivates live). */
+/** Client → server: toggle whether an installed plugin's contributions are
+ *  exposed (persisted by the backend in the installed.json ledger; never
+ *  changes activation state). */
 export interface PluginEnableAction {
   type: "plugin_enable";
   name: string;
@@ -804,6 +842,17 @@ export interface PluginEnableAction {
 export interface PluginDisableAction {
   type: "plugin_disable";
   name: string;
+}
+
+/** Client → server: request global plugin-system settings. */
+export interface PluginSystemGetSettingsAction {
+  type: "plugin_system_get_settings";
+}
+
+/** Client → server: set the global auto-activation switch (all plugins). */
+export interface PluginSystemSetAutoActivateAction {
+  type: "plugin_system_set_auto_activate";
+  auto_activate: boolean;
 }
 
 /** Client → server: install a catalogue plugin by name (market one-click
@@ -1859,6 +1908,24 @@ export interface ClientMessageFeedback {
   content?: string;
 }
 
+/** Server confirmation for one `message_feedback` rating.  `recorded` is the
+ *  durable-ledger truth: the renderer reports success only when it is true,
+ *  and reverts the optimistic button state when it is not. */
+export interface ServerMessageFeedback {
+  type: "message_feedback";
+  ok?: boolean;
+  error?: string;
+  result?: {
+    recorded?: boolean;
+    queued?: boolean;
+    task_id?: string;
+    feedback_key?: string;
+    message_id?: string;
+    rating?: string;
+    error?: string;
+  } | null;
+}
+
 /** Read or change the Firmiana authorization package: `get` snapshots it,
 /** One pending arbitration decision from the `firmiana_status` snapshot; its
  *  `task_id` is the handle an `firmiana_veto` aims at. */
@@ -2570,6 +2637,11 @@ export interface SessionSnapshot {
    *  model instead of every conversation inheriting whatever was selected
    *  last.  Undefined = never switched in this session (inherits current). */
   activeModelIndex?: number;
+  /** Per-session context usage gauge so background compaction results for a
+   *  non-active session are retained and restored on switch. */
+  contextTokens?: number;
+  contextWindow?: number;
+  contextUsageBreakdown?: ContextUsageBreakdown | null;
 }
 
 /** The complete global application state held by the state store. */
@@ -2581,7 +2653,7 @@ export interface AppState {
   connected: boolean;
   running: boolean;  // active session running state (derived from runningSessions)
   subAgentView: ToolCallState | null;
-  subAgentBreadcrumb: Array<{sessionId: string; name: string; toolCallId: string; parentToolCallId: string | null}>;
+  subAgentBreadcrumb: Array<{sessionId: string; name: string; toolCallId: string; parentToolCallId: string | null; taskIndex?: number}>;
   settings: Record<string, unknown>;
   activeToolId: string | null;
   theme: "dark" | "light";
@@ -2852,7 +2924,7 @@ export interface PluginUiProvider {
   assets_url: string;
 }
 
-export type PluginToolUiCard = "strip" | "item" | "file" | "agent" | "question" | "info" | "hidden" | "plugin-error";
+export type PluginToolUiCard = "strip" | "item" | "file" | "agent" | "question" | "info" | "peer" | "hidden" | "plugin-error";
 
 export type PluginToolUiBody = "pre" | "terminal" | "diff" | "web-results" | "web-fetched";
 
@@ -2905,6 +2977,14 @@ export interface PluginUiSync {
   contributions?: PluginContribution[];
 }
 
+/** Live status of one CLI executable a plugin drives. */
+export interface PluginBinStatus {
+  /** True when the executable resolves from PATH / plugin bin directories. */
+  installed: boolean;
+  /** Parsed version string from the developer's probe (empty if unknown). */
+  version?: string;
+}
+
 /** Lifecycle snapshot entry carried by `plugin_changed`. */
 export interface PluginStateEntry {
   name: string;
@@ -2914,7 +2994,8 @@ export interface PluginStateEntry {
   /** discovered | activated | failed | lazy | pending */
   state: string;
   /** Authoritative enabled flag from the installed.json ledger (a plugin
-   *  with no ledger record is always enabled). */
+   *  with no ledger record is always enabled). Controls contribution
+   *  exposure only — it never changes activation state. */
   enabled: boolean;
   /** True when the plugin has an installed.json ledger entry (the market's
    *  "installed vs browsable" discriminator; absent records default false
@@ -2939,10 +3020,21 @@ export interface PluginStateEntry {
   ui_permissions?: Record<string, unknown>;
   /** Free-form license identifier. */
   license?: string;
-  /** Declarative capability lists keyed by surface (tools/skills/hooks/...). */
-  provides?: Record<string, string[]>;
+  /** Declarative capability lists keyed by surface (tools/skills/connectors/...). */
+  provides?: PluginProvides;
+  /** External CLIs the plugin drives; CLI-only packages surface them as their tools. */
+  requires_bins?: string[];
+  /** Subset of `requires_bins` the plugin installs itself on activation. */
+  auto_install_bins?: string[];
+  /** Live installation status + version per required CLI, keyed by bin name. */
+  bin_status?: Record<string, PluginBinStatus>;
+  /** Persisted capability switches from plugin settings (`plugin_configure`):
+   *  `{kind: {key: boolean}}`; absent rows are allowed. */
+  options?: Record<string, Record<string, boolean>>;
   /** Author display name, when the plugin declares one. */
   author?: string;
+  /** Co-creators (second author onwards) declared by the plugin. */
+  co_authors?: string[];
   /** Author e-mail — the support channel the fault card prefers first. */
   email?: string;
   /** Official site. */
@@ -2987,6 +3079,19 @@ export interface PluginInstallError {
   message: string;
 }
 
+export interface PluginInstalledConnector {
+  type: "plugin_installed_connector";
+  connector_kind: ConnectorKind;
+  name: string;
+}
+
+export interface PluginInstallConnectorError {
+  type: "plugin_install_connector_error";
+  connector_kind: string;
+  name: string;
+  message: string;
+}
+
 export interface PluginUninstalled {
   type: "plugin_uninstalled";
   name: string;
@@ -3019,6 +3124,7 @@ export interface MarketCatalogEntry {
   display_name?: string;
   description?: string;
   author?: string;
+  co_authors?: string[];
   icon?: string;
   license?: string;
   homepage?: string;
@@ -3027,7 +3133,7 @@ export interface MarketCatalogEntry {
   email?: string;
   tags?: string[];
   permissions?: string[];
-  provides?: Record<string, string[]>;
+  provides?: PluginProvides;
   /** Published version history, newest first — the market lists these so
    *  any past release can be installed through the same verified path. */
   releases?: Array<{
@@ -3076,6 +3182,17 @@ export interface PluginDisabled {
 export interface PluginDisableError {
   type: "plugin_disable_error";
   name: string;
+  message: string;
+}
+
+/** Global plugin-system settings (auto-activation switch). */
+export interface PluginSystemSettingsEvent {
+  type: "plugin_system_settings";
+  auto_activate: boolean;
+}
+
+export interface PluginSystemSettingsError {
+  type: "plugin_system_settings_error";
   message: string;
 }
 
@@ -3133,6 +3250,15 @@ export interface SystemMessageEvent {
   content: string;
   kind: string;
   session_id: string;
+}
+
+export interface SlashCommandResultEvent {
+  type: "slash_command_result";
+  command: string;
+  ok: boolean;
+  message: string;
+  kind?: string;
+  session_id?: string;
 }
 
 export interface CompactStartingInfo {
@@ -3345,6 +3471,9 @@ export function createEmptySessionSnapshot(): SessionSnapshot {
     running: false,
     sessionState: "idle",
     agentState: null,
+    contextTokens: 0,
+    contextWindow: 0,
+    contextUsageBreakdown: null,
   };
 }
 

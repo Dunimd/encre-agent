@@ -23,9 +23,9 @@ context: inline
 
 - Application ORM calls or migrations between environments — out of scope.
 - File-based analysis of CSVs/Excel — use `spreadsheet` or `notebook`.
-- Bulk ETL or heavy analytics better served by a script in `terminal`.
+- Bulk ETL or heavy analytics better served by a script in `bash`.
 - Vector/semantic retrieval — use `create_embeddings` plus an index.
-- Any destructive `DROP`/`GRANT`/`ALTER SYSTEM` — blocked by design.
+- Destructive DDL (`DROP DATABASE`/`SCHEMA`/`TABLE`/`INDEX`/`VIEW`/`TRIGGER`/`FUNCTION`/`PROCEDURE`/`EXTENSION`, `TRUNCATE`, `ALTER DATABASE`/`SCHEMA`/`SYSTEM`, `CREATE DATABASE`/`SCHEMA`/`USER`/`ROLE`, `GRANT`/`REVOKE`, `SHUTDOWN`) — blocked by design; use the `create_database` action to create a database.
 
 ## Key Parameters
 
@@ -97,9 +97,9 @@ context: inline
 
 ## Common Pitfalls
 
-- DDL like `DROP DATABASE`, `GRANT`/`REVOKE` and `ALTER SYSTEM` is blocked — the tool refuses rather than warns.
+- Dangerous DDL (`DROP DATABASE`/`SCHEMA`/`TABLE`/`INDEX`/`VIEW`/`TRIGGER`/`FUNCTION`, `TRUNCATE`, `ALTER SYSTEM`, `CREATE DATABASE`/`USER`, `GRANT`/`REVOKE`, `SHUTDOWN`, ...) is blocked — the tool refuses rather than warns. Use `action: "create_database"` with `new_database` to create a database.
 - Queries are cancelled at `timeout` (30s default); long analytical scans need a higher value.
-- Driver packages must be installed for non-SQLite engines, or the connection fails.
+- Non-SQLite engines need their Python driver installed (`pip install "ea-tool-database[postgresql]"`, `[mysql]`, `[mssql]`, `[oracle]`, `[duckdb]`, `[clickhouse]`, `[mongodb]`, `[redis]`, or `[all]`); SQLite works without extras.
 - MongoDB parameters are JSON strings; passing a real object breaks parsing.
 - Omitting `database_url` silently targets an in-memory SQLite DB, so "no tables" is expected.
 - `limit` truncation can hide that a query returns far more rows than expected.
@@ -108,7 +108,7 @@ context: inline
 
 - Building SQL by concatenating user input.
 - Running UPDATE/DELETE without a WHERE clause "to test".
-- Using `database` for CSV analysis (`spreadsheet` / `notebook` fit better).
+- Using `database` for CSV analysis (`spreadsheet`, `notebook`, or the `data-analysis` skill fit better).
 - Leaving pools open across unrelated tasks.
 
 ## Pairing with Other Tools

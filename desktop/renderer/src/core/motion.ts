@@ -210,3 +210,56 @@ export function playEnterAnim(el: HTMLElement | null | undefined): void {
   void el.offsetWidth;
   el.classList.add("session-enter");
 }
+
+/** Read the shared `--motion-enter` (duration + easing) token pair. */
+function motionEnterTiming(): { duration: number; easing: string } {
+  try {
+    const raw = getComputedStyle(document.documentElement)
+      .getPropertyValue("--motion-enter").trim();
+    const match = raw.match(/^([\d.]+)(ms|s)\s+(.+)$/);
+    if (match) {
+      const value = Number(match[1]);
+      return {
+        duration: match[2] === "ms" ? value : value * 1000,
+        easing: match[3].trim(),
+      };
+    }
+  } catch {
+    /* fall through to the design-system defaults */
+  }
+  return { duration: 180, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
+}
+
+/**
+ * FLIP reflow for incrementally inserted list/grid items.
+ *
+ * Callers record element rects before DOM changes, then call this after the
+ * new layout is in place. Existing siblings glide to the space their new slot
+ * opened with the same `--motion-enter` curve/duration used everywhere else;
+ * entering nodes themselves carry the shared `.ea-list-enter` slide-in class.
+ */
+export function animateListReflow(before: Map<HTMLElement, { left: number; top: number }>): void {
+  if (_level === "off" || before.size === 0) return;
+  const timing = motionEnterTiming();
+  const moved: Array<{ el: HTMLElement; dx: number; dy: number }> = [];
+  for (const [el, prev] of before) {
+    if (!el.isConnected) continue;
+    // Use layout offsets (transform-independent): a previous slide may still
+    // be in flight when the next card arrives, and getBoundingClientRect()
+    // would report the mid-animation transformed position as the baseline.
+    const dx = prev.left - el.offsetLeft;
+    const dy = prev.top - el.offsetTop;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+    moved.push({ el, dx, dy });
+  }
+  for (const { el, dx, dy } of moved) {
+    for (const running of el.getAnimations()) running.cancel();
+    el.animate(
+      [
+        { transform: `translate3d(${dx}px, ${dy}px, 0)` },
+        { transform: "translate3d(0, 0, 0)" },
+      ],
+      { duration: timing.duration, easing: timing.easing },
+    );
+  }
+}

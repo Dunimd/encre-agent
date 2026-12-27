@@ -1,0 +1,65 @@
+[build-system]
+requires = [
+    "setuptools>=68",
+    "wheel",
+]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ea-tool-byted-mediakit-shared"
+version = "0.5.1"
+description = "EA (Encre Agent) system-default tool: byted-mediakit-shared."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [
+    { name = "Dunimd Team", email = "dunimd@outlook.com" },
+]
+keywords = [
+    "ea",
+    "agent",
+    "tool",
+    "byted-mediakit-shared",
+    "system-default",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+dependencies = [
+    "encre-harness>=0.5.1",
+]
+
+[project.license]
+text = "Apache-2.0"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "ruff>=0.5",
+]
+
+[project.entry-points."ea.plugins"]
+byted-mediakit-shared = "ea_tool_byted_mediakit_shared.plugin:create_plugin"
+
+[tool.ea]
+icon = "assets/icon.svg"
+engines = { encre = ">=0.5" }
+tier = "system-default"
+
+[tool.setuptools.packages.find]
+where = [
+    ".",
+]
+include = [
+    "ea_tool_byted_mediakit_shared*",
+]
+
+[tool.setuptools.package-data]
+ea_tool_byted_mediakit_shared = [
+    "skills/**/*",
+    "README.md",
+]

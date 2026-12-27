@@ -63,11 +63,15 @@ const repoRoot = path.resolve(desktop, "..");
 function assertModeIconContract() {
   const expected = { goal: "mode-goal", spec: "mode-plan" };
   const tsPath = path.join(desktop, "renderer", "src", "ui", "slash-commands.ts");
+  const modesPath = path.join(desktop, "renderer", "src", "ui", "session-modes.ts");
+  const modesPyPath = path.join(repoRoot, "harness", "encre", "session_modes.py");
   const pyPath = path.join(repoRoot, "harness", "encre", "slash_commands.py");
   const cssEntry = path.join(desktop, "renderer", "styles.css");
   const cssDir = path.join(desktop, "renderer", "styles");
   const ts = fs.readFileSync(tsPath, "utf8");
+  const modesTs = fs.readFileSync(modesPath, "utf8");
   const py = fs.readFileSync(pyPath, "utf8");
+  const modesPy = fs.readFileSync(modesPyPath, "utf8");
   const entryCss = fs.readFileSync(cssEntry, "utf8");
   const partials = fs
     .readdirSync(cssDir)
@@ -91,18 +95,27 @@ function assertModeIconContract() {
   ].join("\n");
 
   for (const [id, icon] of Object.entries(expected)) {
-    const tsBlock = new RegExp(`id:\\s*"${id}"[\\s\\S]*?icon:\\s*"([^"]+)"`).exec(ts);
-    if (!tsBlock || tsBlock[1] !== icon) {
+    const modeBlock = new RegExp(`SessionModeDef\\(\\s*name="${id}"[\\s\\S]*?icon\\s*[=:]\\s*"([^"]+)"`).exec(modesPy);
+    if (!modeBlock || modeBlock[1] !== icon) {
       throw new Error(
-        `[icon-contract] renderer builtin "${id}" icon must be "${icon}", got "${tsBlock ? tsBlock[1] : "<missing>"}"`,
+        `[icon-contract] backend session mode "${id}" icon must be "${icon}", got "${modeBlock ? modeBlock[1] : "<missing>"}"`,
       );
     }
-    const pyBlock = new RegExp(`SlashCommandDef\\(\\s*"${id}"[\\s\\S]*?"mode",\\s*"([^"]+)"`).exec(py);
-    if (!pyBlock || pyBlock[1] !== icon) {
-      throw new Error(
-        `[icon-contract] backend builtin "${id}" icon must be "${icon}", got "${pyBlock ? pyBlock[1] : "<missing>"}"`,
-      );
-    }
+  }
+  if (/const\s+BUILTIN_SLASH_COMMANDS/.test(ts) || !/applyUnifiedCommands/.test(ts)) {
+    throw new Error(
+      "[icon-contract] renderer slash-commands.ts must consume the backend unified catalogue, not a local builtin table",
+    );
+  }
+  if (/sessionMode/.test(ts)) {
+    throw new Error(
+      "[icon-contract] renderer slash-commands.ts must not carry session-mode entries (Goal/Spec live in session-modes.ts)",
+    );
+  }
+  if (!/applySessionModes/.test(modesTs) || !/parseSessionModeInput/.test(modesTs)) {
+    throw new Error(
+      "[icon-contract] renderer session-modes.ts must own the session-mode catalogue and slash triggers",
+    );
   }
   const primitives = fs.readFileSync(
     path.join(desktop, "renderer", "src", "ui", "primitives.ts"),
@@ -125,11 +138,11 @@ function assertModeIconContract() {
   if (/data-input-mode="plan"|data-mode="plan"/.test(css)) {
     throw new Error("[icon-contract] main styles still key a mode accent to the deleted plan mode");
   }
-  if (!/data-input-mode="goal"/.test(css) || !/data-mode="goal"/.test(css)) {
-    throw new Error("[icon-contract] main styles are missing the goal accent selectors");
+  if (!/--mode-accent:\s*var\(--accent\)/.test(css)) {
+    throw new Error("[icon-contract] mode accents must follow the theme accent token");
   }
-  if (!/RESERVED_MODE_IDS/.test(ts) || !/_RESERVED_MODE_NAMES/.test(py)) {
-    throw new Error("[icon-contract] built-in mode names must stay reserved against user overrides");
+  if (!/_RESERVED_COMMAND_NAMES/.test(py) || !/is_builtin_command_name/.test(py)) {
+    throw new Error("[icon-contract] built-in command names must stay reserved against user overrides");
   }
   console.log("mode icon contract: ok");
 }
@@ -229,6 +242,23 @@ if (process.env.SKIP_NATIVE_SYNC) {
     console.log(
       `native: synced ${path.basename(nativeArtifact)} -> harness/encre/_native${nativeExt}`
     );
+    // Drop stale ABI-tagged copies (e.g. _native.cp314-win_amd64.pyd) left by
+    // an older build_ext: Python loads those before the generic _native.pyd/.so.
+    // A running process may still hold one, so deletion is best-effort.
+    for (const name of fs.readdirSync(harnessPkg)) {
+      if (!name.startsWith("_native.") || name === path.basename(nativeDst)) continue;
+      if (name.endsWith(".pyi") || name.endsWith(".py") || name.endsWith(".json")) continue;
+      const stale = path.join(harnessPkg, name);
+      try {
+        fs.rmSync(stale, { force: true });
+        console.log(`native: removed stale shadow copy ${name}`);
+      } catch (staleErr) {
+        console.warn(
+          `native: stale shadow copy ${name} could not be removed (${staleErr.message}); ` +
+          "close any running Encre instance and re-run the build so it cannot shadow _native" + nativeExt
+        );
+      }
+    }
   } catch (err) {
     if (fs.existsSync(nativeDst)) {
       console.warn(

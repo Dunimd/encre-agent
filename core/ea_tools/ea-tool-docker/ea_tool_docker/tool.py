@@ -137,7 +137,7 @@ docker_tool = build_tool(
         'Tips: pass flags verbatim through `options` (e.g. "-d -p 8080:80"); combine '
         "with `image_or_container` to target the named image or container. "
         "Pitfalls: the command runs with a 300s timeout so heavy builds/pulls may be "
-        "killed; destructive ops (rm, rmi, stop, compose down) are flagged destructive."
+        "killed; destructive commands (rm, rmi, stop, compose) are flagged destructive."
     ),
     input_schema={
         "type": "object",
@@ -163,5 +163,5 @@ docker_tool = build_tool(
     is_concurrency_safe=lambda data: data.get("command") in ("ps", "logs"),
     category="infra",
     semantic_type="exec",
-    is_destructive=lambda args: args.get("action", "") in ("rm", "rmi", "stop", "compose", "prune", "system"),
+    is_destructive=lambda args: args.get("command", "") in ("rm", "rmi", "stop", "compose", "prune", "system"),
 )

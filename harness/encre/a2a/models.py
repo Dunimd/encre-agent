@@ -1,5 +1,26 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# You may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
 """Core A2A (Agent-to-Agent) wire models.
 
 Standard-library dataclasses with ``to_dict()`` / ``from_dict()`` helpers for
@@ -73,24 +94,105 @@ class TextPart:
         )
 
 
-def part_from_dict(data: dict[str, Any]) -> TextPart | dict[str, Any]:
-    """Coerce a wire Part dict to :class:`TextPart` (text) or keep rich dicts."""
+@dataclass
+class FilePart:
+    """A file Part carrying either a URI or inline base64 bytes."""
+
+    file: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] | None = None
+    kind: str = "file"
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"kind": self.kind or "file", "file": dict(self.file)}
+        if self.metadata is not None:
+            out["metadata"] = self.metadata
+        return out
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> FilePart:
+        return cls(
+            file=dict(data.get("file") or {}),
+            metadata=data.get("metadata"),
+            kind=str(data.get("kind", "file") or "file"),
+        )
+
+
+@dataclass
+class DataPart:
+    """A structured JSON data Part (``kind="data"``)."""
+
+    data: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] | None = None
+    kind: str = "data"
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"kind": self.kind or "data", "data": dict(self.data)}
+        if self.metadata is not None:
+            out["metadata"] = self.metadata
+        return out
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> DataPart:
+        raw = data.get("data")
+        return cls(
+            data=dict(raw) if isinstance(raw, dict) else {},
+            metadata=data.get("metadata"),
+            kind=str(data.get("kind", "data") or "data"),
+        )
+
+
+def part_from_dict(data: dict[str, Any]) -> Any:
+    """Coerce a wire Part dict to its typed Part model."""
     if not isinstance(data, dict):
         return TextPart(text=str(data))
-    if data.get("kind", "text") == "text":
+    kind = data.get("kind", "text")
+    if kind == "text":
         return TextPart.from_dict(data)
+    if kind == "file":
+        return FilePart.from_dict(data)
+    if kind == "data":
+        return DataPart.from_dict(data)
     return dict(data)
 
 
 def part_to_dict(part: Any) -> dict[str, Any]:
     """Serialise a Part object or dict."""
-    if isinstance(part, TextPart):
+    if isinstance(part, (TextPart, FilePart, DataPart)):
         return part.to_dict()
     if isinstance(part, dict):
         out = dict(part)
         out.setdefault("kind", "text")
         return out
     return TextPart(text=str(part)).to_dict()
+
+
+@dataclass
+class PushNotificationConfig:
+    """A2A push-notification target registered for a task."""
+
+    url: str
+    id: str = field(default_factory=new_id)
+    token: str | None = None
+    authentication: dict[str, Any] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"id": self.id, "url": self.url}
+        if self.token is not None:
+            out["token"] = self.token
+        if self.authentication is not None:
+            out["authentication"] = self.authentication
+        return out
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> PushNotificationConfig:
+        if "pushNotificationConfig" in data and isinstance(data["pushNotificationConfig"], dict):
+            data = data["pushNotificationConfig"]
+        return cls(
+            url=str(data.get("url") or ""),
+            id=str(data.get("id") or data.get("pushNotificationConfigId") or new_id()),
+            token=data.get("token"),
+            authentication=data.get("authentication"),
+        )
 
 
 @dataclass
@@ -230,7 +332,7 @@ class A2AArtifact:
 
 @dataclass
 class Task:
-    """A2A ``Task`` resource tracked by the in-memory task store."""
+    """A2A ``Task`` resource tracked by the task store."""
 
     id: str = field(default_factory=new_id)
     contextId: str = field(default_factory=new_id)
@@ -350,6 +452,9 @@ __all__ = [
     "TERMINAL_STATES",
     "NON_TERMINAL_STATES",
     "TextPart",
+    "FilePart",
+    "DataPart",
+    "PushNotificationConfig",
     "Message",
     "TaskStatus",
     "A2AArtifact",

@@ -66,109 +66,6 @@
   word-break: break-word;
 }
 
-/* ---- Parallel sub-agent view (one agent, multiple concurrent tasks) ----
-   Windows-style snap layout: panes tile edge-to-edge with no outer frame.
-     1 task  -> fills the whole tape
-     2 tasks -> left / right (50/50)
-     3 tasks -> one large pane on the left (50%), two stacked panes on the right
-     4 tasks -> 2x2 grid (25% each)
-   Split ratios are fixed; panes cannot be resized by dragging.             */
-#message-list.parallel-active {
-  max-width: none;
-  margin: 0;
-  padding: 0;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-}
-.parallel-sub-agent {
-  flex: 1 1 auto;
-  align-self: stretch;
-  display: flex;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  box-sizing: border-box;
-  overflow: hidden;
-}
-.parallel-sub-agent[data-count="1"] {
-  flex-direction: row;
-}
-.parallel-sub-agent[data-count="1"] .parallel-tile {
-  flex: 1 1 100%;
-}
-.parallel-sub-agent[data-count="2"] {
-  flex-direction: row;
-}
-.parallel-sub-agent[data-count="2"] .parallel-tile {
-  flex: 1 1 50%;
-}
-.parallel-sub-agent[data-count="2"] .parallel-tile:first-child {
-  border-right: 1px solid var(--border-light, rgba(128,128,128,.28));
-}
-.parallel-sub-agent[data-count="3"] {
-  flex-direction: row;
-}
-.parallel-sub-agent[data-count="3"] > .parallel-tile:first-child {
-  flex: 0 0 50%;
-  border-right: 1px solid var(--border-light, rgba(128,128,128,.28));
-}
-.parallel-sub-agent-stack {
-  flex: 0 0 50%;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-.parallel-sub-agent-stack .parallel-tile {
-  flex: 1 1 50%;
-}
-.parallel-sub-agent-stack .parallel-tile:first-child {
-  border-bottom: 1px solid var(--border-light, rgba(128,128,128,.28));
-}
-.parallel-sub-agent[data-count="4"] {
-  flex-direction: row;
-  flex-wrap: wrap;
-}
-.parallel-sub-agent[data-count="4"] .parallel-tile {
-  flex: 1 1 50%;
-  height: 50%;
-}
-.parallel-sub-agent[data-count="4"] .parallel-tile:nth-child(1),
-.parallel-sub-agent[data-count="4"] .parallel-tile:nth-child(3) {
-  border-right: 1px solid var(--border-light, rgba(128,128,128,.28));
-}
-.parallel-sub-agent[data-count="4"] .parallel-tile:nth-child(1),
-.parallel-sub-agent[data-count="4"] .parallel-tile:nth-child(2) {
-  border-bottom: 1px solid var(--border-light, rgba(128,128,128,.28));
-}
-.parallel-tile {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  background: transparent;
-}
-.parallel-tile-body {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  width: 100%;
-  height: 100%;
-  overflow-y: auto;
-  padding: 12px;
-}
-.parallel-task-pending {
-  padding: 12px 4px;
-  color: var(--text-muted);
-  font-size: 13px;
-}
-
 /* Reusable EALoader.  Default (ring) mode renders the unified .ea-spinner
    (design-system.css) dead-centre in whatever container it is dropped into;
    the ring size is inherited from --ea-spinner-size (24px here).  Brand mode
@@ -567,24 +464,40 @@
   font-style: italic;
 }
 
-/* Resizer */
+/* Resizer sash: a fixed-width transparent hit lane with the 1px rule painted
+   down its centre.  The lane must stay wide enough that scrolling the diff
+   near the boundary never slips into the neighbouring file tree, and hover
+   only repaints the rule (changing width on hover shifted the layout and
+   flickered the boundary under the pointer). */
 .si-editor-divider,
 .si-review-divider {
-  width: 1px;
+  width: 8px;
+  flex: 0 0 8px;
   cursor: col-resize;
-  flex-shrink: 0;
-  background: var(--editor-sidebar-border);
   position: relative;
   z-index: var(--z-raised);
+  background: transparent;
+}
+
+.si-editor-divider::after,
+.si-review-divider::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--editor-sidebar-border);
   transition: var(--transition-control);
 }
 
-.si-editor-divider:hover,
-.si-editor-divider.resizing,
-.si-review-divider:hover,
-.si-review-divider.resizing {
-  background: var(--tab-accent);
+.si-editor-divider:hover::after,
+.si-editor-divider.resizing::after,
+.si-review-divider:hover::after,
+.si-review-divider.resizing::after {
   width: 2px;
+  background: var(--tab-accent);
 }
 
 /* Empty state */
@@ -748,24 +661,27 @@
 .si-review-body {
   display: flex;
   flex: 1;
+  min-height: 0;
   overflow: hidden;
+  background: var(--bg-primary);
 }
 
+/* ── Review diff board (built by session/review_view.ts) ──────────────
+   `.si-review-diff` is the board's single scroll container: it scrolls
+   both axes, and its inner blocks never scroll on their own (split view
+   sides excepted — each side scrolls its own column and stays in sync).
+   It is also a container-query container so the sticky file bar can size
+   itself to exactly one viewport (`100cqw`). */
 .si-review-diff {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   overflow: auto;
+  padding: 0 10px 10px 0;
   font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.5;
-  padding: 8px 10px;
+  font-size: 11.5px;
+  line-height: 20px;
   background: var(--bg-primary);
-}
-
-.si-review-tree {
-  flex: 1;
-  overflow: auto;
-  padding: 6px 0;
-  background: var(--bg-primary);
+  container-type: inline-size;
 }
 /* Empty-state blocks dropped directly into the diff/tree panes must fill the
    viewport and center, just like the panel-level empty states. */
@@ -773,6 +689,237 @@
 .si-review-tree > .si-empty-center {
   min-height: 100%;
   box-sizing: border-box;
+}
+
+/* One file diff block. max-content + min-width: 100% makes every row
+   (min-width: 100%) paint its add/del tint across the full widest line. */
+.rv-file {
+  width: max-content;
+  min-width: 100%;
+  margin: 8px 0 0 10px;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+}
+
+/* File bar: pinned horizontally so the file chip never scrolls out of view. */
+.rv-file-head {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100cqw;
+  height: 30px;
+  padding: 0 10px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-light);
+  border-bottom: none;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.rv-file-icon {
+  flex: 0 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+.rv-file-icon-img {
+  width: 14px;
+  height: 14px;
+}
+.rv-file-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+  font-weight: 500;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.rv-file-stats {
+  flex: 0 0 auto;
+  display: inline-flex;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 11.5px;
+}
+.rv-stat-add { color: var(--diff-add-ln); }
+.rv-stat-del { color: var(--diff-del-ln); }
+
+.rv-file-body {
+  border: 1px solid var(--border-light);
+  border-top: none;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  /* Same surface as the old diff-container: context rows sit on the tinted
+     secondary surface, not on the pane's primary background. */
+  background: var(--bg-secondary);
+}
+
+/* Row = sticky line-number gutter + code cell. */
+.rv-row {
+  display: flex;
+  align-items: stretch;
+  width: max-content;
+  min-width: 100%;
+  white-space: pre;
+  min-height: 20px;
+}
+.rv-row-add { background: var(--diff-add-bg); }
+.rv-row-del { background: var(--diff-del-bg); }
+.rv-row-add .rv-code,
+.rv-row-del .rv-code { color: var(--diff-row-ink); }
+.rv-row-ws { opacity: 0.35; }
+
+.rv-ln {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  flex: 0 0 44px;
+  width: 44px;
+  box-sizing: border-box;
+  padding: 0 8px 0 0;
+  text-align: right;
+  font-size: 11.5px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  user-select: none;
+  border-right: 1px solid var(--border-light);
+  /* Opaque fill so scrolled code never shows through beneath the gutter. */
+  background: var(--bg-secondary);
+}
+.rv-row-add .rv-ln {
+  color: var(--diff-add-ln);
+  background: var(--diff-add-bg);
+}
+.rv-row-del .rv-ln {
+  color: var(--diff-del-ln);
+  background: var(--diff-del-bg);
+}
+.rv-row-gap .rv-ln,
+.rv-row-truncated .rv-ln {
+  background: var(--bg-tertiary);
+}
+
+.rv-code {
+  flex: 0 0 auto;
+  padding: 0 12px 0 10px;
+  line-height: 20px;
+  color: var(--text-primary);
+}
+
+/* Notice rows (skipped hunk gap / truncation / rename). */
+.rv-row-gap .rv-code,
+.rv-row-truncated .rv-code,
+.rv-row-rename .rv-code {
+  flex: 1 1 auto;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  background: var(--bg-tertiary);
+}
+.rv-row-gap .rv-code,
+.rv-row-truncated .rv-code {
+  font-style: italic;
+  text-align: center;
+  border-top: 1px dashed var(--border);
+  border-bottom: 1px dashed var(--border);
+}
+.rv-row-gap:first-child .rv-code,
+.rv-row-truncated:first-child .rv-code { border-top: none; }
+.rv-row-rename .rv-code {
+  color: var(--text-secondary);
+  padding: 2px 10px;
+  line-height: 20px;
+}
+/* Rename notice sits above the bordered body; give it its own shell. */
+.rv-file > .rv-row-rename {
+  border: 1px solid var(--border-light);
+  border-top: none;
+  border-bottom: none;
+}
+
+/* Word diff highlight (same tint contract as the chat diff). */
+.rv-code ins {
+  background: color-mix(in srgb, var(--diff-add-ln) 18%, transparent);
+  border-radius: 2px;
+  text-decoration: none;
+  outline: 1px solid color-mix(in srgb, var(--diff-add-ln) 55%, transparent);
+}
+.rv-code del {
+  background: color-mix(in srgb, var(--diff-del-ln) 18%, transparent);
+  border-radius: 2px;
+  text-decoration: none;
+  outline: 1px solid color-mix(in srgb, var(--diff-del-ln) 55%, transparent);
+}
+
+/* Auto-wrap: text reflows instead of scrolling; rows stop stretching. */
+.si-review-diff.rv-wrap .rv-file { width: auto; }
+.si-review-diff.rv-wrap .rv-file-head { width: auto; }
+.si-review-diff.rv-wrap .rv-row { width: 100%; }
+.si-review-diff.rv-wrap .rv-code {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+/* Notice rows keep normal word wrapping even in wrap mode. */
+.si-review-diff.rv-wrap .rv-row-gap .rv-code,
+.si-review-diff.rv-wrap .rv-row-truncated .rv-code,
+.si-review-diff.rv-wrap .rv-row-rename .rv-code {
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
+/* Collapsed: every file body folds away, bars stay as the outline. */
+.si-review-diff.rv-collapsed .rv-file-body,
+.si-review-diff.rv-collapsed .rv-split-wrap,
+.si-review-diff.rv-collapsed .rv-row-rename { display: none; }
+.si-review-diff.rv-collapsed .rv-file-head {
+  border-bottom: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+}
+
+/* Split view: old | new columns, each side scrolls its own column. */
+.si-review-diff.rv-split .rv-file { width: 100%; }
+.rv-split-wrap {
+  display: flex;
+  width: 100%;
+  border: 1px solid var(--border-light);
+  border-top: none;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-secondary);
+}
+.rv-split-side {
+  width: 50%;
+  min-width: 0;
+  overflow: auto;
+}
+.rv-split-side:first-child { border-right: 1px solid var(--border-light); }
+.rv-split-side .rv-row {
+  width: max-content;
+  min-width: 100%;
+}
+
+/* ── Review file tree ─────────────────────────────────────────────── */
+.si-review-tree {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px 0;
+  background: var(--bg-primary);
 }
 /* When the panel is narrow, hide the file tree so the diff gets full width. */
 .si-review-body.tree-collapsed .si-review-tree {
@@ -784,44 +931,17 @@
 .si-review-body.tree-collapsed .si-review-diff {
   border-right: none;
 }
-/* Draggable divider between diff and file tree (shared style above). */
 /* Auto-collapse editor file tree when the panel is narrow. */
 .si-editor-wrap.tree-collapsed .si-editor-tree,
 .si-editor-wrap.tree-collapsed .si-editor-divider {
   display: none;
 }
 
-.si-review-diff-loading {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-muted);
-  font-size: 13px;
-  padding: 20px;
-}
-
-.si-review-diff-content {
-  padding: 0;
-}
-
-.si-review-diff-file-header {
-  padding: 4px 8px;
-  margin: 4px 0;
-  background: var(--editor-sidebar-hover);
-  border-radius: var(--radius-xs);
-  color: var(--editor-tab-active-text);
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.si-review-tree-group {
+.rv-tree-group {
   margin-bottom: 8px;
 }
 
-.si-review-tree-folder {
+.rv-tree-folder {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -829,55 +949,60 @@
   font-size: 11px;
   font-weight: 600;
   color: var(--editor-tab-active-text);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.rv-tree-folder span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rv-tree-folder-icon,
+.rv-tree-file-icon {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
 }
 
-.si-review-tree-file {
+.rv-tree-file {
   display: flex;
   align-items: center;
   gap: 4px;
   padding: 3px 10px 3px 22px;
+  margin: 0 4px;
   font-size: 11px;
   color: var(--editor-sidebar-text);
   cursor: pointer;
   border-radius: var(--radius-2xs);
-  margin: 0 4px;
 }
-
-.si-review-tree-file:hover {
+.rv-tree-file:hover,
+.rv-tree-file--active {
   background: var(--editor-sidebar-hover);
   color: var(--editor-tab-active-text);
 }
 
-.si-review-tree-file--active {
-  background: var(--editor-sidebar-hover);
-  color: var(--editor-tab-active-text);
-}
-
-.si-review-tree-name {
+.rv-tree-name {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.si-review-tree-status {
+.rv-tree-badge {
+  flex-shrink: 0;
   font-size: 9px;
   padding: 1px 4px;
   border-radius: var(--radius-2xs);
-  flex-shrink: 0;
 }
-
-.si-review-staged {
+.rv-badge--staged {
   background: color-mix(in srgb, var(--success) 15%, transparent);
   color: var(--success);
 }
-
-.si-review-unstaged {
+.rv-badge--unstaged {
   background: rgba(239, 160, 45, 0.15);
   color: #efa02d;
 }
-
-.si-review-untracked {
+.rv-badge--untracked {
   background: rgba(130, 130, 130, 0.15);
   color: var(--editor-empty);
 }
@@ -985,71 +1110,307 @@
 .si-office-app[data-app="word"] { --office-app: #2b579a; --office-app-deep: #1e3e63; }
 .si-office-app[data-app="excel"] { --office-app: #217346; --office-app-deep: #17482c; }
 .si-office-app[data-app="ppt"] { --office-app: #c43e1c; --office-app-deep: #812a12; }
-html[data-theme="dark"] .si-office-app[data-app="word"] { --office-app: #4a86d8; }
-html[data-theme="dark"] .si-office-app[data-app="excel"] { --office-app: #2fa36b; }
-html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; }
+/* The canvas behind the page / slide: Office paints it grey so the white
+   paper reads as a sheet of paper, not as the window background. */
+.si-office-app[data-app="word"] { --office-canvas: #e6e6e6; }
+.si-office-app[data-app="excel"] { --office-canvas: var(--bg-primary); }
+.si-office-app[data-app="ppt"] { --office-canvas: #e9e9e9; }
+html[data-theme="dark"] .si-office-app[data-app="word"] { --office-app: #4a86d8; --office-canvas: #1b1b1b; }
+html[data-theme="dark"] .si-office-app[data-app="excel"] { --office-app: #2fa36b; --office-canvas: #171717; }
+html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; --office-canvas: #202020; }
+.si-office-app [hidden] { display: none !important; }
 
-/* Title bar: surface colour, hairline under it, file name in the middle and
-   the file actions on the right. */
-.si-office-titlebar {
-  flex-shrink: 0;
-  height: 40px;
+/* ── Office 2026 chrome: quick actions (no title bar; the session tab strip
+   already shows the file name). Undo / redo / save / reveal sit at the right
+   end of the ribbon tab row, like Office's quick access area. ─────────── */
+.si-office-quick {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 10px 0 12px;
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border);
-}
-/* The glyph is the file's own icon (`features/files.ts`), painted as an
-   <img>, so it needs an explicit size like the tab strip's icons. */
-.si-office-appicon {
-  width: 20px;
-  height: 20px;
+  gap: 1px;
+  margin-left: auto;
+  padding-right: 2px;
   flex-shrink: 0;
-  display: block;
 }
-.si-office-title {
+.si-office-quick-btn { width: 28px; height: 28px; border-radius: 4px; }
+.si-office-quick-btn svg { width: 15px; height: 15px; }
+.si-office-quick-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--border);
+}
+.si-office-quick-save { position: relative; color: var(--office-app); }
+.si-office-quick-save.is-dirty { background: color-mix(in srgb, var(--office-app) 12%, transparent); }
+.si-office-quick-save.is-dirty::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--office-app);
+}
+.si-office-tbtn:not(:disabled):active { transform: scale(0.96); }
+/* Ribbon tab row (project `.tab-bar` tabs + quick actions + collapse chevron). */
+.si-office-rtabrow {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 4px 0 6px;
+}
+.si-office-rtabrow .si-office-tabs {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  height: 100%;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 2px;
+  overflow: visible;
 }
-.si-office-badge {
-  flex-shrink: 0;
-  font-size: 11px;
-  line-height: 18px;
-  padding: 0 8px;
-  border-radius: var(--radius-full);
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border);
-  color: var(--text-tertiary);
+.si-office-rcollapse {
+  width: 26px;
+  height: 26px;
+  margin-left: 2px;
+  margin-right: 0;
 }
+.si-office-app.ribbon-collapsed .si-office-rpages { display: none; }
+.si-office-app.ribbon-collapsed .si-office-rtabrow { border-bottom: 1px solid var(--border); }
 
-/* Primary action: the one filled button, in the app colour. */
-.si-office-openbtn {
-  flex-shrink: 0;
-  height: 28px;
+/* Ribbon controls (compact rows, selects, colour palettes, menus). */
+.si-office-rcol {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+}
+.si-office-rrow {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+.si-office-rbtn-sm {
+  height: 24px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 12px;
+  gap: 5px;
+  padding: 0 7px;
   border: none;
-  border-radius: var(--radius-sm);
-  background: var(--office-app);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 600;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: var(--radius-xs, 4px);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.si-office-rbtn-sm svg { width: 15px; height: 15px; flex-shrink: 0; }
+.si-office-rbtn-sm-lb { overflow: hidden; text-overflow: ellipsis; }
+.si-office-rbtn-sm:hover { background: var(--bg-hover); color: var(--text-primary); }
+.si-office-rbtn-sm.active {
+  background: var(--bg-tertiary);
+  color: var(--office-app);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--office-app) 35%, transparent);
+}
+.si-office-rbtn-sm:disabled { opacity: 0.38; cursor: default; background: transparent; }
+.si-office-rico {
+  width: 26px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: var(--radius-xs, 4px);
   cursor: pointer;
 }
-.si-office-openbtn svg { width: 14px; height: 14px; }
-.si-office-openbtn:hover { filter: brightness(1.08); }
-.si-office-openbtn:disabled { opacity: 0.4; cursor: default; filter: none; }
+.si-office-rico svg { width: 15px; height: 15px; }
+.si-office-rico:hover { background: var(--bg-hover); color: var(--text-primary); }
+.si-office-rico.active { background: var(--bg-tertiary); color: var(--office-app); }
+.si-office-rico:disabled { opacity: 0.38; cursor: default; background: transparent; }
+.si-office-rdd {
+  display: inline-flex;
+  align-items: center;
+  max-width: 150px;
+}
+.si-office-rdd .settings-dropdown-trigger.ribbon {
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  padding: 0 4px 0 7px;
+  gap: 2px;
+  border-radius: var(--radius-xs, 4px);
+  font-size: 11.5px;
+}
+.si-office-rdd .settings-dropdown-trigger.ribbon > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.si-office-rdd .settings-dropdown-trigger.ribbon .settings-dropdown-chevron {
+  width: 12px;
+  height: 12px;
+}
+/* The ribbon page scrolls horizontally, which would clip an in-wrap menu.
+   Viewport-fixed keeps the shared `.settings-dropdown` (markup, binding,
+   placement, glass) fully visible; placeDropdown then uses the window band. */
+.si-office-rdd .settings-dropdown {
+  position: fixed;
+}
+.si-office-rcolor {
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: var(--radius-xs, 4px);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 150px;
+}
+.si-office-rcolor svg { width: 14px; height: 14px; flex-shrink: 0; }
+.si-office-rcolor .si-office-rcolor-caret svg { width: 12px; height: 12px; }
+.si-office-rcolor:hover { background: var(--bg-hover); color: var(--text-primary); }
+.si-office-rcolor-bar {
+  width: 14px;
+  height: 4px;
+  border-radius: 2px;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.35);
+}
 
-/* Icon button (title bar, find bar, pager, status bar). */
+/* Anchored floating panels (colour palettes, dropdown menus, table picker).
+   The surface is the shared dynamic glass: `.si-office-popover` is listed in
+   `ui/glass.ts` GLASS_TARGETS and `[data-glass]` supplies colour + blur. */
+.si-office-popover {
+  position: fixed;
+  z-index: 200;
+  background: var(--glass-tint);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 10px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18), 0 1px 3px rgba(0, 0, 0, 0.1);
+  padding: 6px;
+  animation: ea-motion-in var(--motion-enter, 0.14s ease) both;
+}
+.si-office-swatchgrid {
+  display: grid;
+  grid-template-columns: repeat(5, 24px);
+  gap: 5px;
+}
+.si-office-swatch {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 5px;
+  cursor: pointer;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+}
+.si-office-swatch:hover {
+  transform: scale(1.1);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--office-app) 45%, transparent);
+}
+.si-office-swatch.is-auto {
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  position: relative;
+  overflow: hidden;
+}
+.si-office-swatch.is-auto::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-top: 2px solid #d03f2f;
+  transform: rotate(-45deg);
+}
+.si-office-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 168px;
+  gap: 1px;
+}
+.si-office-menu-item {
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 10px;
+  border: none;
+  background: transparent;
+  border-radius: var(--radius-sm, 6px);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+}
+.si-office-menu-item svg { width: 14px; height: 14px; color: var(--office-app); }
+.si-office-menu-item:hover { background: var(--bg-hover); }
+.si-office-menu-item.active { color: var(--office-app); font-weight: 600; }
+.si-office-tablepicker { display: flex; flex-direction: column; gap: 6px; padding: 2px; }
+.si-office-tablepicker-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.si-office-tablepicker-grid {
+  display: grid;
+  grid-template-columns: repeat(10, 14px);
+  gap: 3px;
+}
+.si-office-tablepicker-cell {
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  cursor: pointer;
+}
+.si-office-tablepicker-cell.on {
+  background: color-mix(in srgb, var(--office-app) 55%, var(--bg-primary));
+  border-color: var(--office-app);
+}
+.si-office-tablepicker-cap {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  text-align: center;
+}
+
+/* Find highlights painted through the CSS Highlight API. */
+::highlight(si-office-find-all) {
+  background: color-mix(in srgb, var(--warning, #f5c542) 42%, transparent);
+  color: inherit;
+}
+::highlight(si-office-find-current) {
+  background: color-mix(in srgb, var(--warning, #f5c542) 78%, transparent);
+  color: inherit;
+}
+
+/* Read-only banner shown above legacy / unwritable documents. */
+.si-office-readonly-note {
+  flex-shrink: 0;
+  margin: 8px 10px 0;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning, #f5c542) 14%, var(--bg-primary));
+  border: 1px solid color-mix(in srgb, var(--warning, #f5c542) 35%, var(--border));
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+/* Icon button (find bar, pager, status bar). */
 .si-office-tbtn {
   width: 30px;
   height: 30px;
@@ -1069,73 +1430,118 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
 .si-office-tbtn:disabled { opacity: 0.35; cursor: default; background: transparent; }
 .si-office-tbtn[hidden] { display: none; }
 
-/* Ribbon: tab strip over one page of labelled command groups. */
+/* Ribbon: tab strip over one page of command groups — the Office 2026 band:
+   neutral surface, compact left-aligned tabs, bold active tab with a short
+   app-colour underline, 96px command area with hairline group dividers. */
 .si-office-ribbon {
   flex-shrink: 0;
-  background: var(--bg-secondary);
+  background: var(--bg-primary);
   border-bottom: 1px solid var(--border);
 }
-.si-office-rtabs {
-  display: flex;
-  align-items: stretch;
-  gap: 2px;
-  padding: 0 8px;
-}
-.si-office-rtab {
-  height: 32px;
-  padding: 0 12px;
+/* Ribbon tab strip reuses the project's `.tab-bar` / `.tab` / `.tab-label`
+   control; only sizing and the Office accent underline are scoped here. The
+   `flex: 0 0 auto` is essential — the base `.tab` grows to fill a tab bar,
+   which spread three Office tabs across the whole width. */
+.si-office-ribbon .tab-bar { padding: 0; height: 100%; overflow: visible; }
+.si-office-ribbon .tab {
+  flex: 0 0 auto;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  margin: 0;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 400;
+  border-radius: 0;
   cursor: pointer;
+  white-space: nowrap;
 }
-.si-office-rtab:hover { color: var(--text-primary); }
-.si-office-rtab.active {
+.si-office-ribbon .tab:hover { color: var(--text-primary); background: transparent; }
+.si-office-ribbon .tab:hover .tab-label { border-bottom-color: var(--border-control); }
+.si-office-ribbon .tab.active {
   color: var(--text-primary);
   font-weight: 600;
   border-bottom-color: var(--office-app);
+  background: transparent;
 }
-.si-office-rpages { padding: 6px 8px 8px; }
+.si-office-ribbon .tab .tab-label {
+  pointer-events: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 4px padding + 58px command + 14px group name + 4px padding: the group name
+   sits directly under the commands instead of floating below them. */
+.si-office-rpages { height: 96px; }
 .si-office-rpage { display: none; }
-.si-office-rpage.active { display: flex; align-items: flex-start; gap: 2px; }
+.si-office-rpage.active {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  height: 100%;
+  padding: 0 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+/* One command group: commands on top, the group name centred underneath and
+   a hairline between groups — the structure of every Office ribbon. */
 .si-office-rgroup {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
-  padding: 0 8px;
+  justify-content: flex-start;
+  height: 100%;
+  padding: 4px 10px 2px;
   border-right: 1px solid var(--border);
+  min-width: 0;
+  flex-shrink: 0;
 }
 .si-office-rgroup:last-child { border-right: none; }
 .si-office-rgroup[hidden] { display: none; }
-.si-office-rgroup-row { display: flex; gap: 4px; }
+.si-office-rgroup-row {
+  flex: 1;
+  display: flex;
+  /* Commands sit on the group name, the way Office stacks them: icon row
+     bottom-aligned, group name directly beneath. */
+  align-items: center;
+  gap: 4px;
+  min-height: 0;
+}
 .si-office-rgroup-label {
-  font-size: 10px;
+  flex-shrink: 0;
+  width: 100%;
+  font-size: 10.5px;
+  line-height: 14px;
   color: var(--text-tertiary);
+  text-align: center;
   white-space: nowrap;
 }
 /* Ribbon command: icon over label, the shape every Office ribbon uses. */
 .si-office-rbtn {
-  min-width: 56px;
-  max-width: 96px;
+  min-width: 52px;
+  max-width: 76px;
+  height: 62px;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  padding: 5px 6px 4px;
+  padding: 3px 5px;
   border: none;
   background: transparent;
   color: var(--text-secondary);
-  border-radius: var(--radius-sm);
+  border-radius: 4px;
   cursor: pointer;
 }
-.si-office-rbtn svg { width: 18px; height: 18px; }
+.si-office-rbtn svg { width: 20px; height: 20px; }
 .si-office-rbtn-ic { display: flex; }
 .si-office-rbtn-lb {
   font-size: 11px;
-  line-height: 1.2;
+  line-height: 1.25;
   max-width: 100%;
   /* Ribbon captions are localised and can be long ("导出当前工作表为 CSV",
      "Export current sheet as CSV"): wrap onto a second line instead of
@@ -1268,25 +1674,50 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
   flex: 1;
   min-width: 0;
   overflow: auto;
-  background: var(--bg-secondary);
-  /* The PowerPoint viewer is absolutely positioned inside its content area;
-     without this it resolves against `.si-office-viewer` and paints the
-     slide rail over the title bar and ribbon. */
+  background: var(--office-canvas, var(--bg-secondary));
   position: relative;
+}
+/* PowerPoint owns its own scroll containers (slide rail + stage), so the
+   outer content box must not scroll or the rail would drift away. */
+.si-office-app[data-app="ppt"] .si-office-content {
+  overflow: hidden;
+  /* The slide pane and the stage must fill the content box: `.si-office-ppt-viewer`
+     sizes itself with `flex: 1`, which only means anything when this parent is a
+     flex container. Without it the viewer collapses to zero height and the stage
+     renders as an empty strip. */
+  display: flex;
+  flex-direction: column;
 }
 
 /* ── Office: Word (docx) paper ────────────────────────────────────── */
+/* A4 at 96 dpi (794 x 1123) with Word's 2.54 cm margins (96 px), on the grey
+   canvas. The shadow is what makes it read as paper rather than a panel. */
 .si-office-page.docx {
-  max-width: 820px;
-  margin: 16px auto;
-  padding: 40px 48px;
+  width: 794px;
+  min-height: 1123px;
+  max-width: calc(100% - 32px);
+  margin: 20px auto;
   background: #fff;
   color: #1a1a1a;
-  border-radius: var(--radius-xs);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  border-radius: 1px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.12);
   line-height: 1.65;
-  font-size: 13px;
+  font-size: 13.5px;
+  box-sizing: border-box;
+  outline: none;
+  transition: box-shadow 0.15s;
 }
+.si-office-page.docx.margins-normal { padding: 96px; }
+.si-office-page.docx.margins-narrow { padding: 48px; }
+.si-office-page.docx.margins-wide { padding: 144px; }
+.si-office-page.docx[contenteditable="true"] { cursor: text; caret-color: var(--office-app); }
+.si-office-page.docx[contenteditable="true"]:focus {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--office-app) 45%, transparent), 0 2px 10px rgba(0, 0, 0, 0.14);
+}
+.si-office-page.docx h1 { font-size: 1.9em; }
+.si-office-page.docx h2 { font-size: 1.45em; }
+.si-office-page.docx h3 { font-size: 1.2em; }
+.si-office-page.docx .doc-title { font-size: 2.1em; font-weight: 700; }
 .si-office-page.docx h1,
 .si-office-page.docx h2,
 .si-office-page.docx h3 {
@@ -1295,29 +1726,46 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
   scroll-margin-top: 12px;
 }
 .si-office-page.docx p { margin: 0.6em 0; }
+.si-office-page.docx ul,
+.si-office-page.docx ol { margin: 0.5em 0; padding-left: 1.8em; }
+.si-office-page.docx li { margin: 0.2em 0; }
+.si-office-page.docx blockquote {
+  margin: 0.8em 0;
+  padding: 0.2em 0 0.2em 1em;
+  border-left: 3px solid var(--office-app, #2b579a);
+  color: #444;
+}
+.si-office-page.docx hr { border: none; border-top: 1px solid #9a9a9a; margin: 1em 0; }
 .si-office-page.docx img { max-width: 100%; height: auto; }
-.si-office-page.docx table { border-collapse: collapse; }
+.si-office-page.docx table { border-collapse: collapse; margin: 0.8em 0; width: auto; }
 .si-office-page.docx table td,
 .si-office-page.docx table th {
-  border: 1px solid #ccc;
+  border: 1px solid #bfbfbf;
   padding: 4px 8px;
+  min-width: 44px;
+  vertical-align: top;
 }
 .si-office-page.docx a { color: var(--office-app, #2b579a); }
 
-/* Find highlights (Word text marks). */
-.si-office-page mark.si-find-hit {
-  background: color-mix(in srgb, var(--warning) 30%, transparent);
-  color: inherit;
-  border-radius: 2px;
-  padding: 0 1px;
-}
-.si-office-page mark.si-find-hit.si-find-current {
-  background: color-mix(in srgb, var(--warning) 55%, transparent);
-  outline: 2px solid var(--warning);
-}
-
 /* ── Office: Excel (xlsx) grid ────────────────────────────────────── */
+/* Excel lays its content box out as: formula bar → scrollable grid → sheet
+   tabs, so the formula bar and tabs never scroll away with the cells. */
+.si-office-app[data-app="excel"] .si-office-content {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.si-office-gridwrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  outline: none;
+  background: var(--bg-primary);
+}
+.si-office-gridwrap:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--office-app) 35%, transparent); }
 .si-office-page.xlsx-page {
+  width: max-content;
   min-width: 100%;
   background: var(--bg-primary);
   padding: 0;
@@ -1331,26 +1779,146 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
 .si-office-page.xlsx-page th {
   border-right: 1px solid var(--border-light, var(--border));
   border-bottom: 1px solid var(--border-light, var(--border));
-  padding: 4px 10px;
+  height: 24px;
+  padding: 2px 8px;
   white-space: nowrap;
   background: var(--bg-primary);
   color: var(--text-primary);
+  box-sizing: border-box;
 }
-/* Freeze first row + first column (sticky). */
-.si-office-page.xlsx-page table tr:first-child > th,
-.si-office-page.xlsx-page table tr:first-child > td {
+.si-office-page.xlsx-page td {
+  min-width: 72px;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.si-office-page.xlsx-page td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.si-office-page.xlsx-page td.boolean { text-align: center; }
+.si-office-page.xlsx-page td.err { color: #d03f2f; font-weight: 600; }
+.si-office-page.xlsx-page td.sel { background: color-mix(in srgb, var(--office-app) 10%, var(--bg-primary)); }
+.si-office-page.xlsx-page td.sel.active {
+  outline: 2px solid var(--office-app);
+  outline-offset: -2px;
+  background: var(--bg-primary);
+}
+/* In-cell editor: sits exactly over the active cell while typing. */
+.si-office-cell-editor {
+  position: absolute;
+  z-index: 5;
+  margin: 0;
+  border: 2px solid var(--office-app);
+  border-radius: 0;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  padding: 0 6px;
+  outline: none;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
+  box-sizing: border-box;
+}
+/* Excel chrome: name box + formula bar above the grid. */
+.si-office-formulabar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 6px;
+  background: var(--bg-primary);
+  border-bottom: 1px solid var(--border);
+}
+.si-office-namebox {
+  width: 76px;
+  height: 22px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  border: 1px solid var(--border-control);
+  border-radius: 2px;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.si-office-fx {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-style: italic;
+  color: var(--text-tertiary);
+  padding: 0 2px;
+  user-select: none;
+}
+.si-office-formulainput {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  border: 1px solid var(--border-control);
+  border-radius: 2px;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  padding: 0 8px;
+  outline: none;
+}
+.si-office-formulainput:focus { border-color: var(--office-app); }
+
+/* Column letters / row numbers, exactly like the sheet headers. */
+.si-office-page.xlsx-page th.si-xlsx-colhdr,
+.si-office-page.xlsx-page th.si-xlsx-rowhdr,
+.si-office-page.xlsx-page th.si-xlsx-corner {
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  text-align: center;
+  padding: 2px 6px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+}
+/* The column letters freeze at the very top of the scroll box (the formula
+   bar now lives outside the scroller, so top is 0). */
+.si-office-page.xlsx-page th.si-xlsx-colhdr {
   position: sticky;
   top: 0;
   z-index: 2;
-  background: var(--bg-secondary);
-  font-weight: 600;
+  min-width: 72px;
 }
-.si-office-page.xlsx-page table tr > *:first-child {
+.si-office-page.xlsx-page th.si-xlsx-rowhdr {
   position: sticky;
   left: 0;
   z-index: 1;
+  min-width: 38px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
-.si-office-page.xlsx-page table tr:first-child > *:first-child { z-index: 3; }
+.si-office-page.xlsx-page th.si-xlsx-corner {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  width: 38px;
+  min-width: 38px;
+  cursor: pointer;
+}
+.si-office-page.xlsx-page th.si-xlsx-corner::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  border-left: 6px solid transparent;
+  border-bottom: 6px solid var(--text-tertiary);
+}
+.si-office-page.xlsx-page th.si-xlsx-colhdr,
+.si-office-page.xlsx-page th.si-xlsx-rowhdr { cursor: pointer; }
+.si-office-page.xlsx-page th.si-xlsx-colhdr.si-xlsx-col-active,
+.si-office-page.xlsx-page th.si-xlsx-rowhdr.si-xlsx-row-active {
+  background: color-mix(in srgb, var(--office-app) 22%, var(--bg-secondary));
+  color: var(--text-primary);
+  font-weight: 600;
+}
 /* Cell find hits. */
 .si-office-page.xlsx-page .si-xlsx-hit { background: color-mix(in srgb, var(--warning) 40%, transparent); }
 .si-office-page.xlsx-page .si-xlsx-hit-current {
@@ -1387,7 +1955,28 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
   font-weight: 600;
   border-bottom-color: var(--office-app);
 }
+.si-office-sheet-add {
+  flex-shrink: 0;
+  width: 34px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+.si-office-sheet-add:hover { background: var(--bg-hover); color: var(--office-app); }
 
+.si-office-page.xlsx-page {
+  position: relative;
+}
+.si-office-page.xlsx-page.freeze-top tbody tr:first-child td {
+  position: sticky;
+  top: 24px;
+  z-index: 4;
+  background: var(--bg-primary);
+  box-shadow: 0 1px 0 var(--border);
+}
 /* ── Office: find bar (under the top bar) ─────────────────────────── */
 .si-office-findbar {
   flex-shrink: 0;
@@ -1439,6 +2028,13 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
   background: var(--bg-secondary);
   border-top: 1px solid var(--border);
 }
+.si-office-statusleft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
 .si-office-stats {
   font-size: 11.5px;
   color: var(--text-secondary);
@@ -1447,6 +2043,35 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
   text-overflow: ellipsis;
   user-select: none;
 }
+.si-office-selectionstats {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+.si-office-statusright {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.si-office-statusactions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+.si-office-statusactions .si-office-tbtn {
+  width: 26px;
+  height: 26px;
+  color: var(--text-secondary);
+}
+.si-office-statusactions .si-office-tbtn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.si-office-statusactions .si-office-tbtn.active { background: color-mix(in srgb, var(--office-app) 14%, transparent); color: var(--office-app); }
 .si-office-zoomgrp {
   display: flex;
   align-items: center;
@@ -1459,18 +2084,6 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
   color: var(--text-secondary);
 }
 .si-office-zoomgrp .si-office-tbtn:hover { background: var(--bg-hover); color: var(--text-primary); }
-/* The slider is the exact-zoom control Word puts next to the buttons. */
-.si-office-zoomslider {
-  width: 92px;
-  height: 16px;
-  margin: 0 4px;
-  accent-color: var(--office-app);
-  cursor: pointer;
-}
-.si-office-zoomslider:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
 .si-office-zoomlabel {
   border: none;
   background: transparent;
@@ -1486,41 +2099,73 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
 
 /* ── Office: PPT slide viewer ─────────────────────────────────────── */
 .si-office-ppt-viewer {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: row;
-  background: var(--bg-secondary);
+  background: var(--office-canvas, var(--bg-secondary));
 }
+/* Slide rail: fixed width, one white 16:9 thumbnail per slide with its
+   number, exactly where PowerPoint puts the slide pane. */
+.si-office-ppt-viewer.no-rail .si-office-ppt-rail { display: none; }
+/* Slide rail: fixed width, one white 16:9 thumbnail per slide with its
+   number, exactly where PowerPoint puts the slide pane. */
 .si-office-ppt-rail {
-  width: 172px;
+  width: 168px;
   flex-shrink: 0;
   overflow-y: auto;
-  padding: 12px;
+  overflow-x: hidden;
+  padding: 8px 8px 12px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   border-right: 1px solid var(--border);
-  background: var(--bg-primary);
+  background: var(--bg-secondary);
 }
 .si-office-ppt-thumb {
   position: relative;
-  width: 148px;
-  height: 83px;
+  width: 100%;
+  aspect-ratio: 16 / 9;
   overflow: hidden;
-  border-radius: var(--radius-xs);
-  border: 2px solid transparent;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+  border-radius: 2px;
+  border: 1px solid var(--border);
   background: #fff;
   cursor: pointer;
   flex-shrink: 0;
 }
-.si-office-ppt-thumb:hover { border-color: var(--text-muted); }
-.si-office-ppt-thumb.active { border-color: var(--office-app); }
+.si-office-ppt-thumb:hover { border-color: var(--text-tertiary); }
+.si-office-ppt-thumb.active {
+  border-color: var(--office-app);
+  box-shadow: 0 0 0 1px var(--office-app);
+}
+/* Drag-to-reorder: the dragged slide dims and a drop line marks where it lands. */
+.si-office-ppt-thumb.dragging,
+.si-office-grid-item.dragging { opacity: 0.4; }
+.si-office-ppt-thumb.drop-before::before,
+.si-office-ppt-thumb.drop-after::after,
+.si-office-grid-item.drop-before::before,
+.si-office-grid-item.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--office-app);
+  pointer-events: none;
+  z-index: 2;
+}
+.si-office-ppt-thumb.drop-before::before,
+.si-office-grid-item.drop-before::before { top: 0; }
+.si-office-ppt-thumb.drop-after::after,
+.si-office-grid-item.drop-after::after { bottom: 0; }
+/* 152 px rail content width / 960 px slide width. */
 .si-office-ppt-thumb-inner {
   width: 960px;
   height: 540px;
-  transform: scale(0.15417);
+  transform: scale(0.15833);
   transform-origin: 0 0;
   pointer-events: none;
 }
@@ -1544,16 +2189,16 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: 20px 24px;
   overflow: hidden;
 }
 .si-office-ppt-stage-slide {
   display: none;
   position: relative;
   overflow: hidden;
-  border-radius: var(--radius-sm);
+  border-radius: 1px;
   background: #fff;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.10), 0 6px 24px rgba(0, 0, 0, 0.16);
 }
 .si-office-ppt-stage-slide.active { display: block; }
 .si-office-ppt-stage-inner {
@@ -1566,31 +2211,98 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
 }
 .si-office-ppt-stage-inner img,
 .si-office-ppt-stage-inner svg { display: block; }
-.si-office-ppt-nav {
+/* Editable slide text blocks (mapped to `<a:p>` paragraphs in slide XML).
+   Selection belongs to the shape container, never to a single text line:
+   no per-line outline — the container overlay draws the selection box. */
+.si-ppt-text { cursor: inherit; border-radius: 1px; }
+.si-ppt-text:focus { outline: none; background: transparent; }
+
+/* Container (shape) selection on the PPT stage. */
+.si-office-ppt-stage-inner .si-ppt-shape { cursor: move; }
+.si-office-ppt-stage-inner .si-ppt-shape:hover {
+  outline: 1px dashed color-mix(in srgb, var(--office-app) 60%, transparent);
+  outline-offset: 0;
+}
+.si-office-ppt-stage-inner .si-ppt-shape.is-selected { outline: none; }
+.si-office-ppt-stage-inner .si-ppt-shape.is-selected .si-ppt-text { cursor: text; }
+.si-office-ppt-shape-layer {
   position: absolute;
-  bottom: 14px;
-  right: 14px;
-  z-index: 20;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+.si-ppt-selbox {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid var(--office-app);
+  pointer-events: none;
+}
+.si-ppt-selbox.hidden { display: none; }
+.si-ppt-selbox.is-editing { border-style: dashed; }
+.si-ppt-handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  box-sizing: border-box;
+  background: #fff;
+  border: 1.5px solid var(--office-app);
+  border-radius: 1px;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  touch-action: none;
+}
+.si-ppt-handle-nw { left: 0; top: 0; cursor: nwse-resize; }
+.si-ppt-handle-n { left: 50%; top: 0; cursor: ns-resize; }
+.si-ppt-handle-ne { left: 100%; top: 0; cursor: nesw-resize; }
+.si-ppt-handle-e { left: 100%; top: 50%; cursor: ew-resize; }
+.si-ppt-handle-se { left: 100%; top: 100%; cursor: nwse-resize; }
+.si-ppt-handle-s { left: 50%; top: 100%; cursor: ns-resize; }
+.si-ppt-handle-sw { left: 0; top: 100%; cursor: nesw-resize; }
+.si-ppt-handle-w { left: 0; top: 50%; cursor: ew-resize; }
+.si-office-ppt-stage-inner { counter-reset: siPptNum; }
+.si-ppt-text.si-ppt-bullet,
+.si-ppt-text.si-ppt-number {
+  position: relative;
+  padding-left: 1.3em;
+}
+.si-ppt-text.si-ppt-bullet::before {
+  content: "•";
+  position: absolute;
+  left: 0.35em;
+  top: 0;
+  line-height: inherit;
+  color: inherit;
+}
+.si-ppt-text.si-ppt-number { counter-increment: siPptNum; }
+.si-ppt-text.si-ppt-number::before {
+  content: counter(siPptNum) ".";
+  position: absolute;
+  left: 0.1em;
+  top: 0;
+  line-height: inherit;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+/* PPT pager, merged into the status bar (left of the stats / zoom): a plain
+   inline control, not a floating card — it lives on the same row as zoom, so
+   the two can never overlap. */
+.si-office-ppt-nav {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  border: 1px solid var(--border);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  gap: 2px;
+  flex-shrink: 0;
 }
 .si-office-ppt-nav.hidden { display: none; }
 .si-office-ppt-nav .si-office-tbtn {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   color: var(--text-secondary);
 }
 .si-office-ppt-nav .si-office-tbtn:hover { background: var(--bg-hover); color: var(--text-primary); }
 .si-office-ppt-counter {
-  min-width: 44px;
+  min-width: 40px;
   text-align: center;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-secondary);
   user-select: none;
 }
@@ -1611,6 +2323,7 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
 }
 .si-office-grid.hidden { display: none; }
 .si-office-grid-item {
+  position: relative;
   cursor: pointer;
   text-align: center;
 }
@@ -1694,3 +2407,121 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
 }
 .si-office-present-exit:hover { background: rgba(255, 255, 255, 0.26); color: var(--control-on-accent); }
 
+/* ── PPT full-ribbon feature UI (gallery / notes / ink / presenter / motion) */
+.si-office-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 6px; min-width: 240px; }
+.si-office-gitem { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-primary); font-size: 12.5px; text-align: left; cursor: pointer; }
+.si-office-gitem:hover { background: var(--bg-hover); border-color: color-mix(in srgb, var(--office-app) 35%, transparent); }
+.si-office-btn { padding: 7px 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--bg-secondary); color: var(--text-primary); font-size: 12.5px; cursor: pointer; }
+.si-office-btn:hover { background: var(--bg-hover); }
+.si-office-themegrid { display: grid; grid-template-columns: repeat(3, 132px); gap: 10px; padding: 10px; }
+.si-office-themecard { display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; cursor: pointer; color: var(--text-primary); }
+.si-office-themecard:hover, .si-office-themecard.active { border-color: var(--office-app); background: var(--bg-hover); }
+.si-office-themeprev { height: 62px; border-radius: var(--radius-xs); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); }
+.si-office-themelb { font-size: 11.5px; text-align: center; }
+.si-office-symbolgrid { display: grid; grid-template-columns: repeat(8, 30px); gap: 2px; padding: 6px; max-height: 240px; overflow: auto; }
+.si-office-symbol { width: 30px; height: 30px; border: none; border-radius: var(--radius-xs); background: transparent; color: var(--text-primary); font-size: 17px; cursor: pointer; }
+.si-office-symbol:hover { background: var(--bg-hover); }
+.si-office-notes { flex: 0 0 auto; display: flex; flex-direction: column; border-top: 1px solid var(--border-subtle); background: var(--bg-secondary); max-height: 150px; }
+.si-office-notes.hidden { display: none; }
+.si-office-notes-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 10px; font-size: 11px; color: var(--text-secondary); letter-spacing: 0.02em; }
+.si-office-notes-ta { width: 100%; min-height: 76px; max-height: 120px; resize: vertical; border: none; outline: none; padding: 4px 12px 10px; background: transparent; color: var(--text-primary); font-size: 13px; line-height: 1.5; font-family: inherit; }
+.si-office-aids { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+.si-office-aid-grid { position: absolute; inset: 0; background-image: linear-gradient(to right, color-mix(in srgb, var(--office-app) 16%, transparent) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in srgb, var(--office-app) 16%, transparent) 1px, transparent 1px); background-size: 40px 40px; }
+.si-office-aid-guide-h { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: #e5484d; }
+.si-office-aid-guide-v { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: #e5484d; }
+.si-office-ruler { position: absolute; background: color-mix(in srgb, var(--bg-primary) 86%, transparent); border: 1px solid var(--border-subtle); pointer-events: none; z-index: 6; }
+.si-office-ruler-top { top: 0; left: 82px; right: 0; height: 16px; background-image: repeating-linear-gradient(to right, var(--text-secondary) 0 1px, transparent 1px 10px), repeating-linear-gradient(to right, var(--text-secondary) 0 1px, transparent 1px 50px); background-size: 100% 5px, 100% 9px; background-position: bottom left; background-repeat: no-repeat; opacity: 0.6; }
+.si-office-ruler-left { left: 66px; top: 16px; bottom: 0; width: 16px; background-image: repeating-linear-gradient(to bottom, var(--text-secondary) 0 1px, transparent 1px 10px), repeating-linear-gradient(to bottom, var(--text-secondary) 0 1px, transparent 1px 50px); background-size: 5px 100%, 9px 100%; background-position: top right; background-repeat: no-repeat; opacity: 0.6; }
+.si-office-ink { position: absolute; inset: 0; z-index: 7; cursor: crosshair; touch-action: none; }
+.si-office-countdown { position: absolute; top: 14px; right: 16px; z-index: 70; padding: 6px 12px; border-radius: var(--radius-md); background: rgba(0, 0, 0, 0.72); color: #fff; font-size: 18px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.si-office-overlay { position: absolute; inset: 0; z-index: 65; display: flex; flex-direction: column; background: color-mix(in srgb, var(--bg-primary) 92%, transparent); backdrop-filter: blur(6px); }
+.si-office-compare { flex: 1; overflow: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; }
+.si-office-compare-title { font-size: 14px; font-weight: 600; color: var(--text-primary); }
+.si-office-compare-slide { font-size: 11.5px; color: var(--text-secondary); margin-top: 6px; }
+.si-office-compare-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px; }
+.si-office-compare-old, .si-office-compare-new { padding: 8px 10px; border-radius: var(--radius-sm); font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+.si-office-compare-old { background: color-mix(in srgb, #e5484d 12%, transparent); color: var(--text-primary); text-decoration: line-through; opacity: 0.8; }
+.si-office-compare-new { background: color-mix(in srgb, #30a46c 14%, transparent); color: var(--text-primary); }
+.si-office-proof { min-width: 260px; max-height: 300px; overflow: auto; }
+.si-office-proof-loc { font-size: 11px; color: var(--text-secondary); }
+.si-office-animpane { display: flex; flex-direction: column; gap: 2px; padding: 6px; min-width: 220px; }
+.si-office-animpane-title { padding: 4px 8px; font-size: 11.5px; color: var(--text-secondary); }
+.si-office-animpane-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px; border-radius: var(--radius-xs); font-size: 12.5px; color: var(--text-primary); }
+.si-office-animpane-row:hover { background: var(--bg-hover); }
+.si-office-animpane-empty { padding: 10px; font-size: 12px; color: var(--text-secondary); }
+.si-office-ppt-thumb.is-hidden-slide .si-office-ppt-thumb-inner, .si-office-grid-item.is-hidden-slide .si-office-grid-slide { opacity: 0.38; }
+.si-office-ppt-thumb.has-transition::after, .si-office-grid-item.has-transition::after { content: "▶"; position: absolute; top: 4px; left: 5px; font-size: 8px; line-height: 1; padding: 3px 4px; border-radius: 3px; background: var(--office-app); color: #fff; pointer-events: none; }
+.si-prev-transition { animation-duration: 750ms; animation-timing-function: cubic-bezier(0.22, 0.61, 0.36, 1); animation-fill-mode: both; }
+.si-prev-transition-smooth { animation-name: siPrevSmooth; }
+.si-prev-transition-fade { animation-name: siPrevFade; }
+.si-prev-transition-push { animation-name: siPrevPush; }
+.si-prev-transition-wipe { animation-name: siPrevWipe; }
+.si-prev-transition-shape { animation-name: siPrevShape; }
+.si-prev-transition-dissolve { animation-name: siPrevFade; filter: blur(1px); }
+.si-prev-transition-ripple { animation-name: siPrevRipple; }
+.si-prev-transition-newsflash { animation-name: siPrevNews; }
+.si-prev-transition-wheel { animation-name: siPrevWheel; }
+.si-prev-transition-blinds { animation-name: siPrevBlinds; }
+.si-prev-transition-comb { animation-name: siPrevComb; }
+.si-prev-transition-strips { animation-name: siPrevStrips; }
+.si-prev-anim { animation-duration: 500ms; animation-timing-function: ease-out; animation-fill-mode: both; }
+.si-prev-anim-appear { animation-name: siPrevFade; }
+.si-prev-anim-fade { animation-name: siPrevFade; }
+.si-prev-anim-flyIn { animation-name: siPrevFlyIn; }
+.si-prev-anim-wipe { animation-name: siPrevWipe; }
+.si-prev-anim-blinds { animation-name: siPrevBlinds; }
+.si-prev-anim-box { animation-name: siPrevZoom; }
+.si-prev-anim-diamond { animation-name: siPrevZoom; }
+.si-prev-anim-wheel { animation-name: siPrevWheel; }
+.si-prev-anim-stairs { animation-name: siPrevFlyIn; }
+.si-prev-anim-zoom { animation-name: siPrevZoom; }
+@keyframes siPrevFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes siPrevSmooth { from { opacity: 0; transform: translateY(14px) scale(0.985); } to { opacity: 1; transform: none; } }
+@keyframes siPrevPush { from { transform: translateX(100%); } to { transform: none; } }
+@keyframes siPrevWipe { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes siPrevShape { from { opacity: 0; transform: scale(0.82); border-radius: 24px; } to { opacity: 1; transform: none; } }
+@keyframes siPrevRipple { from { opacity: 0; transform: scale(0.9); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
+@keyframes siPrevNews { from { opacity: 0; transform: scale(1.12) rotate(-1deg); } to { opacity: 1; transform: none; } }
+@keyframes siPrevWheel { from { opacity: 0; transform: rotate(-8deg) scale(0.9); } to { opacity: 1; transform: none; } }
+@keyframes siPrevBlinds { from { clip-path: inset(0 0 100% 0); opacity: 0.4; } to { clip-path: inset(0 0 0 0); opacity: 1; } }
+@keyframes siPrevComb { from { clip-path: polygon(0 0, 100% 0, 100% 0, 0 0); } to { clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%); } }
+@keyframes siPrevStrips { from { clip-path: inset(50% 0 50% 0); opacity: 0.5; } to { clip-path: inset(0 0 0 0); opacity: 1; } }
+@keyframes siPrevFlyIn { from { opacity: 0; transform: translateY(36px); } to { opacity: 1; transform: none; } }
+@keyframes siPrevZoom { from { opacity: 0; transform: scale(0.7); } to { opacity: 1; transform: none; } }
+.si-office-present.si-present-trans-push { animation: siPrevPush 750ms both; }
+.si-office-present.si-present-trans-fade { animation: siPrevFade 750ms both; }
+.si-office-present.si-present-trans-smooth { animation: siPrevSmooth 750ms both; }
+.si-office-present.si-present-trans-wipe { animation: siPrevWipe 750ms both; }
+.si-office-present.si-present-trans-shape { animation: siPrevShape 750ms both; }
+.si-office-present.si-present-trans-dissolve { animation: siPrevFade 750ms both; }
+.si-office-present.si-present-trans-ripple { animation: siPrevRipple 750ms both; }
+.si-office-present.si-present-trans-newsflash { animation: siPrevNews 750ms both; }
+.si-office-present.si-present-trans-wheel { animation: siPrevWheel 750ms both; }
+.si-office-present.si-present-trans-blinds { animation: siPrevBlinds 750ms both; }
+.si-office-present.si-present-trans-comb { animation: siPrevComb 750ms both; }
+.si-office-present.si-present-trans-strips { animation: siPrevStrips 750ms both; }
+.si-present-side { position: absolute; top: 16px; right: 16px; bottom: 40px; width: min(340px, 34vw); display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: var(--radius-md); background: rgba(24, 24, 26, 0.92); color: #fff; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45); z-index: 2; }
+.si-present-side.hidden { display: none; }
+.si-present-side-block { display: flex; flex-direction: column; gap: 6px; }
+.si-present-side-block.grow { flex: 1; min-height: 0; }
+.si-present-side-cap { font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: rgba(255, 255, 255, 0.55); }
+.si-present-side-next { position: relative; overflow: hidden; width: 100%; aspect-ratio: 16 / 9; background: #fff; border-radius: var(--radius-xs); }
+.si-present-side-next > * { position: absolute; inset: 0; pointer-events: none; }
+.si-present-side-next img, .si-present-side-next svg { width: 100%; height: 100%; object-fit: contain; }
+.si-present-side-notes { flex: 1; overflow: auto; font-size: 12.5px; line-height: 1.55; color: rgba(255, 255, 255, 0.88); white-space: pre-wrap; }
+.si-present-side-timer { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.si-anim-item { animation-duration: 500ms; animation-timing-function: ease-out; animation-fill-mode: both; }
+.si-anim-appear { animation-name: siPrevFade; }
+.si-anim-fade { animation-name: siPrevFade; }
+.si-anim-flyIn { animation-name: siPrevFlyIn; }
+.si-anim-wipe { animation-name: siPrevWipe; }
+.si-anim-blinds { animation-name: siPrevBlinds; }
+.si-anim-box { animation-name: siPrevZoom; }
+.si-anim-diamond { animation-name: siPrevZoom; }
+.si-anim-wheel { animation-name: siPrevWheel; }
+.si-anim-stairs { animation-name: siPrevFlyIn; }
+.si-anim-zoom { animation-name: siPrevZoom; }
+.si-office-ppt-viewer { position: relative; }
+
+.si-office-app[data-app="ppt"] .si-office-content { display: flex; flex-direction: column; }
+.si-office-app[data-app="ppt"] .si-office-ppt-viewer { flex: 1 1 auto; min-height: 0; height: auto; }

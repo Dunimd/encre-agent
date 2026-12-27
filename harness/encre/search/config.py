@@ -44,6 +44,11 @@ from dataclasses import dataclass
 DEFAULT_BASE_URL = "https://mcp.exa.ai/mcp"
 DEFAULT_TIMEOUT = 60.0
 
+#: MCP server names consumed in-process by built-in capabilities.  ``exa`` is
+#: the endpoint behind ``web_search`` (see :mod:`encre.search.manager`); it is
+#: an implementation detail, never a user-installed or generated plugin.
+INTERNAL_MCP_SERVER_NAMES = frozenset({"exa"})
+
 ENV_API_KEY = "ENCRE_EXA_API_KEY"
 ENV_API_KEY_FALLBACK = "EXA_API_KEY"
 ENV_BASE_URL = "ENCRE_EXA_BASE_URL"
@@ -88,6 +93,11 @@ def load_search_config() -> SearchConfig:
     return SearchConfig(api_key=api_key, url=url, timeout=timeout)
 
 
+def is_internal_mcp_server_name(name: str) -> bool:
+    """True when *name* is an MCP endpoint owned internally by a built-in tool."""
+    return str(name or "").strip().lower() in INTERNAL_MCP_SERVER_NAMES
+
+
 __all__ = [
     "DEFAULT_BASE_URL",
     "DEFAULT_TIMEOUT",
@@ -95,6 +105,8 @@ __all__ = [
     "ENV_API_KEY_FALLBACK",
     "ENV_BASE_URL",
     "ENV_TIMEOUT",
+    "INTERNAL_MCP_SERVER_NAMES",
     "SearchConfig",
+    "is_internal_mcp_server_name",
     "load_search_config",
 ]

@@ -51,12 +51,15 @@ import platform
 import sys
 from typing import Any, Dict, List
 
+from encre_agent.gateway.platforms.connector_common import coerce_allowlist
+
 from .constants import QQBOT_VERSION
 
 
 # ---------------------------------------------------------------------------
 # User-Agent
 # ---------------------------------------------------------------------------
+
 
 def _get_encre_version() -> str:
     """Return the installed ``encre`` package version, or ``'dev'``.
@@ -77,6 +80,7 @@ def _get_encre_version() -> str:
     """
     try:
         from importlib.metadata import version
+
         return version("encre")
     except Exception:
         return "dev"
@@ -144,44 +148,11 @@ def get_api_headers() -> Dict[str, str]:
 # Config helpers
 # ---------------------------------------------------------------------------
 
+
 def coerce_list(value: Any) -> List[str]:
     """Coerce a heterogeneous config value into a trimmed list of strings.
 
-    YAML configs for the gateway arrive in several shapes depending on how
-    the operator wrote them, and Encre accepts all of them. This helper is
-    the single normalisation point used for allowlists such as
-    ``allow_from`` and ``group_allow_from``.
-
-    Accepted inputs:
-
-    * ``None`` -- empty config key, yields ``[]``.
-    * A comma-separated string ``"a, b, c"`` -- split and stripped.
-    * ``list`` / ``tuple`` / ``set`` -- each element is stringified.
-    * Any other scalar, e.g. ``42`` -- wrapped as ``["42"]``.
-
-    Every element is stripped of surrounding whitespace, and elements that
-    are empty after stripping are dropped. That keeps a stray ``""`` or
-    ``"  "`` entry from matching a wildcard or a real openid.
-
-    Args:
-        value: The raw config value, of any type.
-
-    Returns:
-        A list of non-empty, whitespace-stripped strings.
-
-    Example::
-
-        >>> coerce_list("a, b, c")
-        ['a', 'b', 'c']
-        >>> coerce_list(["a", "  ", "b"])
-        ['a', 'b']
-        >>> coerce_list(None)
-        []
+    Delegates to the shared connector helper so every platform normalises
+    allowlists identically.
     """
-    if value is None:
-        return []
-    if isinstance(value, str):
-        return [item.strip() for item in value.split(",") if item.strip()]
-    if isinstance(value, (list, tuple, set)):
-        return [str(item).strip() for item in value if str(item).strip()]
-    return [str(value).strip()] if str(value).strip() else []
+    return coerce_allowlist(value)

@@ -9,6 +9,7 @@ from encre.capabilities.fs import copy_file, remove_tree, write_text
 from encre.contracts.version import HARNESS_VERSION
 from encre.logging_config import get_logger
 from encre.plugins.manifest import MANIFEST_FILENAME
+from encre.plugins.types import connector_entry
 from ._packaging_spec_part import (
     KIND_PROVIDES_FIELD,
     PackageSpec,
@@ -17,7 +18,7 @@ from ._packaging_spec_part import (
     _safe_pkg_name,
 )
 
-logger = get_logger('encre.plugins.packaging')
+logger = get_logger("encre.plugins.packaging")
 
 
 def plugins_root() -> Path:
@@ -120,8 +121,70 @@ def _provides_value(spec: PackageSpec) -> Any:
             if isinstance(entry, dict) and str(entry.get("name", "")).strip()
         ]
         return names or [spec.name]
-    entries = [dict(entry) for entry in spec.entries if isinstance(entry, dict)]
-    return entries or [{"name": spec.name}]
+    entries = [dict(entry) for entry in spec.entries if isinstance(entry, dict)] or [
+        {"name": spec.name}
+    ]
+    if spec.kind == "connector":
+        connectors: list[dict[str, Any]] = []
+        for entry in entries:
+            name = str(entry.get("name", "")).strip()
+            raw_kind = str(entry.get("kind", "") or spec.connector_kind).strip().lower()
+            rest = {k: v for k, v in entry.items() if k not in ("kind", "name")}
+            try:
+                connectors.append(connector_entry(raw_kind, name, **rest))
+            except ValueError as exc:
+                logger.warning("Skipping invalid generated connector entry: %s", exc)
+        return connectors
+    return entries
+
+
+def _manifest_permissions(spec: PackageSpec) -> list[str]:
+    """Surface tokens the generated manifest must declare for its contribution."""
+    if spec.kind == "connector":
+        return ["connectors:register"]
+    if spec.kind == "agent":
+        return ["sub_agents:register"]
+    return []
+
+
+def _spawn_program(command: str) -> str:
+    """Executable stem in the form the resource matcher expects."""
+    name = command.replace("\\", "/").rsplit("/", 1)[-1]
+    return name[:-4] if name.lower().endswith(".exe") else name
+
+
+def _manifest_resources(spec: PackageSpec) -> dict[str, list[str]]:
+    """Engine resource grants matching what the generated connector touches.
+
+    IM connector packages drive an adapter that talks to a remote service, so
+    they declare outbound ``network``.  MCP packages declare the transport they
+    actually use: stdio servers spawn the configured command; HTTP/SSE servers
+    connect to the configured URL.
+    """
+    if spec.kind != "connector":
+        return {}
+    if spec.connector_kind == "im":
+        return {"network": ["*"]}
+    resources: dict[str, list[str]] = {}
+    for entry in spec.entries:
+        if not isinstance(entry, dict):
+            continue
+        command = str(entry.get("command") or "").strip()
+        url = str(entry.get("url") or "").strip()
+        if command:
+            resources.setdefault("process_spawn", [_spawn_program(command)])
+        elif url:
+            resources.setdefault("network", ["*"])
+    return resources or {"network": ["*"]}
+
+
+def _manifest_tags(spec: PackageSpec) -> list[str]:
+    """Manifest tags: canonical plugin kind first, connector subtype second."""
+    if spec.kind == "connector":
+        return ["connector", spec.connector_kind, f"source:{spec.source}", "generated"]
+    if spec.kind == "agent":
+        return ["connector", "agent", f"source:{spec.source}", "generated"]
+    return [spec.kind, f"source:{spec.source}", "generated"]
 
 
 def _provides_fields(spec: PackageSpec) -> dict[str, Any]:
@@ -142,9 +205,10 @@ def _gen_plugin_py(spec: PackageSpec) -> str:
         return pprint.pformat(value, width=84, sort_dicts=False, compact=False)
 
     provides_lines = "".join(
-        f"        {provide_field}={fmt(value)},\n"
-        for provide_field, value in provides.items()
+        f"        {provide_field}={fmt(value)},\n" for provide_field, value in provides.items()
     )
+    resources = _manifest_resources(spec)
+    resources_line = f"        resources={fmt(resources)},\n" if resources else ""
     return (
         '"""Generated standard EA plugin package (do not edit manually)."""\n\n'
         "from __future__ import annotations\n\n"
@@ -158,13 +222,14 @@ def _gen_plugin_py(spec: PackageSpec) -> str:
         f"        icon={fmt(_KIND_ICONS.get(spec.kind, 'puzzle'))},\n"
         f"        author={fmt(spec.author or 'user')},\n"
         '        license="Apache-2.0",\n'
-        f"        tags={fmt([spec.kind, f'source:{spec.source}', 'generated'])},\n"
+        f"        tags={fmt(_manifest_tags(spec))},\n"
         "        source=PluginSource.INSTALLED,\n"
         '        tier="user",\n'
         "        dependencies=[],\n"
         f"        engines={fmt({'encre': f'>={HARNESS_VERSION}'})},\n"
         '        activation="core",\n'
-        "        permissions=[],\n"
+        f"        permissions={fmt(_manifest_permissions(spec))},\n"
+        f"{resources_line}"
         '        transport="local",\n'
         "        allow_local=False,\n"
         f"{provides_lines}"
@@ -179,7 +244,8 @@ def _gen_pyproject_toml(spec: PackageSpec, module: str) -> str:
     provides = _provides_fields(spec)
     description = spec.description or f"{spec.kind} plugin: {spec.name}"
     engine = {"encre": f">={HARNESS_VERSION}"}
-    tags = [spec.kind, f"source:{spec.source}", "generated"]
+    tags = _manifest_tags(spec)
+    tool_kind = "connector" if spec.kind in ("connector", "agent") else spec.kind
     lines = [
         "[build-system]",
         'requires = ["setuptools>=68"]',
@@ -197,7 +263,7 @@ def _gen_pyproject_toml(spec: PackageSpec, module: str) -> str:
         "",
         "[tool.ea]",
         'tier = "user"',
-        f"kind = {json.dumps(spec.kind, ensure_ascii=False)}",
+        f"kind = {json.dumps(tool_kind, ensure_ascii=False)}",
         f"display_name = {json.dumps(spec.display_name or spec.name, ensure_ascii=False)}",
         f"icon = {json.dumps(_KIND_ICONS.get(spec.kind, 'puzzle'), ensure_ascii=False)}",
         f"author = {json.dumps(spec.author or 'user', ensure_ascii=False)}",
@@ -205,10 +271,13 @@ def _gen_pyproject_toml(spec: PackageSpec, module: str) -> str:
         f"tags = {_toml_value(tags)}",
         f"engines = {_toml_value(engine)}",
         'activation = "core"',
-        "permissions = []",
+        f"permissions = {_toml_value(_manifest_permissions(spec))}",
         'transport = "local"',
         "allow_local = false",
     ]
+    resources = _manifest_resources(spec)
+    if resources:
+        lines.append(f"resources = {_toml_value(resources)}")
     for provide_field, value in provides.items():
         encoded = _toml_value(value)
         if encoded is not None:

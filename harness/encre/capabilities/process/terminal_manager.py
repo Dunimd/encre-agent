@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import shutil
 import sys
@@ -183,6 +184,8 @@ class _SessionRecord:
     # loop (after the old one closed, or from another session's loop) raises
     # "Event loop is closed" mid-turn.
     loop: asyncio.AbstractEventLoop | None = None
+    # Full manager key (terminal, cwd, grants fingerprint, env fingerprint).
+    key: tuple[str, str, str, str] | None = None
 
     @property
     def running(self) -> bool:
@@ -200,7 +203,7 @@ class TerminalSessionManager:
         # different workspaces run in parallel and never inherit a stale cwd
         # (the session's spawn cwd was previously reused regardless of the
         # requested cwd, silently ignoring the parameter).
-        self._sessions: dict[tuple[str, str], _SessionRecord] = {}
+        self._sessions: dict[tuple[str, str, str, str], _SessionRecord] = {}
         self._lock = asyncio.Lock()
 
     @classmethod
@@ -222,6 +225,8 @@ class TerminalSessionManager:
         on_chunk=None,
         stop_event: asyncio.Event | None = None,
         workspace: str | None = None,
+        grants: dict[str, Any] | None = None,
+        env: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Send *command* to a persistent *terminal* session and return the output.
 
@@ -243,7 +248,7 @@ class TerminalSessionManager:
         spawns the session unconfined.
         """
         cwd = cwd or os.getcwd()
-        session = await self._get_or_create(terminal, cwd, workspace)
+        session = await self._get_or_create(terminal, cwd, workspace, grants, env)
         started = time.monotonic()
         try:
             return await self._send_command(
@@ -258,21 +263,53 @@ class TerminalSessionManager:
             # the command itself never ran, so a clean retry is safe.
             if "event loop is closed" not in str(exc).lower():
                 raise
-            key = (terminal, os.path.abspath(cwd))
+            key = self._session_key(terminal, cwd, grants, env)
             async with self._lock:
                 stale = self._sessions.get(key)
                 if stale is session:
                     self._sessions.pop(key, None)
-            fresh = await self._get_or_create(terminal, cwd, workspace)
+            fresh = await self._get_or_create(terminal, cwd, workspace, grants, env)
             return await self._send_command(
                 fresh, command, timeout, started,
                 on_chunk=on_chunk, stop_event=stop_event,
             )
 
+    @staticmethod
+    def _session_key(
+        terminal: str,
+        cwd: str | None,
+        grants: dict[str, Any] | None = None,
+        env: dict[str, str] | None = None,
+    ) -> tuple[str, str, str, str]:
+        """Session identity includes grants and env fingerprints: a session's
+        OS-level policy and manifest environment are fixed at spawn, so a
+        different grant/env set gets its own shell."""
+        grants_fingerprint = (
+            json.dumps(grants, sort_keys=True, ensure_ascii=False)
+            if grants is not None
+            else ""
+        )
+        env_fingerprint = (
+            json.dumps(env, sort_keys=True, ensure_ascii=False)
+            if env
+            else ""
+        )
+        return (
+            terminal,
+            os.path.abspath(cwd or os.getcwd()),
+            grants_fingerprint,
+            env_fingerprint,
+        )
+
     async def _get_or_create(
-        self, terminal: str, cwd: str, workspace: str | None = None,
+        self,
+        terminal: str,
+        cwd: str,
+        workspace: str | None = None,
+        grants: dict[str, Any] | None = None,
+        env: dict[str, str] | None = None,
     ) -> _SessionRecord:
-        key = (terminal, os.path.abspath(cwd or os.getcwd()))
+        key = self._session_key(terminal, cwd, grants, env)
         async with self._lock:
             existing = self._sessions.get(key)
             if (
@@ -300,12 +337,18 @@ class TerminalSessionManager:
                                 existing.process.kill_tree(force=True)
                             )
                         )
-            rec = await self._spawn(terminal, cwd, workspace)
+            rec = await self._spawn(terminal, cwd, workspace, grants, env)
+            rec.key = key
             self._sessions[key] = rec
             return rec
 
     async def _spawn(
-        self, terminal: str, cwd: str, workspace: str | None = None,
+        self,
+        terminal: str,
+        cwd: str,
+        workspace: str | None = None,
+        grants: dict[str, Any] | None = None,
+        env: dict[str, str] | None = None,
     ) -> _SessionRecord:
         launch = SHELL_LAUNCH.get(terminal)
         if launch is None:
@@ -326,7 +369,7 @@ class TerminalSessionManager:
         # then degrades to a plain spawn *loudly* (degraded event + warning)
         # and the session reports isolation="none" honestly.
         proc = await spawn_confined_shell(
-            launch, cwd=cwd or None, workspace=workspace,
+            launch, cwd=cwd or None, workspace=workspace, grants=grants, env=env,
         )
         return _SessionRecord(
             terminal=terminal,
@@ -350,7 +393,10 @@ class TerminalSessionManager:
         marker = _next_marker()
         marker_line = marker_cmd(session.terminal, marker)
 
-        stdin_data = f"{command}\r\n{marker_line}\r\n"
+        # Windows shells expect CRLF; POSIX bash keeps a literal ``\r`` in
+        # the parsed command ("sleep 30\r" -> invalid time interval).
+        eol = "\r\n" if sys.platform == "win32" else "\n"
+        stdin_data = f"{command}{eol}{marker_line}{eol}"
         session.cmd_count += 1
 
         async with session.lock:
@@ -361,7 +407,7 @@ class TerminalSessionManager:
             except Exception as exc:
                 elapsed = int((time.monotonic() - started) * 1000)
                 async with self._lock:
-                    self._sessions.pop((session.terminal, os.path.abspath(session.cwd)), None)
+                    self._remove_session_locked(session)
                 return {
                     "success": False,
                     "exit_code": -1,
@@ -588,6 +634,17 @@ class TerminalSessionManager:
                 session.terminal, exc, exc_info=True,
             )
 
+    def _remove_session_locked(self, session: _SessionRecord) -> None:
+        """Forget *session* from the registry; caller must hold ``_lock``."""
+        if session.key is not None:
+            if self._sessions.get(session.key) is session:
+                self._sessions.pop(session.key, None)
+            return
+        for key, value in list(self._sessions.items()):
+            if value is session:
+                self._sessions.pop(key, None)
+                break
+
     async def _drop_session(self, session: _SessionRecord) -> None:
         """Release pipe handles and forget the session record."""
         # Native sessions self-reap on Drop inside Rust; the degraded
@@ -595,8 +652,7 @@ class TerminalSessionManager:
         # even if the process lingers.
         session.process.close()
         async with self._lock:
-            if self._sessions.get((session.terminal, os.path.abspath(session.cwd))) is session:
-                self._sessions.pop((session.terminal, os.path.abspath(session.cwd)), None)
+            self._remove_session_locked(session)
 
     async def _terminate_session(self, session: _SessionRecord) -> None:
         """Kill *session*'s process tree and drop it from the live list.

@@ -243,4 +243,4 @@ ant beta:agents retrieve --agent-id bogus --transform-error error.message --form
 
 Shell completion: `ant @completion {zsh|terminal|fish|powershell}`.
 
-For the full, always-current reference (including per-endpoint flags), WebFetch the **Anthropic CLI** URL in `shared/live-sources.md`.
+For the full, always-current reference (including per-endpoint flags), web_fetch the **Anthropic CLI** URL in `shared/live-sources.md`.

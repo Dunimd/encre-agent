@@ -10,9 +10,9 @@ Tune similarity threshold and cache separation for optimal LangCache results.
 from langcache import LangCache
 
 lang_cache = LangCache(
-    server_url=f"https://{os.getenv('HOST')}",
-    cache_id=os.getenv("CACHE_ID"),
-    api_key=os.getenv("API_KEY")
+    server_url=f"https://{os.getenv('LANGCACHE_HOST')}",
+    cache_id=os.getenv("LANGCACHE_CACHE_ID"),
+    api_key=os.getenv("LANGCACHE_API_KEY")
 )
 
 # Stricter matching - fewer false positives (0.95 = very similar)

@@ -109,6 +109,7 @@ def _settings() -> dict[str, Any]:
     """
     try:
         from encre_agent.settings_manager import load_settings
+
         return load_settings() or {}
     except Exception:
         return {}
@@ -198,6 +199,7 @@ def relay_platform_identities() -> list[dict[str, Any]]:
         "no identities advertised" instead of aborting startup.
     """
     import json
+
     env = os.environ.get("GATEWAY_RELAY_IDENTITIES", "").strip()
     if env:
         try:

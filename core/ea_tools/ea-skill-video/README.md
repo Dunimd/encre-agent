@@ -17,7 +17,7 @@ A workflow skill for working with video files end-to-end:
 
 ## How to use
 
-Trigger when the user asks to process a video file. The skill provides tool selection (ffmpeg/ffprobe), best practices, and common pitfalls to avoid.
+Trigger when the user asks to process a video file. The skill drives the bundled `media` tool (`info`, `convert`, `extract_audio`, `extract_frames`, `compress`, `trim`, `screenshot`, `transcribe`) and provides tool selection (`media` first, `bash` + ffmpeg/ffprobe fallback), best practices, and common pitfalls to avoid.
 
 ## Configuration
 
@@ -25,4 +25,4 @@ None required.
 
 ## Requirements
 
-Bundled with Encre Agent; needs FFmpeg/ffprobe installed.
+Bundled with Encre Agent; no external CLI bootstrap (`requires_bins`/`bootstrap` not declared). The bundled `media` tool resolves `ffmpeg`/`ffprobe` automatically (PATH, then `static-ffmpeg`, then a cache download); transcription additionally requires the `openai-whisper` Python package, installed on demand.

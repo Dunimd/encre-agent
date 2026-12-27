@@ -78,7 +78,7 @@ class _ImagePlugin(EncrePlugin):
         # Surface token: this package contributes tools through ``get_tools()``,
         # which the host gates on ``tools:register``.
         # Pillow opens the source image and saves the converted one to the output path.
-        permissions=["tools:register"],
+        permissions=["tools:register", "skills:register"],
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={

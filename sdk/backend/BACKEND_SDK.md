@@ -52,10 +52,95 @@ Common optional fields: `description`, `display_name`, `icon`, `author`,
 (`eager` / `deferred` / `lazy`), `activation_events`, `permissions`,
 `homepage`, `email`, `repository`, `docs`, `provides_tools`,
 `provides_skills`, `provides_hooks`, `provides_backends`, `provides_context`,
-`provides_ui`, `provides_gateways`, `provides_memory`, `provides_mcp`,
+`provides_ui`, `provides_memory`, `provides_connectors`,
 `provides_agent`, `contributes`, `tools_meta`, `danger_levels`,
 `ui_permissions`, `resources`, `resource_limits`, `transport`
-(`local` / `process` / `remote`), `endpoint`, `hidden`.
+(`local` / `process` / `remote`), `endpoint`, `hidden`, `requires_bins`,
+`binaries`, `bootstrap`, `bin_probes`, `env`, `auth`.
+
+### Environment provisioning (`bootstrap`, `binaries`, `bin_probes`)
+
+`manifest.bootstrap` is the plugin's declarative environment-initialisation
+step list; installing a CLI is one case. Each step may declare `when`
+(`"bin_missing:<bin>"` or `"always"`, default `"always"`), `command` (argv
+list or string), optional `platforms` (`win32` / `darwin` / `linux`) and
+`timeout`. Steps with `when: "always"` run on activation even when the package
+declares no `requires_bins`, so a plugin can prepare any cloud/local
+environment it needs; only trusted tiers (`mandatory` / `system-default`)
+execute them, and execution is scheduled off the activation path.
+
+`manifest.bin_probes` customises how the desktop probes a required CLI's
+version for display: map a bin name to a command string, argv list, or
+`{"command": [...], "pattern": "regex"}`. `{bin}` (or a leading bare bin
+name) resolves to the detected executable; the pattern's first capture group
+is shown as the version, otherwise the default `<resolved> --version` probe
+parses the first version-like token.
+
+### Authentication (`manifest.auth`)
+
+`manifest.auth` declares a plugin's login / credential contract once; the
+host stores the submitted copy encrypted (`plugin_config/<plugin>/auth`),
+materialises it through the declared CLI commands, and exposes only masked
+status to the desktop:
+
+```python
+auth = {
+    "kind": "cli",                  # cli | token | connector | mcp
+    "title": "GitHub",
+    "description": "Sign in so the gh CLI can access your account.",
+    "fields": [
+        {
+            "key": "token",
+            "label": "Personal Access Token",
+            "type": "password",     # text | password (secret defaults to True)
+            "required": True,
+            "placeholder": "ghp_…",
+            "env": "GH_TOKEN",      # optional direct env mapping for this field
+        },
+    ],
+    "env": {"GH_TOKEN": "{token}"},  # optional template map: ENV -> "{field}"
+    "status": {                      # optional live login probe
+        "command": ["gh", "auth", "status"],
+        "timeout": 5,
+        "ok_codes": [0],
+        "account_pattern": r"Logged in to .* account (\\S+)",
+    },
+    "apply": [                       # optional: write creds into the CLI profile
+        {"command": ["gh", "auth", "login", "--with-token"], "input": "{token}\\n"},
+    ],
+    "logout": [                      # optional: remove the CLI profile entry
+        {"command": ["gh", "auth", "logout", "--hostname", "github.com"]},
+    ],
+    # For connector-backed auth instead of fields/apply:
+    # "connector": {"kind": "mcp", "name": "github-mcp"},
+}
+```
+
+- `fields` are rendered by the shared config dialog. Secret fields
+  (`type == "password"` or `secret: true`) are never returned — snapshots
+  report only `has_value`; non-secret fields carry their saved `value`.
+- Saving (`plugin_auth_save`) merges submitted fields (omit / send `null` to
+  keep, blank secret keeps the existing value), validates `required`, runs
+  `apply` steps for trusted tiers, then writes the encrypted Encre copy. The
+  copy is authoritative: editing it overwrites the CLI's own profile, and
+  activation re-applies it after environment provisioning.
+- `env` / field `env` values are injected into the matching CLI process only
+  when the plugin's effective `resources.environment` grant also allows that
+  variable name.
+- `status` is probed live with the saved credentials in env (cached 60s);
+  `plugin_auth_get` (with optional `refresh: true`) returns the masked
+  status. No probe means `authenticated == configured`.
+- `connector`-kind auth delegates to the named MCP/IM connector's config
+  surface; `authenticated` is `null` and `configured` is `false`.
+- Wire frames: client `plugin_auth_get` / `plugin_auth_save` /
+  `plugin_auth_clear`; server `plugin_auth_loaded` / `plugin_auth_saved` /
+  `plugin_auth_cleared` (payload `name`, `status`) and `plugin_auth_error`
+  (`name`, `message`). Successful save/clear also broadcasts `plugin_changed`.
+- `apply` / `logout` run only for trusted tiers (`mandatory` /
+  `system-default`); user-tier packages still get encrypted storage and
+  declared env injection.
+
+Connector contributions (`provides_connectors` entries, both `im` and `mcp` subtypes) share the unified `connectors:register` permission; each descriptor keeps its `kind`.
 
 Required permission tokens match the surface you touch. A surface you never
 touch needs no token, and an undeclared surface fails closed for tiers other
@@ -72,7 +157,7 @@ than `mandatory` / `system-default`.
 | `context.templates.register` | `templates:register` |
 | `context.context_providers.register` | `context:register` |
 | `context.ui_providers` / `ui_contributions` | `ui:register` |
-| `context.gateway_adapters.register` | `gateways:register` |
+| `context.gateway_adapters.register` (IM connector runtime) / connector contributions | `connectors:register` |
 | `context.memory_stores.register` | `memory:register` |
 | `context.ws_handlers.register` / `context.broadcast` | `ws:register` |
 | `context.http_routes.register` | `http:register` |
@@ -98,7 +183,7 @@ runtime — files, sockets, processes, environment — is gated separately by
 | `network_listen` | `host:port` or `*` | `context.resources.listen` |
 | `file_read` | globs (`**` crosses directories) | `read_text`, direct `open` |
 | `file_write` | globs | `write_text`, direct `open` |
-| `process_spawn` | program stems, `prefix*`, `*` | `spawn`, `subprocess` |
+| `process_spawn` | program stems, `prefix*`, `*` | `spawn`, `subprocess`, plugin CLI launch |
 | `environment` | variable names, `*` | `env`, `os.environ` |
 | `clipboard` | `read` / `write` / `both` | `clipboard_read`, `clipboard_write` |
 | `screen` | `true` | `screenshot` |
@@ -113,8 +198,47 @@ The plugin's own package directory is always readable and writable; you never
 declare it. Declaring nothing means the plugin can touch nothing outside its
 package.
 
-`tier` `mandatory` (built-in) and `system-default` (bundled) skip the
-registration gate; only third-party tiers are gated.
+Only `tier` `mandatory` (hardcoded runtime built-ins) is exempt from the
+registration gate; bundled `system-default` packages declare their tokens like
+everyone else.
+
+### Sandboxed CLI tools (`requires_bins`)
+
+A CLI-backed package declares the external executable in `requires_bins` and
+the executable's real capabilities under `resources`. When the terminal tool
+runs a command whose leading program matches that `requires_bins` entry, the
+host maps the package's effective grants into the single Rust OS sandbox entry
+(`SandboxSession.spawn_confined` with `grants_json` / `limits_json`) and the
+CLI runs inside that confinement. Plugin worker processes use the same native
+entry with `SandboxPolicy::plugin_with_grants`, so process spawning, network,
+file roots and environment allowlists are enforced identically for CLIs,
+workers and the in-process guard:
+
+- `network` / `network_listen`: outbound / inbound network. The OS sandbox
+  enforces this all-or-nothing (domain lists are declarative metadata; there is
+  no per-domain filter without a proxy).
+- `file_read` / `file_write`: concrete path globs widened beyond the
+  workspace; wildcard-first patterns (`**`) are ignored by the OS grant — use
+  real directories such as `~/.config/gh/**`.
+- `environment`: secret-shaped variables (`*TOKEN*`, `*KEY*`, ...) survive the
+  child's secret scrub only when listed here.
+- `env` (manifest-level defaults): for trusted tiers (`mandatory` /
+  `system-default`) the host injects these variables into matching CLI
+  terminal commands (for example GitHub declares `GH_PROMPT_DISABLED=1`), in
+  both the foreground terminal, background shells, and `run_oneshot` fallback.
+  User-tier packages cannot inject env defaults into host CLI commands.
+- `process_spawn`: required for the CLI to be governed. Its whitelist is
+  match-checked against the command's program; a missing or disabled
+  `process_spawn` grant refuses the command before any process is spawned.
+
+Every capability row on the plugin detail page is a real user switch
+(`plugin_configure` frame, persisted in `<data_dir>/plugins/state/options.json`):
+disabling `resource/<key>` drops that grant from the CLI sandbox and from the
+restart-time worker engine push; disabling `surface/<token>` gates that
+surface in `surface_permitted`. Toggling `process_spawn` off blocks the CLI
+outright, and a matching package that does not declare `process_spawn` is
+also refused before any process is spawned (every CLI-backed package must
+declare it).
 
 ## Backend surfaces (`PluginContext`)
 
@@ -235,17 +359,17 @@ All of these are re-exported at `encre.pluginapi` as well.
 | `runtime` | loop/workspace/progress/probe helpers, `_resolve_loop` |
 | `tools` | `EncreTool`, `build_tool`, `dumps`, `guard_tool_path`, `get_progress_emitter` |
 | `ui` | `card`, `rows`, `ToolUi`, `ui_dict`, `CARD_*`, `BODY_*`, `RESULT_*` |
-| `process` | `BackgroundShellManager`, `TerminalSessionManager`, `run_oneshot`, `create_subprocess_run` |
+| `process` | `BackgroundShellManager`, `TerminalSessionManager`, `run_oneshot`, `create_subprocess_run`, `spawn_confined(argv, cwd=?, env=?, workspace=?, grants=?)`, `spawn_confined_shell(...)` |
 | `encoding` | `decode_bytes`, `encode_text`, `get_windows_acp` |
-| `system` | env/config helpers, `get_data_dir`, `get_log_dir`, `env_*` |
+| `system` | env/config helpers, `get_data_dir`, `get_log_dir`, `env_*`, `windows_hide_flags` |
 | `device` | hardware/network/display/battery info providers |
 | `web` | SSRF guard, search, browser sessions, CDP helpers |
 | `media` | audio/image/video/document caching, MIME sniffing, OCR |
 | `memory` | memory layers, consolidation, recall, embeddings |
 | `native_glob` | Rust-backed `glob` / `grep` / SIMD search |
-| `orchestration` | delegation, swarm, task planner, DAG executor |
+| `orchestration` | delegation, swarm, task planner, DAG executor; active-session sub-agent SDK entries: `submit_delegation`, `spawn_background_sub_agent`, `list_sub_agents`, `get_sub_agent_depth`, `get_parent_cache_context`, `create_sub_agent_task_divider` |
 | `plugin_manage` | agent/skill specs, package install/uninstall |
-| `gateway` | `BasePlatformAdapter`, `SendResult`, `MessageEvent`, `PlatformRegistry`, `Platform`, `PlatformConfig`, pairing, Slack/WhatsApp helpers |
+| `gateway` | `BasePlatformAdapter`, `SendResult`, `MessageEvent`, `PlatformRegistry`, `Platform`, `PlatformConfig`, pairing, Slack/WhatsApp helpers; unified connector push: `list_connectors`, `deliver_to_connectors` |
 
 ## UI mounting — two different surfaces
 

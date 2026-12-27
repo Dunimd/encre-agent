@@ -21,12 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-from __future__ import annotations
-
 """Declarative filtering and script transforms for generic webhook routes.
 
 This module is the policy engine one layer below
-``encre.gateway.platforms.webhook``. The webhook adapter owns the transport
+``ea_connector_webhook.adapter.WebhookAdapter``. The webhook adapter owns the transport
 half of an inbound HTTP event -- binding the socket, verifying the HMAC
 signature, enforcing the rate limit, de-duplicating retries -- while this
 module answers the question the transport layer cannot answer: *is this
@@ -60,6 +58,8 @@ Public API:
     * ``WebhookRouteProcessor``
 """
 
+from __future__ import annotations
+
 import json
 import logging
 import os
@@ -71,6 +71,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from encre.pluginapi.fs import read_text
+from encre.pluginapi.system import get_data_dir
 
 logger = logging.getLogger(__name__)
 
@@ -143,9 +144,7 @@ def _resolve_profile_path(path_value: Any) -> Optional[Path]:
     raw = os.path.expandvars(path_value.strip())
     if not raw:
         return None
-    from encre.pluginapi.system import get_data_dir as _get_data_dir
-
-    data_dir = _get_data_dir()
+    data_dir = get_data_dir()
     path = Path(raw).expanduser()
     if path.is_absolute():
         return path
@@ -173,8 +172,6 @@ def _resolve_script_path(script_value: Any) -> tuple[Optional[Path], Optional[st
     """
     if not isinstance(script_value, str) or not script_value.strip():
         return None, "script path is empty"
-    from encre.pluginapi.system import get_data_dir
-
     scripts_root = (get_data_dir() / "scripts").resolve()
     raw_text = os.path.expandvars(script_value.strip())
     raw = Path(raw_text).expanduser()
@@ -524,25 +521,6 @@ class WebhookRouteProcessor:
             argv = [sys.executable, str(path)]
 
         try:
-            # Environment plumbing hook. It is the single place where the child
-            # environment is produced, so credentials can be stripped here
-            # without touching the call site. Today the child inherits the
-            # gateway's environment unchanged, which includes any tokens the
-            # gateway itself was started with -- a route script therefore sees
-            # the same secrets as this process.
-            def _sanitize_subprocess_env(env):
-                """Build the environment for a route script child process.
-
-                Args:
-                    env: A copy of the current process environment.
-
-                Returns:
-                    The environment passed to ``subprocess.run``. This is the
-                    indirection point for redacting secrets before they reach
-                    user-supplied script code.
-                """
-                return env
-
             popen_kwargs = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
             result = subprocess.run(
                 argv,
@@ -551,7 +529,6 @@ class WebhookRouteProcessor:
                 text=True,
                 timeout=self.script_timeout_seconds,
                 cwd=str(path.parent),
-                env=_sanitize_subprocess_env(os.environ.copy()),
                 **popen_kwargs,
             )
         except subprocess.TimeoutExpired:
